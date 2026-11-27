@@ -516,7 +516,10 @@ export function createWalletApiInjection(
 			};
 		},
 
-		onCredentialCreated: async (name, challenge, credential) => {
+		onCredentialCreated: async (_name, challenge, credential) => {
+			// No credentialName: the name given to the authenticator is for its picker (brand and day),
+			// not a label for the user. Until the user names it, a wallet shows a passkey by the device
+			// and browser it was added from, as it does for a passkey added from another device.
 			// The user this passkey's own challenge was issued for, whatever ran in between.
 			const challengeKey = toBase64Url(challenge as ArrayBuffer);
 			const registeringAs = pendingUserIds.get(challengeKey) ?? externalUserId;
@@ -527,7 +530,6 @@ export function createWalletApiInjection(
 				method: "POST",
 				body: JSON.stringify({
 					externalUserId: registeringAs,
-					credentialName: name,
 					response: serializeRegistrationCredential(credential),
 				}),
 			});
