@@ -58,6 +58,10 @@ async function getConfig(tenant: Tenant): Promise<Record<string, unknown>> {
 		`${WALLET_API}/v1/admin/sponsorship?chainId=${CHAIN_A}`,
 		{ headers: { authorization: `Bearer ${tenant.adminKey}` } },
 	);
+	expect(
+		response.ok,
+		`config read failed: ${response.status} ${await response.clone().text()}`,
+	).toBe(true);
 	return ((await response.json()) as { config: Record<string, unknown> })
 		.config;
 }
@@ -80,13 +84,19 @@ async function putConfig(tenant: Tenant, config: unknown): Promise<void> {
 	).toBe(true);
 }
 
-/** Runs `body` with a narrowed config, then puts the original back whatever happens. */
+/**
+ * Runs `body` with narrowed settings, then puts the original back whatever happens. Settings only:
+ * the deprecated `allowlist` is never written back, so the tenant's rules stay as they are, and this
+ * keeps working once that field is removed.
+ */
 async function withConfig<T>(
 	tenant: Tenant,
 	overrides: Record<string, unknown>,
 	body: () => Promise<T>,
 ): Promise<T> {
-	const original = await getConfig(tenant);
+	const { allowlist: _rules, ...original } = (await getConfig(
+		tenant,
+	)) as Record<string, unknown>;
 	await putConfig(tenant, { ...original, ...overrides });
 	try {
 		return await body();
@@ -238,6 +248,57 @@ async function waitForSettlements(
 		)
 		.toBe(true);
 	return spend;
+}
+
+/**
+ * Runs `body` with the tenant's rule for `contract` narrowed to `functions`, then puts the rule's
+ * functions back whatever happens. Rules are records (openspec sponsorship-rules-api), so this
+ * changes one rule and nothing else of the tenant's configuration.
+ */
+async function withRuleFunctions<T>(
+	tenant: Tenant,
+	contract: string,
+	functions: "all" | string[],
+	body: () => Promise<T>,
+): Promise<T> {
+	const headers = {
+		"content-type": "application/json",
+		authorization: `Bearer ${tenant.adminKey}`,
+	};
+	const list = await fetch(
+		`${WALLET_API}/v1/admin/sponsorship/rules?chainId=${CHAIN_A}&contract=${contract}`,
+		{ headers },
+	);
+	expect(
+		list.ok,
+		`rule list failed: ${list.status} ${await list.clone().text()}`,
+	).toBe(true);
+	const { rules } = (await list.json()) as {
+		rules: Array<{ id: string; functions: "all" | string[] }>;
+	};
+	expect(rules, `no rule for ${contract}`).toHaveLength(1);
+	const [rule] = rules;
+	const patch = (next: "all" | string[]) =>
+		fetch(
+			`${WALLET_API}/v1/admin/sponsorship/rules/${rule.id}?chainId=${CHAIN_A}`,
+			{
+				method: "PATCH",
+				headers,
+				body: JSON.stringify({ functions: next }),
+			},
+		);
+	const narrowed = await patch(functions);
+	expect(narrowed.ok, `rule patch failed: ${narrowed.status}`).toBe(true);
+	try {
+		return await body();
+	} finally {
+		// A restore that fails would leave the rule narrowed and fail later tests far from here.
+		const restored = await patch(rule.functions);
+		expect(
+			restored.ok,
+			`rule restore failed: ${restored.status} ${await restored.text()}`,
+		).toBe(true);
+	}
 }
 
 // ── console capture ───────────────────────────────────────────────────────────
@@ -417,16 +478,10 @@ for (const slug of ["stock", "byo"] as const) {
 		}) => {
 			const { credentials } = await connectWallet(page, tenant);
 
-			await withConfig(
+			await withRuleFunctions(
 				tenant,
-				{
-					allowlist: [
-						{
-							contract: ADDRESSES.testErc20,
-							functions: ["approve(address,uint256)"],
-						},
-					],
-				},
+				ADDRESSES.testErc20,
+				["approve(address,uint256)"],
 				async () => {
 					await expectRefusedBeforeApproval(
 						page,
