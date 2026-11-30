@@ -302,6 +302,28 @@ const envSchema = z
 			.positive()
 			.default(3),
 
+		/**
+		 * Lifetime of an open wallet import slot: the wallet origin must claim it and deposit the new
+		 * passkey within this time. Capped at 30 minutes, like a pending addition, because the user is
+		 * at the screen while it is open.
+		 */
+		WALLET_IMPORT_TTL_SECONDS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.max(1800)
+			.default(600),
+		/**
+		 * How long a filled import slot stays completable. The upgrade transaction that adds the key is
+		 * the tenant's to submit, so this window is generous; capped at 7 days.
+		 */
+		WALLET_IMPORT_COMPLETE_WINDOW_SECONDS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.max(604800)
+			.default(86400),
+
 		/** UserOp policy caps — deployment defaults, overridable per tenant via policy jsonb. */
 		USEROP_MAX_CALL_GAS: z.coerce.bigint().positive().default(5_000_000n),
 		USEROP_MAX_VERIFICATION_GAS: z.coerce

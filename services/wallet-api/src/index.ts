@@ -20,6 +20,7 @@ import {
 } from "./services/chain-verify.js";
 import { isOwnDrift } from "./services/drift.js";
 import {
+	expireWalletImports,
 	HOUSEKEEPING_INTERVAL_MS,
 	pruneExpiredChallenges,
 } from "./services/housekeeping.js";
@@ -158,6 +159,9 @@ prober.unref();
 const housekeeping = setInterval(() => {
 	pruneExpiredChallenges(db).catch((error: Error) =>
 		app.log.warn({ error: error.message }, "challenge housekeeping failed"),
+	);
+	expireWalletImports(db).catch((error: Error) =>
+		app.log.warn({ error: error.message }, "wallet import housekeeping failed"),
 	);
 }, HOUSEKEEPING_INTERVAL_MS);
 housekeeping.unref();

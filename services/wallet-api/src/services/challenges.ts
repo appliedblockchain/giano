@@ -6,12 +6,14 @@ import { challenges } from "../db/schema.js";
 /**
  * What a challenge may be redeemed for. `pending-addition` is issued only by the claim step of a
  * cross-device owner addition and consumed only by its fill step, so a claim code can never yield
- * a challenge that full registration (which grants a session) accepts.
+ * a challenge that full registration (which grants a session) accepts. `wallet-import` is the same
+ * for a wallet import's claim and fill.
  */
 export type ChallengeKind =
 	| "registration"
 	| "authentication"
-	| "pending-addition";
+	| "pending-addition"
+	| "wallet-import";
 
 const base64url = (buf: Buffer) => buf.toString("base64url");
 
