@@ -101,6 +101,23 @@ describe("evaluatePolicy", () => {
 		);
 	});
 
+	it("refuses only an operation with a paymaster when a paymaster field of the chain is undecided", () => {
+		const config = {
+			...baseConfig,
+			chainPaymasterPolicyError: "chain 8453: allowedPaymasters is not set",
+		};
+		expect(evaluatePolicy(baseOp, WALLET, config).allowed).toBe(true);
+		const sponsored = evaluatePolicy(
+			{ ...baseOp, paymaster: PAYMASTER },
+			WALLET,
+			config,
+		);
+		expect(sponsored.allowed).toBe(false);
+		expect(sponsored.rejectReason).toBe(
+			"chain-policy: chain 8453: allowedPaymasters is not set",
+		);
+	});
+
 	it("caps preVerificationGas and the paymaster gas limits (G6 R3)", () => {
 		expect(
 			evaluatePolicy(

@@ -203,6 +203,24 @@ function ChainCard({
 						</Alert.Content>
 					</Alert.Root>
 				)}
+				{chain.paymasterProblems.length > 0 && (
+					<Alert.Root status="warning" size="sm">
+						<Alert.Indicator />
+						<Alert.Content>
+							<Alert.Title>
+								Operations with a paymaster on this chain are refused (rule
+								chain-policy)
+							</Alert.Title>
+							<Alert.Description overflowWrap="anywhere">
+								<Stack gap="1">
+									{chain.paymasterProblems.map((problem) => (
+										<Text key={problem}>{problem}</Text>
+									))}
+								</Stack>
+							</Alert.Description>
+						</Alert.Content>
+					</Alert.Root>
+				)}
 				{saved && (
 					<Text fontSize="sm" color="green.fg">
 						{saved}
@@ -230,6 +248,15 @@ function ChainCard({
 											overflowWrap="anywhere"
 										>
 											{describeChainPolicyValue(field, view.effective)}
+											{view.note && (
+												<Text
+													fontFamily="body"
+													color="fg.muted"
+													data-testid={`relay-policy-note-${field}`}
+												>
+													{view.note}
+												</Text>
+											)}
 										</Table.Cell>
 										<Table.Cell>
 											<SourceBadge field={view} />

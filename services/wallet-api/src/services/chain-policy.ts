@@ -177,14 +177,30 @@ export type ResolvedChainPolicy = {
 		allowedTargets: string[];
 		allowedPaymasters: string[];
 	};
-	/** Each field's effective value as the API shows it, and where it comes from. */
+	/**
+	 * Each field's effective value as the API shows it, and where it comes from. `note` says how the
+	 * relay's value differs from the source's (the chain's own paymaster added to a stored list).
+	 */
 	fields: Record<
 		ChainPolicyField,
-		{ value: string | Allowlist | null; from: FieldSource }
+		{ value: string | Allowlist | null; from: FieldSource; note?: string }
 	>;
-	/** Why the chain's operations are refused; empty when they are not (rule `chain-policy`). */
+	/** Why every operation on the chain is refused; empty when none is (rule `chain-policy`). */
 	problems: string[];
+	/**
+	 * Why the chain's operations that carry a paymaster are refused (rule `chain-policy`): a field
+	 * only those operations are checked against is undecided in production. An operation with no
+	 * paymaster is not refused for it. Empty when none is.
+	 */
+	paymasterProblems: string[];
 };
+
+/** The fields only an operation that carries a paymaster is checked against. */
+const PAYMASTER_FIELDS: ReadonlySet<ChainPolicyField> = new Set([
+	"maxPaymasterVerificationGas",
+	"maxPaymasterPostOpGas",
+	"allowedPaymasters",
+]);
 
 /** The non-production value of an undecided field: what wallet-api applied before (D4). */
 const FALLBACK: Record<ChainPolicyField, bigint | Allowlist> = {
@@ -203,7 +219,9 @@ const display = (value: bigint | Allowlist) =>
  * is written once, at the seed, so without this a move to a new paymaster proxy would refuse every
  * sponsored operation on the chain until someone edited it. An override (GIANO_CHAINS or
  * USEROP_ALLOWED_PAYMASTERS) is the deployment's explicit choice and stays authoritative.
- * An undecided field falls back outside production and is a problem in production. A stored policy
+ * An undecided field falls back outside production and is a problem in production: one only an
+ * operation with a paymaster is checked against (the paymaster gas caps and allowlist) refuses only
+ * those operations, every other one refuses the whole chain. A stored policy
  * that does not parse is a problem in every deployment class: none of its values can be trusted, so
  * the chain's operations are refused rather than relayed under the fallbacks.
  *
@@ -223,6 +241,7 @@ export function resolveChainPolicy({
 	production: boolean;
 }): ResolvedChainPolicy {
 	const problems: string[] = [];
+	const paymasterProblems: string[] = [];
 	let decided: StoredChainPolicy = {};
 	if (stored === undefined) {
 		problems.push(
@@ -268,10 +287,12 @@ export function resolveChainPolicy({
 			effective[field] = FALLBACK[field];
 			if (production) {
 				fields[field] = { value: null, from: { kind: "undecided" } };
-				if (rowUsable)
-					problems.push(
-						`chain ${chainId}: ${field} is not set, so the chain's operations are refused. Set it in the console (Relay policy), or ${CHAIN_POLICY_ENV[field]} / walletApi.policy.${field} in GIANO_CHAINS`,
+				if (rowUsable) {
+					const paymasterOnly = PAYMASTER_FIELDS.has(field);
+					(paymasterOnly ? paymasterProblems : problems).push(
+						`chain ${chainId}: ${field} is not set, so the chain's operations${paymasterOnly ? " that carry a paymaster" : ""} are refused. Set it in the console (Relay policy), or ${CHAIN_POLICY_ENV[field]} / walletApi.policy.${field} in GIANO_CHAINS`,
 					);
+				}
 			} else {
 				fields[field] = {
 					value: display(FALLBACK[field]),
@@ -291,8 +312,15 @@ export function resolveChainPolicy({
 		fields.allowedPaymasters.from.kind === "stored" &&
 		paymasters.length > 0 &&
 		!paymasters.includes(own)
-	)
+	) {
 		paymasters.push(own);
+		// what the relay applies, so the console does not show the own paymaster as blocked
+		fields.allowedPaymasters = {
+			...fields.allowedPaymasters,
+			value: [...paymasters],
+			note: `includes ${own}, the chain's own Giano paymaster, which a stored list always allows`,
+		};
+	}
 	const cap = (value: bigint | Allowlist): bigint => value as bigint;
 	return {
 		policy: {
@@ -308,6 +336,7 @@ export function resolveChainPolicy({
 		},
 		fields,
 		problems,
+		paymasterProblems,
 	};
 }
 
@@ -412,11 +441,19 @@ export function createChainPolicyService({
 				}
 			}
 			for (const chain of chains) {
-				const { problems } = resolve(chain, await rowOf(chain.chainId));
+				const { problems, paymasterProblems } = resolve(
+					chain,
+					await rowOf(chain.chainId),
+				);
 				for (const problem of problems)
 					log.error(
 						{ chainId: chain.chainId, problem },
 						"chain relay policy problem: the chain's operations are refused until it is fixed",
+					);
+				for (const problem of paymasterProblems)
+					log.error(
+						{ chainId: chain.chainId, problem },
+						"chain relay policy problem: the chain's operations that carry a paymaster are refused until it is fixed",
 					);
 			}
 			return seeded;
@@ -513,12 +550,27 @@ export function createChainPolicyService({
 			return { chain, row, resolved: resolve(chain, row) };
 		},
 
-		/** The chain's changes, newest first, `limit` per page; `before` is the last entry's id. */
+		/**
+		 * The chain's changes, newest first, `limit` per page; `before` is the last entry's id. Returns
+		 * null when `before` is not an entry of this chain: an empty page would read as the end of it.
+		 */
 		async history(chainId: number, before: string | undefined, limit: number) {
+			if (before) {
+				const [anchor] = await db
+					.select({ id: chainRelayPolicyHistory.id })
+					.from(chainRelayPolicyHistory)
+					.where(
+						and(
+							eq(chainRelayPolicyHistory.id, before),
+							eq(chainRelayPolicyHistory.chainId, chainId),
+						),
+					);
+				if (!anchor) return null;
+			}
 			// A (created_at, id) cursor compared in SQL, as tenant history does: entries that share a
 			// timestamp are not skipped, and no sub-millisecond precision is lost through a JS Date.
 			const cursor = before
-				? sql`(${chainRelayPolicyHistory.createdAt}, ${chainRelayPolicyHistory.id}) < (SELECT created_at, id FROM chain_relay_policy_history WHERE id = ${before})`
+				? sql`(${chainRelayPolicyHistory.createdAt}, ${chainRelayPolicyHistory.id}) < (SELECT created_at, id FROM chain_relay_policy_history WHERE id = ${before} AND chain_id = ${chainId})`
 				: undefined;
 			const entries = await db
 				.select()

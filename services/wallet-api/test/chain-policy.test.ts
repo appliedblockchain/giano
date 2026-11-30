@@ -112,16 +112,39 @@ describe("resolveChainPolicy (design D2, D4)", () => {
 			overrides: {},
 			production: true,
 		});
-		expect(resolved.problems).toHaveLength(3);
+		expect(resolved.problems).toHaveLength(2);
 		expect(resolved.problems[0]).toMatch(
 			/^chain 777777: maxFeePerGas is not set, so the chain's operations are refused\. Set it in the console \(Relay policy\)/,
 		);
 		expect(resolved.problems.join("\n")).toMatch(/maxPriorityFeePerGas/);
-		expect(resolved.problems.join("\n")).toMatch(/allowedPaymasters/);
 		expect(resolved.fields.allowedPaymasters).toEqual({
 			value: null,
 			from: { kind: "undecided" },
 		});
+	});
+
+	it("refuses only the operations that carry a paymaster for an undecided paymaster field", () => {
+		const resolved = resolveChainPolicy({
+			chainId: 8453,
+			stored: seedChainPolicy({ chainId: 8453 }), // no sponsorship paymaster: allowedPaymasters unset
+			overrides: {},
+			production: true,
+		});
+		expect(resolved.problems).toEqual([]);
+		expect(resolved.paymasterProblems).toEqual([
+			expect.stringMatching(
+				/^chain 8453: allowedPaymasters is not set, so the chain's operations that carry a paymaster are refused\./,
+			),
+		]);
+		// outside production it falls back, with no problem
+		expect(
+			resolveChainPolicy({
+				chainId: 8453,
+				stored: seedChainPolicy({ chainId: 8453 }),
+				overrides: {},
+				production: false,
+			}).paymasterProblems,
+		).toEqual([]);
 	});
 
 	it("an override closes a production gap", () => {
@@ -170,6 +193,12 @@ describe("resolveChainPolicy (design D2, D4)", () => {
 			PAYMASTER.toLowerCase(),
 			moved,
 		]);
+		// the console shows what the relay applies, and why it differs from the stored list
+		expect(resolved.fields.allowedPaymasters).toEqual({
+			value: [PAYMASTER.toLowerCase(), moved],
+			from: { kind: "stored" },
+			note: `includes ${moved}, the chain's own Giano paymaster, which a stored list always allows`,
+		});
 		// an open list stays open
 		expect(
 			resolveChainPolicy({
@@ -331,18 +360,25 @@ describe("the stored policy and the platform API", () => {
 
 	it("lists every served chain with stored, overridden, fallback and effective values", async () => {
 		const [chain] = await list();
-		expect(chain).toMatchObject({ chainId: 31337, version: 1, problems: [] });
+		expect(chain).toMatchObject({
+			chainId: 31337,
+			version: 1,
+			problems: [],
+			paymasterProblems: [],
+		});
 		expect(chain.fields.maxCallGas).toEqual({
 			effective: "5000000",
 			source: "stored",
 			overriddenBy: null,
 			stored: "5000000",
+			note: null,
 		});
 		expect(chain.fields.allowedPaymasters).toEqual({
 			effective: [PAYMASTER.toLowerCase()],
 			source: "override",
 			overriddenBy: "USEROP_ALLOWED_PAYMASTERS",
 			stored: null,
+			note: null,
 		});
 		// a development stack: an undecided fee cap falls back, and says so
 		expect(chain.fields.maxFeePerGas).toMatchObject({
@@ -477,12 +513,36 @@ describe("the stored policy and the platform API", () => {
 		const seen: string[] = [];
 		let before: string | undefined;
 		for (let page = 0; page < 5; page++) {
-			const { entries, next } = await service.history(chainId, before, 1);
+			const result = await service.history(chainId, before, 1);
+			if (!result) throw new Error(`cursor ${before} was not found`);
+			const { entries, next } = result;
 			seen.push(...entries.map((entry) => entry.actor));
 			if (!next) break;
 			before = next;
 		}
 		expect(seen.sort()).toEqual(["test:1", "test:2", "test:3"]);
+	});
+
+	it("refuses a history cursor that is not an entry of the chain with 400", async () => {
+		const [chain] = ctx.config.CHAINS;
+		const [other] = await ctx.db
+			.insert(chainRelayPolicyHistory)
+			.values({
+				chainId: 424243,
+				action: "update",
+				actor: "test:other-chain",
+				after: { maxCallGas: "1" },
+			})
+			.returning({ id: chainRelayPolicyHistory.id });
+		for (const before of [other?.id, "00000000-0000-4000-8000-000000000000"]) {
+			const res = await ctx.app.inject({
+				method: "GET",
+				url: `/v1/platform/chain-policies/${chain?.chainId}/history?before=${before}`,
+				headers: { authorization: `Bearer ${token}` },
+			});
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toMatchObject({ error: "unknown-cursor" });
+		}
 	});
 
 	it("needs a platform admin session", async () => {
