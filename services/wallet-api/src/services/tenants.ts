@@ -35,6 +35,15 @@ const bigintString = z
 	.regex(/^\d+$/, "expected a decimal string (bigints are stored as strings)");
 
 /**
+ * A positive decimal-string bigint, for the caps added with G6: 0 would refuse every operation the
+ * cap applies to, which is what the chain policy refuses too (chain-policy.ts). The older caps keep
+ * accepting 0, so a row stored before G6 still parses.
+ */
+const positiveBigintString = z
+	.string()
+	.regex(/^[1-9]\d*$/, "must be a positive integer, as a decimal string");
+
+/**
  * A relay allowlist is a recorded choice: `"any"`, or the addresses allowed. An empty list is
  * refused: it reads as "nothing allowed" but has always meant "any address", and the two must
  * not be confused (G6). A row stored before `"any"` existed is upgraded on read
@@ -61,9 +70,9 @@ const allowlist = z
 const gasAndFeeCaps = {
 	maxCallGas: bigintString.optional(),
 	maxVerificationGas: bigintString.optional(),
-	maxPreVerificationGas: bigintString.optional(),
-	maxPaymasterVerificationGas: bigintString.optional(),
-	maxPaymasterPostOpGas: bigintString.optional(),
+	maxPreVerificationGas: positiveBigintString.optional(),
+	maxPaymasterVerificationGas: positiveBigintString.optional(),
+	maxPaymasterPostOpGas: positiveBigintString.optional(),
 	maxFeePerGas: bigintString.optional(),
 	maxPriorityFeePerGas: bigintString.optional(),
 };
