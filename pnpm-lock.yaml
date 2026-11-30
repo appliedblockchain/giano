@@ -224,6 +224,34 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  demos/legacy-migration:
+    dependencies:
+      '@appliedblockchain/giano-connector':
+        specifier: workspace:^
+        version: link:../../packages/connector
+      ox:
+        specifier: 0.14.57
+        version: 0.14.57(typescript@7.0.2)(zod@4.6.7)
+      viem:
+        specifier: 2.57.10
+        version: 2.57.10(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.2
+        version: 24.19.2
+      tsx:
+        specifier: 4.19.4
+        version: 4.19.4
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 6.4.5
+        version: 6.4.5(@types/node@24.19.2)(jiti@1.21.7)(tsx@4.19.4)(yaml@2.9.1)
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.2)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(vite@6.4.5(@types/node@24.19.2)(jiti@1.21.7)(tsx@4.19.4)(yaml@2.9.1))
+
   e2e:
     devDependencies:
       '@appliedblockchain/giano-connector':
@@ -622,6 +650,9 @@ importers:
 
   services/wallet-web:
     dependencies:
+      '@appliedblockchain/giano-wallet-core':
+        specifier: workspace:^7.2.1
+        version: link:../../packages/wallet-core
       '@appliedblockchain/giano-wallet-kit':
         specifier: workspace:^7.2.1
         version: link:../../packages/wallet-kit
@@ -653,6 +684,9 @@ importers:
       vite:
         specifier: 6.4.5
         version: 6.4.5(@types/node@24.19.2)(jiti@1.21.7)(tsx@4.19.4)(yaml@2.9.1)
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.2)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(vite@6.4.5(@types/node@24.19.2)(jiti@1.21.7)(tsx@4.19.4)(yaml@2.9.1))
 
 packages:
 

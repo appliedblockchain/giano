@@ -34,6 +34,7 @@ import platformUsageRoutes from "./routes/platform-usage.js";
 import rpcRelayRoutes from "./routes/rpc-relay.js";
 import txMappingRoutes from "./routes/tx-mappings.js";
 import useropRoutes from "./routes/userops.js";
+import walletImportRoutes from "./routes/wallet-imports.js";
 import walletManagementRoutes from "./routes/wallet-management.js";
 import webauthnRoutes from "./routes/webauthn.js";
 import wellKnownRoutes from "./routes/well-known.js";
@@ -291,6 +292,12 @@ export async function buildApp({
 	});
 	await app.register(credentialRoutes, { db, sessions, registry });
 	await app.register(walletManagementRoutes, {
+		db,
+		config,
+		challenges,
+		registry,
+	});
+	await app.register(walletImportRoutes, {
 		db,
 		config,
 		challenges,
