@@ -402,6 +402,8 @@ export type ChainPolicyFieldView = {
 	source: "override" | "stored" | "fallback" | "undecided";
 	overriddenBy: string | null;
 	stored: ChainPolicyValue;
+	/** Why `effective` differs from the source's value (the chain's own paymaster added); null when it does not. */
+	note: string | null;
 };
 
 /** A served chain's relay policy, as wallet-api resolves it (openspec chain-relay-policy-console). */
@@ -414,8 +416,10 @@ export type ChainPolicyView = {
 	updatedAt: string | null;
 	updatedBy: string | null;
 	fields: Record<string, ChainPolicyFieldView>;
-	/** Why the chain's operations are refused; empty when they are not. */
+	/** Why every operation on the chain is refused; empty when none is. */
 	problems: string[];
+	/** Why the chain's operations that carry a paymaster are refused; empty when none is. */
+	paymasterProblems: string[];
 };
 
 export type ChainPolicyHistoryEntry = {

@@ -43,11 +43,11 @@ The fee caps for a chain SHALL resolve from the chain descriptor's `walletApi.po
 - **THEN** wallet-api starts, logs the problem at error level, and refuses every operation on that chain under `chain-policy`, naming the chain and the field
 
 ### Requirement: A tenant without its own allowlist inherits the deployment's choice
-A tenant with no `perChain` entry for a chain SHALL inherit that chain's allowlists, resolved from overrides and the stored policy. When neither decides an allowlist, a non-production deployment SHALL allow any address, and a `production` deployment SHALL refuse every operation on that chain under `chain-policy`. wallet-api SHALL NOT refuse to boot because of a chain policy or a tenant row.
+A tenant with no `perChain` entry for a chain SHALL inherit that chain's allowlists, resolved from overrides and the stored policy. When neither decides an allowlist, a non-production deployment SHALL allow any address. A `production` deployment SHALL refuse every operation on that chain under `chain-policy` for an undecided `allowedTargets`, and every operation that carries a paymaster for an undecided `allowedPaymasters`; an operation with no paymaster SHALL NOT be refused for it. wallet-api SHALL NOT refuse to boot because of a chain policy or a tenant row.
 
 #### Scenario: Production without a decided allowlist
 - **WHEN** a `production` deployment serves a chain whose stored policy has no `allowedPaymasters`, and nothing overrides it
-- **THEN** operations on that chain are refused under `chain-policy`, and the other chains are unaffected
+- **THEN** operations on that chain that carry a paymaster are refused under `chain-policy`, operations with no paymaster are relayed, and the other chains are unaffected
 
 ### Requirement: A stored chain policy that cannot be parsed fails closed
 When a chain's stored policy does not parse, every operation on that chain SHALL be refused under `chain-policy` in every deployment class. The refusal SHALL be audit-logged on `userop_log`, logged at error level, and counted in `giano_userop_policy_rejections_total{rule="chain-policy"}`.

@@ -42,6 +42,11 @@ const fieldSchema = z.object({
 	overriddenBy: z.string().nullable(),
 	/** The stored value, which applies once nothing overrides it; null when the row does not set it. */
 	stored: fieldValue,
+	/**
+	 * Why `effective` differs from the source's value: a stored paymaster list always allows the
+	 * chain's own Giano paymaster. Null when it does not differ.
+	 */
+	note: z.string().nullable(),
 });
 
 const chainPolicySchema = z.object({
@@ -58,8 +63,13 @@ const chainPolicySchema = z.object({
 			CHAIN_POLICY_FIELDS.map((field) => [field, fieldSchema]),
 		) as Record<(typeof CHAIN_POLICY_FIELDS)[number], typeof fieldSchema>,
 	),
-	/** Why the chain's operations are refused under `chain-policy`; empty when they are not. */
+	/** Why every operation on the chain is refused under `chain-policy`; empty when none is. */
 	problems: z.array(z.string()),
+	/**
+	 * Why the chain's operations that carry a paymaster are refused under `chain-policy` (an
+	 * undecided paymaster gas cap or allowlist, in production); empty when none is.
+	 */
+	paymasterProblems: z.array(z.string()),
 });
 
 type ChainPolicyView = z.infer<typeof chainPolicySchema>;
@@ -96,7 +106,7 @@ function chainView(
 		updatedBy: row?.updatedBy ?? null,
 		fields: Object.fromEntries(
 			CHAIN_POLICY_FIELDS.map((field) => {
-				const { value, from } = resolved.fields[field];
+				const { value, from, note } = resolved.fields[field];
 				return [
 					field,
 					{
@@ -104,11 +114,13 @@ function chainView(
 						source: from.kind,
 						overriddenBy: from.kind === "override" ? from.source : null,
 						stored: storedValue(field),
+						note: note ?? null,
 					},
 				];
 			}),
 		) as ChainPolicyView["fields"],
 		problems: resolved.problems,
+		paymasterProblems: resolved.paymasterProblems,
 	};
 }
 
@@ -205,6 +217,7 @@ export default async function platformChainPolicyRoutes(
 						version: row.version,
 						actor: actorOf(admin),
 						problems: resolved.problems,
+						paymasterProblems: resolved.paymasterProblems,
 					},
 					"chain relay policy replaced",
 				);
@@ -260,6 +273,11 @@ export default async function platformChainPolicyRoutes(
 				request.query.before,
 				HISTORY_PAGE_SIZE,
 			);
+			if (!page)
+				return reply.code(400).send({
+					error: "unknown-cursor",
+					message: `before is not a history entry of chain ${request.params.chainId}: start again without it`,
+				});
 			return {
 				next: page.next,
 				entries: page.entries.map((entry) => ({

@@ -62,6 +62,12 @@ export type PolicyConfig = {
 	 */
 	chainPolicyError?: string;
 	/**
+	 * Set when, in production, a field only an operation with a paymaster is checked against (the
+	 * paymaster gas caps or allowlist) is undecided. The `chain-policy` rule then refuses an operation
+	 * that carries a paymaster, and passes one that does not.
+	 */
+	chainPaymasterPolicyError?: string;
+	/**
 	 * Set when the tenant's stored policy could not be parsed. The `tenant-policy` rule then refuses
 	 * the operation: a broken policy must never loosen the relay to the deployment defaults.
 	 */
@@ -120,6 +126,11 @@ export function evaluatePolicy(
 	//    are fallbacks nobody chose, so the operation is refused rather than checked against them.
 	if (config.chainPolicyError !== undefined) {
 		fail("chain-policy", config.chainPolicyError);
+	} else if (
+		userOp.paymaster &&
+		config.chainPaymasterPolicyError !== undefined
+	) {
+		fail("chain-policy", config.chainPaymasterPolicyError);
 	} else {
 		pass("chain-policy");
 	}

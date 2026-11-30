@@ -144,6 +144,9 @@ export function forCaller(results: PolicyRuleResult[]): {
 	return { reason: `${first.rule}: ${first.detail}`, policy };
 }
 
+/** How often a chain's relay policy problem is logged at error level while operations hit it. */
+const CHAIN_POLICY_LOG_INTERVAL_MS = 5 * 60_000;
+
 /**
  * The relay pipeline — policy, audit log, idempotency, submission — shared by the REST
  * endpoint (`POST /v1/userops`) and the JSON-RPC bundler facade (`POST /v1/bundler`). One
@@ -171,12 +174,18 @@ export function createUseropRelay({
 			...(resolved.problems.length > 0
 				? { chainPolicyError: resolved.problems.join("; ") }
 				: {}),
+			...(resolved.paymasterProblems.length > 0
+				? { chainPaymasterPolicyError: resolved.paymasterProblems.join("; ") }
+				: {}),
 			// The 16-byte id the paymaster bills, so `sponsored-tenant-match` can cross-check a sponsored
 			// operation against the session that submitted it.
 			sponsorshipTenantId:
 				`0x${caller.session.tenantId.replace(/-/g, "")}` as Hex,
 		};
 	};
+
+	/** When each chain's policy problem was last logged at error level (see `relay`). */
+	const chainPolicyLoggedAt = new Map<number, number>();
 
 	/**
 	 * Light per-tenant relay limit (G5.2): a shared bundler and executor balance mean one
@@ -239,18 +248,6 @@ export function createUseropRelay({
 
 			// Per-(tenant, chain) policy: tenant jsonb overrides merged over the chain's defaults.
 			const policy = await tenantPolicy(caller);
-			if (policy.chainPolicyError !== undefined) {
-				// The chain's policy is broken or, in production, undecided: a platform admin has to fix it
-				// in the console. Until then every operation on the chain is refused by `chain-policy`.
-				log.error(
-					{
-						tenant: tenantSlug,
-						chainId: chain.chainId,
-						problems: policy.chainPolicyError,
-					},
-					"chain relay policy has a problem; refusing the chain's operations",
-				);
-			}
 			if (policy.tenantPolicyError !== undefined) {
 				// A stored row no longer matches the schema: an operator has to fix it. Until then every
 				// relay for this tenant is refused by the `tenant-policy` rule below (fail closed).
@@ -284,6 +281,28 @@ export function createUseropRelay({
 				session.walletAddress,
 				policy,
 			);
+
+			const chainRule = decision.results.find(
+				(result) => result.rule === "chain-policy",
+			);
+			if (chainRule && !chainRule.passed) {
+				// The chain's policy is broken or, in production, undecided: a platform admin has to fix it
+				// in the console. Boot already logged it and the audit row has it; here it is logged at
+				// error level once per chain per interval, so a busy chain does not flood the error log.
+				const now = Date.now();
+				const last = chainPolicyLoggedAt.get(chain.chainId);
+				const fields = {
+					tenant: tenantSlug,
+					chainId: chain.chainId,
+					problems: chainRule.detail,
+				};
+				const message =
+					"chain relay policy has a problem; refusing the chain's operations";
+				if (last === undefined || now - last >= CHAIN_POLICY_LOG_INTERVAL_MS) {
+					chainPolicyLoggedAt.set(chain.chainId, now);
+					log.error(fields, message);
+				} else log.debug(fields, message);
+			}
 
 			if (!decision.allowed) {
 				// Audit-log the rejection; a conflict here means the hash already has a row

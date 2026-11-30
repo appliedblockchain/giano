@@ -91,18 +91,21 @@ describe("chain relay policy display", () => {
 			updatedAt: null,
 			updatedBy: null,
 			problems: [],
+			paymasterProblems: [],
 			fields: {
 				maxFeePerGas: {
 					effective: "1",
 					source: "override",
 					overriddenBy: "GIANO_CHAINS",
 					stored: null,
+					note: null,
 				},
 				maxCallGas: {
 					effective: null,
 					source: "undecided",
 					overriddenBy: null,
 					stored: null,
+					note: null,
 				},
 			},
 		};

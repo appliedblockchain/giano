@@ -41,10 +41,10 @@ The paymaster seed is the only one stricter than today's default. It matches wha
 ### D4: An undecided field fails per chain, and loudly
 
 - **Outside production**, an undecided field uses today's permissive behaviour: the 500 gwei fee fallback, or no allowlist restriction. The console shows the field as a fallback.
-- **In production**, every operation on the chain is refused under the rule `chain-policy`, whose detail names the chain, the field, and where to set it. The other chains keep working.
+- **In production**, every operation on the chain is refused under the rule `chain-policy`, whose detail names the chain, the field, and where to set it. The other chains keep working. A field only an operation with a paymaster is checked against (`allowedPaymasters`, `maxPaymasterVerificationGas`, `maxPaymasterPostOpGas`) refuses only the operations that carry a paymaster: a chain wallet-api has no paymaster for is seeded without `allowedPaymasters`, and its unsponsored traffic must keep working.
 - **A stored row that does not parse** (edited by hand) refuses the chain's operations under `chain-policy` in every deployment class, like a broken tenant policy (G6 D5).
 
-wallet-api logs every problem at error level when it starts. The relay logs each `chain-policy` refusal at error level, records it on `userop_log`, and counts it in `giano_userop_policy_rejections_total{rule="chain-policy"}`. The platform API and the console list the problems per chain.
+wallet-api logs every problem at error level when it starts. The relay logs a chain's `chain-policy` refusals at error level at most once per chain every five minutes (debug otherwise, so a busy chain does not flood the error log), records each on `userop_log`, and counts it in `giano_userop_policy_rejections_total{rule="chain-policy"}`. The platform API and the console list the problems per chain.
 
 This replaces G6's production boot refusals. Those protected the same thing, but one chain's gap stopped every chain, and the fix was a secret edit and a redeploy. With the seed, every chain wallet-api knows is decided before the first operation. A chain it does not know shows its gap in the console, where a platform admin closes it without a deploy.
 

@@ -120,7 +120,15 @@ or written in a `GIANO_CHAINS` descriptor, reads as `"any"`.
 **A field nothing decides.** Outside production it falls back to what wallet-api did before: the
 seed's gas caps, a 500 gwei fee cap, any address. The console shows it as a fallback. In production
 every operation on that chain is refused under `chain-policy`, naming the field and where to set it,
-and wallet-api logs the problem at error level when it starts. wallet-api never refuses to start
+and wallet-api logs the problem at error level when it starts. A field only an operation with a
+paymaster is checked against (`allowedPaymasters` and the paymaster gas caps) refuses only the
+operations that carry a paymaster, so a chain seeded without a paymaster keeps relaying unsponsored
+operations. A production chain wallet-api has no fee caps for (any chain not listed above) has its
+operations refused until a platform admin sets them: check the chain list before a rollout.
+
+**The chain's own paymaster is always allowed** by a stored `allowedPaymasters` list, so a move to a
+new paymaster proxy does not refuse sponsored operations. The console shows it in the effective value,
+with a note. An override (`GIANO_CHAINS` or `USEROP_ALLOWED_PAYMASTERS`) is applied exactly as set. wallet-api never refuses to start
 because of a chain policy or a tenant row: one chain's or tenant's gap must not stop the others.
 
 **Suggested alerts:** any increase of `giano_userop_policy_rejections_total{rule=~"chain-policy|tenant-policy"}`
