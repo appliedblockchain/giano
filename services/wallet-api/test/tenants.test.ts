@@ -9,6 +9,7 @@ import {
 	type Tenant,
 	tenantCreateSchema,
 	tenantPatchSchema,
+	tenantPolicySchema,
 	validateTenantUpdate,
 } from "../src/services/tenants.js";
 
@@ -512,6 +513,19 @@ describe("mergePolicy", () => {
 			maxPaymasterVerificationGas: 1_000_000n,
 			maxPaymasterPostOpGas: 300_000n,
 		});
+	});
+
+	it("refuses 0 for the new gas caps, as the chain policy does", () => {
+		for (const policy of [
+			{ maxPreVerificationGas: "0" },
+			{ perChain: { "8453": { maxPaymasterVerificationGas: "0" } } },
+			{ perChain: { "8453": { maxPaymasterPostOpGas: "0" } } },
+		])
+			expect(tenantPolicySchema.safeParse(policy).success).toBe(false);
+		// the older caps keep accepting it, so a row stored before G6 still parses
+		expect(tenantPolicySchema.safeParse({ maxCallGas: "0" }).success).toBe(
+			true,
+		);
 	});
 
 	it("surfaces the per-tenant relay rate limit override — shared across chains (MC-63)", () => {

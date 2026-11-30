@@ -5675,15 +5675,15 @@
                       },
                       "maxPreVerificationGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxPaymasterVerificationGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxPaymasterPostOpGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxFeePerGas": {
                         "type": "string",
@@ -5717,15 +5717,15 @@
                             },
                             "maxPreVerificationGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxPaymasterVerificationGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxPaymasterPostOpGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxFeePerGas": {
                               "type": "string",
@@ -6564,15 +6564,15 @@
                       },
                       "maxPreVerificationGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxPaymasterVerificationGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxPaymasterPostOpGas": {
                         "type": "string",
-                        "pattern": "^\\d+$"
+                        "pattern": "^[1-9]\\d*$"
                       },
                       "maxFeePerGas": {
                         "type": "string",
@@ -6606,15 +6606,15 @@
                             },
                             "maxPreVerificationGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxPaymasterVerificationGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxPaymasterPostOpGas": {
                               "type": "string",
-                              "pattern": "^\\d+$"
+                              "pattern": "^[1-9]\\d*$"
                             },
                             "maxFeePerGas": {
                               "type": "string",
@@ -10612,13 +10612,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -10679,13 +10686,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -10746,13 +10760,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -10813,13 +10834,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -10880,13 +10908,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -10947,13 +10982,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -11014,13 +11056,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -11081,13 +11130,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               },
@@ -11148,13 +11204,20 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "effective",
                                   "source",
                                   "overriddenBy",
-                                  "stored"
+                                  "stored",
+                                  "note"
                                 ],
                                 "additionalProperties": false
                               }
@@ -11177,6 +11240,12 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "paymasterProblems": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         },
                         "required": [
@@ -11187,7 +11256,8 @@
                           "updatedAt",
                           "updatedBy",
                           "fields",
-                          "problems"
+                          "problems",
+                          "paymasterProblems"
                         ],
                         "additionalProperties": false
                       }
@@ -11526,13 +11596,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11593,13 +11670,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11660,13 +11744,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11727,13 +11818,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11794,13 +11892,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11861,13 +11966,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11928,13 +12040,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -11995,13 +12114,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -12062,13 +12188,20 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "effective",
                             "source",
                             "overriddenBy",
-                            "stored"
+                            "stored",
+                            "note"
                           ],
                           "additionalProperties": false
                         }
@@ -12091,6 +12224,12 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "paymasterProblems": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -12101,7 +12240,8 @@
                     "updatedAt",
                     "updatedBy",
                     "fields",
-                    "problems"
+                    "problems",
+                    "paymasterProblems"
                   ],
                   "additionalProperties": false
                 }
