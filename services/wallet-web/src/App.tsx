@@ -9,6 +9,7 @@ import {
 } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useState } from "react";
 import { Connect } from "./views/Connect";
+import { Import } from "./views/Import";
 import { InviteMember } from "./views/InviteMember";
 import { Manage } from "./views/Manage";
 import { PasskeyDeviceGuidance } from "./views/PasskeyDeviceGuidance";
@@ -23,6 +24,19 @@ const WALLET_VERSION = import.meta.env.VITE_WALLET_VERSION ?? "0.1.0";
  * lives in @appliedblockchain/giano-wallet-kit (WK-30); this tree only renders.
  */
 export function App({ config }: { config: WalletConfig }) {
+	// A wallet import (`/?import=<claimCode>`) is its own page: it was opened by a tenant's page that
+	// is moving an existing account to Giano, not by a dApp asking to connect, so it runs without
+	// the transport host.
+	const importCode = new URLSearchParams(window.location.search).get("import");
+	if (importCode)
+		return (
+			<div className="shell">
+				<div className="brand">
+					{config.branding.name} <small>· secure wallet</small>
+				</div>
+				<Import config={config} claimCode={importCode} />
+			</div>
+		);
 	return (
 		<WalletHostProvider config={config} walletVersion={WALLET_VERSION}>
 			<Popup config={config} />
