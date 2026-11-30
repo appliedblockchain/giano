@@ -684,6 +684,22 @@ describe("the tenant's paymaster record", () => {
 		});
 	});
 
+	it("gives a tenant-wide refusal over the chain-scoped one: a target outside the allowlist", async () => {
+		const session = await newSession(`off-list-unregistered-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		ctx.paymasterState.registered.delete(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(OTHER, TRANSFER)),
+		);
+		expect(body.error?.data?.reason).toBe("contract-not-allowed");
+		const rules = body.error?.data?.ruleResults ?? [];
+		expect(rules.some((r) => r.rule === "paymaster-tenant")).toBe(false);
+	});
+
 	it("keeps the tenant-wide no-sponsorship-config reason for an empty allowlist", async () => {
 		const session = await newSession(`empty-unregistered-${Math.random()}`);
 		// written directly: whether the admin API accepts this shape is not the point here
