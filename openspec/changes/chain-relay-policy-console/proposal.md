@@ -26,6 +26,7 @@ The `userop-policy-defaults` change (G6) also made a `production` wallet-api ref
 
 ### Modified Capabilities
 - `userop-relay-policy`: chain defaults come from the database, env vars override them, and an undecided field refuses that chain's operations in production instead of stopping the service.
+- `tenant-chain-readiness`: a sponsorship refusal for a reason that holds on every chain is reported over the chain-scoped `paymaster-tenant` one, so an owner change stops and the wallet shows the real reason (found in review of this change).
 
 ## Impact
 
