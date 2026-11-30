@@ -83,6 +83,20 @@ export const ROUTES = [
 		kind: "fixture",
 		what: "tenant byo's reference dApp (same image, other wallet)",
 	},
+	// The legacy-migration reference app (demos/legacy-migration): a client that embeds a
+	// first-generation Giano wallet and moves its users to Next Gen. A dApp of tenant stock.
+	{
+		name: "escrow",
+		port: 4420,
+		kind: "fixture",
+		what: "tenant stock's legacy-migration reference app (demos/legacy-migration)",
+	},
+	{
+		name: "bundler-v07",
+		port: 4380,
+		kind: "compose",
+		what: "Alto, EntryPoint v0.7 on chain A (compose profile `legacy` only)",
+	},
 	{
 		name: "wallet-byo",
 		port: 8082,
@@ -177,6 +191,7 @@ export const ORIGINS = {
 	dappByo: originOf("app-byo"),
 	demo: originOf("demo"),
 	demoByo: originOf("demo-byo"),
+	escrow: originOf("escrow"),
 	wallet: originOf("wallet"),
 	walletByo: originOf("wallet-byo"),
 	api: originOf("api"),
@@ -188,13 +203,14 @@ export const ORIGINS = {
 };
 
 /**
- * The dApps each tenant allows to connect: its fixture dApp and its reference demo. wallet-api's
+ * The dApps each tenant allows to connect: its fixture dApp and its reference demo (and, for stock,
+ * the legacy-migration reference app). wallet-api's
  * TENANT_FIXTURES in deploy/docker-compose.e2e.yml carries the same lists, as allowedDappOrigins and
  * corsOrigins, and tenant-fixtures.test.mjs keeps the two in step. The BYO wallet fixture takes
  * byo's list from here.
  */
 export const DAPP_ORIGINS = {
-	stock: [ORIGINS.dapp, ORIGINS.demo],
+	stock: [ORIGINS.dapp, ORIGINS.demo, ORIGINS.escrow],
 	byo: [ORIGINS.dappByo, ORIGINS.demoByo],
 };
 
