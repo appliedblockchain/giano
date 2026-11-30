@@ -150,24 +150,21 @@ export function createPaymasterReader(
 		},
 
 		async tenant(tenantId) {
-			// One live read per decision. The fee follows GianoPaymaster.feeFor's own rule: the
-			// record's override, else the (cached) default, so no second uncached call is needed.
-			const state = (await client.readContract({
-				...contract,
-				functionName: "getTenant",
-				args: [tenantId],
-			})) as {
-				registered: boolean;
-				enabled: boolean;
-				hasFeeOverride: boolean;
-				withdrawAddress: Address;
-				balance: bigint;
-				deficit: bigint;
-				feeWeiOverride: bigint;
-			};
+			// Live reads, in parallel: the record, and the default fee. The fee follows
+			// GianoPaymaster.feeFor's own rule (the record's override, else the default). The default is
+			// read live rather than from the params cache, so a setDefaultFee holds on the next decision,
+			// as it did when this read feeFor.
+			const [state, defaultFeeWei] = await Promise.all([
+				client.readContract({
+					...contract,
+					functionName: "getTenant",
+					args: [tenantId],
+				}) as Promise<OnChainTenant>,
+				client.readContract({ ...contract, functionName: "defaultFeeWei" }),
+			]);
 			const fee = state.hasFeeOverride
 				? BigInt(state.feeWeiOverride)
-				: (await params()).defaultFeeWei;
+				: BigInt(defaultFeeWei);
 			feeCache.set(tenantId, { value: fee, at: Date.now() });
 			return {
 				registered: state.registered,
