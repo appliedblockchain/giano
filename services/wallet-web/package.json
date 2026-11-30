@@ -9,9 +9,11 @@
 		"dev": "vite --port 5173",
 		"build": "tsc --noEmit && vite build",
 		"preview": "vite preview",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
 	},
 	"dependencies": {
+		"@appliedblockchain/giano-wallet-core": "workspace:^7.2.1",
 		"@appliedblockchain/giano-wallet-kit": "workspace:^7.2.1",
 		"react": "19.1.0",
 		"react-dom": "19.1.0",
@@ -23,6 +25,7 @@
 		"@types/react-dom": "19.2.3",
 		"@vitejs/plugin-react": "4.7.0",
 		"typescript": "7.0.2",
-		"vite": "6.4.5"
+		"vite": "6.4.5",
+		"vitest": "4.1.12"
 	}
 }
