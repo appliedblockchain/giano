@@ -106,14 +106,16 @@ overrides:
 
 # Supply-chain policy (ABIP-6, docs/abip-compliance.md): reject any package version published less
 # than 7 days ago — the ABIP's tier for projects that handle financial transactions. No package is
-# exempt by name or scope. The only allowed exclusion is one exact version (name@x.y.z) of a direct
-# dependency carrying a critical security fix, with its advisory and removal date in a comment;
-# scripts/check-release-age.mjs enforces all of this in CI.
+# exempt by name or scope. An exclusion is one exact version (name@x.y.z), allowed only for a direct
+# dependency carrying a critical security fix, or for the version that fixes a high or critical
+# vulnerability in a current dependency, direct or transitive (a deviation from ABIP-6). Give its
+# advisory and removal date in a comment. scripts/check-release-age.mjs enforces the format and
+# the removal in CI.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical), fixed in cross-spawn 7.1.0. 7.1.2 was published
-  # 2026-11-29 and is 7 days old on 2026-12-06: remove this exclusion on that date. cross-spawn is a
-  # transitive dependency (@changesets/cli -> spawndamnit), a deviation from the direct-dependency rule.
+  # 2026-11-29 and is 7 days old on 2026-12-06: remove this exclusion on that date. cross-spawn
+  # 7.0.6 is a current transitive dependency (@changesets/cli -> spawndamnit).
   - cross-spawn@7.1.2
 
 # Exact versions (ABIP-7): `pnpm add` writes `1.2.3`, not `^1.2.3`.

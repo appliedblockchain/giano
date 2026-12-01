@@ -75,8 +75,13 @@ Both pnpm workspaces SHALL set `minimumReleaseAge` to at least **10080 minutes (
 `services/custom-example`. This is the ABIP-6 value for projects that handle financial transactions. The value SHALL
 NOT be lowered. No package SHALL be exempt by name or by scope, `@appliedblockchain/*` included.
 
-`minimumReleaseAgeExclude` MAY hold only version-specific entries (`name@x.y.z`). Such an entry is allowed only when a
-critical security fix for a **direct** dependency must be consumed before its age window ends. Each entry SHALL be:
+`minimumReleaseAgeExclude` MAY hold only version-specific entries (`name@x.y.z`). Such an entry is allowed only when
+the version must be consumed before its age window ends and either:
+- it carries a critical security fix for a **direct** dependency; or
+- a current dependency, **direct or transitive**, has a **high or critical** vulnerability, and the entry is the
+  version that fixes it.
+
+Each entry SHALL be:
 - added with a comment giving the advisory, the reason and the expected removal date;
 - listed in the PR description;
 - removed once that version is older than the minimum release age.
@@ -86,8 +91,14 @@ version-specific exclusion whose version is already older than the window.
 
 #### Scenario: A patched version is too new
 - **WHEN** installing a patched version fails because it was published less than 7 days ago
-- **THEN** either the bump waits, or, for a critical fix to a direct dependency, that exact version is excluded with a
-  reason and a removal date; the cooldown value itself is unchanged
+- **THEN** either the bump waits, or, for a critical fix to a direct dependency or a high or critical fix to any current
+  dependency, that exact version is excluded with a reason and a removal date; the cooldown value itself is unchanged
+
+#### Scenario: A transitive dependency gets a high or critical advisory
+- **WHEN** a transitive dependency in a lockfile has a high or critical advisory, and the fixed version is younger than
+  7 days
+- **THEN** an override pins the fixed version and that exact version MAY be excluded with the advisory and a removal
+  date, instead of accepting the vulnerable version in the findings register
 
 #### Scenario: Blanket exclusion rejected
 - **WHEN** `minimumReleaseAgeExclude` contains `postcss` or `'@appliedblockchain/*'`
