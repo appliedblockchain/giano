@@ -132,7 +132,15 @@ Do **not** change, and report as a decision instead:
 - anything that conflicts with an OpenSpec spec or an earlier decision, or a finding you disagree with.
 
 You may re-run failed CI jobs once per commit without asking (`gh run rerun <run-id> --failed`), for failures that
-look like the known flakes (e2e watcher-stall timeout, AA24 DER signature) when the diff does not touch that code.
+look like the known flakes, when the diff does not touch that code:
+
+- the e2e watcher-stall timeout (`settleAllPending`);
+- AA24 / InvalidSignature from a short DER signature;
+- a GitHub release download error in a setup step, for example `sigstore/cosign-installer` failing with
+  `curl: (22) The requested URL returned error`.
+
+A failure that also happens on `main` or on unrelated PRs is not this PR's to fix. Report it with the evidence (the
+other runs) and do not re-run it.
 
 ### Report
 
