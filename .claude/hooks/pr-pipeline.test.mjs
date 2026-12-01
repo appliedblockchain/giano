@@ -1,0 +1,800 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { LEDGER_MARKER, renderLedger } from "../../scripts/pr-ledger.mjs";
+import {
+	CI_DEADLINE_MS,
+	COPILOT_BOT,
+	COPILOT_DEADLINE_MS,
+	ciState,
+	ciWait,
+	classify,
+	copilotReview,
+	copilotVerdict,
+	copilotWait,
+	foreignCommits,
+	LOCK_TTL_MS,
+	lockLive,
+	pushTarget,
+	shouldNudge,
+	simpleCommands,
+	taskCounts,
+	tokenize,
+	touchedChanges,
+} from "./pr-pipeline.mjs";
+
+const HOOK = join(dirname(fileURLToPath(import.meta.url)), "pr-pipeline.mjs");
+const SHA = "a".repeat(40);
+const NEW = "b".repeat(40);
+
+describe("tokenize and simpleCommands", () => {
+	it("splits on control operators outside quotes only", () => {
+		assert.deepEqual(
+			simpleCommands('git commit -m "a && git push" && git push origin feat'),
+			[
+				["git", "commit", "-m", "a && git push"],
+				["git", "push", "origin", "feat"],
+			],
+		);
+	});
+	it("drops comments and env assignments", () => {
+		assert.deepEqual(simpleCommands("FOO=1 git push # not; this"), [
+			["git", "push"],
+		]);
+	});
+	it("handles newlines, pipes and single quotes", () => {
+		assert.deepEqual(simpleCommands("echo 'x|y'\ngh pr ready 5 | cat"), [
+			["echo", "x|y"],
+			["gh", "pr", "ready", "5"],
+			["cat"],
+		]);
+	});
+	it("keeps escaped characters", () =>
+		assert.deepEqual(
+			tokenize("a\\ b").map((t) => t.word),
+			["a b"],
+		));
+});
+
+describe("classify", () => {
+	const kinds = (cmd) => classify(cmd).map((e) => e.kind);
+	it("finds a push in a compound command", () =>
+		assert.deepEqual(kinds("git add -A && git commit -m x && git push"), [
+			"push",
+		]));
+	it("finds `git -C dir push`", () =>
+		assert.deepEqual(
+			classify("git -C ../wt push origin HEAD:refs/heads/feat")[0].cwd,
+			"../wt",
+		));
+	it("ignores look-alikes", () => {
+		assert.deepEqual(kinds("echo git push"), []);
+		assert.deepEqual(kinds('git commit -m "git push later"'), []);
+		assert.deepEqual(kinds("git push-something"), []);
+		assert.deepEqual(kinds("gh pr view 5"), []);
+	});
+	it("reads gh pr ready, with number and --undo", () => {
+		assert.deepEqual(classify("gh pr ready 42"), [
+			{ kind: "ready", pr: 42, undo: false },
+		]);
+		assert.deepEqual(classify("gh pr ready --undo"), [
+			{ kind: "ready", pr: null, undo: true },
+		]);
+		assert.equal(
+			classify("gh pr ready https://github.com/o/r/pull/9")[0].pr,
+			9,
+		);
+	});
+	it("reads gh pr create, draft or not", () => {
+		assert.deepEqual(classify('gh pr create --title "t" --body b'), [
+			{ kind: "create", draft: false },
+		]);
+		assert.deepEqual(classify("gh pr create -d -t t"), [
+			{ kind: "create", draft: true },
+		]);
+	});
+	it("reads a Copilot review request in its forms", () => {
+		assert.deepEqual(classify("gh pr edit 12 --add-reviewer @copilot"), [
+			{ kind: "copilot", pr: 12 },
+		]);
+		assert.deepEqual(classify("gh pr edit --add-reviewer=alice,@Copilot"), [
+			{ kind: "copilot", pr: null },
+		]);
+		assert.deepEqual(classify("gh pr edit 12 --add-reviewer alice"), []);
+		assert.deepEqual(classify("gh pr edit 12 --add-label copilot"), []);
+	});
+	it("reads arm commands, by relative or absolute path", () => {
+		assert.deepEqual(classify("node .claude/hooks/pr-pipeline.mjs arm ci 7"), [
+			{ kind: "arm", stage: "ci", pr: 7 },
+		]);
+		assert.deepEqual(
+			classify('node "/x/y/.claude/hooks/pr-pipeline.mjs" arm copilot 8'),
+			[{ kind: "arm", stage: "copilot", pr: 8 }],
+		);
+		assert.deepEqual(
+			classify("node .claude/hooks/pr-pipeline.mjs arm ci nope"),
+			[],
+		);
+		assert.deepEqual(
+			classify("node .claude/hooks/pr-pipeline.mjs lock 7 ci"),
+			[],
+		);
+	});
+});
+
+describe("pushTarget", () => {
+	it("defaults to the current branch and HEAD", () =>
+		assert.deepEqual(pushTarget([]), { branch: null, source: "HEAD" }));
+	it("uses the destination of a refspec", () => {
+		assert.deepEqual(pushTarget(["origin", "HEAD:refs/heads/feat/x"]), {
+			branch: "feat/x",
+			source: "HEAD",
+		});
+		assert.deepEqual(pushTarget(["-u", "origin", "feat"]), {
+			branch: "feat",
+			source: "feat",
+		});
+		assert.deepEqual(pushTarget(["origin", "+wip:feat"]), {
+			branch: "feat",
+			source: "wip",
+		});
+	});
+	it("skips tags, deletes and mass pushes", () => {
+		assert.deepEqual(pushTarget(["origin", "--tags"]), { skip: true });
+		assert.deepEqual(pushTarget(["origin", ":old"]), { skip: true });
+		assert.deepEqual(pushTarget(["origin", "v1:refs/tags/v1"]), { skip: true });
+		assert.deepEqual(pushTarget(["--delete", "origin", "x"]), { skip: true });
+	});
+	it("skips the value of -o", () =>
+		assert.deepEqual(
+			pushTarget(["-o", "ci.skip", "origin", "feat"]).branch,
+			"feat",
+		));
+});
+
+describe("GitHub state decisions", () => {
+	it("reads CI state; cancelled is not a failure", () => {
+		assert.deepEqual(ciState([]), { state: "none" });
+		assert.equal(
+			ciState([{ bucket: "pass" }, { bucket: "pending" }]).state,
+			"pending",
+		);
+		assert.equal(
+			ciState([
+				{ bucket: "pass" },
+				{ bucket: "cancel" },
+				{ bucket: "skipping" },
+			]).state,
+			"pass",
+		);
+		assert.deepEqual(ciState([{ bucket: "fail", name: "lint" }]), {
+			state: "fail",
+			failed: [{ bucket: "fail", name: "lint" }],
+		});
+	});
+	it("matches only Copilot's review after the request", () => {
+		const since = Date.parse("2026-12-01T10:00:00Z");
+		const reviews = [
+			{
+				id: 1,
+				user: { login: COPILOT_BOT },
+				submitted_at: "2026-11-30T10:00:00Z",
+			},
+			{ id: 2, user: { login: "jophj" }, submitted_at: "2026-12-01T10:05:00Z" },
+			{
+				id: 3,
+				user: { login: COPILOT_BOT },
+				submitted_at: "2026-12-01T10:06:00Z",
+			},
+		];
+		assert.equal(copilotReview(reviews, since).id, 3);
+		assert.equal(copilotReview(reviews.slice(0, 2), since), undefined);
+	});
+	it("extracts Copilot's verdict line", () => {
+		assert.equal(
+			copilotVerdict(
+				"<!-- ccr-overview-v2 -->\n\n### 🟡 Changes recommended\n\nText",
+			),
+			"🟡 Changes recommended",
+		);
+		assert.equal(copilotVerdict("plain"), "no verdict line");
+	});
+	it("counts tasks", () =>
+		assert.deepEqual(taskCounts("- [x] 1\n- [ ] 2\n  - [X] 2.1\n"), {
+			open: 1,
+			done: 2,
+		}));
+	it("finds touched OpenSpec changes, not archived ones", () =>
+		assert.deepEqual(
+			touchedChanges([
+				"openspec/changes/foo/tasks.md",
+				"openspec/changes/foo/design.md",
+				"openspec/changes/archive/2026-x/a.md",
+				"src/a.ts",
+			]),
+			["foo"],
+		));
+	it("reads foreign commits from git cherry", () =>
+		assert.deepEqual(foreignCommits("- abc\n+ def\n+ 123\n"), ["def", "123"]));
+	it("expires locks", () => {
+		const now = Date.parse("2026-12-01T12:00:00Z");
+		const at = (ms) =>
+			JSON.stringify({ stage: "ci", at: new Date(now - ms).toISOString() });
+		assert.equal(lockLive(at(1000), now).stage, "ci");
+		assert.equal(lockLive(at(LOCK_TTL_MS + 1), now), null);
+		assert.equal(lockLive("garbage", now), null);
+	});
+});
+
+describe("shouldNudge", () => {
+	const base = {
+		isDraft: true,
+		entries: [],
+		changes: [{ name: "c", tasks: { open: 0, done: 4 } }],
+		suggestedSha: null,
+		head: SHA,
+	};
+	it("nudges a finished draft", () => assert.equal(shouldNudge(base), true));
+	it("stays silent with open tasks", () =>
+		assert.equal(
+			shouldNudge({
+				...base,
+				changes: [{ name: "c", tasks: { open: 1, done: 3 } }],
+			}),
+			false,
+		));
+	it("stays silent without an OpenSpec change", () =>
+		assert.equal(shouldNudge({ ...base, changes: [] }), false));
+	it("stays silent for a change without tasks.md", () =>
+		assert.equal(
+			shouldNudge({ ...base, changes: [{ name: "c", tasks: null }] }),
+			false,
+		));
+	it("stays silent once reviewed", () =>
+		assert.equal(
+			shouldNudge({ ...base, entries: [{ stage: "internal" }] }),
+			false,
+		));
+	it("stays silent for a SHA already suggested", () =>
+		assert.equal(shouldNudge({ ...base, suggestedSha: SHA }), false));
+	it("stays silent on a ready PR", () =>
+		assert.equal(shouldNudge({ ...base, isDraft: false }), false));
+});
+
+/** A clock that advances by each poll. */
+function clock() {
+	let t = 0;
+	return {
+		now: () => t,
+		poll: async (ms) => {
+			t += ms;
+		},
+	};
+}
+const pr = (over) => ({
+	number: 7,
+	headRefOid: SHA,
+	isDraft: true,
+	labels: [],
+	...over,
+});
+
+describe("ciWait", () => {
+	it("is silent when CI passes", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 0);
+	});
+	it("waits through pending checks, then wakes on failure with the links", async () => {
+		const c = clock();
+		const states = [
+			[{ bucket: "pending" }],
+			[{ bucket: "fail", name: "Lint", workflow: "CI", link: "https://x/1" }],
+		];
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => states.shift(),
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /CI failed on PR #7 at aaaaaaaa/);
+		assert.match(r.message, /- CI \/ Lint: https:\/\/x\/1/);
+		assert.match(r.message, /pr-ci-fixer/);
+	});
+	it("ends silently when a newer push supersedes the commit", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr({ headRefOid: NEW }),
+			checks: () => assert.fail(),
+			isAncestor: () => false,
+		});
+		assert.deepEqual(r, { code: 0, message: "superseded by bbbbbbbb" });
+	});
+	it("treats an older head as GitHub lag", async () => {
+		const c = clock();
+		const heads = [NEW, SHA];
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr({ headRefOid: heads.shift() ?? SHA }),
+			checks: () => [{ bucket: "fail", name: "x", link: "l" }],
+			isAncestor: (older) => older === NEW,
+		});
+		assert.equal(r.code, 2);
+	});
+	it("stops for an opted-out PR", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr({ labels: [{ name: "ai-pipeline:off" }] }),
+			checks: () => assert.fail(),
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 0);
+	});
+	it("gives up silently at the deadline", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pending" }],
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 0);
+		assert.ok(c.now() >= CI_DEADLINE_MS);
+	});
+	it("wakes on green CI while the PR is being finalized", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			finalizing: () => true,
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /green on PR #7 .* while it is being finalized/);
+	});
+	it("wakes with the finalize nudge on green CI when it applies", async () => {
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			nudge: () => "nudge!",
+			isAncestor: () => false,
+		});
+		assert.deepEqual(r, { code: 2, message: "nudge!" });
+	});
+});
+
+describe("copilotWait", () => {
+	it("wakes with the review id and verdict", async () => {
+		const c = clock();
+		const reviews = [
+			[],
+			[
+				{
+					id: 55,
+					commit_id: SHA,
+					user: { login: COPILOT_BOT },
+					submitted_at: new Date(60_000).toISOString(),
+					body: "### 🔵 Needs a closer look",
+				},
+			],
+		];
+		const r = await copilotWait({
+			number: 7,
+			since: 0,
+			...c,
+			reviews: () => reviews.shift() ?? [],
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /review 55\): 🔵 Needs a closer look/);
+		assert.match(r.message, /stage copilot/);
+	});
+	it("tells the session once when Copilot does not answer", async () => {
+		const c = clock();
+		const r = await copilotWait({
+			number: 7,
+			since: 0,
+			...c,
+			reviews: () => [],
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /No Copilot review on PR #7 within 60 minutes/);
+		assert.ok(c.now() >= COPILOT_DEADLINE_MS);
+	});
+});
+
+// --- The hook as Claude Code runs it ------------------------------------------------------------
+
+const git = (cwd, ...args) =>
+	execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A clone with a bare origin, on branch feat. */
+function repoWithRemote() {
+	const root = mkdtempSync(join(tmpdir(), "pr-pipeline-"));
+	const origin = join(root, "origin.git");
+	const work = join(root, "work");
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+	execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+	for (const [k, v] of [
+		["user.email", "t@example.com"],
+		["user.name", "dev"],
+	])
+		git(work, "config", k, v);
+	writeFileSync(join(work, "a.txt"), "a\n");
+	git(work, "add", "-A");
+	git(work, "commit", "-qm", "init");
+	git(work, "push", "-q", "origin", "HEAD:main");
+	git(work, "switch", "-qc", "feat");
+	git(work, "push", "-q", "-u", "origin", "feat");
+	return { root, origin, work };
+}
+
+/** A fake `gh` answering `pr view` with `prJson` and the comments API with `comments`. */
+function fakeGh(prJson, comments = []) {
+	const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
+	writeFileSync(
+		join(dir, "gh"),
+		`#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
+else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
+else { process.stderr.write("unexpected: " + a.join(" ")); process.exit(1); }
+`,
+	);
+	chmodSync(join(dir, "gh"), 0o755);
+	return dir;
+}
+
+function hook(event, input, { path, env = {} } = {}) {
+	return spawnSync("node", [HOOK, event], {
+		input: JSON.stringify({ tool_name: "Bash", ...input }),
+		encoding: "utf8",
+		env: {
+			...process.env,
+			...(path ? { PATH: `${path}:${process.env.PATH}` } : {}),
+			...env,
+		},
+	});
+}
+const decision = (r) =>
+	r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
+
+describe("pre-bash push guard", () => {
+	it("allows a push when the remote has nothing new", () => {
+		const { work } = repoWithRemote();
+		const r = hook("pre-bash", {
+			cwd: work,
+			tool_input: { command: "git push" },
+		});
+		assert.equal(r.status, 0);
+		assert.equal(decision(r), null);
+	});
+
+	it("denies a push when an agent pushed first, and lists its commit", () => {
+		const { root, origin, work } = repoWithRemote();
+		const agent = join(root, "agent");
+		execFileSync("git", ["clone", "-q", "-b", "feat", origin, agent], {
+			stdio: "ignore",
+		});
+		for (const [k, v] of [
+			["user.email", "a@example.com"],
+			["user.name", "pipeline"],
+		])
+			git(agent, "config", k, v);
+		writeFileSync(join(agent, "b.txt"), "fix\n");
+		git(agent, "add", "-A");
+		git(agent, "commit", "-qm", "fix: lint");
+		git(agent, "push", "-q", "origin", "HEAD:refs/heads/feat");
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				tool_input: { command: "git commit --allow-empty -m wip && git push" },
+			}),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /fix: lint \(pipeline\)/);
+		assert.match(d.permissionDecisionReason, /git pull --rebase/);
+	});
+
+	it("allows a push after a rebase that already holds the remote's patches", () => {
+		const { origin, work } = repoWithRemote();
+		writeFileSync(join(work, "c.txt"), "c\n");
+		git(work, "add", "-A");
+		git(work, "commit", "-qm", "work");
+		git(work, "push", "-q");
+		git(work, "commit", "-q", "--amend", "-m", "work (reworded)");
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				tool_input: { command: "git push --force-with-lease" },
+			}),
+		);
+		assert.equal(d, null, `origin ${origin}`);
+	});
+
+	it("does not guard a subagent's own push", () => {
+		const { root, origin, work } = repoWithRemote();
+		const other = join(root, "other");
+		execFileSync("git", ["clone", "-q", "-b", "feat", origin, other], {
+			stdio: "ignore",
+		});
+		git(
+			other,
+			"-c",
+			"user.email=x@x",
+			"-c",
+			"user.name=x",
+			"commit",
+			"-q",
+			"--allow-empty",
+			"-m",
+			"x",
+		);
+		git(other, "push", "-q", "origin", "HEAD:feat");
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				agent_id: "a1",
+				tool_input: { command: "git push" },
+			}),
+		);
+		assert.equal(d, null);
+	});
+});
+
+describe("pre-bash ready gate", () => {
+	const ledgerComment = (entries) => ({
+		id: 3,
+		body: renderLedger({ entries }),
+	});
+	const entry = (stage, sha, over = {}) => ({
+		stage,
+		sha,
+		at: "2026-12-01T10:00:00Z",
+		outcome: "clean",
+		...(stage === "internal" ? { effort: "high" } : {}),
+		...over,
+	});
+
+	function setup(entries, prOver = {}) {
+		const { work } = repoWithRemote();
+		const head = git(work, "rev-parse", "HEAD");
+		const prJson = {
+			number: 7,
+			state: "OPEN",
+			isDraft: true,
+			headRefOid: head,
+			headRefName: "feat",
+			baseRefName: "main",
+			labels: [],
+			url: "u",
+			...prOver,
+		};
+		return { work, head, path: fakeGh(prJson, [ledgerComment(entries(head))]) };
+	}
+
+	it("denies without a Copilot review and says so", () => {
+		const { work, path } = setup((h) => [entry("internal", h)]);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready" } },
+				{ path },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(
+			d.permissionDecisionReason,
+			/Copilot review: no copilot review/,
+		);
+		assert.match(d.permissionDecisionReason, /\/pr-pipeline finalize/);
+	});
+
+	it("denies without any review", () => {
+		const { work, path } = setup(() => []);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready 7" } },
+				{ path },
+			),
+		);
+		assert.match(
+			d.permissionDecisionReason,
+			/internal review: no internal \(effort high\) review/,
+		);
+	});
+
+	it("allows with both reviews on the head", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("copilot", h),
+		]);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: work, tool_input: { command: "gh pr ready" } },
+					{ path },
+				),
+			),
+			null,
+		);
+	});
+
+	it("allows when opted out by label or env, and ignores --undo", () => {
+		const off = setup(() => [], { labels: [{ name: "ai-pipeline:off" }] });
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: off.work, tool_input: { command: "gh pr ready" } },
+					{ path: off.path },
+				),
+			),
+			null,
+		);
+		const env = setup(() => []);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: env.work, tool_input: { command: "gh pr ready" } },
+					{ path: env.path, env: { GIANO_PR_PIPELINE: "off" } },
+				),
+			),
+			null,
+		);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: env.work, tool_input: { command: "gh pr ready --undo" } },
+					{ path: env.path },
+				),
+			),
+			null,
+		);
+	});
+
+	it("applies to subagents too", () => {
+		const { work, path } = setup(() => []);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: work, agent_id: "a1", tool_input: { command: "gh pr ready" } },
+					{ path },
+				),
+			).permissionDecision,
+			"deny",
+		);
+	});
+
+	it("keeps the ledger marker in sync with the ledger script", () =>
+		assert.ok(ledgerComment([]).body.startsWith(LEDGER_MARKER)));
+});
+
+describe("post-bash and wait from the CLI", () => {
+	it("reminds the model to open a draft", () => {
+		const d = decision(
+			hook("post-bash", {
+				cwd: tmpdir(),
+				tool_input: { command: 'gh pr create --title "x" --body y' },
+			}),
+		);
+		assert.match(d.additionalContext, /gh pr ready --undo/);
+		assert.equal(
+			hook("post-bash", {
+				cwd: tmpdir(),
+				tool_input: { command: "gh pr create --draft" },
+			}).stdout,
+			"",
+		);
+	});
+
+	it("ignores subagents, other tools and the env opt-out", () => {
+		const cmd = { tool_input: { command: "gh pr create" } };
+		assert.equal(
+			hook("post-bash", { cwd: tmpdir(), agent_id: "a", ...cmd }).stdout,
+			"",
+		);
+		assert.equal(
+			hook("post-bash", { cwd: tmpdir(), ...cmd, tool_name: "Read" }).stdout,
+			"",
+		);
+		assert.equal(
+			hook(
+				"post-bash",
+				{ cwd: tmpdir(), ...cmd },
+				{ env: { GIANO_PR_PIPELINE: "off" } },
+			).stdout,
+			"",
+		);
+	});
+
+	it("exits silently at once for unrelated commands", () => {
+		const r = hook("wait", {
+			cwd: tmpdir(),
+			tool_input: { command: "ls -la" },
+		});
+		assert.equal(r.status, 0);
+		assert.equal(r.stderr, "");
+	});
+});
+
+describe("lock, unlock and arm", () => {
+	const cli = (cwd, ...args) =>
+		spawnSync("node", [HOOK, ...args], { cwd, encoding: "utf8" });
+	it("lets one stage hold a PR at a time", () => {
+		const { work } = repoWithRemote();
+		assert.equal(cli(work, "lock", "7", "ci").status, 0);
+		assert.equal(
+			cli(work, "lock", "7", "ci").status,
+			0,
+			"the holder may re-take its lock",
+		);
+		const other = cli(work, "lock", "7", "internal");
+		assert.equal(other.status, 1);
+		assert.match(other.stdout, /locked by stage ci/);
+		assert.equal(cli(work, "unlock", "7", "ci").status, 0);
+		assert.equal(cli(work, "lock", "7", "internal").status, 0);
+	});
+	it("shares the lock across worktrees", () => {
+		const { root, work } = repoWithRemote();
+		const wt = join(root, "wt");
+		git(work, "worktree", "add", "-q", "--detach", wt);
+		assert.equal(cli(work, "lock", "8", "copilot").status, 0);
+		assert.equal(cli(wt, "lock", "8", "ci").status, 1);
+	});
+	it("turns the finalizing marker on and off", () => {
+		const { work } = repoWithRemote();
+		assert.match(
+			cli(work, "finalizing", "7", "on").stdout,
+			/finalizing #7: on/,
+		);
+		const marker = join(
+			git(work, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+			"pr-pipeline",
+			"7.finalizing",
+		);
+		assert.equal(spawnSync("test", ["-f", marker]).status, 0);
+		cli(work, "finalizing", "7", "off");
+		assert.equal(spawnSync("test", ["-f", marker]).status, 1);
+	});
+	it("arm is a no-op that prints what it armed", () => {
+		const r = cli(tmpdir(), "arm", "ci", "7");
+		assert.equal(r.status, 0);
+		assert.match(r.stdout, /armed ci wait for PR #7/);
+	});
+});

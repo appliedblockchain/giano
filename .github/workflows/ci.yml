@@ -191,6 +191,22 @@ jobs:
       - name: Check the register, the tool configs and the contract sources
         run: node scripts/check-accepted-findings.mjs
 
+  pr-pipeline:
+    # openspec: pr-automation. Unit tests of the PR pipeline's hook script and review ledger. Both
+    # run in developers' Claude Code sessions, not in CI; this only keeps them correct. Uses git and
+    # node only, with fake `gh` binaries, so it runs on fork PRs as well.
+    name: PR pipeline hooks and ledger
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Ledger unit tests
+        run: node --test scripts/pr-ledger.test.mjs
+      - name: Hook unit tests
+        run: node --test .claude/hooks/pr-pipeline.test.mjs
+
   wallet-api:
     name: wallet-api tests + OpenAPI drift
     runs-on: ubuntu-26.04
@@ -550,6 +566,7 @@ jobs:
       - release-age-policy
       - pinned-versions
       - accepted-findings
+      - pr-pipeline
       - wallet-api
       - bundler
       - custom-example
