@@ -54,6 +54,15 @@ Trunk-based. `main` is the default branch and the trunk. All work happens on sho
 
 A change to a published `@appliedblockchain/*` package needs a changeset (`pnpm changeset`).
 
+Every PR goes through the PR pipeline (OpenSpec `pr-automation`; procedure in the `pr-pipeline` skill):
+
+- **Draft until reviewed.** Open PRs as drafts (`gh pr create --draft`). The internal and Copilot reviews are part of development, so a PR stays a draft until both are done.
+- **CI is watched.** After each push made through Claude, a hook waits for CI and, on a failure, the `pr-ci-fixer` agent fixes clear defects or reports.
+- **Suggest finalize, never start it.** When the requested work is pushed and checks pass, suggest that the developer run `/pr-pipeline finalize`. Start it only when they confirm.
+- **Finalize** runs, on the draft: the internal review (`/code-review high <PR#>`, the skill as is), the fixes, the archive of the OpenSpec change the PR completes, then a Copilot review and its fixes. The pipeline then marks the PR ready itself. A hook denies `gh pr ready` while either review is missing.
+- **Review ledger.** Each review is recorded in one PR comment (`node scripts/pr-ledger.mjs show <PR#>`). Before running any code review, check `node scripts/pr-ledger.mjs covers <PR#> internal --effort high`; when a high review already covers the PR, say so and do not run another unless the developer asks.
+- **Opt-out.** The label `ai-pipeline:off`, or `GIANO_PR_PIPELINE=off`, turns the pipeline off for a PR or a session.
+
 Dependencies follow ABIP-6: both pnpm workspaces reject any version published less than 7 days ago. The one exemption is our own `@appliedblockchain/*` scope in `services/custom-example`, a recorded deviation from ABIP-6 (`docs/abip-compliance.md`), so the example can install a Giano release as soon as it is published. Never lower `minimumReleaseAge` or add any other name or scope to `minimumReleaseAgeExclude`. For a third-party package, an exclusion is one exact version, allowed only when it is a direct dependency that carries a critical security fix, or when a current dependency, direct or transitive, has a high or critical vulnerability and that version fixes it. Put the advisory and a removal date in a comment and the reason in the PR description. Install with `--frozen-lockfile`. Commit a lockfile change on its own, together with the manifest change that caused it, and nothing else.
 
 Versions follow ABIP-7: every `dependencies`, `devDependencies` and `optionalDependencies` entry, and every `overrides` value, is an exact version (`1.2.3`, never `^`, `~`, `>=`, `*` or a dist-tag). `workspace:` and `catalog:` are fine. Only the `peerDependencies` of the published `packages/*` libraries keep semver ranges. To upgrade a dependency, edit its pinned version, run `pnpm install`, and commit the manifest and lockfile change in the same PR. That PR goes through review and contains no unrelated change. `node scripts/check-pinned-versions.mjs` runs in CI. Larger changes are planned as an OpenSpec change under `openspec/changes/` before they are implemented.

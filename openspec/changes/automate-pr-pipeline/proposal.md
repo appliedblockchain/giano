@@ -71,8 +71,8 @@ Code session, with their subscription and toolchain. No AI credential is added t
   `.claude/agents/pr-ci-fixer.md`, `.claude/agents/pr-review-fixer.md`, `.claude/skills/pr-pipeline/` (the stage
   procedures and the ledger helper), and `scripts/pr-ledger.mjs` with tests.
 - **Changed files.** `AGENTS.md` (pull-request lifecycle), `.gitignore` if the lock files need it.
-- **GitHub.** Two labels created once (`ai-review:high`, `ai-review:copilot`) plus `ai-pipeline:off`. No workflow,
-  ruleset or secret changes.
+- **GitHub.** Two labels created once (`ai-review:high`, `ai-review:copilot`) plus `ai-pipeline:off`. `ci.yml` gains
+  one job that runs the hook and ledger unit tests. No ruleset or secret changes, and no AI credential in GitHub.
 - **Cost.** One `/code-review high` run per PR, normally, and one Copilot premium request per PR, plus one per
   re-request after substantial changes.
 - **Out of scope.** Pushes made outside Claude Code (from a plain terminal or an IDE) do not start the CI watcher. The

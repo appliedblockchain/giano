@@ -15,7 +15,18 @@ See `proposal.md` for the motivation. The current state that shapes the design:
 - **Waiting.** `gh event listen --resource <pr-url> --event com.github.pull_request.review.submitted.v1` works for our
   accounts (preview). It blocks until the event, and exits 8 on `--timeout`. `gh pr checks --watch` blocks until CI
   ends.
-- **Claude Code (2.1.333).** These are the documented mechanisms. Task 1 verifies each one.
+- **Claude Code (2.1.333), verified by the task 1 spike on 2026-12-01.**
+  - A `PostToolUse` hook (matcher `Bash`) gets `tool_input.command` and `tool_response` (`stdout`, `stderr`), but no
+    exit code. A command that fails fires `PostToolUseFailure` instead, so a rejected `git push` never starts a
+    wait. `additionalContext` reaches the model in the same turn.
+  - An `asyncRewake` hook that exits 2 a minute after the session went idle wakes it, and the model acts on the stderr
+    text. In `-p` mode the run stays open until the async hook ends. `timeout: 7200` is accepted.
+  - Hooks also fire for a subagent's tool calls. Their input then carries `agent_id` and `agent_type`, and both the
+    injected context and the rewake go to that subagent, not to the main session. This drives D1's `arm` command.
+  - The model can call the Skill tool with `skill: "code-review"` and args. The skill runs as a forked execution and
+    returns its findings as text.
+  - Trusting the folder shows a warning that `.claude/settings.json` configures hooks. Each developer accepts it once.
+- **Documented, not re-verified.**
   - A `PostToolUse` command hook receives `tool_input.command` and can return
     `hookSpecificOutput.additionalContext` to the model.
   - A command hook with `"asyncRewake": true` runs in the background. When it exits with code 2, it wakes the session,
@@ -60,6 +71,12 @@ a context open for up to an hour, and Monitor stops after 30 minutes.
 | `gh pr edit --add-reviewer @copilot` (PostToolUse) | `copilot-wait` (async rewake, timeout 3600 s) | Copilot's review on the head SHA arrived, or timed out | `pr-review-fixer` (stage `copilot`) |
 | `gh pr ready` (PreToolUse) | `ready-gate` (sync) | denies unless both reviews cover the head (D9) | nothing |
 | `gh pr create` without `--draft` (PostToolUse) | `on-create` (sync) | always | nothing. It says PRs open as drafts, and suggests `/pr-pipeline finalize` when the work is done |
+
+Waits only start from the main session. The hook script ignores any input that carries `agent_id`, because a
+subagent's rewake would go to that subagent, which has usually finished. When a subagent pushes or requests Copilot,
+its report ends with the line to run, `node .claude/hooks/pr-pipeline.mjs arm <ci|copilot> <PR#>`. The main session
+runs it, and the `post-bash` hook treats `arm` exactly like the `git push` or `gh pr edit --add-reviewer @copilot`
+that it stands for.
 
 `ci-wait` ignores a SHA that is no longer the branch head, so a newer push replaces it. If CI is green, it normally
 exits 0 and says nothing. There is one exception, the finalize nudge in D11. The hooks check, inside the script, that the command really is one of the commands in the table, the PR
@@ -190,6 +207,10 @@ After step 4, the pipeline runs `gh pr ready` itself when all of these hold on t
 `gh pr checks` is green. It reports this in one line with the two ledger entries. If any condition fails, the PR stays
 a draft and the report says what is missing. Marking a PR ready notifies reviewers, so it happens only when those
 checks hold, never as a fallback.
+
+The session learns that CI went green after the Copilot fixes through a marker:
+`node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on` at the start of finalize, `off` after marking ready. While the
+marker exists, `ci-wait` also wakes the session on green CI.
 
 The `ready-gate` PreToolUse hook applies the same `covers` checks to any `gh pr ready` that Claude runs, including the
 pipeline's own, and denies it with the missing items. CI is not part of the gate, because a human may want a red PR
