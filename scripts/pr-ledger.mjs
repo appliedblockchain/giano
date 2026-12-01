@@ -1,0 +1,481 @@
+#!/usr/bin/env node
+// PR review ledger (openspec: pr-automation, design D4).
+//
+//   node scripts/pr-ledger.mjs show <PR>
+//   node scripts/pr-ledger.mjs record <PR> --stage internal|copilot|archive --sha <sha> --outcome <outcome>
+//        [--effort high] [--fixed N] [--deferred N] [--replied N] [--fix-commits a,b] [--review-id ID]
+//        [--change NAME] [--notes TEXT]
+//   node scripts/pr-ledger.mjs covers <PR> <internal|copilot> [--effort high]   exit 0 covered, 1 not
+//   node scripts/pr-ledger.mjs ready <PR>                                      exit 0 ready to mark, 1 not
+//
+// The ledger is one PR comment that starts with LEDGER_MARKER and holds a table and a JSON block.
+// It records which reviews ran on which commit, so no session or teammate runs a review twice.
+// `covers` measures the change since the reviewed commit, without the pipeline's own fix commits,
+// and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX.
+// No dependencies; GitHub through `gh`, history through `git`.
+
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
+export const SUBSTANTIAL_LINES = 300;
+export const CONTRACTS_PREFIX = "packages/contracts/src/";
+export const STAGES = ["internal", "copilot", "archive"];
+export const OUTCOMES = ["clean", "fixed", "decisions-pending", "archived"];
+export const LABELS = {
+	internal: "ai-review:high",
+	copilot: "ai-review:copilot",
+};
+
+// ---------------------------------------------------------------------------------------------
+// Ledger document
+
+/** Parse a ledger comment body. Returns `{ entries }`, or null when the body is not a ledger. */
+export function parseLedger(body) {
+	if (typeof body !== "string" || !body.startsWith(LEDGER_MARKER)) return null;
+	const match = body.match(/```json\n([\s\S]*?)\n```/);
+	if (!match) throw new Error("ledger comment has no JSON block");
+	const data = JSON.parse(match[1]);
+	if (!Array.isArray(data.entries))
+		throw new Error("ledger JSON has no entries array");
+	return { entries: data.entries };
+}
+
+const short = (sha) => (sha ? sha.slice(0, 8) : "");
+
+/** Render the ledger as a comment body: a readable table plus the authoritative JSON. */
+export function renderLedger(ledger) {
+	const rows = ledger.entries.map((e) =>
+		[
+			e.stage + (e.change ? ` (${e.change})` : ""),
+			e.effort ?? "",
+			`\`${short(e.sha)}\``,
+			e.outcome,
+			e.fixed ?? "",
+			e.deferred ?? "",
+			e.at,
+		].join(" | "),
+	);
+	return [
+		LEDGER_MARKER,
+		"### PR pipeline ledger",
+		"",
+		"| Stage | Effort | Commit | Outcome | Fixed | Deferred | At |",
+		"|---|---|---|---|---|---|---|",
+		...rows.map((r) => `| ${r} |`),
+		"",
+		"Written by `scripts/pr-ledger.mjs` (openspec `pr-automation`). Change it only through the script.",
+		"",
+		"<details><summary>Ledger data</summary>",
+		"",
+		"```json",
+		JSON.stringify({ entries: ledger.entries }, null, 2),
+		"```",
+		"",
+		"</details>",
+	].join("\n");
+}
+
+/** Validate an entry before it is recorded. Throws with the first problem. */
+export function validateEntry(entry) {
+	if (!STAGES.includes(entry.stage))
+		throw new Error(`stage must be one of ${STAGES.join(", ")}`);
+	if (!/^[0-9a-f]{40}$/.test(entry.sha ?? ""))
+		throw new Error("sha must be a full 40-character commit SHA");
+	if (!OUTCOMES.includes(entry.outcome))
+		throw new Error(`outcome must be one of ${OUTCOMES.join(", ")}`);
+	if (entry.stage === "internal" && !entry.effort)
+		throw new Error("an internal entry needs --effort");
+	if (entry.stage === "archive" && !entry.change)
+		throw new Error("an archive entry needs --change");
+	for (const c of entry.fixCommits ?? [])
+		if (!/^[0-9a-f]{40}$/.test(c))
+			throw new Error(`fix commit ${c} is not a full SHA`);
+}
+
+/** The latest entry of a stage (and effort, when given), or undefined. */
+export function latest(entries, stage, effort) {
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const e = entries[i];
+		if (e.stage === stage && (!effort || e.effort === effort)) return e;
+	}
+	return undefined;
+}
+
+/** Every commit the pipeline itself made (fixes and archives), across all entries. */
+export function pipelineCommits(entries) {
+	return new Set(entries.flatMap((e) => e.fixCommits ?? []));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coverage
+
+/** Whether a measured change since the reviewed commit is substantial. */
+export function isSubstantial(change) {
+	if (change.unknown) return { substantial: true, reason: change.unknown };
+	const contracts = change.paths.filter((p) => p.startsWith(CONTRACTS_PREFIX));
+	if (contracts.length > 0)
+		return {
+			substantial: true,
+			reason: `changes under ${CONTRACTS_PREFIX}: ${contracts.join(", ")}`,
+		};
+	if (change.lines > SUBSTANTIAL_LINES)
+		return {
+			substantial: true,
+			reason: `${change.lines} changed lines (more than ${SUBSTANTIAL_LINES})`,
+		};
+	return {
+		substantial: false,
+		reason: `${change.lines} changed lines since, none under ${CONTRACTS_PREFIX}`,
+	};
+}
+
+/**
+ * Decide whether `stage` is covered on `head`. `measure(sha)` returns the change from `sha` to
+ * head without the pipeline's own commits: `{ lines, paths }` or `{ unknown: reason }`.
+ */
+export function coverage(entries, stage, { effort, head, measure }) {
+	const entry = latest(entries, stage, effort);
+	const label = stage + (effort ? ` (effort ${effort})` : "");
+	if (!entry)
+		return { covered: false, reason: `no ${label} review in the ledger` };
+	if (entry.sha === head)
+		return {
+			covered: true,
+			entry,
+			reason: `${label} review ran on the head ${short(head)}`,
+		};
+	const verdict = isSubstantial(measure(entry.sha));
+	return verdict.substantial
+		? {
+				covered: false,
+				entry,
+				reason: `${label} review ran on ${short(entry.sha)}, but since then: ${verdict.reason}`,
+			}
+		: {
+				covered: true,
+				entry,
+				reason: `${label} review ran on ${short(entry.sha)}; ${verdict.reason}`,
+			};
+}
+
+/** The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9). */
+export function readiness(entries, { head, measure }) {
+	const missing = [];
+	const internal = coverage(entries, "internal", {
+		effort: "high",
+		head,
+		measure,
+	});
+	if (!internal.covered) missing.push(`internal review: ${internal.reason}`);
+	const copilot = coverage(entries, "copilot", { head, measure });
+	if (!copilot.covered) missing.push(`Copilot review: ${copilot.reason}`);
+	for (const stage of STAGES) {
+		const e = latest(entries, stage);
+		if (e?.outcome === "decisions-pending")
+			missing.push(
+				`${stage}: decisions are pending (${e.notes ?? "see the ledger"})`,
+			);
+	}
+	return { ready: missing.length === 0, missing };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measuring the change since a commit
+
+/** Parse `git diff` output into a map of path to the list of its +/- lines. */
+export function patchLines(diff) {
+	const files = new Map();
+	let current = null;
+	for (const line of diff.split("\n")) {
+		const header = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+		if (header) {
+			current = header[2];
+			files.set(current, []);
+		} else if (current && /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)) {
+			files.get(current).push(line);
+		}
+	}
+	return files;
+}
+
+/** Lines and paths that differ between two patches of the same PR (used after a rebase). */
+export function interdiff(before, after) {
+	const a = patchLines(before);
+	const b = patchLines(after);
+	let lines = 0;
+	const paths = [];
+	for (const path of new Set([...a.keys(), ...b.keys()])) {
+		const counts = new Map();
+		for (const l of a.get(path) ?? []) counts.set(l, (counts.get(l) ?? 0) + 1);
+		for (const l of b.get(path) ?? []) counts.set(l, (counts.get(l) ?? 0) - 1);
+		const delta = [...counts.values()].reduce((s, n) => s + Math.abs(n), 0);
+		if (delta > 0) {
+			lines += delta;
+			paths.push(path);
+		}
+	}
+	return { lines, paths };
+}
+
+/** Sum `git show --numstat` output: `added<TAB>deleted<TAB>path` per line (binary shows `-`). */
+export function sumNumstat(text) {
+	let lines = 0;
+	const paths = new Set();
+	for (const row of text.split("\n")) {
+		const m = row.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+		if (!m) continue;
+		lines +=
+			(m[1] === "-" ? 0 : Number(m[1])) + (m[2] === "-" ? 0 : Number(m[2]));
+		paths.add(m[3]);
+	}
+	return { lines, paths: [...paths] };
+}
+
+const git = (cwd, ...args) =>
+	execFileSync("git", args, {
+		cwd,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+		maxBuffer: 256 * 1024 * 1024,
+	});
+
+const tryGit = (cwd, ...args) => {
+	try {
+		return git(cwd, ...args);
+	} catch {
+		return null;
+	}
+};
+
+/** A `measure` function over local git history, for the PR's head and base branch. */
+export function gitMeasure({ cwd, head, base, exclude }) {
+	return (sha) => {
+		if (tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) === null)
+			tryGit(cwd, "fetch", "-q", "origin", sha);
+		if (tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) === null)
+			return { unknown: `the reviewed commit ${short(sha)} is not available` };
+		const isAncestor =
+			tryGit(cwd, "merge-base", "--is-ancestor", sha, head) !== null;
+		const merges = isAncestor
+			? git(cwd, "rev-list", "--merges", `${sha}..${head}`).trim()
+			: "";
+		if (isAncestor && !merges) {
+			const commits = git(cwd, "rev-list", `${sha}..${head}`)
+				.split("\n")
+				.filter(Boolean);
+			let total = { lines: 0, paths: [] };
+			for (const c of commits) {
+				if (exclude.has(c)) continue;
+				const s = sumNumstat(git(cwd, "show", "--numstat", "--format=", c));
+				total = {
+					lines: total.lines + s.lines,
+					paths: [...new Set([...total.paths, ...s.paths])],
+				};
+			}
+			return total;
+		}
+		// Rebased or merged: compare the PR's patch then and now.
+		const mbBefore = git(cwd, "merge-base", sha, `origin/${base}`).trim();
+		const mbAfter = git(cwd, "merge-base", head, `origin/${base}`).trim();
+		return interdiff(
+			git(cwd, "diff", mbBefore, sha),
+			git(cwd, "diff", mbAfter, head),
+		);
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// GitHub
+
+const gh = (...args) =>
+	execFileSync("gh", args, {
+		encoding: "utf8",
+		stdio: ["pipe", "pipe", "pipe"],
+		maxBuffer: 64 * 1024 * 1024,
+	});
+
+function ghJson(args, input) {
+	const out = execFileSync("gh", args, {
+		encoding: "utf8",
+		input,
+		stdio: ["pipe", "pipe", "pipe"],
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	return out.trim() ? JSON.parse(out) : null;
+}
+
+/** Find the ledger comment on a PR: `{ id, ledger }`, or `{ id: null, ledger: { entries: [] } }`. */
+export function readLedger(pr) {
+	const pages = ghJson([
+		"api",
+		"--paginate",
+		"--slurp",
+		`repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`,
+	]);
+	for (const c of pages.flat()) {
+		const ledger = parseLedger(c.body);
+		if (ledger) return { id: c.id, ledger };
+	}
+	return { id: null, ledger: { entries: [] } };
+}
+
+function writeLedger(pr, id, ledger) {
+	const body = JSON.stringify({ body: renderLedger(ledger) });
+	if (id)
+		ghJson(
+			[
+				"api",
+				"-X",
+				"PATCH",
+				`repos/{owner}/{repo}/issues/comments/${id}`,
+				"--input",
+				"-",
+			],
+			body,
+		);
+	else
+		ghJson(
+			[
+				"api",
+				"-X",
+				"POST",
+				`repos/{owner}/{repo}/issues/${pr}/comments`,
+				"--input",
+				"-",
+			],
+			body,
+		);
+}
+
+function prInfo(pr) {
+	return ghJson([
+		"pr",
+		"view",
+		String(pr),
+		"--json",
+		"number,headRefOid,headRefName,baseRefName,isDraft,labels,url",
+	]);
+}
+
+function measureFor(pr, ledger, cwd = process.cwd()) {
+	const info = prInfo(pr);
+	tryGit(cwd, "fetch", "-q", "origin", info.baseRefName, info.headRefName);
+	return {
+		info,
+		measure: gitMeasure({
+			cwd,
+			head: info.headRefOid,
+			base: info.baseRefName,
+			exclude: pipelineCommits(ledger.entries),
+		}),
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLI
+
+function main(argv) {
+	const { values, positionals } = parseArgs({
+		args: argv,
+		allowPositionals: true,
+		options: {
+			stage: { type: "string" },
+			sha: { type: "string" },
+			outcome: { type: "string" },
+			effort: { type: "string" },
+			fixed: { type: "string" },
+			deferred: { type: "string" },
+			replied: { type: "string" },
+			"fix-commits": { type: "string" },
+			"review-id": { type: "string" },
+			change: { type: "string" },
+			notes: { type: "string" },
+		},
+	});
+	const [command, prArg, stageArg] = positionals;
+	const pr = Number(prArg);
+	if (!command || !Number.isInteger(pr) || pr <= 0) {
+		console.error(
+			"usage: pr-ledger.mjs show|record|covers|ready <PR> [...] (see the header of this file)",
+		);
+		return 2;
+	}
+	const { id, ledger } = readLedger(pr);
+
+	if (command === "show") {
+		console.log(JSON.stringify(ledger, null, 2));
+		return 0;
+	}
+	if (command === "record") {
+		const num = (v) => (v === undefined ? undefined : Number(v));
+		const entry = Object.fromEntries(
+			Object.entries({
+				stage: values.stage,
+				effort: values.effort,
+				sha: values.sha,
+				at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+				outcome: values.outcome,
+				fixed: num(values.fixed),
+				deferred: num(values.deferred),
+				replied: num(values.replied),
+				fixCommits: values["fix-commits"]?.split(",").filter(Boolean),
+				reviewId: num(values["review-id"]),
+				change: values.change,
+				notes: values.notes,
+			}).filter(([, v]) => v !== undefined),
+		);
+		validateEntry(entry);
+		ledger.entries.push(entry);
+		writeLedger(pr, id, ledger);
+		const label = LABELS[entry.stage];
+		if (label && (entry.stage !== "internal" || entry.effort === "high"))
+			gh("pr", "edit", String(pr), "--add-label", label);
+		console.log(
+			`recorded ${entry.stage} ${entry.outcome} on ${short(entry.sha)} for #${pr}`,
+		);
+		return 0;
+	}
+	if (command === "covers") {
+		if (!["internal", "copilot"].includes(stageArg)) {
+			console.error("covers needs a stage: internal or copilot");
+			return 2;
+		}
+		const { info, measure } = measureFor(pr, ledger);
+		const result = coverage(ledger.entries, stageArg, {
+			effort: values.effort,
+			head: info.headRefOid,
+			measure,
+		});
+		console.log(
+			`${result.covered ? "covered" : "not covered"}: ${result.reason}`,
+		);
+		return result.covered ? 0 : 1;
+	}
+	if (command === "ready") {
+		const { info, measure } = measureFor(pr, ledger);
+		const result = readiness(ledger.entries, {
+			head: info.headRefOid,
+			measure,
+		});
+		console.log(
+			result.ready
+				? `#${pr} may be marked ready`
+				: `#${pr} is not ready:\n- ${result.missing.join("\n- ")}`,
+		);
+		return result.ready ? 0 : 1;
+	}
+	console.error(`unknown command ${command}`);
+	return 2;
+}
+
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	try {
+		process.exitCode = main(process.argv.slice(2));
+	} catch (err) {
+		console.error(`pr-ledger: ${err.message}`);
+		process.exitCode = 2;
+	}
+}
