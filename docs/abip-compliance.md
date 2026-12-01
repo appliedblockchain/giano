@@ -61,24 +61,11 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
     single internal package by name. Third-party dependencies of our packages still face the full window.
   - **Approval.** Decided by the team on 2026-10-28 (PR #162). It needs the tech lead's sign-off, and it is to be
     raised with the ABIPs owners as an amendment to ABIP-6. Remove the entry if that amendment is rejected.
-- **Exclusions.** For a third-party package, one exact version (`name@x.y.z`) may be excluded in either case:
-  - a direct dependency carrying a critical security fix (ABIP-6's own exception);
-  - a current dependency, direct or transitive, with a high or critical vulnerability, where the excluded version is
-    the one that fixes it (deviation, below).
-
-  The entry carries a comment with the advisory and the removal date, and the PR description gives the reason. List
-  every active exclusion in the table above, and remove it once the version has aged past the window.
-- **Deviation: exclusions for high and critical fixes to any current dependency.** ABIP-6 allows a version-specific
-  exclusion only for a critical patch to a direct dependency, and permits no other exception. Giano also allows one
-  for a high or critical vulnerability in a dependency it already has, direct or transitive:
-  - **Why.** A new advisory against a locked transitive dependency fails the dependency audit and the image scans on
-    every open PR (`security/README.md`). The fixed version is usually days old, so without an exclusion the only
-    choices are to wait out the window with CI red, or to accept the vulnerable version in the findings register.
-  - **Bounds.** Only a package already in a lockfile with a high or critical advisory, only the exact version that
-    fixes it, and only until that version is 7 days old. The checker still rejects a name or scope and an exclusion
-    that has aged past the window. Every other version still faces the full window.
-  - **Approval.** Decided by the tech lead on 2026-12-01 (PR #378, first used for cross-spawn). To be raised with the
-    ABIPs owners as an amendment to ABIP-6. Remove this deviation if that amendment is rejected.
+- **Exclusions.** For a third-party package, one exact version (`name@x.y.z`) may be excluded when a critical or
+  high CVE affects a current dependency, direct or transitive, and that version is the fix (ABIP-6 "Exclusions" items 2
+  and 3; the transitive and high cases were added to ABIP-6 on 2026-12-01, PR #378). The entry carries a comment with
+  the advisory and the removal date, and the PR description gives the reason. List every active exclusion in the table
+  above, and remove it once the version has aged past the window.
 - **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
