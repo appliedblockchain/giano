@@ -162,6 +162,37 @@
 			"owner": "Rui Sereno",
 			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
 			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043."
+		},
+		{
+			"id": "AF-048",
+			"tool": "pnpm-audit",
+			"match": {
+				"workspace": ".",
+				"ghsa": "GHSA-ghv9-86vm-4v8m"
+			},
+			"severity": "critical",
+			"location": "pnpm-lock.yaml (root workspace): cross-spawn 7.0.6, through the root devDependency @changesets/cli 2.31.1 -> spawndamnit 3.0.1. Fixed in 7.1.0 and 6.0.7.",
+			"accepted": "2026-12-01",
+			"expires": "2026-12-22",
+			"owner": "Giovanni Pinto",
+			"reason": "Not reachable from shipped code, and the fix is too new to install. cross-spawn is used only by the changesets CLI, which maintainers and the release workflow run on our own changeset files. No package, service or image imports it. The fixed versions were published on 2026-11-28, and ABIP-6 rejects a version younger than 7 days; the exemption covers only a direct dependency, and cross-spawn is transitive.",
+			"followUp": "Pin cross-spawn to a fixed 7.1.x in the root pnpm overrides once it is 7 days old (from 2026-12-06), and remove AF-048 and AF-049 in that PR."
+		},
+		{
+			"id": "AF-049",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-wallet-byo",
+				"package": "cross-spawn",
+				"vulnerability": "CVE-2026-137199"
+			},
+			"severity": "critical",
+			"location": "giano-wallet-byo, both arches: cross-spawn 7.0.6 in /repo/node_modules. The image installs from the root lockfile, which brings in the root devDependency @changesets/cli -> spawndamnit -> cross-spawn. Fixed in 7.1.0 and 6.0.7.",
+			"accepted": "2026-12-01",
+			"expires": "2026-12-22",
+			"owner": "Giovanni Pinto",
+			"reason": "Not reachable. The image runs node serve.mjs, which imports only node:fs, node:http, node:path, node:url, esbuild and ./chains.mjs; nothing in it runs the changesets CLI or loads cross-spawn. The image is the BYO reference wallet and the e2e fixture, deployed in dev only. The fix is the same root pin as AF-048, which ABIP-6 blocks until 2026-12-06.",
+			"followUp": "Removed together with AF-048 by the PR that pins cross-spawn to a fixed 7.1.x."
 		}
 	]
 }
