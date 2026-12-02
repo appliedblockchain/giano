@@ -20,16 +20,15 @@ finalize (developer confirms) ── merge-danger: door label + PR description
                                     (then Docker, E2E and CodeQL run on GitHub for the first time)
 ```
 
-**Local CI.** Before every push, run `node scripts/ci-local.mjs` (the quick tier, a few minutes). Pushes without a
-passing run on the exact tree are denied by the pre-push hook and by git's `pre-push`. `GIANO_LOCAL_CI=skip` bypasses
-it, and you use it only when the developer says so. If the runner stops at its preflight (exit 3), fix what it lists
-(tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts run only `ci.yml` on GitHub; label a
+**Local CI.** Before every push, run `node scripts/ci-local.mjs` (the quick tier, a few minutes). It runs the GitHub CI
+jobs the change touches, much faster than GitHub, so a failure shows up before the push instead of after a CI wait. Push
+when it passes; if it fails, fix it first. Nothing blocks a push: this is for speed, not a gate. If the runner stops at
+its preflight (exit 3), fix what it lists (tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts run only `ci.yml` on GitHub; label a
 draft `ci:full` (takes effect at its next push, or `gh workflow run <workflow> --ref <branch>`) to run Docker, E2E and
 CodeQL earlier.
 
 Rules: `openspec/specs/pr-automation/spec.md` and `openspec/specs/local-ci/spec.md`. Design:
-`openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review, the scope
-and test guards and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
+`openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
 Hook script: `.claude/hooks/pr-pipeline.mjs`. Ledger: `scripts/pr-ledger.mjs`.
 
 **Off switch:** label `ai-pipeline:off` on the PR, or `GIANO_PR_PIPELINE=off` in the environment. With either, do
@@ -169,12 +168,9 @@ node .claude/hooks/pr-pipeline.mjs unlock <PR#> <ci|internal|security|copilot>
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
 `Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before
-pushing, run `node scripts/ci-local.mjs` (quick tier) in your worktree; push only after it passes. Before committing a
-fix, run `node scripts/pr-guards.mjs scope --remote-branch <branch>` and
-`node scripts/pr-guards.mjs test-guard --remote-branch <branch>`: the pre-push hook runs both on your push and denies
-it on any finding. Push with `git push origin HEAD:refs/heads/<branch>`, as a Bash call of its own: the hook denies
-an agent's push in the same call as a commit, rebase or reset, whose commits its checks could not see. Never force-push: the hook denies it. If the push is rejected, `git fetch` and
-`git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a
+pushing, run `node scripts/ci-local.mjs` (quick tier) in your worktree, so CI failures show up locally; push as soon
+as it passes. Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
+`git fetch` and `git rebase origin/<branch>`, run the local CI again and retry once. If it is rejected again, report and stop. After a
 push, and after a CI re-run (no hook sees either), end your report with the line
 `node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.
 
@@ -191,12 +187,11 @@ Do **not** change, and report as a decision instead:
 
 - **anything outside the PR's scope**: a file the PR does not already change, other than tests in a package it
   changes, a changeset, and its OpenSpec files. Refactors, extra features and "while I'm here" fixes are follow-ups:
-  list them in your report, do not make them. After the developer approves a specific out-of-scope change, push it
-  with `GIANO_SCOPE_APPROVED=1 git push …`;
+  list them in your report, do not make them. Make one only after the developer approves it;
 - **anything that weakens a test or a check**: deleting or skipping a test, removing a test case or an assertion,
   `.skip`/`.only`/`xit`/`vm.skip`, `@ts-ignore`/`@ts-expect-error`/`biome-ignore` and other suppressions, an
   accepted finding, a lower coverage threshold, `continue-on-error` or `|| true`. A failing test is fixed in the code,
-  or reported. After the developer approves, push with `GIANO_TEST_CHANGE_APPROVED=1 git push …`;
+  or reported. Make the change only after the developer approves it;
 - behavior, public API, wire format or database schema beyond what the PR already intends;
 - anything under `packages/contracts/src` (it changes bytecode and CREATE2 addresses);
 - dependencies, lockfiles, CI workflows, or `security/accepted-findings.json`;

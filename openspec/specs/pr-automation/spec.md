@@ -290,15 +290,8 @@ review, every agent SHALL check the ledger.
 
 ### Requirement: Agents never disturb the developer's checkout or rewrite history
 Pipeline agents SHALL work in their own git worktree, detached at the PR branch's remote head. They SHALL push with an
-explicit refspec and SHALL NOT force-push. Before Claude pushes from the developer's checkout, the pipeline SHALL check
-the remote branch. If the remote has commits that are not local, it SHALL deny the push and tell the model to rebase
-first. Only one pipeline stage SHALL change a given PR's branch at a time. Agents SHALL NOT merge, approve, or request
+explicit refspec and SHALL NOT force-push. Only one pipeline stage SHALL change a given PR's branch at a time. Agents SHALL NOT merge, approve, or request
 human reviewers.
-
-#### Scenario: Developer pushes after an agent fix
-- **WHEN** an agent pushed a fix to the branch, and Claude then runs `git push` from the developer's checkout
-- **THEN** the push is denied with the list of the agent's commits, and the model runs `git pull --rebase` and pushes
-  again without force
 
 #### Scenario: Two stages at once
 - **WHEN** the CI fixer is changing PR 400's branch, and the internal review stage for PR 400 wants to start pushing
@@ -328,33 +321,29 @@ act only on findings in files the PR changes.
 
 ### Requirement: Agents stay within the PR's scope
 A pipeline agent's commits SHALL change only files the PR already changed, their tests, a changeset, and the PR's
-OpenSpec files. A push from an agent with a commit outside that scope SHALL be denied, listing the files, unless the
-developer approved it.
+OpenSpec files, unless the developer approved a specific change. This is an instruction to the agents; no hook checks
+their pushes.
 
 #### Scenario: Fix reaches into an unrelated module
-- **WHEN** an agent's fix for a review finding also edits a shared utility the PR never touched
-- **THEN** its push is denied with the file listed, and the agent reports the change as a decision
+- **WHEN** an agent's fix for a review finding would also edit a shared utility the PR never touched
+- **THEN** the agent does not make that edit, and reports it as a decision
 
 ### Requirement: Agents never weaken tests or checks on their own
 Deleting or skipping a test, removing a test case or assertion, adding a suppression, adding an accepted finding,
-lowering a coverage threshold, or loosening a CI step SHALL always be a decision for the developer. A push from an
-agent whose commits do any of these SHALL be denied, listing what was found, unless the developer approved it.
+lowering a coverage threshold, or loosening a CI step SHALL always be a decision for the developer. This is an
+instruction to the agents; no hook checks their pushes.
 
-#### Scenario: Test deleted to turn CI green
-- **WHEN** the CI fixer's commit deletes a failing test file
-- **THEN** its push is denied, and the agent reports the failing test with options instead
-
-#### Scenario: Developer removes a test
-- **WHEN** the developer's own push removes a test
-- **THEN** the guard does not apply
+#### Scenario: Test fails on CI
+- **WHEN** the CI fixer finds a failing test that the code, not the test, should fix but cannot
+- **THEN** it does not delete or skip the test, and reports the failing test with options instead
 
 ### Requirement: Agents run the local checks before pushing
-A pipeline agent SHALL run the local quick tier before every push, and SHALL NOT use the skip escape unless the
-developer says so.
+A pipeline agent SHALL run the local quick tier before every push, so that CI failures show up in minutes instead of
+after a GitHub Actions run, and SHALL push as soon as it passes. Nothing SHALL block or delay a push.
 
 #### Scenario: CI fixer pushes a fix
 - **WHEN** the CI fixer has a lint fix ready
-- **THEN** it runs the local quick tier, and pushes only after it passes
+- **THEN** it runs the local quick tier, and pushes right after it passes
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
 Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path

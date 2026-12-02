@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,9 +8,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { JOBS } from "./ci-local.jobs.mjs";
 import {
 	buildEnv,
@@ -32,8 +30,6 @@ import {
 	writeStamp,
 } from "./ci-local.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
 // --- helpers -------------------------------------------------------------------------------------
 
 /** git with no global or system config, so a developer's hooks or signing cannot interfere. */
@@ -43,9 +39,7 @@ const GIT_ENV = (() => {
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_NOSYSTEM: "1",
 	};
-	// GitHub Actions sets this; the pre-push hook skips itself when it is set.
 	delete env.GITHUB_ACTIONS;
-	delete env.GIANO_LOCAL_CI;
 	return env;
 })();
 function git(cwd, ...args) {
@@ -792,139 +786,4 @@ test("arguments", () => {
 	assert.throws(() => parseArgs(["--tier", "medium"]), /quick or full/);
 	assert.throws(() => parseArgs(["--jobs", "0"]), /positive/);
 	assert.throws(() => parseArgs(["--json"]), /verify/);
-});
-
-// --- the git hook and the prepare script ---------------------------------------------------------
-
-/** A repository holding the real hook and runner, with core.hooksPath set as `prepare` sets it. */
-function hookRepo() {
-	const r = tempRepo();
-	mkdirSync(join(r.repo, ".githooks"));
-	mkdirSync(join(r.repo, "scripts"));
-	copyFileSync(
-		join(ROOT, ".githooks/pre-push"),
-		join(r.repo, ".githooks/pre-push"),
-	);
-	copyFileSync(
-		join(ROOT, "scripts/ci-local.mjs"),
-		join(r.repo, "scripts/ci-local.mjs"),
-	);
-	git(r.repo, "add", ".");
-	git(r.repo, "commit", "-q", "-m", "runner");
-	git(r.repo, "config", "core.hooksPath", ".githooks");
-	return r;
-}
-const push = (repo, args, env = {}) =>
-	spawnSync("git", ["push", ...args], {
-		cwd: repo,
-		env: { ...GIT_ENV, ...env },
-		encoding: "utf8",
-	});
-const stampHead = (repo, tier = "quick") => {
-	const common = git(
-		repo,
-		"rev-parse",
-		"--path-format=absolute",
-		"--git-common-dir",
-	);
-	writeStamp(common, {
-		tree: git(repo, "rev-parse", "HEAD^{tree}"),
-		head: git(repo, "rev-parse", "HEAD"),
-		base: "origin/main",
-		tier,
-		jobs: [{ id: "lint", status: "pass" }],
-		at: new Date().toISOString(),
-		version: 1,
-	});
-};
-
-test("pre-push stops a branch push without a stamp, with the command to run", () => {
-	const { repo } = hookRepo();
-	const r = push(repo, ["origin", "feature"]);
-	assert.notEqual(r.status, 0);
-	assert.match(r.stderr, /feature has not passed the local CI quick tier/);
-	assert.match(r.stderr, /node scripts\/ci-local\.mjs/);
-	assert.match(r.stderr, /GIANO_LOCAL_CI=skip/);
-});
-
-test("pre-push lets a stamped branch through, and a full stamp counts", () => {
-	const { repo } = hookRepo();
-	stampHead(repo, "full");
-	const r = push(repo, ["origin", "feature"]);
-	assert.equal(r.status, 0, r.stderr);
-});
-
-test("pre-push: GIANO_LOCAL_CI=skip pushes with a warning", () => {
-	const { repo } = hookRepo();
-	const r = push(repo, ["origin", "feature"], { GIANO_LOCAL_CI: "skip" });
-	assert.equal(r.status, 0, r.stderr);
-	assert.match(r.stderr, /GIANO_LOCAL_CI=skip/);
-});
-
-test("pre-push does not check deletes or tags", () => {
-	const { repo } = hookRepo();
-	push(repo, ["origin", "feature"], { GIANO_LOCAL_CI: "skip" });
-	git(repo, "tag", "v9.9.9");
-	assert.equal(push(repo, ["origin", "v9.9.9"]).status, 0);
-	const del = push(repo, ["origin", "--delete", "feature"]);
-	assert.equal(del.status, 0, del.stderr);
-});
-
-test("pre-push checks the pushed commit, not the checkout", () => {
-	const { repo } = hookRepo();
-	stampHead(repo);
-	git(repo, "checkout", "-q", "-b", "other");
-	commitFile(repo, "c.txt", "c\n");
-	assert.notEqual(push(repo, ["origin", "other"]).status, 0);
-	assert.equal(push(repo, ["origin", "feature"]).status, 0);
-});
-
-const PREPARE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
-	.scripts.prepare;
-const prepare = (cwd, env = {}) => {
-	const e = { ...GIT_ENV, ...env };
-	delete e.CI;
-	Object.assign(e, env);
-	return spawnSync("sh", ["-c", PREPARE], { cwd, env: e, encoding: "utf8" });
-};
-
-test("prepare sets core.hooksPath in a git checkout", () => {
-	const { repo } = tempRepo();
-	assert.equal(prepare(repo).status, 0);
-	assert.equal(git(repo, "config", "core.hooksPath"), ".githooks");
-});
-
-test("prepare keeps a developer's own hooks and says so", () => {
-	const { repo } = tempRepo();
-	git(repo, "config", "core.hooksPath", "/shared/hooks");
-	let r = prepare(repo);
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(git(repo, "config", "core.hooksPath"), "/shared/hooks");
-	assert.match(r.stderr, /\/shared\/hooks.*not installed/);
-
-	const other = tempRepo().repo;
-	const hooks = git(other, "rev-parse", "--git-path", "hooks");
-	writeFileSync(join(other, hooks, "pre-commit"), "#!/bin/sh\n");
-	r = prepare(other);
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(
-		spawnSync("git", ["config", "core.hooksPath"], { cwd: other, env: GIT_ENV })
-			.status,
-		1,
-		"core.hooksPath stays unset, so .git/hooks keeps running",
-	);
-	assert.match(r.stderr, /not installed/);
-});
-
-test("prepare succeeds and does nothing outside a git checkout (a Docker build) and in CI", () => {
-	const dir = mkdtempSync(join(tmpdir(), "ci-local-nogit-"));
-	const r = prepare(dir, { GIT_CEILING_DIRECTORIES: dirname(dir) });
-	assert.equal(r.status, 0, r.stderr);
-	const { repo } = tempRepo();
-	assert.equal(prepare(repo, { CI: "true" }).status, 0);
-	assert.equal(
-		spawnSync("git", ["config", "core.hooksPath"], { cwd: repo, env: GIT_ENV })
-			.status,
-		1,
-	);
 });

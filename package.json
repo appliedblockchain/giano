@@ -6,7 +6,6 @@
 		"typecheck": "pnpm -r typecheck",
 		"lint": "biome check --error-on-warnings .",
 		"format": "biome check --write .",
-		"prepare": "[ -n \"$CI\" ] || ! git rev-parse --git-dir > /dev/null 2>&1 || { p=$(git config core.hooksPath); h=$(git rev-parse --git-path hooks); if [ -z \"$p\" ] && ! ls \"$h\" 2>/dev/null | grep -qv '[.]sample$'; then git config core.hooksPath .githooks; elif [ \"$p\" != .githooks ]; then echo \"prepare: git hooks are already set up here (${p:-$h}), so the local CI pre-push hook was not installed. To use it: git config core.hooksPath .githooks\" >&2; fi; }",
 		"demo:dev": "pnpm -C services/custom-example dev",
 		"demo:stock": "pnpm -C services/custom-example dev:stock",
 		"demo:byo": "pnpm -C services/custom-example dev:byo",

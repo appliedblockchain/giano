@@ -13,31 +13,24 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { LEDGER_MARKER, renderLedger } from "../../scripts/pr-ledger.mjs";
 import {
-	agentPushDeny,
 	CI_DEADLINE_MS,
 	COPILOT_BOT,
 	COPILOT_DEADLINE_MS,
 	ciState,
 	ciWait,
 	classify,
-	commandEnv,
 	commandStart,
 	copilotRequestedAt,
 	copilotReview,
 	copilotVerdict,
 	copilotWait,
-	explicitLease,
 	firstWake,
-	foreignCommits,
-	headMovers,
-	isForce,
 	LOCK_TTL_MS,
 	lockLive,
 	MAX_GH_ERRORS,
 	pushTargets,
 	shouldNudge,
 	simpleCommands,
-	statusesFor,
 	taskCounts,
 	tokenize,
 	touchedChanges,
@@ -221,7 +214,7 @@ describe("classify", () => {
 		]) {
 			const ev = classify(cmd);
 			assert.equal(ev[0]?.kind, "push", cmd);
-			assert.ok(isForce(ev[0].args), cmd);
+			assert.ok(ev[0].args.includes("--force"), cmd);
 		}
 	});
 	it("keeps a branch selector of gh pr ready and gh pr edit", () => {
@@ -329,29 +322,6 @@ describe("pushTargets", () => {
 		));
 });
 
-describe("headMovers", () => {
-	it("finds commits, amends, rebases and resets beside a push", () => {
-		assert.deepEqual(headMovers("git commit -am fix && git push"), [
-			"git commit",
-		]);
-		assert.deepEqual(
-			headMovers("git commit --amend --no-edit; git push origin HEAD:feat"),
-			["git commit"],
-		);
-		assert.deepEqual(
-			headMovers('bash -c "git -C wt rebase origin/feat && git push"'),
-			["git rebase"],
-		);
-		assert.deepEqual(headMovers("timeout 60 git reset --hard x"), [
-			"git reset",
-		]);
-	});
-	it("ignores pushes, reads and look-alikes", () => {
-		assert.deepEqual(headMovers("git fetch && git status && git push"), []);
-		assert.deepEqual(headMovers('echo "git commit" && git push'), []);
-	});
-});
-
 describe("GitHub state decisions", () => {
 	it("does not call CI green when a job was cancelled", () => {
 		const template = ["Build $", "{{ matrix.image.name }}"].join("");
@@ -452,8 +422,6 @@ describe("GitHub state decisions", () => {
 			]),
 			["foo"],
 		));
-	it("reads foreign commits from git cherry", () =>
-		assert.deepEqual(foreignCommits("- abc\n+ def\n+ 123\n"), ["def", "123"]));
 	it("expires locks", () => {
 		const now = Date.parse("2026-12-01T12:00:00Z");
 		const at = (ms) =>
@@ -1005,175 +973,8 @@ function hook(event, input, { path, env = {} } = {}) {
 const decision = (r) =>
 	r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 
-describe("pre-bash push guard", () => {
-	it("allows a push when the remote has nothing new", () => {
-		const { work } = repoWithRemote();
-		const r = hook("pre-bash", {
-			cwd: work,
-			tool_input: { command: "git push" },
-		});
-		assert.equal(r.status, 0);
-		assert.equal(decision(r), null);
-	});
-
-	it("denies a push when an agent pushed first, and lists its commit", () => {
-		const { root, origin, work } = repoWithRemote();
-		const agent = join(root, "agent");
-		execFileSync("git", ["clone", "-q", "-b", "feat", origin, agent], {
-			stdio: "ignore",
-		});
-		for (const [k, v] of [
-			["user.email", "a@example.com"],
-			["user.name", "pipeline"],
-		])
-			git(agent, "config", k, v);
-		writeFileSync(join(agent, "b.txt"), "fix\n");
-		git(agent, "add", "-A");
-		git(agent, "commit", "-qm", "fix: lint");
-		git(agent, "push", "-q", "origin", "HEAD:refs/heads/feat");
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				tool_input: { command: "git commit --allow-empty -m wip && git push" },
-			}),
-		);
-		assert.equal(d.permissionDecision, "deny");
-		assert.match(d.permissionDecisionReason, /fix: lint \(pipeline\)/);
-		assert.match(d.permissionDecisionReason, /git pull --rebase/);
-	});
-
-	it("allows a push after a rebase that already holds the remote's patches", () => {
-		const { origin, work } = repoWithRemote();
-		writeFileSync(join(work, "c.txt"), "c\n");
-		git(work, "add", "-A");
-		git(work, "commit", "-qm", "work");
-		git(work, "push", "-q");
-		git(work, "commit", "-q", "--amend", "-m", "work (reworded)");
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				tool_input: { command: "git push --force-with-lease" },
-			}),
-		);
-		assert.equal(d, null, `origin ${origin}`);
-	});
-
-	/** origin/feat gains a commit from another clone (an agent). */
-	function agentPushes(root, origin) {
-		const agent = join(root, "agent");
-		execFileSync("git", ["clone", "-q", "-b", "feat", origin, agent], {
-			stdio: "ignore",
-		});
-		git(
-			agent,
-			"-c",
-			"user.email=a@example.com",
-			"-c",
-			"user.name=pipeline",
-			"commit",
-			"-q",
-			"--allow-empty",
-			"-m",
-			"fix: lint",
-		);
-		git(agent, "push", "-q", "origin", "HEAD:refs/heads/feat");
-	}
-
-	it("guards a push with a redirection", () => {
-		const { root, origin, work } = repoWithRemote();
-		agentPushes(root, origin);
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				tool_input: { command: "git push -u origin feat 2>&1" },
-			}),
-		);
-		assert.equal(d.permissionDecision, "deny");
-	});
-
-	it("compares the pushed branch, not the session's HEAD", () => {
-		const { work } = repoWithRemote();
-		writeFileSync(join(work, "c.txt"), "c\n");
-		git(work, "add", "-A");
-		git(work, "commit", "-qm", "work on feat");
-		git(work, "push", "-q");
-		git(work, "switch", "-q", "main");
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				tool_input: { command: "git push origin feat" },
-			}),
-		);
-		assert.equal(d, null, "feat's own commits are not foreign");
-	});
-
-	it("follows a cd to the checkout the push runs in", () => {
-		const { root, origin } = repoWithRemote();
-		agentPushes(root, origin);
-		const d = decision(
-			hook("pre-bash", {
-				cwd: root,
-				tool_input: { command: "cd work && git push" },
-			}),
-		);
-		assert.equal(d.permissionDecision, "deny");
-		assert.match(d.permissionDecisionReason, /fix: lint \(pipeline\)/);
-	});
-
-	it("lets the push through on a PR opted out by label", () => {
-		const { root, origin, work } = repoWithRemote();
-		agentPushes(root, origin);
-		const path = fakeGh({
-			number: 7,
-			state: "OPEN",
-			isDraft: true,
-			headRefOid: "x",
-			headRefName: "feat",
-			baseRefName: "main",
-			labels: [{ name: "ai-pipeline:off" }],
-			url: "u",
-		});
-		const d = decision(
-			hook(
-				"pre-bash",
-				{ cwd: work, tool_input: { command: "git push" } },
-				{ path },
-			),
-		);
-		assert.equal(d, null);
-	});
-
-	it("leaves origin/<branch> alone, so a plain --force-with-lease still protects", () => {
-		const { root, origin, work } = repoWithRemote();
-		const before = git(work, "rev-parse", "origin/feat");
-		agentPushes(root, origin);
-		const path = fakeGh({
-			number: 7,
-			state: "OPEN",
-			isDraft: true,
-			headRefOid: "x",
-			headRefName: "feat",
-			baseRefName: "main",
-			labels: [{ name: "ai-pipeline:off" }],
-			url: "u",
-		});
-		const d = decision(
-			hook(
-				"pre-bash",
-				{ cwd: work, tool_input: { command: "git push --force-with-lease" } },
-				{ path },
-			),
-		);
-		assert.equal(d, null, "opted out: the guard allows it");
-		assert.equal(git(work, "rev-parse", "origin/feat"), before);
-		const r = spawnSync("git", ["push", "-q", "--force-with-lease"], {
-			cwd: work,
-			encoding: "utf8",
-		});
-		assert.notEqual(r.status, 0, "git rejects the stale lease");
-	});
-
-	it("does not guard a subagent's own push", () => {
+describe("pre-bash never gates a push", () => {
+	it("allows the developer's and an agent's pushes, force pushes included", () => {
 		const { root, origin, work } = repoWithRemote();
 		const other = join(root, "other");
 		execFileSync("git", ["clone", "-q", "-b", "feat", origin, other], {
@@ -1192,14 +993,24 @@ describe("pre-bash push guard", () => {
 			"x",
 		);
 		git(other, "push", "-q", "origin", "HEAD:feat");
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				agent_id: "a1",
-				tool_input: { command: "git push" },
-			}),
-		);
-		assert.equal(d, null);
+		for (const agent_id of [undefined, "a1"])
+			for (const command of [
+				"git push",
+				"git commit -qam fix && git push origin HEAD:refs/heads/feat",
+				"git push --force origin HEAD:refs/heads/feat",
+			]) {
+				const r = hook("pre-bash", {
+					cwd: work,
+					...(agent_id ? { agent_id } : {}),
+					tool_input: { command },
+				});
+				assert.equal(r.status, 0, command);
+				assert.equal(
+					decision(r),
+					null,
+					`${agent_id ?? "developer"}: ${command}`,
+				);
+			}
 	});
 });
 
@@ -1721,233 +1532,5 @@ describe("waitHome", () => {
 	it("falls back to the directory when it is not a repository", () => {
 		const dir = mkdtempSync(join(tmpdir(), "not-a-repo-"));
 		assert.equal(waitHome(dir), dir);
-	});
-});
-
-describe("force pushes and escapes", () => {
-	it("recognises force forms", () => {
-		for (const a of [
-			["-f"],
-			["--force"],
-			["--force-with-lease"],
-			["origin", "+feat"],
-		])
-			assert.equal(isForce(a), true, a.join(" "));
-		assert.equal(isForce(["origin", "feat"]), false);
-	});
-	it("denies an agent's force, delete, --all and --mirror pushes", () => {
-		for (const a of [
-			["--force", "--all", "origin"],
-			["origin", "--delete", "feat"],
-			["-d", "origin", "feat"],
-			["origin", ":feat"],
-			["origin", "+:feat"],
-			["--prune", "origin", "refs/heads/*:refs/heads/*"],
-			["--all", "origin"],
-			["--mirror", "origin"],
-		])
-			assert.match(
-				agentPushDeny(a) ?? "",
-				/never|only the PR branch/,
-				a.join(" "),
-			);
-		assert.equal(agentPushDeny(["origin", "HEAD:refs/heads/feat"]), null);
-	});
-	it("treats only a lease with an expected sha as explicit", () => {
-		assert.equal(explicitLease(["--force-with-lease=feat:24a7ffda14c4"]), true);
-		assert.equal(explicitLease(["--force-with-lease"]), false);
-		assert.equal(explicitLease(["--force-with-lease=feat"]), false);
-	});
-	it("reads escape variables from the command line only where they apply", () => {
-		assert.deepEqual(
-			commandEnv(
-				"GIANO_LOCAL_CI=skip git push && env GIANO_SCOPE_APPROVED=1 git push; echo A=b",
-			),
-			{
-				GIANO_LOCAL_CI: "skip",
-				GIANO_SCOPE_APPROVED: "1",
-			},
-		);
-		assert.deepEqual(commandEnv('git commit -m "GIANO_LOCAL_CI=skip"'), {});
-	});
-	it("posts quick for a quick stamp and both for a full stamp", () => {
-		assert.deepEqual(statusesFor(null), []);
-		assert.deepEqual(
-			statusesFor({ tier: "quick", jobs: [{ id: "lint" }] }).map(
-				(s) => s.context,
-			),
-			["local-ci/quick"],
-		);
-		assert.deepEqual(
-			statusesFor({ tier: "full", jobs: [] }).map((s) => s.context),
-			["local-ci/quick", "local-ci/full"],
-		);
-	});
-});
-
-describe("pre-bash for agents' pushes", () => {
-	it("denies an agent's force push", () => {
-		const { work } = repoWithRemote();
-		const d = decision(
-			hook("pre-bash", {
-				cwd: work,
-				agent_id: "a1",
-				tool_input: { command: "git push --force origin HEAD:refs/heads/feat" },
-			}),
-		);
-		assert.equal(d.permissionDecision, "deny");
-		assert.match(d.permissionDecisionReason, /never force-push/);
-	});
-	it("denies an agent's push that has no branch target: --all, a delete", () => {
-		const { work } = repoWithRemote();
-		for (const command of [
-			"git push --force --all origin",
-			"git push origin --delete other",
-			"git push origin :other",
-			"git push --mirror origin",
-		]) {
-			const d = decision(
-				hook("pre-bash", {
-					cwd: work,
-					agent_id: "a1",
-					tool_input: { command },
-				}),
-			);
-			assert.equal(d?.permissionDecision, "deny", command);
-		}
-	});
-	it("lets the developer's explicit-lease force push past the foreign-commit guard", () => {
-		const { root, origin, work } = repoWithRemote();
-		const other = join(root, "other");
-		execFileSync("git", ["clone", "-q", "-b", "feat", origin, other], {
-			stdio: "ignore",
-		});
-		git(
-			other,
-			"-c",
-			"user.email=x@x",
-			"-c",
-			"user.name=x",
-			"commit",
-			"-q",
-			"--allow-empty",
-			"-m",
-			"x",
-		);
-		git(other, "push", "-q", "origin", "HEAD:feat");
-		const remote = git(other, "rev-parse", "HEAD");
-		assert.equal(
-			decision(
-				hook("pre-bash", { cwd: work, tool_input: { command: "git push" } }),
-			).permissionDecision,
-			"deny",
-		);
-		assert.equal(
-			decision(
-				hook("pre-bash", {
-					cwd: work,
-					tool_input: {
-						command: `git push --force-with-lease=feat:${remote} origin HEAD:feat`,
-					},
-				}),
-			),
-			null,
-		);
-	});
-});
-
-describe("pre-bash local CI and agent guards", () => {
-	// A stub runner: `verify` passes only when .stamp-ok exists in the repository.
-	function withRunner() {
-		const r = repoWithRemote();
-		mkdirSync(join(r.work, "scripts"), { recursive: true });
-		writeFileSync(
-			join(r.work, "scripts", "ci-local.mjs"),
-			'import fs from "node:fs";\nprocess.exit(fs.existsSync(".stamp-ok") ? 0 : 1);\n',
-		);
-		return r;
-	}
-	const push = (work, command, extra = {}) =>
-		decision(
-			hook("pre-bash", { cwd: work, tool_input: { command }, ...extra }),
-		);
-
-	it("denies a push without a local quick-tier pass", () => {
-		const { work } = withRunner();
-		const d = push(work, "git push");
-		assert.equal(d.permissionDecision, "deny");
-		assert.match(d.permissionDecisionReason, /node scripts\/ci-local\.mjs/);
-	});
-	it("lets a push through with a stamp, or with the skip escape", () => {
-		const { work } = withRunner();
-		assert.equal(push(work, "GIANO_LOCAL_CI=skip git push"), null);
-		writeFileSync(join(work, ".stamp-ok"), "");
-		assert.equal(push(work, "git push"), null);
-	});
-	it("skips the check in a repository without the runner", () => {
-		const { work } = repoWithRemote();
-		assert.equal(push(work, "git push"), null);
-	});
-	it("denies an agent's out-of-scope push until approved", () => {
-		const { work } = withRunner();
-		writeFileSync(join(work, ".stamp-ok"), "");
-		writeFileSync(join(work, "unrelated.ts"), "x\n");
-		git(work, "add", "unrelated.ts");
-		git(work, "commit", "-qm", "fix: something");
-		const d = push(work, "git push origin HEAD:refs/heads/feat", {
-			agent_id: "a1",
-		});
-		assert.equal(d.permissionDecision, "deny");
-		assert.match(
-			d.permissionDecisionReason,
-			/outside the PR's scope[\s\S]*unrelated\.ts/,
-		);
-		assert.equal(
-			push(
-				work,
-				"GIANO_SCOPE_APPROVED=1 git push origin HEAD:refs/heads/feat",
-				{ agent_id: "a1" },
-			),
-			null,
-		);
-	});
-	it("denies an agent's push in the same call as a commit", () => {
-		const { work } = withRunner();
-		writeFileSync(join(work, ".stamp-ok"), "");
-		for (const command of [
-			"git commit -am fix && git push origin HEAD:refs/heads/feat",
-			"git commit --amend --no-edit; timeout 60 git push",
-		]) {
-			const d = push(work, command, { agent_id: "a1" });
-			assert.equal(d?.permissionDecision, "deny", command);
-			assert.match(d.permissionDecisionReason, /Bash call of its own/);
-		}
-		assert.equal(
-			push(work, "git commit -am fix && git push"),
-			null,
-			"the developer's own push is not affected",
-		);
-	});
-	it("checks every branch of an agent's multi-refspec push", () => {
-		const { work } = withRunner();
-		writeFileSync(join(work, ".stamp-ok"), "");
-		writeFileSync(join(work, "unrelated.ts"), "x\n");
-		git(work, "add", "unrelated.ts");
-		git(work, "commit", "-qm", "fix: something");
-		const d = push(
-			work,
-			"git push origin HEAD:refs/heads/feat HEAD~1:refs/heads/other",
-			{ agent_id: "a1" },
-		);
-		assert.equal(d?.permissionDecision, "deny");
-		assert.match(d.permissionDecisionReason, /unrelated\.ts/);
-	});
-	it("does not apply the agent guards to the developer's push", () => {
-		const { work } = withRunner();
-		writeFileSync(join(work, ".stamp-ok"), "");
-		writeFileSync(join(work, "unrelated.ts"), "x\n");
-		git(work, "add", "unrelated.ts");
-		git(work, "commit", "-qm", "feat: more");
-		assert.equal(push(work, "git push"), null);
 	});
 });

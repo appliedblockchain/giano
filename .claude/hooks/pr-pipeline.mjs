@@ -9,11 +9,8 @@
 //                                        exit 0 = nothing to do (silent), exit 2 = wake the session (stderr)
 //   post-bash-failure  PostToolUseFailure, sync  a failed Bash call whose push landed, or that
 //                                        requested Copilot: ask the model to run the `arm` line
-//   pre-bash   PreToolUse, sync          `git push`: deny without a local quick-tier pass (ci-local verify),
-//                                        for a subagent also on scope or test-integrity findings (pr-guards),
-//                                        and when the remote branch has commits we lack
-//                                        `gh pr ready`: deny until both reviews cover the head (ledger);
-//                                        this gate fails closed, everything else fails open
+//   pre-bash   PreToolUse, sync          `gh pr ready`: deny until the reviews cover the head (ledger);
+//                                        this gate fails closed. Pushes are never gated.
 // Agents and the pipeline skill call it directly:
 //   arm <ci|copilot> <PR>                a no-op the `wait` hook recognises; how a subagent's push or
 //                                        Copilot request gets a wait in the main session (D1)
@@ -38,7 +35,6 @@ import {
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { guardPush } from "../../scripts/pr-guards.mjs";
 import { readLedger } from "../../scripts/pr-ledger.mjs";
 
 export const OPT_OUT_LABEL = "ai-pipeline:off";
@@ -177,35 +173,6 @@ export function simpleCommands(command) {
 	});
 }
 
-/**
- * Variables a command line sets for its own commands (`VAR=x cmd`, `env VAR=x cmd`). They never reach
- * the hook's environment, so the escapes (`GIANO_LOCAL_CI=skip`, the approvals) are read from here.
- */
-export function commandEnv(command) {
-	const env = {};
-	let start = true;
-	let afterEnv = false;
-	for (const t of tokenize(command)) {
-		if (t.op) {
-			start = true;
-			afterEnv = false;
-			continue;
-		}
-		const m = t.word.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s);
-		if (m && (start || afterEnv)) env[m[1]] = m[2];
-		else if (start && basename(t.word) === "env") afterEnv = true;
-		else {
-			start = false;
-			afterEnv = false;
-		}
-	}
-	return env;
-}
-
-/** Whether an escape variable is set, on the command line or in the session's environment. */
-const escaped = (env, name, value) =>
-	env[name] === value || process.env[name] === value;
-
 const GIT_GLOBAL_WITH_VALUE = new Set([
 	"-C",
 	"-c",
@@ -232,43 +199,6 @@ function gitCommand(argv) {
 function gitPush(argv) {
 	const g = gitCommand(argv);
 	return g?.sub === "push" ? { cwd: g.cwd, args: g.args } : null;
-}
-
-/** git commands that make a commit or move HEAD or a branch. */
-const HEAD_MOVERS = new Set([
-	"commit",
-	"merge",
-	"rebase",
-	"reset",
-	"cherry-pick",
-	"revert",
-	"am",
-	"pull",
-	"checkout",
-	"switch",
-	"update-ref",
-	"branch",
-]);
-
-/**
- * The git commands in a command line that make a commit or move HEAD or a branch (`git commit`,
- * `git rebase`, ...), also inside `bash -c`. The pre-bash checks run before the command, so they
- * cannot see a commit that the same command makes before it pushes.
- */
-export function headMovers(command) {
-	const found = [];
-	for (const raw of simpleCommands(command)) {
-		const argv = unwrap(raw);
-		if (SHELLS.has(argv[0])) {
-			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
-			if (c > 0 && argv[c + 1] !== undefined)
-				found.push(...headMovers(argv[c + 1]));
-			continue;
-		}
-		const g = gitCommand(argv);
-		if (g && HEAD_MOVERS.has(g.sub)) found.push(`git ${g.sub}`);
-	}
-	return found;
 }
 
 /** The PR selector of a `gh pr <sub>` command: a number (also from a PR URL), a branch, or null. */
@@ -656,14 +586,6 @@ export function shouldNudge({ isDraft, entries, changes, suggestedSha, head }) {
 	return changes.every(
 		(c) => c.tasks && c.tasks.open === 0 && c.tasks.done > 0,
 	);
-}
-
-/** Remote commits whose patches are not in local HEAD, from `git cherry HEAD origin/<branch>`. */
-export function foreignCommits(cherryOutput) {
-	return cherryOutput
-		.split("\n")
-		.filter((l) => l.startsWith("+ "))
-		.map((l) => l.slice(2).trim());
 }
 
 /** Whether a lock file's content is still live. */
@@ -1176,8 +1098,6 @@ function onPostBashFailure(
  */
 export const PRE_BASH_BUDGET_MS =
 	Number(process.env.GIANO_PR_PIPELINE_PRE_BASH_MS) || 50_000; // the env knob is for tests
-/** Time kept back for the ready gate when the same command also pushes. */
-const READY_RESERVE_MS = 30_000;
 
 function onPreBash(
 	input,
@@ -1196,15 +1116,6 @@ function onPreBash(
 		return {
 			deny: "[pr-pipeline] Run `gh pr ready` as a command of its own, after the push: the ready gate checks the PR's head on GitHub before the command runs, and this push changes it.",
 		};
-	// The local CI check and an agent's scope and test guards look at the commits as they are before
-	// the command runs; a commit the same command makes before it pushes would go unchecked.
-	if (input.agent_id && push >= 0) {
-		const movers = [...new Set(headMovers(input.tool_input?.command ?? ""))];
-		if (movers.length)
-			return {
-				deny: `[pr-pipeline] Push in a Bash call of its own. This command also runs ${movers.join(", ")}, and the push checks run before the command, so they would not see what it commits. Run that first, then the local CI and the guards, then \`git push\` alone.`,
-			};
-	}
 	// A Copilot request: remember when the command started, so the wait counts reviews from then.
 	if (input.tool_use_id && events.some((e) => e.kind === "copilot"))
 		try {
@@ -1213,74 +1124,11 @@ function onPreBash(
 				`${Date.now()}\n`,
 			);
 		} catch {}
-	const reserve = events.some((e) => e.kind === "ready" && !e.undo)
-		? READY_RESERVE_MS
-		: 0;
-	// The timeout for one call of the push guard: what is left, minus the gate's reserve.
-	const slice = () => Math.min(15_000, deadline - Date.now() - reserve);
-	const env = commandEnv(input.tool_input?.command ?? "");
 	for (const ev of events) {
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
-		if (ev.kind === "push") {
-			const deny = pushChecks(ev, where, input, env, slice);
-			if (deny) return { deny };
-		}
-		// A lease naming the exact remote commit it replaces is a deliberate, approved rewrite (a
-		// rebase the developer agreed to force-push): git itself refuses it if the remote moved.
-		if (ev.kind === "push" && !input.agent_id && !explicitLease(ev.args))
-			for (const target of pushTargets(ev.args)) {
-				const branch = target.branch ?? currentBranch(where);
-				if (!branch || slice() < 1000) continue; // out of time: the guard fails open
-				// Into a private ref, not origin/<branch>: moving the remote-tracking ref would make a
-				// plain `--force-with-lease` in this push expect the new remote head and overwrite it.
-				const peek = `refs/pr-pipeline/remote/${branch}`;
-				tryRun("git", ["update-ref", "-d", peek], where); // never compare with a stale copy
-				tryRun(
-					"git",
-					[
-						"fetch",
-						"-q",
-						"--no-tags",
-						"--refmap=",
-						"origin",
-						`+refs/heads/${branch}:${peek}`,
-					],
-					where,
-					slice(),
-				);
-				if (
-					slice() < 1000 ||
-					tryRun("git", ["rev-parse", "-q", "--verify", peek], where) === null
-				)
-					continue;
-				const foreign = foreignCommits(
-					tryRun(
-						"git",
-						["cherry", target.source, peek],
-						where,
-						Math.max(1000, slice()),
-					) ?? "",
-				);
-				// The label opt-out lifts the guard too; look it up only when the guard would deny.
-				const pr =
-					foreign.length && slice() >= 1000
-						? prView(branch, where, slice())
-						: null;
-				if (foreign.length && !(pr && optedOut(pr))) {
-					const log = foreign
-						.map(
-							(c) =>
-								`- ${tryRun("git", ["log", "-1", "--format=%h %s (%an)", c], where)?.trim() ?? c}`,
-						)
-						.join("\n");
-					return {
-						deny: `[pr-pipeline] origin/${branch} has ${foreign.length} commit(s) that are not in your branch, probably pushed by a pipeline agent:\n${log}\nRun \`git pull --rebase\` and push again. Do not force-push.`,
-					};
-				}
-			}
 		if (ev.kind === "ready" && !ev.undo) {
 			if (process.env.GIANO_PR_PIPELINE === "off") continue;
-			// Unlike the push guard and the waits, the gate fails closed: a check that errors or
+			// Unlike the waits, the gate fails closed: a check that errors or
 			// cannot finish in time denies `gh pr ready` with the reason.
 			const deny = readyGate(
 				ev.pr ?? currentBranch(where),
@@ -1291,71 +1139,6 @@ function onPreBash(
 		}
 	}
 	return null;
-}
-
-/**
- * The checks every push gets before it runs (openspec pr-pipeline-guardrails): a passing local
- * quick-tier run on the pushed tree (D3), and for a subagent's push the scope and test-integrity
- * guards (D6, D7), for every branch the push updates. Returns a deny reason or null. A repository
- * without `scripts/ci-local.mjs` (a branch from before local CI) skips the local CI check.
- */
-function pushChecks(ev, where, input, env, slice) {
-	// Before the targets: a force push, a delete or an --all/--mirror push has no branch targets.
-	if (input.agent_id) {
-		const deny = agentPushDeny(ev.args);
-		if (deny) return deny;
-	}
-	const targets = pushTargets(ev.args);
-	if (!targets.length) return null;
-	const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
-	if (!top) return null;
-	for (const target of targets) {
-		const deny = targetChecks(target, where, top, input, env, slice);
-		if (deny) return deny;
-	}
-	return null;
-}
-
-/** pushChecks for one branch the push updates. */
-function targetChecks(target, where, top, input, env, slice) {
-	const runner = join(top, "scripts", "ci-local.mjs");
-	if (!escaped(env, "GIANO_LOCAL_CI", "skip") && existsSync(runner)) {
-		const r = spawnSync(
-			process.execPath,
-			[runner, "verify", "--tier", "quick", "--rev", target.source],
-			{ cwd: where, encoding: "utf8", timeout: Math.max(2000, slice()) },
-		);
-		if (r.status !== 0)
-			return `[pr-pipeline] No passing local CI run for this commit's tree. Run \`node scripts/ci-local.mjs\` (quick tier) and push again once it passes.${r.status === 1 ? "" : ` (The check could not finish: ${(r.stderr || r.error?.message || "").trim().slice(0, 200)})`} Push without it only if the developer says so, with GIANO_LOCAL_CI=skip.`;
-	}
-	if (!input.agent_id) return null;
-	const branch = target.branch ?? currentBranch(where);
-	if (!branch) return null;
-	let found;
-	try {
-		const base = prBase(branch, where);
-		// The PR's files are origin/<base>...origin/<branch>: both must be current.
-		for (const ref of [branch, base])
-			tryRun(
-				"git",
-				["fetch", "-q", "origin", ref],
-				where,
-				Math.max(1000, slice()),
-			);
-		found = guardPush(where, { rev: target.source, branch, base });
-	} catch (err) {
-		return `[pr-pipeline] The scope and test guards could not run (${err.message.slice(0, 160)}). Report this to the developer instead of pushing.`;
-	}
-	const reasons = [];
-	if (found.scope.length && !escaped(env, "GIANO_SCOPE_APPROVED", "1"))
-		reasons.push(
-			`These files are outside the PR's scope (D6):\n- ${found.scope.join("\n- ")}\nReport the change as a decision. Push it only after the developer approves, with GIANO_SCOPE_APPROVED=1.`,
-		);
-	if (found.tests.length && !escaped(env, "GIANO_TEST_CHANGE_APPROVED", "1"))
-		reasons.push(
-			`These changes weaken tests or checks (D7):\n- ${found.tests.join("\n- ")}\nReport them as a decision. Push only after the developer approves, with GIANO_TEST_CHANGE_APPROVED=1.`,
-		);
-	return reasons.length ? `[pr-pipeline] ${reasons.join("\n\n")}` : null;
 }
 
 /**
@@ -1440,52 +1223,6 @@ function postLocalCiStatus(
 			}
 		}
 	}
-}
-
-/** Whether a push rewrites the remote branch (any force form). */
-export function isForce(args) {
-	return args.some(
-		(a) =>
-			a === "-f" ||
-			a === "--force" ||
-			a.startsWith("--force-with-lease") ||
-			a.startsWith("--force-if-includes") ||
-			/^\+/.test(a),
-	);
-}
-
-/**
- * Why a pipeline agent may not run this push, or null: agents never force-push, delete a remote
- * branch (`--delete`, `-d`, `--prune`, a `:branch` refspec) or push every ref (`--all`, `--mirror`).
- */
-export function agentPushDeny(args) {
-	if (isForce(args))
-		return "[pr-pipeline] Pipeline agents never force-push. Rebase onto the remote branch and push normally, or report to the developer.";
-	const deletes =
-		args.some((a) => ["--delete", "-d", "--prune"].includes(a)) ||
-		args.some((a) => !a.startsWith("-") && /^\+?:/.test(a));
-	if (deletes)
-		return "[pr-pipeline] Pipeline agents never delete a remote branch. Report it to the developer instead.";
-	if (args.some((a) => ["--all", "--mirror", "--branches"].includes(a)))
-		return "[pr-pipeline] Pipeline agents push only the PR branch: `git push origin HEAD:refs/heads/<branch>`, not --all or --mirror.";
-	return null;
-}
-
-/** Whether a push uses `--force-with-lease=<ref>:<expected sha>`, naming the commit it replaces. */
-export function explicitLease(args) {
-	return args.some((a) => /^--force-with-lease=[^:]+:[0-9a-f]{7,40}$/.test(a));
-}
-
-/** The PR's base branch for a head branch, or main. */
-function prBase(branch, cwd) {
-	return (
-		tryRun(
-			"gh",
-			["pr", "view", branch, "--json", "baseRefName", "--jq", ".baseRefName"],
-			cwd,
-			8000,
-		)?.trim() || "main"
-	);
 }
 
 export const READY_CHECK_MS = 40_000;

@@ -22,7 +22,7 @@
 // A passing run on a clean tracked tree writes the stamp
 // <git-common-dir>/pr-pipeline/ci-local/<tree>.json, keyed by HEAD's tree, so amending a message
 // keeps it. `verify` exits 0 when the revision's tree has a passing stamp of the tier (a full stamp
-// also counts as quick), and 1 otherwise. .githooks/pre-push and the Claude pre-push hook run it.
+// also counts as quick), and 1 otherwise. `/pr-pipeline status` and `publish-local-ci` use it.
 //
 // Exit codes: 0 passed (and stamped), 1 a job failed (or verify found no stamp), 2 usage or git
 // error, 3 the preflight failed (nothing ran), 4 the jobs passed but no stamp was written because

@@ -59,17 +59,13 @@ stamp SHALL also count as quick. The runner SHALL NOT write a stamp when tracked
 - **WHEN** the developer amends only a commit message after a passing run
 - **THEN** the stamp still applies, because the tree is unchanged
 
-### Requirement: Pushes need a local quick pass
-A push of a branch, through Claude Code or from a terminal, SHALL be stopped when the pushed commit's tree has no
-passing quick-tier stamp, unless `GIANO_LOCAL_CI=skip` is set. Claude SHALL set it only when the developer says so.
+### Requirement: Local CI runs before a push, and never gates it
+The quick tier SHALL be run before pushing, so CI failures are found locally, in minutes, instead of after a GitHub
+Actions run. No hook SHALL deny or delay a push, from Claude Code or from a terminal, whether or not a stamp exists.
 
 #### Scenario: Push without a run
-- **WHEN** Claude runs `git push` on a commit whose tree has no stamp
-- **THEN** the push is denied, with the command to run the local checks
-
-#### Scenario: Terminal push
-- **WHEN** a developer pushes from a terminal without a stamp
-- **THEN** the git `pre-push` hook stops the push with the same message
+- **WHEN** a developer or an agent pushes a commit whose tree has no stamp
+- **THEN** the push goes through, and GitHub CI runs as usual
 
 ### Requirement: The local result is published as a commit status
 After a push through Claude, the pipeline SHALL post a `local-ci/quick` or `local-ci/full` commit status of `success`

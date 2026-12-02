@@ -428,11 +428,6 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 				"--test",
 				".claude/hooks/pr-pipeline.test.mjs",
 			]),
-			step("Scope and test-integrity guard unit tests", [
-				"node",
-				"--test",
-				"scripts/pr-guards.test.mjs",
-			]),
 		],
 	},
 	{
