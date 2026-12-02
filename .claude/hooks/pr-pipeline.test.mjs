@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import {
 	foreignCommits,
 	LOCK_TTL_MS,
 	lockLive,
+	MAX_GH_ERRORS,
 	pushTarget,
 	shouldNudge,
 	simpleCommands,
@@ -58,6 +59,27 @@ describe("tokenize and simpleCommands", () => {
 			tokenize("a\\ b").map((t) => t.word),
 			["a b"],
 		));
+	it("drops redirections with their targets", () => {
+		assert.deepEqual(simpleCommands("git push -u origin feat 2>&1"), [
+			["git", "push", "-u", "origin", "feat"],
+		]);
+		assert.deepEqual(simpleCommands("git push origin feat > log.txt"), [
+			["git", "push", "origin", "feat"],
+		]);
+		assert.deepEqual(
+			simpleCommands("git push origin feat 2>/dev/null >>out &>all | tee x"),
+			[
+				["git", "push", "origin", "feat"],
+				["tee", "x"],
+			],
+		);
+		assert.deepEqual(simpleCommands("cat <in a2>b c >&2 d <<<s e"), [
+			["cat", "a2", "c", "d", "e"],
+		]);
+		assert.deepEqual(simpleCommands('echo "2>&1" x>y'), [
+			["echo", "2>&1", "x"],
+		]);
+	});
 });
 
 describe("classify", () => {
@@ -71,6 +93,22 @@ describe("classify", () => {
 			classify("git -C ../wt push origin HEAD:refs/heads/feat")[0].cwd,
 			"../wt",
 		));
+	it("follows a leading cd into later commands", () => {
+		assert.equal(classify("cd ../wt && git push origin HEAD")[0].cwd, "../wt");
+		assert.equal(
+			classify("cd /abs && git -C sub push 2>&1")[0].cwd,
+			"/abs/sub",
+		);
+		assert.equal(classify("git -C /x push")[0].cwd, "/x");
+		assert.equal(classify("git push")[0].cwd, null);
+		assert.deepEqual(classify("cd ../wt && gh pr ready"), [
+			{ kind: "ready", pr: null, undo: false, cwd: "../wt" },
+		]);
+		assert.equal(
+			classify("cd ~/wt; gh pr edit --add-reviewer @copilot")[0].cwd,
+			join(homedir(), "wt"),
+		);
+	});
 	it("ignores look-alikes", () => {
 		assert.deepEqual(kinds("echo git push"), []);
 		assert.deepEqual(kinds('git commit -m "git push later"'), []);
@@ -379,6 +417,78 @@ describe("ciWait", () => {
 		assert.equal(r.code, 2);
 		assert.match(r.message, /green on PR #7 .* while it is being finalized/);
 	});
+	it("keeps waiting through gh errors, then reports the failure", async () => {
+		const c = clock();
+		const views = [
+			() => {
+				throw new Error("HTTP 502");
+			},
+			() => pr(),
+			() => pr(),
+		];
+		const checks = [
+			() => {
+				throw new Error("HTTP 502");
+			},
+			() => [{ bucket: "fail", name: "Lint", link: "l" }],
+		];
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => views.shift()(),
+			checks: () => checks.shift()(),
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /CI failed on PR #7/);
+	});
+	it("wakes the session when gh keeps failing", async () => {
+		const c = clock();
+		let calls = 0;
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => {
+				calls++;
+				throw new Error("gh: authentication expired\nmore");
+			},
+			isAncestor: () => false,
+		});
+		assert.equal(calls, MAX_GH_ERRORS);
+		assert.equal(r.code, 2);
+		assert.match(r.message, /Stopped waiting for CI on PR #7/);
+		assert.match(r.message, /authentication expired\)/);
+	});
+	it("still wakes a finalizing PR when the finalize nudge fails", async () => {
+		const c = clock();
+		const failingNudge = () => {
+			throw new Error("gh api failed");
+		};
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			nudge: failingNudge,
+			finalizing: () => true,
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /while it is being finalized/);
+		const quiet = await ciWait({
+			number: 7,
+			sha: SHA,
+			...clock(),
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			nudge: failingNudge,
+			isAncestor: () => false,
+		});
+		assert.deepEqual(quiet, { code: 0, message: "CI green" });
+	});
 	it("wakes with the finalize nudge on green CI when it applies", async () => {
 		const c = clock();
 		const r = await ciWait({
@@ -542,6 +652,68 @@ describe("pre-bash push guard", () => {
 		assert.equal(d, null, `origin ${origin}`);
 	});
 
+	/** origin/feat gains a commit from another clone (an agent). */
+	function agentPushes(root, origin) {
+		const agent = join(root, "agent");
+		execFileSync("git", ["clone", "-q", "-b", "feat", origin, agent], {
+			stdio: "ignore",
+		});
+		git(
+			agent,
+			"-c",
+			"user.email=a@example.com",
+			"-c",
+			"user.name=pipeline",
+			"commit",
+			"-q",
+			"--allow-empty",
+			"-m",
+			"fix: lint",
+		);
+		git(agent, "push", "-q", "origin", "HEAD:refs/heads/feat");
+	}
+
+	it("guards a push with a redirection", () => {
+		const { root, origin, work } = repoWithRemote();
+		agentPushes(root, origin);
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				tool_input: { command: "git push -u origin feat 2>&1" },
+			}),
+		);
+		assert.equal(d.permissionDecision, "deny");
+	});
+
+	it("compares the pushed branch, not the session's HEAD", () => {
+		const { work } = repoWithRemote();
+		writeFileSync(join(work, "c.txt"), "c\n");
+		git(work, "add", "-A");
+		git(work, "commit", "-qm", "work on feat");
+		git(work, "push", "-q");
+		git(work, "switch", "-q", "main");
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				tool_input: { command: "git push origin feat" },
+			}),
+		);
+		assert.equal(d, null, "feat's own commits are not foreign");
+	});
+
+	it("follows a cd to the checkout the push runs in", () => {
+		const { root, origin } = repoWithRemote();
+		agentPushes(root, origin);
+		const d = decision(
+			hook("pre-bash", {
+				cwd: root,
+				tool_input: { command: "cd work && git push" },
+			}),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /fix: lint \(pipeline\)/);
+	});
+
 	it("does not guard a subagent's own push", () => {
 		const { root, origin, work } = repoWithRemote();
 		const other = join(root, "other");
@@ -575,6 +747,7 @@ describe("pre-bash push guard", () => {
 describe("pre-bash ready gate", () => {
 	const ledgerComment = (entries) => ({
 		id: 3,
+		author_association: "MEMBER",
 		body: renderLedger({ entries }),
 	});
 	const entry = (stage, sha, over = {}) => ({
@@ -687,6 +860,58 @@ describe("pre-bash ready gate", () => {
 		);
 	});
 
+	it("fails closed when the ledger cannot be read", () => {
+		const { work, head } = setup(() => []);
+		const path = fakeGh(
+			{
+				number: 7,
+				state: "OPEN",
+				isDraft: true,
+				headRefOid: head,
+				headRefName: "feat",
+				baseRefName: "main",
+				labels: [],
+				url: "u",
+			},
+			[
+				{
+					id: 3,
+					author_association: "MEMBER",
+					body: `${LEDGER_MARKER}\nedited by hand, no JSON`,
+				},
+			],
+		);
+		const r = hook(
+			"pre-bash",
+			{ cwd: work, tool_input: { command: "gh pr ready 7" } },
+			{ path },
+		);
+		assert.equal(r.status, 0);
+		const d = decision(r);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /could not be checked/);
+		assert.match(d.permissionDecisionReason, /no JSON block/);
+	});
+
+	it("fails closed when gh fails", () => {
+		const { work } = setup(() => []);
+		const dir = mkdtempSync(join(tmpdir(), "broken-gh-"));
+		writeFileSync(
+			join(dir, "gh"),
+			'#!/bin/sh\necho "HTTP 502: Bad Gateway" >&2\nexit 1\n',
+		);
+		chmodSync(join(dir, "gh"), 0o755);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready 7" } },
+				{ path: dir },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /HTTP 502/);
+	});
+
 	it("applies to subagents too", () => {
 		const { work, path } = setup(() => []);
 		assert.equal(
@@ -776,6 +1001,21 @@ describe("lock, unlock and arm", () => {
 		git(work, "worktree", "add", "-q", "--detach", wt);
 		assert.equal(cli(work, "lock", "8", "copilot").status, 0);
 		assert.equal(cli(wt, "lock", "8", "ci").status, 1);
+	});
+	it("refuses a second agent of the same stage, and keeps its lock", () => {
+		const { root, work } = repoWithRemote();
+		const first = join(root, "first");
+		const second = join(root, "second");
+		git(work, "worktree", "add", "-q", "--detach", first);
+		git(work, "worktree", "add", "-q", "--detach", second);
+		assert.equal(cli(first, "lock", "9", "ci").status, 0);
+		const r = cli(second, "lock", "9", "ci");
+		assert.equal(r.status, 1);
+		assert.match(r.stdout, /locked by stage ci in .*first/);
+		assert.match(cli(second, "unlock", "9", "ci").stdout, /left it/);
+		assert.equal(cli(second, "lock", "9", "ci").status, 1, "still held");
+		cli(first, "unlock", "9", "ci");
+		assert.equal(cli(second, "lock", "9", "ci").status, 0);
 	});
 	it("turns the finalizing marker on and off", () => {
 		const { work } = repoWithRemote();

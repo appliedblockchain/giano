@@ -7,7 +7,8 @@
 //                                        `gh pr edit --add-reviewer @copilot` / `arm copilot`: wait for Copilot
 //                                        exit 0 = nothing to do (silent), exit 2 = wake the session (stderr)
 //   pre-bash   PreToolUse, sync          `git push`: deny when the remote branch has commits we lack
-//                                        `gh pr ready`: deny until both reviews cover the head (ledger)
+//                                        `gh pr ready`: deny until both reviews cover the head (ledger);
+//                                        this gate fails closed, everything else fails open
 // Agents and the pipeline skill call it directly:
 //   arm <ci|copilot> <PR>                a no-op the `wait` hook recognises; how a subagent's push or
 //                                        Copilot request gets a wait in the main session (D1)
@@ -18,7 +19,7 @@
 // Hook input from a subagent (it carries agent_id) is ignored: its output would go to the subagent.
 // GIANO_PR_PIPELINE=off or the PR label ai-pipeline:off turns everything off. No dependencies.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -26,14 +27,10 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	gitMeasure,
-	pipelineCommits,
-	readiness,
-	readLedger,
-} from "../../scripts/pr-ledger.mjs";
+import { readLedger } from "../../scripts/pr-ledger.mjs";
 
 export const OPT_OUT_LABEL = "ai-pipeline:off";
 export const COPILOT_BOT = "copilot-pull-request-reviewer[bot]";
@@ -42,18 +39,48 @@ export const CI_DEADLINE_MS = 110 * 60_000;
 export const COPILOT_DEADLINE_MS = 60 * 60_000;
 export const NO_CHECKS_GRACE_MS = 10 * 60_000;
 export const LOCK_TTL_MS = 90 * 60_000;
+export const MAX_GH_ERRORS = 10;
 
 // ---------------------------------------------------------------------------------------------
 // Shell command parsing
 
-/** Split a shell command into words and control operators, honouring quotes and escapes. */
+/**
+ * Split a shell command into words and control operators, honouring quotes and escapes.
+ * Redirections (`2>&1`, `> log`, `&>> log`, `< in`) are dropped together with their target, so they
+ * never look like arguments.
+ */
 export function tokenize(command) {
 	const tokens = [];
 	let word = null;
 	let quote = null;
+	let dropNext = false; // the next word is the target of a redirection
 	const push = () => {
-		if (word !== null) tokens.push({ word });
+		if (word !== null) {
+			if (dropNext) dropNext = false;
+			else tokens.push({ word });
+		}
 		word = null;
+	};
+	// At a `<` or `>` (or the `&` of `&>`), consume the redirection operator; return the new index.
+	const redirection = (i) => {
+		if (word !== null && /^\d+$/.test(word)) word = null; // the fd of `2>`
+		push();
+		let j = i;
+		if (command[j] === "&") j++;
+		const dir = command[j];
+		j++;
+		if (dir === ">" && ">|".includes(command[j] ?? " ")) j++;
+		else if (dir === "<" && command[j] === "<") {
+			j++;
+			if (command[j] === "<") j++;
+		} else if (dir === "<" && command[j] === ">") j++;
+		if (command[j] === "&") {
+			const dup = command.slice(j + 1).match(/^(\d+|-)(?=$|[\s;&|()<>])/);
+			if (dup) return j + dup[0].length; // `>&1`, `<&-`: no target word
+			j++;
+		}
+		dropNext = true;
+		return j - 1;
 	};
 	for (let i = 0; i < command.length; i++) {
 		const ch = command[i];
@@ -73,8 +100,15 @@ export function tokenize(command) {
 			push();
 		} else if (ch === "#" && word === null) {
 			while (i + 1 < command.length && command[i + 1] !== "\n") i++;
+		} else if (
+			ch === "<" ||
+			ch === ">" ||
+			(ch === "&" && command[i + 1] === ">")
+		) {
+			i = redirection(i);
 		} else if ("\n;&|()".includes(ch)) {
 			push();
+			dropNext = false;
 			const two = command.slice(i, i + 2);
 			if (two === "&&" || two === "||") i++;
 			tokens.push({
@@ -184,16 +218,36 @@ function flagValues(args, flag) {
 	return values.flatMap((v) => v.split(",")).map((v) => v.trim());
 }
 
+/** `dir` joined to the directory `base` (null: the session's cwd), with `~` expanded. */
+function chdir(base, dir) {
+	const expanded = dir.replace(/^~(?=$|\/)/, homedir());
+	return isAbsolute(expanded) ? expanded : join(base ?? ".", expanded);
+}
+
 /**
  * Classify a Bash command line into the pipeline events it contains, in order.
- * Each is `{ kind, ... }` with kind push | ready | create | copilot | arm.
+ * Each is `{ kind, ... }` with kind push | ready | create | copilot | arm. A `cd <dir>` earlier in
+ * the line moves the directory of later commands: push events carry it in `cwd` (null: the
+ * session's cwd), ready and copilot events only when it is set.
  */
 export function classify(command) {
 	const events = [];
+	let dir = null;
 	for (const argv of simpleCommands(command)) {
+		if (argv[0] === "cd") {
+			const target = argv.find((a, i) => i > 0 && !a.startsWith("-"));
+			if (target !== undefined) dir = chdir(dir, target);
+			else if (argv.length === 1) dir = homedir();
+			continue;
+		}
+		const at = dir ? { cwd: dir } : {};
 		const push = gitPush(argv);
 		if (push) {
-			events.push({ kind: "push", ...push });
+			events.push({
+				kind: "push",
+				...push,
+				cwd: push.cwd ? chdir(dir, push.cwd) : dir,
+			});
 			continue;
 		}
 		if (argv[0] === "gh" && argv[1] === "pr") {
@@ -203,6 +257,7 @@ export function classify(command) {
 					kind: "ready",
 					pr: prArg(args),
 					undo: args.includes("--undo"),
+					...at,
 				});
 			else if (argv[2] === "create")
 				events.push({
@@ -213,7 +268,7 @@ export function classify(command) {
 				argv[2] === "edit" &&
 				flagValues(args, "--add-reviewer").some((r) => /^@?copilot$/i.test(r))
 			)
-				events.push({ kind: "copilot", pr: prArg(args) });
+				events.push({ kind: "copilot", pr: prArg(args), ...at });
 			continue;
 		}
 		const script = argv.findIndex((w) => /(^|\/)pr-pipeline\.mjs$/.test(w));
@@ -375,16 +430,38 @@ function stateDir(cwd) {
 	return dir;
 }
 
+const PR_FIELDS =
+	"number,state,isDraft,headRefOid,headRefName,baseRefName,labels,url";
+
+/** The open PR for a number or branch, or null (none, closed, or `gh` failed). */
 function prView(selector, cwd) {
-	const args = [
-		"pr",
-		"view",
-		"--json",
-		"number,state,isDraft,headRefOid,headRefName,baseRefName,labels,url",
-	];
+	const args = ["pr", "view", "--json", PR_FIELDS];
 	if (selector) args.splice(2, 0, String(selector));
 	const pr = ghJson(args, cwd);
 	return pr && pr.state === "OPEN" ? pr : null;
+}
+
+/** Like prView for a known PR number, but throws when `gh` fails instead of returning null. */
+function prViewStrict(number, cwd) {
+	const pr = JSON.parse(
+		run("gh", ["pr", "view", String(number), "--json", PR_FIELDS], cwd),
+	);
+	return pr.state === "OPEN" ? pr : null;
+}
+
+/** The PR's checks; [] when GitHub reports none; throws when `gh` fails. */
+function prChecks(number, cwd) {
+	const args = ["pr", "checks", String(number)];
+	args.push("--json", "name,bucket,link,workflow");
+	try {
+		return JSON.parse(run("gh", args, cwd));
+	} catch (err) {
+		// `gh pr checks` exits non-zero for failing or pending checks, with the JSON on stdout.
+		if (err.stdout?.trim()) return JSON.parse(err.stdout);
+		if (/no checks reported/.test(`${err.stderr ?? ""}${err.stdout ?? ""}`))
+			return [];
+		throw err;
+	}
 }
 
 const gitIsAncestor = (cwd) => (older, newer) => {
@@ -400,16 +477,6 @@ const optedOut = (pr) => pr.labels?.some((l) => l.name === OPT_OUT_LABEL);
 const short = (sha) => sha.slice(0, 8);
 const currentBranch = (cwd) =>
 	tryRun("git", ["symbolic-ref", "--short", "-q", "HEAD"], cwd)?.trim() || null;
-
-function measureFor(pr, entries, cwd) {
-	tryRun("git", ["fetch", "-q", "origin", pr.baseRefName, pr.headRefName], cwd);
-	return gitMeasure({
-		cwd,
-		head: pr.headRefOid,
-		base: pr.baseRefName,
-		exclude: pipelineCommits(entries),
-	});
-}
 
 function changesWithTasks(pr, cwd) {
 	const paths = (
@@ -430,30 +497,41 @@ function changesWithTasks(pr, cwd) {
 // ---------------------------------------------------------------------------------------------
 // Events
 
-/** Wait for CI on `sha` of PR `number`. Returns `{ code, message }`. */
+/**
+ * Wait for CI on `sha` of PR `number`. Returns `{ code, message }`. `view` returns the open PR or
+ * null (closed), `checks` the check list; either throws when `gh` fails, and the wait polls again,
+ * up to MAX_GH_ERRORS failures in a row.
+ */
 export async function ciWait({
 	number,
 	sha,
 	cwd,
 	now = Date.now,
 	poll = sleep,
-	view = prView,
+	view = prViewStrict,
 	checks,
 	nudge,
 	finalizing,
 	isAncestor = gitIsAncestor(cwd),
 }) {
 	const started = now();
-	const getChecks =
-		checks ??
-		(() =>
-			ghJson(
-				["pr", "checks", String(number), "--json", "name,bucket,link,workflow"],
-				cwd,
-			) ?? []);
+	const getChecks = checks ?? (() => prChecks(number, cwd));
+	let errors = 0;
 	while (now() - started < CI_DEADLINE_MS) {
 		await poll(POLL_MS);
-		const pr = view(number, cwd);
+		let pr;
+		let list;
+		try {
+			pr = view(number, cwd);
+			if (pr && !optedOut(pr) && pr.headRefOid === sha) list = getChecks();
+			errors = 0;
+		} catch (err) {
+			if (++errors < MAX_GH_ERRORS) continue;
+			return {
+				code: 2,
+				message: `[pr-pipeline] Stopped waiting for CI on PR #${number} at ${short(sha)}: \`gh\` failed ${errors} times in a row (${String(err.message).split("\n")[0]}). Check \`gh pr checks ${number}\` yourself, and start pr-ci-fixer if it failed.`,
+			};
+		}
 		if (!pr || optedOut(pr))
 			return { code: 0, message: "PR closed or opted out" };
 		if (pr.headRefOid !== sha) {
@@ -465,7 +543,7 @@ export async function ciWait({
 				continue;
 			return { code: 0, message: `superseded by ${short(pr.headRefOid)}` };
 		}
-		const ci = ciState(getChecks());
+		const ci = ciState(list);
 		if (ci.state === "pending") continue;
 		if (ci.state === "none") {
 			if (now() - started < NO_CHECKS_GRACE_MS) continue;
@@ -483,13 +561,17 @@ export async function ciWait({
 				message: `[pr-pipeline] CI failed on PR #${number} at ${short(sha)}:\n${list}\nStart the pr-ci-fixer agent in the background for PR #${number} at ${sha} (see the pr-pipeline skill).`,
 			};
 		}
-		const n = nudge ? nudge(pr) : null;
-		if (n) return { code: 2, message: n };
 		if (finalizing?.(number))
 			return {
 				code: 2,
 				message: `[pr-pipeline] CI is green on PR #${number} at ${short(sha)} while it is being finalized. Continue the finalize procedure (pr-pipeline skill): mark it ready if \`node scripts/pr-ledger.mjs ready ${number}\` passes.`,
 			};
+		// The finalize suggestion is a nicety: an error in it (a `gh` failure) means no suggestion.
+		let n = null;
+		try {
+			n = nudge ? nudge(pr) : null;
+		} catch {}
+		if (n) return { code: 2, message: n };
 		return { code: 0, message: "CI green" };
 	}
 	return { code: 0, message: "CI wait deadline reached" };
@@ -607,10 +689,10 @@ function onPostBash(input) {
 function onPreBash(input) {
 	const cwd = input.cwd;
 	for (const ev of classify(input.tool_input?.command ?? "")) {
+		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		if (ev.kind === "push" && !input.agent_id) {
 			const target = pushTarget(ev.args);
 			if (target.skip) continue;
-			const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 			const branch = target.branch ?? currentBranch(where);
 			if (!branch) continue;
 			tryRun("git", ["fetch", "-q", "origin", branch], where);
@@ -623,7 +705,8 @@ function onPreBash(input) {
 			)
 				continue;
 			const foreign = foreignCommits(
-				tryRun("git", ["cherry", "HEAD", `origin/${branch}`], where) ?? "",
+				tryRun("git", ["cherry", target.source, `origin/${branch}`], where) ??
+					"",
 			);
 			if (foreign.length) {
 				const log = foreign
@@ -639,40 +722,106 @@ function onPreBash(input) {
 		}
 		if (ev.kind === "ready" && !ev.undo) {
 			if (process.env.GIANO_PR_PIPELINE === "off") continue;
-			const pr = prView(ev.pr ?? currentBranch(cwd), cwd);
-			if (!pr || optedOut(pr)) continue;
-			const { ledger } = readLedger(pr.number);
-			const result = readiness(ledger.entries, {
-				head: pr.headRefOid,
-				measure: measureFor(pr, ledger.entries, cwd),
-			});
-			if (!result.ready)
-				return {
-					deny: `[pr-pipeline] PR #${pr.number} stays a draft until both reviews cover its head:\n- ${result.missing.join("\n- ")}\nRun /pr-pipeline finalize, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`,
-				};
+			// Unlike the push guard and the waits, the gate fails closed: a check that errors or
+			// cannot finish in time denies `gh pr ready` with the reason.
+			const deny = readyGate(ev.pr ?? currentBranch(where), where);
+			if (deny) return { deny };
 		}
 	}
 	return null;
 }
 
+export const READY_CHECK_MS = 40_000;
+const LEDGER_SCRIPT = fileURLToPath(
+	new URL("../../scripts/pr-ledger.mjs", import.meta.url),
+);
+
+/** The reason to deny `gh pr ready` for a PR number or branch, or null to allow it. */
+function readyGate(selector, cwd) {
+	let pr;
+	try {
+		pr = JSON.parse(
+			execFileSync(
+				"gh",
+				[
+					"pr",
+					"view",
+					...(selector ? [String(selector)] : []),
+					"--json",
+					PR_FIELDS,
+				],
+				{
+					cwd,
+					encoding: "utf8",
+					stdio: ["ignore", "pipe", "pipe"],
+					timeout: 15_000,
+				},
+			),
+		);
+	} catch (err) {
+		if (/no pull requests? found/i.test(err.stderr ?? "")) return null;
+		return `[pr-pipeline] Could not look up the PR to check that it may be marked ready: ${firstLine(err)}. Try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+	}
+	if (pr.state !== "OPEN" || optedOut(pr)) return null;
+	const r = spawnSync(
+		process.execPath,
+		[LEDGER_SCRIPT, "ready", String(pr.number)],
+		{
+			cwd,
+			encoding: "utf8",
+			timeout: READY_CHECK_MS,
+		},
+	);
+	if (r.status === 0) return null;
+	if (r.status === 1) {
+		const missing = r.stdout.split("\n").filter((l) => l.startsWith("- "));
+		return `[pr-pipeline] PR #${pr.number} stays a draft until both reviews cover its head:\n${missing.join("\n")}\nRun /pr-pipeline finalize, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+	}
+	const why =
+		r.error?.code === "ETIMEDOUT" || r.signal
+			? `the check did not finish within ${READY_CHECK_MS / 1000} s`
+			: (r.stderr || r.stdout || `exit ${r.status}`).trim();
+	return `[pr-pipeline] PR #${pr.number} stays a draft: the review ledger could not be checked (${why}). Run \`node scripts/pr-ledger.mjs ready ${pr.number}\` to see why, fix it, and try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+}
+
+const firstLine = (err) =>
+	String(err.stderr || err.message || err)
+		.trim()
+		.split("\n")[0];
+
+/**
+ * Take or release a PR's lock. The owner is the worktree the command runs in (each pipeline agent
+ * has its own), so a second agent of the same stage, in another worktree, is refused too, and
+ * cannot release the first one's lock.
+ */
 function lockCommand(action, pr, stage, cwd, now = Date.now()) {
 	const file = join(stateDir(cwd), `${pr}.lock`);
+	const owner =
+		tryRun("git", ["rev-parse", "--show-toplevel"], cwd)?.trim() || cwd;
 	const live = existsSync(file)
 		? lockLive(readFileSync(file, "utf8"), now)
 		: null;
+	const mine = live && live.stage === stage && (live.owner ?? owner) === owner;
 	if (action === "unlock") {
-		if (live && live.stage === stage) rmSync(file);
-		return { code: 0, out: `unlocked #${pr} (${stage})` };
+		if (mine) rmSync(file);
+		return {
+			code: 0,
+			out:
+				live && !mine
+					? `#${pr} is held by stage ${live.stage} in ${live.owner ?? "another session"}; left it`
+					: `unlocked #${pr} (${stage})`,
+		};
 	}
-	if (live && live.stage !== stage)
+	if (live && !mine)
 		return {
 			code: 1,
-			out: `#${pr} is locked by stage ${live.stage} since ${live.at}; wait or report`,
+			out: `#${pr} is locked by stage ${live.stage}${live.owner ? ` in ${live.owner}` : ""} since ${live.at}; wait or report`,
 		};
 	writeFileSync(
 		file,
 		JSON.stringify({
 			stage,
+			owner,
 			pid: process.ppid,
 			at: new Date(now).toISOString(),
 		}),
@@ -761,7 +910,8 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 			process.exitCode = code;
 		},
 		(err) => {
-			// A broken hook must never block work: report and stay silent.
+			// A broken hook must never block work: report and stay silent. (The ready gate catches
+			// its own errors and denies.)
 			process.stderr.write(`[pr-pipeline] hook error: ${err.message}\n`);
 			process.exitCode = 0;
 		},
