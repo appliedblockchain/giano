@@ -28,13 +28,14 @@ import { parseArgs } from "node:util";
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
 export const CONTRACTS_PREFIX = "packages/contracts/src/";
-export const STAGES = ["internal", "copilot", "archive", "ci"];
+export const STAGES = ["finalize", "internal", "copilot", "archive", "ci"];
 export const OUTCOMES = [
 	"clean",
 	"fixed",
 	"decisions-pending",
 	"archived",
 	"accepted",
+	"started",
 ];
 export const MAX_COPILOT_ROUNDS = 3;
 export const LABELS = {
@@ -108,6 +109,10 @@ export function validateEntry(entry) {
 		throw new Error("an archive entry needs --change");
 	if (entry.outcome === "accepted" && entry.stage !== "copilot")
 		throw new Error("only a copilot entry can be accepted");
+	if ((entry.stage === "finalize") !== (entry.outcome === "started"))
+		throw new Error(
+			"a finalize entry, and only a finalize entry, has the outcome started",
+		);
 	if (entry.stage === "ci" && entry.outcome !== "fixed")
 		throw new Error("a ci entry records fixes: its outcome is fixed");
 	if (entry.stage === "ci" && !entry.fixCommits?.length)
@@ -190,9 +195,23 @@ function sinceInternal(entries) {
 	return entries.slice(i + 1);
 }
 
-/** Copilot reviews in the current finalize: distinct review IDs, `accepted` entries left out. */
+/**
+ * The entries of the current finalize: after the latest `finalize` entry, or the whole ledger when
+ * there is none (ledgers written before finalize entries existed).
+ */
+function sinceFinalize(entries) {
+	let i = entries.length - 1;
+	while (i >= 0 && entries[i].stage !== "finalize") i--;
+	return entries.slice(i + 1);
+}
+
+/**
+ * Copilot reviews in the current finalize: distinct review IDs, `accepted` entries left out. A
+ * second internal review within the same finalize does not reset the count (MAX_COPILOT_ROUNDS
+ * is per finalize).
+ */
 export function copilotRounds(entries) {
-	const reviews = sinceInternal(entries).filter(
+	const reviews = sinceFinalize(entries).filter(
 		(e) => e.stage === "copilot" && e.outcome !== "accepted",
 	);
 	return new Set(reviews.map((e, i) => e.reviewId ?? `entry-${i}`)).size;
@@ -220,11 +239,15 @@ export function copilotNext(entries, { head, measure }) {
 					reason: `${why}, and all ${MAX_COPILOT_ROUNDS} Copilot rounds are used: the developer decides`,
 				};
 	if (!last)
-		return {
-			action: "request",
-			round: 1,
-			reason: "no Copilot review since the internal review",
-		};
+		return rounds === 0
+			? {
+					action: "request",
+					round: 1,
+					reason: "no Copilot review since the internal review",
+				}
+			: more(
+					`no Copilot review since the latest internal review (${rounds} round(s) used)`,
+				);
 	if (last.outcome === "accepted")
 		return {
 			action: "done",
@@ -642,7 +665,7 @@ function main(argv) {
 		appendEntry(pr, (current) => {
 			if (entry.stage !== "copilot" || entry.outcome === "accepted")
 				return entry;
-			const known = sinceInternal(current.entries).some(
+			const known = sinceFinalize(current.entries).some(
 				(e) =>
 					e.stage === "copilot" &&
 					e.reviewId !== undefined &&

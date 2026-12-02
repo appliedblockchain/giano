@@ -40,7 +40,9 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
 
 1. Find the PR (`gh pr view --json number,isDraft,headRefOid,headRefName,labels`). If it is not a draft, say so and
    stop. If the local branch has uncommitted or unpushed work, ask first.
-2. `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`. Whenever finalize stops without marking the PR ready
+2. `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`, and record the start of this finalize (Copilot rounds
+   are counted from it, at most 3 per finalize, even when the internal review runs again):
+   `node scripts/pr-ledger.mjs record <PR#> --stage finalize --sha <head> --outcome started`. Whenever finalize stops without marking the PR ready
    (the developer declines, says "not yet" or abandons it, or finalize ends with the PR still a draft), run
    `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`. A marker left on makes every later green CI ask the
    session to mark the PR ready.

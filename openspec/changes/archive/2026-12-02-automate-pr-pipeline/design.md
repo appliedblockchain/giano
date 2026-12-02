@@ -270,10 +270,12 @@ Added after the pilot on #379 (2026-12-02). One Copilot review is often not enou
 finds what the first fixes broke, or what the first review missed. The pipeline therefore asks Copilot again after
 each round whose comments it addressed:
 
-- **Rounds.** A round is one Copilot review in the current finalize: the copilot entries after the latest internal
-  entry, counted by review ID (`copilotRounds`). The limit is `MAX_COPILOT_ROUNDS` = 3, which bounds cost and time
-  (about 10 minutes and one premium request per round). The fixer records each round's entry, and `record` stores the
-  round number.
+- **Rounds.** A round is one Copilot review in the current finalize, counted by review ID (`copilotRounds`). Finalize
+  records a `finalize` entry (outcome `started`) when it begins, and rounds count from the latest one, or from the
+  start of the ledger when there is none. A second internal review in the same finalize does not reset the count: the
+  developer asked for at most 3 Copilot reviews (decided on #379, 2026-12-02). Copilot still reviews again after it,
+  if a round is left. The limit is `MAX_COPILOT_ROUNDS` = 3, which bounds cost and time (about 10 minutes and one
+  premium request per round). The fixer records each round's entry, and `record` stores the round number.
 - **The next step is computed, not judged.** `node scripts/pr-ledger.mjs copilot-next <PR>` prints one of:
   - `request N`: no round yet, or the last round had comments and rounds are left, or a clean review is out of date
     (D4's substantial-change rule);

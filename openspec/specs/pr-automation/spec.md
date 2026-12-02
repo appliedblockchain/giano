@@ -151,7 +151,7 @@ background agent that handles each Copilot thread by the fix-or-ask rule.
 
 ### Requirement: Copilot reviews again after its comments are addressed, up to three times
 After a Copilot round whose comments were addressed and resolved, the pipeline SHALL request another Copilot review
-without asking, and handle it the same way. It SHALL request at most three Copilot reviews per finalize. The rounds
+without asking, and handle it the same way. It SHALL request at most three Copilot reviews per finalize; a second internal review within the same finalize does not reset the count, though Copilot SHALL review again after it if rounds are left. The rounds
 SHALL stop at the first review with no new comment. When the third review still has comments, the pipeline SHALL
 address them as usual, request no fourth review, and report to the developer, who decides whether the PR may be
 marked ready.

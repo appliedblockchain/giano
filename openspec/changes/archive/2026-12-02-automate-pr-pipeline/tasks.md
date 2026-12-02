@@ -90,3 +90,6 @@ Verify: `pnpm lint` passes, and the hook and ledger tests pass in CI.
   Its commits join the coverage exclusions; it is not a review (no label; ignored by coverage, readiness and the
   Copilot rounds). Update the main spec, D4, the skill and the `pr-ci-fixer` agent. Verify with unit tests for
   validation, the exclusion, a large CI fix after a review, and no effect on rounds or readiness.
+- [x] 7.4 Count Copilot rounds per finalize: a `finalize` ledger entry (outcome `started`) marks the start, and a second
+  internal review no longer resets the count. Verify with unit tests (no reset, exhausted after a re-review, a new
+  finalize, legacy ledgers, validation) and `copilot-next 379` = `request 3`.

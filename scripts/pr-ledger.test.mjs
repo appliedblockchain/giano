@@ -909,3 +909,81 @@ describe("ci entries", () => {
 		assert.equal(parseLedger(ledger.body).entries[0].stage, "ci");
 	});
 });
+
+describe("Copilot rounds per finalize", () => {
+	const at = "2026-12-01T10:00:00Z";
+	const fin = { stage: "finalize", sha: A, at, outcome: "started" };
+	const internal = entry({ sha: A });
+	const cop = (reviewId, outcome) => ({
+		stage: "copilot",
+		sha: A,
+		at,
+		reviewId,
+		outcome,
+	});
+	const next = (entries) => copilotNext(entries, { head: A, measure: small });
+
+	it("does not reset the rounds after a second internal review", () => {
+		const entries = [
+			fin,
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			entry({ sha: A }),
+		];
+		assert.equal(copilotRounds(entries), 2);
+		assert.deepEqual(
+			[next(entries).action, next(entries).round],
+			["request", 3],
+		);
+	});
+	it("is exhausted when a second internal review comes after the last allowed round", () => {
+		const entries = [
+			fin,
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			cop(3, "clean"),
+			entry({ sha: A }),
+		];
+		assert.equal(next(entries).action, "exhausted");
+	});
+	it("starts a new count at a new finalize", () => {
+		const entries = [
+			fin,
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			cop(3, "fixed"),
+			fin,
+			entry({ sha: A }),
+		];
+		assert.equal(copilotRounds(entries), 0);
+		assert.deepEqual(
+			[next(entries).action, next(entries).round],
+			["request", 1],
+		);
+	});
+	it("counts the whole ledger when there is no finalize entry", () => {
+		assert.equal(
+			copilotRounds([
+				internal,
+				cop(1, "fixed"),
+				entry({ sha: A }),
+				cop(2, "fixed"),
+			]),
+			2,
+		);
+	});
+	it("allows the started outcome only on a finalize entry", () => {
+		validateEntry(fin);
+		assert.throws(
+			() => validateEntry({ ...fin, outcome: "clean" }),
+			/only a finalize entry/,
+		);
+		assert.throws(
+			() => validateEntry(entry({ outcome: "started" })),
+			/only a finalize entry/,
+		);
+	});
+});
