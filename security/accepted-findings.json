@@ -186,8 +186,22 @@
 			"accepted": "2026-12-02",
 			"expires": "2027-03-02",
 			"owner": "Rui Sereno",
-			"reason": "False positive. The line is the bullet \"wallet-api: `GIANO_KEY_CUSTODY=tee` lets ...\". Rule generic-api-key reads wallet-api as a name that contains api, the colon as an assignment, and the setting GIANO_KEY_CUSTODY=tee (a wallet-api setting and its documented value) as the secret. Nothing secret is in the file. PRs merge with a merge commit and force-push is not allowed, so the commit stays in the PR's scan range and a new commit cannot remove the finding.",
+			"reason": "False positive. The line is a bullet that starts with the service name wallet-api and a colon, then the setting GIANO_KEY_CUSTODY with its documented value tee, in backticks. Rule generic-api-key reads the service name as a key name (it contains api) and the setting with its value as the secret. Nothing secret is in the file. PRs merge with a merge commit and force-push is not allowed, so the commit stays in the PR's scan range and a new commit cannot remove the finding.",
 			"followUp": "Only PR #382 scans this commit. Remove the entry once #382 is merged."
+		},
+		{
+			"id": "AF-045",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "5037ce0cc9bcf9a4607b0506ea7f3aed81ddb6f3:security/accepted-findings.json:generic-api-key:177"
+			},
+			"severity": "informational",
+			"location": "security/accepted-findings.json:177, commit 5037ce0c (PR #382): the first reason text of AF-044.",
+			"accepted": "2026-12-02",
+			"expires": "2027-03-02",
+			"owner": "Rui Sereno",
+			"reason": "False positive, the same one as AF-044. The first reason text of AF-044 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range for the same reason as AF-044.",
+			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-044, once #382 is merged."
 		}
 	]
 }
