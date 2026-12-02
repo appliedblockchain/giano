@@ -2,9 +2,11 @@
 # Stops a push whose commits have not passed the local CI quick tier (openspec: local-ci, D3).
 #
 # Installed by `pnpm install`: the root package.json `prepare` script sets core.hooksPath to
-# .githooks. For each pushed ref that updates a branch, the pushed commit's tree needs a passing
-# quick-tier stamp from `node scripts/ci-local.mjs` (a full-tier stamp counts too). Deletes and tags
-# are not checked. GIANO_LOCAL_CI=skip lets the push through with a warning.
+# .githooks, unless the checkout already has hooks of its own (core.hooksPath set elsewhere, or
+# hooks in .git/hooks), which it keeps, with a warning. For each pushed ref that updates a branch,
+# the pushed commit's tree needs a passing quick-tier stamp from `node scripts/ci-local.mjs` (a
+# full-tier stamp counts too). Deletes and tags are not checked. GIANO_LOCAL_CI=skip lets the push
+# through with a warning.
 #
 # git runs this with the remote's name and URL as arguments, and one line per ref on stdin:
 #   <local ref> <local sha> <remote ref> <remote sha>

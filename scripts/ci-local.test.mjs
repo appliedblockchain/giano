@@ -815,6 +815,28 @@ test("prepare sets core.hooksPath in a git checkout", () => {
 	assert.equal(git(repo, "config", "core.hooksPath"), ".githooks");
 });
 
+test("prepare keeps a developer's own hooks and says so", () => {
+	const { repo } = tempRepo();
+	git(repo, "config", "core.hooksPath", "/shared/hooks");
+	let r = prepare(repo);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(git(repo, "config", "core.hooksPath"), "/shared/hooks");
+	assert.match(r.stderr, /\/shared\/hooks.*not installed/);
+
+	const other = tempRepo().repo;
+	const hooks = git(other, "rev-parse", "--git-path", "hooks");
+	writeFileSync(join(other, hooks, "pre-commit"), "#!/bin/sh\n");
+	r = prepare(other);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(
+		spawnSync("git", ["config", "core.hooksPath"], { cwd: other, env: GIT_ENV })
+			.status,
+		1,
+		"core.hooksPath stays unset, so .git/hooks keeps running",
+	);
+	assert.match(r.stderr, /not installed/);
+});
+
 test("prepare succeeds and does nothing outside a git checkout (a Docker build) and in CI", () => {
 	const dir = mkdtempSync(join(tmpdir(), "ci-local-nogit-"));
 	const r = prepare(dir, { GIT_CEILING_DIRECTORIES: dirname(dir) });
