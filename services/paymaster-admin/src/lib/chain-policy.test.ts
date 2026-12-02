@@ -50,6 +50,20 @@ describe("chain relay policy form", () => {
 		expect(chainPolicyFormProblems(chainPolicyToForm(null))).toEqual([]);
 	});
 
+	it("catches a post-op gas cap below the paymaster's minimum, and drops it when overridden", () => {
+		const form = chainPolicyToForm({ maxPaymasterPostOpGas: "99999" });
+		expect(chainPolicyFormProblems(form).join("\n")).toMatch(
+			/postOp gas must be at least 100,000/,
+		);
+		form.maxPaymasterPostOpGas = "100000";
+		expect(chainPolicyFormProblems(form)).toEqual([]);
+
+		const locked = new Set(["maxPaymasterPostOpGas"]);
+		const overridden = chainPolicyToForm({ maxPaymasterPostOpGas: "99999" });
+		expect(chainPolicyFormProblems(overridden, locked)).toEqual([]);
+		expect(formToChainPolicy(overridden, locked)).toEqual({});
+	});
+
 	it("does not block a save on an overridden field it shows read-only, and drops it when invalid", () => {
 		const form = chainPolicyToForm({
 			maxCallGas: "0",
