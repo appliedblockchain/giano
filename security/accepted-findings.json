@@ -162,6 +162,18 @@
 			"owner": "Rui Sereno",
 			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
 			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043."
+		},
+		{
+			"id": "AF-047",
+			"tool": "gitleaks",
+			"match": { "allowlist": ".gitleaks.toml" },
+			"severity": "informational",
+			"location": ".gitleaks.toml (allowlist AF-047). The table of known passkey providers in services/wallet-api/src/services/passkey-providers.ts.",
+			"accepted": "2026-11-26",
+			"expires": "2027-05-25",
+			"owner": "Diogo Palhais",
+			"reason": "False positive. gitleaks rule generic-api-key flags these values as keys. They are AAGUIDs: the public identifiers passkey providers publish for their authenticators (Google Password Manager, Apple Passwords, 1Password and others), which every authenticator of that provider reports in its registration data. The wallet maps them to a provider name for display only. Each regex matches one whole AAGUID from the table, so any other value still fails the scan.",
+			"followUp": "Update the allowlist with the table: add an AAGUID when the table gains one, remove it when the table drops it."
 		}
 	]
 }

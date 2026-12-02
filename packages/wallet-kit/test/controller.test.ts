@@ -47,6 +47,11 @@ type ChainState = {
 	/** null entries are removal holes — indices are never reused (WM-02). */
 	owners: (Hex | null)[];
 	unreachable?: boolean;
+	/**
+	 * The signed-in passkey was added as an owner: the provider holds no account until it is
+	 * restored, and it cannot restore one on a chain where the account is not deployed.
+	 */
+	addedOwner?: boolean;
 };
 
 type Harness = ReturnType<typeof harness>;
@@ -77,6 +82,7 @@ function harness({
 		const cached = runtimeCache.get(chainId);
 		if (cached) return cached;
 		const chain = chains[chainId];
+		let smartAccount: object | null = chain.addedOwner ? null : {};
 		const runtime = {
 			chainId,
 			chainName: `Chain ${chainId}`,
@@ -105,7 +111,7 @@ function harness({
 				},
 			},
 			provider: {
-				getSmartAccount: () => ({}),
+				getSmartAccount: () => smartAccount,
 				on: vi.fn(),
 				request: vi.fn(
 					async ({
@@ -115,6 +121,14 @@ function harness({
 						method: string;
 						params?: unknown[];
 					}) => {
+						if (method === "giano_restoreAccount") {
+							if (!chain.deployed)
+								throw new Error(
+									"A passkey added as an owner can connect only to a deployed account.",
+								);
+							smartAccount = {};
+							return [WALLET];
+						}
 						if (method === "eth_sendTransaction") {
 							events.push(
 								`send:${chainId}:${(params as [{ data: Hex }])[0].data}`,
@@ -275,6 +289,26 @@ describe("loading the set (WK-17, WM-01…WM-06)", () => {
 		expect(state.deployed).toBe(true);
 	});
 
+	it("carries where each passkey is stored onto its owner row, and null where the registry has no row (PS-1)", async () => {
+		const storage = {
+			provider: "Google Password Manager",
+			synced: true,
+			deviceType: "multiDevice" as const,
+			aaguid: "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4",
+		};
+		const h = harness({ credentials: [{ ...credentialA, storage }] });
+		await h.controller.load();
+		expect(h.controller.state.owners[0].storage).toEqual(storage);
+		// the on-chain owner with no registry row has nothing to say about storage
+		expect(h.controller.state.owners[1].storage).toBeNull();
+	});
+
+	it("leaves storage null for a registry row from a wallet-api that does not report it", async () => {
+		const h = harness();
+		await h.controller.load();
+		expect(h.controller.state.owners[0].storage).toBeNull();
+	});
+
 	it("shows registry rows the chain does not back as strays, never omitted (WM-04)", async () => {
 		const h = harness({
 			chains: { 31337: { deployed: true, owners: [bytesB] } },
@@ -386,6 +420,37 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 			"confirmed",
 			"skipped",
 		]);
+	});
+
+	it("skips an undeployed chain for a passkey added as an owner, rather than failing it (WM-46)", async () => {
+		// The passkey cannot restore an account on a chain where the account is not deployed, so
+		// the deployment check must come before the restore.
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA], addedOwner: true },
+				31338: { deployed: false, owners: [], addedOwner: true },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ step: "confirm-fingerprint" }
+			>
+		).approve();
+		await settle(flowIs(h, "add", "done"));
+
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ step: "done"; type: "add" }
+		>;
+		expect(done.chains.map((row) => row.state)).toEqual([
+			"confirmed",
+			"skipped",
+		]);
+		expect(done.ok).toBe(true);
 	});
 
 	it("never binds when nothing confirmed on-chain", async () => {
