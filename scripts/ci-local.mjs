@@ -898,7 +898,7 @@ export async function main(argv, deps = {}) {
 	print(`\nPreflight:\n${formatPreflight(pre)}`);
 	if (!pre.ok) {
 		printErr(
-			`\nlocal CI: the preflight found ${pre.rows.filter((r) => r.level === "fail").length} problems. Nothing ran, no stamp written.`,
+			`\nlocal CI: the preflight found ${pre.rows.filter((r) => r.level === "fail").length} problem(s). Nothing ran, no stamp written.`,
 		);
 		return 3;
 	}

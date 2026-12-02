@@ -88,20 +88,20 @@ const gitleaks = {
 	version: "8.30.1",
 	versionArgs: ["version"],
 	strict: false,
-	hint: "download gitleaks 8.30.1 from https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1 (check its sha256 against the release's checksums file) and put it on PATH",
+	hint: "download the v8.30.1 release binary of gitleaks/gitleaks from GitHub (check its sha256 against the release checksums file) and put it on PATH; brew install gitleaks also works, at its own version",
 };
 const trivy = {
 	name: "trivy",
 	version: "0.76.1",
 	strict: false,
-	hint: "download Trivy 0.76.1 from https://github.com/aquasecurity/trivy/releases/tag/v0.76.1 and put it on PATH (docker.yml pins it with sha256 values)",
+	hint: "download the v0.76.1 release binary of aquasecurity/trivy from GitHub and put it on PATH (docker.yml pins its sha256 values); brew install trivy also works, at its own version",
 };
 const cosign = {
 	name: "cosign",
 	version: "3.1.3",
 	versionArgs: ["version"],
 	strict: false,
-	hint: "download cosign v3.1.3 from https://github.com/sigstore/cosign/releases/tag/v3.1.3 and put it on PATH",
+	hint: "download the v3.1.3 release binary of sigstore/cosign from GitHub and put it on PATH; brew install cosign also works, at its own version",
 };
 const slither = {
 	name: "slither",
@@ -113,7 +113,7 @@ const terraform = {
 	name: "terraform",
 	version: "1.11.4",
 	strict: false,
-	hint: "install Terraform 1.11.4 (tfenv install 1.11.4, or https://releases.hashicorp.com/terraform/1.11.4/)",
+	hint: "install Terraform 1.11.4 (tfenv install 1.11.4)",
 };
 const docker = { name: "docker", hint: "install OrbStack (or Docker Desktop)" };
 const curl = { name: "curl", hint: "install curl" };
