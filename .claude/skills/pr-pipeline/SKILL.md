@@ -64,17 +64,21 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
      (`node scripts/pr-ledger.mjs show <PR#>`), then go to step 4:
      - latest internal entry `decisions-pending`: its notes name the open decisions. Ask the developer, then start
        `pr-review-fixer` with stage `internal`, the PR number, the entry's reviewed SHA and the answers (no
-       findings); it applies them and goes on to the archive.
-     - `clean` or `fixed`, and the PR touches an OpenSpec change with no `archive` entry: start `pr-review-fixer`
-       with stage `internal`, the PR number, the entry's reviewed SHA and "archive only"; it does only the Archive
-       step.
+       findings); it applies them and records a new internal entry.
    - Exit 1: note the head SHA, then invoke the Skill tool with `skill: "code-review"`, `args: "high <PR#>"`. Use
      exactly that: no other level, no `--fix`, no `--comment`, no review prompt of your own. When it returns, start the
      `pr-review-fixer` agent in the background with: stage `internal`, the PR number, the reviewed SHA, and the
      skill's findings verbatim. If there are no findings, the agent only records a `clean` entry.
 4. **Security review**, when the internal stage is addressed (the ledger's latest internal entry is `clean` or
    `fixed`). Run `node scripts/pr-ledger.mjs covers <PR#> security`.
-   - Exit 0: say a security review already covers the PR, and go on to the archive (below).
+   - Exit 0: say a security review already covers the PR. No review runs, so check what it left unfinished
+     (`node scripts/pr-ledger.mjs show <PR#>`):
+     - latest security entry `decisions-pending`: ask the developer, then start `pr-review-fixer` with stage
+       `security`, the PR number, the entry's reviewed SHA and the answers (no findings); it applies them and goes
+       on to the archive.
+     - `clean` or `fixed`, and the PR touches an OpenSpec change with no `archive` entry: start `pr-review-fixer`
+       with stage `security`, the PR number, the entry's reviewed SHA and "archive only"; it does only the Archive
+       step.
    - Exit 1: bring this checkout to the PR's head (`git pull --rebase` on the PR branch; it must match
      `gh pr view <PR#> --json headRefOid`), note the head SHA, and invoke the Skill tool with
      `skill: "security-review"` and no arguments, exactly as a developer types `/security-review`. No prompt of your
@@ -241,7 +245,7 @@ Leave a section empty with "none" rather than dropping it.
 
 1. You get the `/code-review high` findings verbatim. Do not review the code yourself and do not add findings.
    When you are started to resume (finalize found the review already covering the PR), you get either the
-   developer's answers to the open decisions (apply them, then step 3) or "archive only" (go to step 4).
+   developer's answers to the open decisions (apply them, then step 3).
 2. For each finding: fix it, or put it under Decisions with your reasoning.
 3. Record the stage (`fixed` if you pushed fixes, `clean` if there was nothing to fix, `decisions-pending` if any
    decision is open):
@@ -252,7 +256,9 @@ Leave a section empty with "none" rather than dropping it.
 ### pr-review-fixer, stage `security`
 
 1. You get the `/security-review` findings verbatim and the reviewed SHA. Do not review the code yourself and do not
-   add findings.
+   add findings. When you are started to resume (finalize found the security review already covering the PR), you
+   get either the developer's answers to the open decisions (apply them, then step 4) or "archive only" (go to
+   step 5).
 2. The skill reviewed this branch against the default branch. On a stacked PR that includes the PRs below this one:
    act only on findings in files this PR changes (`gh pr diff <PR#> --name-only`). List the others under "Belongs to a
    lower PR" in your report, unfixed.

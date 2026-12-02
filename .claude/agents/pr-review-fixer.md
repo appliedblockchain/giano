@@ -1,6 +1,6 @@
 ---
 name: pr-review-fixer
-description: Applies review findings to a Giano draft PR in its own worktree. In stage internal it takes the findings of the /code-review high skill verbatim, fixes the clear ones, records the ledger entry and archives the OpenSpec change the PR completes. In stage copilot it handles Copilot's review threads (fix, reply, resolve). Reports decisions instead of taking them. Started by the main session during /pr-pipeline finalize.
+description: Applies review findings to a Giano draft PR in its own worktree. In stage internal it takes the findings of the /code-review high skill verbatim, fixes the clear ones and records the ledger entry. In stage security it does the same with the /security-review findings, then archives the OpenSpec change the PR completes. In stage copilot it handles Copilot's review threads (fix, reply, resolve). Reports decisions instead of taking them. Started by the main session during /pr-pipeline finalize.
 model: inherit
 effort: high
 isolation: worktree
