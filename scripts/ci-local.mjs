@@ -406,7 +406,7 @@ export function evaluatePreflight(needs, probes) {
 			String(port),
 			`in use by ${who}, needed by ${jobs.join(", ")}`,
 			docker
-				? `a container publishes it: docker ps --filter publish=${port}, then stop that stack (docker compose -f deploy/docker-compose.e2e.yml down)`
+				? `a container publishes it (docker ps --filter publish=${port}): stop its stack, e.g. docker compose -f deploy/docker-compose.e2e.yml down`
 				: holder.pid
 					? `stop it: kill ${holder.pid}`
 					: `find and stop it: sudo lsof -nP -iTCP:${port} -sTCP:LISTEN`,
@@ -430,9 +430,19 @@ export function evaluatePreflight(needs, probes) {
 		const moved = subs.filter((s) => s.state === "+").map((s) => s.path);
 		const fix = "git submodule update --init --recursive";
 		if (missing.length > 0)
-			fail("submodules", missing.join(", "), "not checked out", fix);
+			fail(
+				"submodules",
+				`${missing.length} of ${subs.length}`,
+				`not checked out: ${missing.join(", ")}`,
+				fix,
+			);
 		if (moved.length > 0)
-			fail("submodules", moved.join(", "), "not at the recorded commit", fix);
+			fail(
+				"submodules",
+				`${moved.length} of ${subs.length}`,
+				`not at the recorded commit: ${moved.join(", ")}`,
+				fix,
+			);
 		if (missing.length === 0 && moved.length === 0)
 			ok("submodules", "all", "checked out at the recorded commits");
 	}
@@ -452,7 +462,7 @@ export function formatPreflight({ rows }) {
 	const mark = { ok: "ok  ", warn: "warn", fail: "FAIL" };
 	const width = Math.max(
 		0,
-		...rows.map((r) => `${r.check} ${r.subject}`.length),
+		...rows.map((r) => Math.min(40, `${r.check} ${r.subject}`.length)),
 	);
 	const lines = rows.map(
 		(r) =>
