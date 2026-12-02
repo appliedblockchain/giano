@@ -114,7 +114,8 @@ and the job's declared `env` and `needs.env` variables. Nothing else from the de
   only, never the checks, because the hook has a 60 s limit.
 - **Terminal pushes.** `.githooks/pre-push` runs the same `verify` for each pushed ref that updates a branch. The
   root `package.json` `prepare` script runs `git config core.hooksPath .githooks`, so `pnpm install` installs it. The
-  repository has no other git hooks.
+  repository has no other git hooks. A checkout with hooks of its own (`core.hooksPath` set elsewhere, or hooks in
+  `.git/hooks`) keeps them: `prepare` leaves it alone and prints how to install ours.
 - **Escape.** `GIANO_LOCAL_CI=skip` lets a push through without a stamp, with a warning. Claude may use it only when
   the developer says so.
 - **Commit statuses.** After a push through Claude, `post-bash` posts `local-ci/quick` or `local-ci/full`
@@ -179,17 +180,22 @@ Any other file is out of scope. The fix becomes a decision, or a follow-up sugge
 **Enforcement.** `pre-bash`, for a push from a subagent (`agent_id` set), runs the scope check on the commits being
 pushed (`origin/<branch>..<source>`). It denies when any commit touches an out-of-scope file, and lists the files.
 After the developer approves, the agent pushes with `GIANO_SCOPE_APPROVED=1` in that command. The check lives in
-`scripts/pr-guards.mjs scope --rev <source>`, so agents can run it before committing.
+`scripts/pr-guards.mjs scope --rev <source>`, so agents can run it before committing. A push with several refspecs is
+checked for each branch it updates. `pre-bash` runs before the command, so it denies a subagent's push in the same
+Bash call as a `git commit`, `rebase`, `reset` or other command that moves HEAD: their commits would go unchecked.
 
 ### D7. Test-integrity guard
 
 **The rule.** Each of these is always a decision, never a fix:
 - deleting a test file, removing a test case or an assertion;
-- adding `.skip`, `.only`, `.todo`, `xit`/`xdescribe`, `test.fails`;
+- adding `.skip`, `.only`, `.todo`, `.skipIf`/`.runIf`, a `skip`/`todo`/`only` option, `xit`/`xdescribe`,
+  `test.fails`;
 - adding a suppression: `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `eslint-disable`, `// slither-disable`,
   `nosemgrep`;
 - an entry in `security/accepted-findings.json`;
 - lowering a coverage threshold (`scripts/check-coverage.mjs`, Foundry and Vitest thresholds);
+- changing a test runner's config (Vitest, Jest, Playwright: thresholds, include/exclude, `testIgnore`, retries) or a
+  security scanner's (`.gitleaks.toml`, `slither.config.json`);
 - adding `continue-on-error`, `|| true` in a workflow, or removing a CI step.
 
 **Enforcement.** `pre-bash`, for a subagent's push, runs `scripts/pr-guards.mjs test-guard --rev <source>` on the
@@ -219,10 +225,12 @@ revert test, not a fuzzy judgement of risk.
   - `major-release`: a changeset with a `major` bump, because a published npm version can't be unpublished.
 - **Labels.** Finalize starts by classifying the PR and setting `door:one-way` or `door:two-way`
   (`node scripts/pr-door.mjs label <PR>`), so reviewers can filter on it.
-- **The gate.** `ready` computes the door from the current diff, so a later push that adds a migration is caught. A
-  one-way PR needs a human reviewer before it may leave draft: a requested user or team other than Copilot, or a
-  human review already given. At step 7, the session asks the developer whom to request and runs
-  `gh pr edit <PR> --add-reviewer <login>`.
+- **The gate.** `ready` computes the door from the current diff, so a later push that adds a migration is caught. It
+  reads the PR's files from `gh api pulls/<PR>/files` (GitHub refuses `gh pr diff` for a large PR) and fails closed
+  when the list cannot be read or is shorter than the PR's file count. A one-way PR needs a human reviewer before it
+  may leave draft: a requested user or team other than Copilot, or an approving or change-requesting review, by
+  someone other than the PR's author (the Copilot stage's replies are the author's comment reviews). At step 7, the
+  session asks the developer whom to request and runs `gh pr edit <PR> --add-reviewer <login>`.
 - **Override.** When the developer decides that a matched rule doesn't apply ("this infra change is a comment"), the
   session records `record <PR> --stage door --sha <head> --outcome two-way --rules <ids> --notes "<their reason>"`. The
   override covers those rule ids only. A new one-way rule matched later needs its own decision. Agents never record an
