@@ -45,18 +45,18 @@
 
 - [x] 4.1 wallet-web: the invite consent screen, with the dApp origin, the label and the warning.
 - [x] 4.2 wallet-web: a "Pending members" section in Manage, with label, device, browser, provider, time, fingerprint, the warning, approve and decline.
-- [x] 4.3 wallet-web: the join screen for `#invite=` links. It reads and clears the fragment, shows who the invite is for, creates the passkey, shows the fingerprint and the status, and marks the device after approval.
+- [x] 4.3 wallet-web: the join screen for `#invite=` links. It reads and clears the fragment, creates the passkey, then shows who the invite is for (the label comes with the claim), the fingerprint and the status. It marks the device after approval only on the device that set up the passkey; elsewhere a used link says so. A link whose token does not parse says the link is not valid.
 - [x] 4.4 paymaster-admin: the member-invites switch and lifetime in the tenant page and editor, with the risk statement.
 
 ## 5. End-to-end coverage and docs
 
-- [ ] 5.1 Test dApp: a button that sends `giano_inviteMember` with a label and logs the result.
-- [ ] 5.2 e2e:
+- [x] 5.1 Test dApp: a button that sends `giano_inviteMember` with a label and logs the result.
+- [x] 5.2 e2e:
   - a platform admin turns invites on;
-  - the admin invites from the dApp, then closes the browser;
-  - a second browser joins from the link;
+  - the admin invites from the dApp, then closes the dApp page;
+  - a second browser joins from the link, closes the page, and opens the link again later;
   - the admin returns, sees the pending member and approves;
   - the member signs in and transacts.
-- [ ] 5.3 e2e refusals: invites off (no consent screen, `4200`), cancel then join, a spent link, an expired invite, a decline, and a token on the other tenant.
-- [ ] 5.4 Docs: the level-1 deviations in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (WM-19, WM-20, WM-21, WM-39, WM-40), and member invites in `specs/INTEGRATION.md` (delivering the link, what the token is, and the risk the tenant accepts).
+- [x] 5.3 e2e refusals: invites off (no consent screen, `4200`), invites turned off with an invite open, cancel then join, a spent link opened in another browser (the used-link warning), a decline, and a token on the other tenant. An expired invite is covered by the wallet-api tests (2.6), because an e2e run cannot age an invite past its one-hour minimum.
+- [x] 5.4 Docs: the level-1 deviations in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (WM-19, WM-20, WM-21, WM-39, WM-40), and member invites in `specs/INTEGRATION.md` (delivering the link, what the token is, and the risk the tenant accepts).
 - [ ] 5.5 Run the wallet-api, wallet-kit, wallet-core and connector tests, the typecheck, lint and e2e, then open the stack's PRs on top of the PS-1 stack.

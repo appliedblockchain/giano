@@ -436,6 +436,77 @@ The full request/response shapes are in the OpenAPI document (`/docs`), and
 In practice you rarely drive these endpoints by hand: the wallet SDK below packages the whole
 management flow as a headless controller, and both Giano wallet UIs are built on it.
 
+### Member invites (security level 1)
+
+Adding a passkey is a real-time ceremony by default (level 0): the user's two devices are online
+together and the user compares a fingerprint on both. An organisation whose wallet is shared by its
+team cannot always do that: a member registers with your app, and the wallet's admin may not be
+reachable for days. Member invites (level 1) let the admin invite the member from your app, and
+approve the member's passkey later. A Giano platform admin turns them on for your tenant on request
+(`memberInvites`); they are off otherwise.
+
+**The flow:**
+
+1. Your app asks the signed-in admin to invite a member, from a user gesture:
+
+   ```ts
+   const { inviteUrl, expiresAt } = await provider.inviteMember({
+     label: "Maria (maria@example.com)", // display only: what the admin sees
+   });
+   ```
+
+   The wallet shows the admin your origin and the label, with what approving means. On confirm, it
+   resolves with the link. It rejects with `4200` (`data.reason: "invites-not-enabled"`) when your
+   tenant does not allow invites, `4001` when the admin declines, `4100` when your app is not
+   connected or the wallet is signed out, and `-32602` when the label is not 1 to 120 characters of
+   text without control or formatting characters.
+2. **Your app delivers `inviteUrl` to the member**, for example by email. It is
+   `https://<wallet origin>/#invite=<token>`. The token alone identifies the invite, on your wallet
+   origin only, and it is single-use. Treat it like a password-reset link: send it to the member
+   only, do not log it, and do not pass it to analytics. The passkey must be created on the wallet
+   origin, so if your email links to a page of your own, that page must send the member on to
+   `inviteUrl` with the fragment intact, and carry the token in a fragment itself, never in the
+   query string (`https://app/go?to=<inviteUrl>` puts it in server logs and the `Referer` header).
+   Keep analytics and third-party scripts off that page: they can read `location.href`, fragment
+   included. Your backend, your email provider and its logs hold the token until it is used, so
+   keep them to the access you give password-reset links.
+3. The member opens the link and creates a passkey. It stays inert: not an owner, not able to sign
+   in. Their screen shows its fingerprint and that it waits for the admin. The device that created
+   the passkey remembers the invite, so the member can close the page and open the link again
+   later on that device. Opened anywhere else, a link already used says so, and tells the member to
+   warn the admin.
+4. The next time the admin opens Manage, they see the member under **Pending members**, with your
+   label, the device, browser and passkey provider it was set up on, and its fingerprint. Approving
+   signs `addOwnerPublicKey` with the admin's passkey on every network, sponsored as wallet
+   management. The admin can also decline it, or cancel an invite no one has used.
+5. The member signs in with their passkey, to the admin's wallet.
+
+**What your app learns:** the link and its expiry. Not the owner set and not the names. Holding the
+token, your app can also read the invite's state (`open`, `waiting`, `approved`, `declined` or
+`expired`) from `POST /v1/wallet/pending-additions/invite/status`, as the member's screen does.
+
+**Identity:** an approved member's passkey is a credential of the wallet's user, so `/v1/me`
+returns that user's `externalUserId` for every member. The member's passkey is named after your
+label, which is how members of one wallet are told apart.
+
+**The risk you accept.** At level 1 the admin approves without the live fingerprint comparison of
+level 0. Whoever uses an invite link before the member, for example from a forwarded email or a
+compromised inbox, puts their own passkey in front of the admin, and becomes an owner with full
+control of the wallet if the admin approves it. Mitigations: invites are single-use (the real
+member, opening a link someone else used, is told so and asked to warn the admin), expire, can be
+cancelled, and show the device and fingerprint at approval. An invite no one used expires after
+your tenant's lifetime (7 days by default). Once a passkey is set up, the deadline restarts, so a
+member can wait up to twice the lifetime for approval. Removing a passkey or revoking the admin's
+sessions closes the admin's open invites. Tell your admins to confirm the fingerprint with the
+member by another channel, such as a call, before approving.
+
+**For a bring-your-own wallet**, the same steps are `POST /v1/wallet/pending-additions` with
+`{ kind: "invite", label }`, `GET /v1/wallet/pending-additions?kind=invite`, the claim and fill
+endpoints with `{ inviteToken }`, `POST /v1/wallet/pending-additions/invite/status`, and the
+existing complete and decline endpoints. wallet-kit packages them: the host answers
+`giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
+`cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`.
+
 ### Transaction descriptions on the review screen
 
 The wallet explains a transaction in words before asking for a passkey — "Send 10.5 USDC to

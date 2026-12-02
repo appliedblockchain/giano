@@ -45,6 +45,28 @@ Deviations and open items:
 - **WM-61.** The bring-your-own reference implements viewing, adding a passkey on the same device and
   removing; it does not implement the second-device claim, adding an account, or renaming.
 
+**Security level 1: member invites** (openspec `member-invites`, PS-3). A tenant a platform admin
+opts in (`memberInvites.enabled`) also lets the wallet's admin invite a member who is not online at
+the same time. Level 0, the flow this document specifies, stays the default and keeps every
+requirement below. At level 1, and only for a member invite:
+
+- **WM-19.** The invite is opened by the admin's authenticated session, as required, but it lives for
+  the tenant's `memberInvites.ttlSeconds` (7 days by default, at most 30) instead of minutes, and it
+  is reached by a 32-byte token in the invite link instead of a short claim code. The deadline
+  restarts when the member's passkey arrives, so a pending member can wait up to twice the lifetime. The token is
+  single-use and stored only as a hash; the member's passkey stays inert until the admin signs, as
+  required.
+- **WM-20, WM-21.** The fingerprint is shown to both sides: on the member's join screen, on the
+  device that set up the passkey, and on the admin's approval screen with a warning that approving gives full control of the wallet. Comparing
+  them by another channel is advised, not enforced: the admin can approve without a live
+  comparison. This is the residual risk the tenant accepts: whoever uses an invite link before the
+  member puts their passkey in front of the admin, and becomes an owner if the admin approves it.
+- **WM-39, WM-40.** `giano_inviteMember` takes a display-only label from the application and returns
+  the invite link to it, so the application can deliver it. It is a request of its own: opening the
+  management interface still accepts nothing and returns nothing, and the application never learns
+  the owner set or any name. Holding the token, it can read the invite's state, as the member's
+  screen does.
+
 > **Numbering.** Requirements are `WM-nn`, globally unique within this document. They are unrelated
 > to the `BR-nn`, `MC-nn` and `R-nn` series, which are cited here rather than restated. The
 > cross-chain behaviour of an owner change is specified in
