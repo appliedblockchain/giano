@@ -72,7 +72,14 @@ export function scopeViolations({ prFiles, agentFiles }) {
 
 /** Added-line patterns that skip, narrow or silence a test or a check. */
 export const WEAKENING = [
-	[/\.(skip|only|todo)\s*\(/, "skips or narrows tests (.skip/.only/.todo)"],
+	[
+		/\.(skip|only|todo)\s*\(|\.(skipIf|runIf)\b/,
+		"skips or narrows tests (.skip/.only/.todo/.skipIf/.runIf)",
+	],
+	[
+		/\b(skip|todo|only)\s*:\s*(true|['"`])/,
+		"skips or narrows tests (a skip/todo/only option)",
+	],
 	[/\b(xit|xdescribe|xtest)\s*\(/, "skips tests (xit/xdescribe)"],
 	[/\btest\.fails\s*\(/, "marks a test as expected to fail"],
 	[/\bvm\.skip\s*\(/, "skips a Foundry test (vm.skip)"],
@@ -96,12 +103,16 @@ export const GUARDED_FILES = [
 	],
 	[/^scripts\/check-coverage\.mjs$/, "changes coverage thresholds"],
 	[
-		/(^|\/)(vitest|vite|jest)\.config\.[cm]?[jt]s$/,
-		"changes a test runner config (thresholds, include/exclude)",
+		/(^|\/)(vitest|vite|jest|playwright)\.config\.[cm]?[jt]s$/,
+		"changes a test runner config (thresholds, include/exclude, testIgnore, retries)",
 	],
 	[/(^|\/)foundry\.toml$/, "changes the Foundry config"],
 	[/^\.github\/workflows\//, "changes a CI workflow"],
 	[/(^|\/)biome\.jsonc?$/, "changes the lint config"],
+	[
+		/(^|\/)(\.gitleaks\.toml|slither\.config\.json)$/,
+		"changes a security scanner's config",
+	],
 ];
 
 /** Test cases declared in a file's text: it()/test() (incl. .each) and Foundry `function test…`. */

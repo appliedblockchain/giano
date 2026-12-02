@@ -116,6 +116,28 @@ describe("test integrity", () => {
 		]);
 		assert.equal(found.length, 4);
 	});
+	// Built from parts, so that this file's own lines do not trip the guard on a push.
+	it("flags conditional skips and skip options", () => {
+		const lines = [
+			`it.${"skipIf"}(true)('x', f)`,
+			`describe.${"runIf"}(false)('y', f)`,
+			`test('z', { ${"skip"}: true }, f)`,
+			`it('w', { ${"todo"}: "later" }, f)`,
+			`test('v', { ${"only"}: true }, f)`,
+		];
+		const found = testGuardFindings([
+			change({ path: "src/a.test.ts", added: lines }),
+		]);
+		assert.equal(found.length, lines.length, found.join("\n"));
+	});
+	it("flags the Playwright and security scanner configs", () => {
+		const found = testGuardFindings([
+			change({ path: "e2e/playwright.config.ts" }),
+			change({ path: ".gitleaks.toml" }),
+			change({ path: "packages/contracts/slither.config.json" }),
+		]);
+		assert.equal(found.length, 3, found.join("\n"));
+	});
 	it("flags guarded files", () => {
 		const found = testGuardFindings([
 			change({ path: "security/accepted-findings.json" }),
