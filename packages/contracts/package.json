@@ -47,6 +47,7 @@
 		"timelock.ts"
 	],
 	"publishConfig": {
+		"@appliedblockchain:registry": "https://npm.pkg.github.com",
 		"registry": "https://npm.pkg.github.com",
 		"access": "restricted"
 	},
