@@ -644,18 +644,23 @@ test("a failed preflight runs nothing, writes no stamp and exits 3", async () =>
 });
 
 test("--jobs N runs quick jobs in parallel", async () => {
-	const { repo } = tempRepo();
-	const sleep = node("setTimeout(() => {}, 600)");
+	const { dir, repo } = tempRepo();
+	// Each job marks that it started, then waits for all three marks: it passes only when the
+	// three run at the same time, so a serial run fails the first job (no timing assumptions).
+	const meet = node(`
+		const fs = require("fs"), path = require("path");
+		fs.writeFileSync(path.join(process.env.D, process.env.ID), "");
+		const until = Date.now() + 15000;
+		const wait = () => fs.readdirSync(process.env.D).length >= 3 ? process.exit(0)
+			: Date.now() > until ? process.exit(1) : setTimeout(wait, 20);
+		wait();`);
+	const meetDir = join(dir, "meet");
+	mkdirSync(meetDir);
 	const jobs = ["a", "b", "c"].map((id) =>
-		job(id, { run: [{ name: id, cmd: sleep }] }),
+		job(id, { env: { D: meetDir, ID: id }, run: [{ name: id, cmd: meet }] }),
 	);
-	const started = Date.now();
 	const r = await runMain(repo, ["--jobs", "3"], { jobs });
 	assert.equal(r.code, 0, r.err);
-	assert.ok(
-		Date.now() - started < 1700,
-		"three 600 ms jobs took as long as running them in series",
-	);
 });
 
 test("a background process a step leaves behind is ended with the step", async () => {
