@@ -419,6 +419,21 @@ const ghJson = (args, cwd) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The directory a long wait runs from: the clone's main worktree. A wait can outlive the worktree
+ * the push came from (an agent's or a scratch worktree is often removed right after pushing), and
+ * every `gh` and `git` call in a removed directory fails with ENOENT. Falls back to `cwd`.
+ */
+export function waitHome(cwd) {
+	const common = tryRun(
+		"git",
+		["rev-parse", "--path-format=absolute", "--git-common-dir"],
+		cwd,
+	)?.trim();
+	if (!common) return cwd;
+	return common.endsWith("/.git") ? common.slice(0, -"/.git".length) : cwd;
+}
+
 function stateDir(cwd) {
 	const common = run(
 		"git",
@@ -640,6 +655,7 @@ function nudgeFor(cwd) {
 async function onWait(input) {
 	const cwd = input.cwd;
 	for (const ev of classify(input.tool_input?.command ?? "")) {
+		const home = waitHome(ev.cwd ? resolve(cwd, ev.cwd) : cwd);
 		if (ev.kind === "push" || (ev.kind === "arm" && ev.stage === "ci")) {
 			let pr;
 			if (ev.kind === "arm") pr = prView(ev.pr, cwd);
@@ -659,9 +675,9 @@ async function onWait(input) {
 			return ciWait({
 				number: pr.number,
 				sha: pr.pushed || pr.headRefOid,
-				cwd,
-				nudge: nudgeFor(cwd),
-				finalizing: (n) => existsSync(join(stateDir(cwd), `${n}.finalizing`)),
+				cwd: home,
+				nudge: nudgeFor(home),
+				finalizing: (n) => existsSync(join(stateDir(home), `${n}.finalizing`)),
 			});
 		}
 		if (
@@ -670,7 +686,7 @@ async function onWait(input) {
 		) {
 			const pr = prView(ev.pr ?? currentBranch(cwd), cwd);
 			if (!pr || optedOut(pr)) continue;
-			return copilotWait({ number: pr.number, cwd, since: Date.now() });
+			return copilotWait({ number: pr.number, cwd: home, since: Date.now() });
 		}
 	}
 	return { code: 0 };

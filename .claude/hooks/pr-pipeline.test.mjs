@@ -26,6 +26,7 @@ import {
 	taskCounts,
 	tokenize,
 	touchedChanges,
+	waitHome,
 } from "./pr-pipeline.mjs";
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), "pr-pipeline.mjs");
@@ -1036,5 +1037,21 @@ describe("lock, unlock and arm", () => {
 		const r = cli(tmpdir(), "arm", "ci", "7");
 		assert.equal(r.status, 0);
 		assert.match(r.stdout, /armed ci wait for PR #7/);
+	});
+});
+
+describe("waitHome", () => {
+	it("runs waits from the main worktree, which outlives an agent's worktree", () => {
+		const { root, work } = repoWithRemote();
+		const wt = join(root, "agent-wt");
+		git(work, "worktree", "add", "-q", "--detach", wt);
+		const real = (p) =>
+			execFileSync("realpath", [p], { encoding: "utf8" }).trim();
+		assert.equal(real(waitHome(wt)), real(work));
+		assert.equal(real(waitHome(work)), real(work));
+	});
+	it("falls back to the directory when it is not a repository", () => {
+		const dir = mkdtempSync(join(tmpdir(), "not-a-repo-"));
+		assert.equal(waitHome(dir), dir);
 	});
 });
