@@ -1,0 +1,29 @@
+# Tasks
+
+## 1. Local CI runner (D1–D3)
+
+- [ ] 1.1 Add `scripts/ci-local.jobs.mjs`: one entry per locally runnable job of `ci.yml`, `e2e.yml`, `docker.yml` and `determinism.yml`, with the CI job's own commands, paths, tier, needs and env. Mark `githubOnly` jobs with a reason.
+- [ ] 1.2 Add `scripts/ci-local.mjs`: job selection, preflight (D2), minimal environment, sequential and `--jobs N` runs, logs, stamps, `verify --tier --rev --json`, `--list`, `--preflight`, `--keep-going`. Refuses to stamp a dirty tracked tree.
+- [ ] 1.3 Add `scripts/check-ci-local.mjs` (drift check, D1) and a `ci.yml` job for it, in `ci-passed` needs.
+- [ ] 1.4 Add `.githooks/pre-push` (D3) and the root `prepare` script that sets `core.hooksPath`.
+- [ ] 1.5 Tests (`node --test`) for selection, preflight failures (missing tool, port in use, Docker down, stale node_modules, missing variable), the minimal environment, stamping and dirty-tree refusal, `verify` by tree, the drift check, and the git hook.
+Verify: `node scripts/ci-local.mjs --tier quick` passes on this branch, and its stamp is accepted by `verify`.
+
+## 2. Pipeline hooks and ledger (D3, D5–D7)
+
+- [ ] 2.1 `pre-bash`: deny a push without a quick stamp (`verify`), with the `GIANO_LOCAL_CI=skip` escape. For subagents, also the scope guard and the test-integrity guard, with their approval variables.
+- [ ] 2.2 `post-bash`: post the `local-ci/<tier>` commit status for a pushed commit whose tree has a stamp.
+- [ ] 2.3 `scripts/pr-ledger.mjs`: a `security` stage (label `ai-review:security`), `scope` and `test-guard` commands, and `ready` requiring a security review and the `local-ci/full` status.
+- [ ] 2.4 Tests for each.
+
+## 3. Workflows (D4)
+
+- [ ] 3.1 `docker.yml`, `e2e.yml`, `codeql.yml`: add `ready_for_review` and `labeled`, and skip drafts without `ci:full`. Keep `main`, tags and the schedule unchanged.
+- [ ] 3.2 Create the `ci:full` and `ai-review:security` labels.
+Verify: `node scripts/check-ci-gate.mjs` passes. A push to the draft runs `ci.yml` only, and adding `ci:full` starts the heavy workflows.
+
+## 4. Skill, agents and guidance
+
+- [ ] 4.1 The `pr-pipeline` skill: the security stage (D5), local CI before every push, the scope and test-integrity rules, the ready conditions.
+- [ ] 4.2 `pr-ci-fixer` and `pr-review-fixer`: run the quick tier before pushing, and the two guards.
+- [ ] 4.3 `AGENTS.md`: local CI before pushing (`node scripts/ci-local.mjs`), drafts and `ci:full`, the security review.
