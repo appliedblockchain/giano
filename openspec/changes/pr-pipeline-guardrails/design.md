@@ -188,7 +188,7 @@ Bash call as a `git commit`, `rebase`, `reset` or other command that moves HEAD:
 
 **The rule.** Each of these is always a decision, never a fix:
 - deleting a test file, removing a test case or an assertion;
-- adding `.skip`, `.only`, `.todo`, `.skipIf`/`.runIf`, a `skip`/`todo`/`only` option, `xit`/`xdescribe`,
+- adding `.skip`, `.only`, `.todo`, a `skipIf` or `runIf` modifier, a `skip`/`todo`/`only` option, `xit`/`xdescribe`,
   `test.fails`;
 - adding a suppression: `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `eslint-disable`, `// slither-disable`,
   `nosemgrep`;

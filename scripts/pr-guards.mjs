@@ -73,8 +73,8 @@ export function scopeViolations({ prFiles, agentFiles }) {
 /** Added-line patterns that skip, narrow or silence a test or a check. */
 export const WEAKENING = [
 	[
-		/\.(skip|only|todo)\s*\(|\.(skipIf|runIf)\b/,
-		"skips or narrows tests (.skip/.only/.todo/.skipIf/.runIf)",
+		/\.(skip|only|todo|skipIf|runIf)\s*\(/,
+		"skips or narrows tests (skip, only, todo, skipIf, runIf)",
 	],
 	[
 		/\b(skip|todo|only)\s*:\s*(true|['"`])/,
