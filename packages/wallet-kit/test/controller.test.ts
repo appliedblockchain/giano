@@ -58,6 +58,8 @@ function harness({
 	>,
 	credentials = [credentialA] as RegistryCredential[],
 	preflight = { state: "sponsored" } as SponsorshipPreflight,
+	/** Per chain, over `preflight`. */
+	preflights = {} as Record<number, SponsorshipPreflight>,
 	session = "token" as string | null,
 } = {}) {
 	/** Ordered record of everything consequential, for ordering assertions. */
@@ -151,7 +153,7 @@ function harness({
 			isAccountDeployed: async () => chain.deployed,
 			checkSponsorship: vi.fn(async () => {
 				events.push(`preflight:${chainId}`);
-				return preflight;
+				return preflights[chainId] ?? preflight;
 			}),
 			externalUserId: "user",
 		} as unknown as WalletRuntime;
@@ -342,6 +344,57 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
 			0,
 		);
+	});
+
+	it("goes on to the ceremony when the first chain refuses but a later one sponsors", async () => {
+		const notOnThisChain: SponsorshipPreflight = {
+			state: "refused",
+			reason: "sponsorship-disabled",
+			message: "this tenant is not registered on the paymaster",
+			ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+		};
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: { 31337: notOnThisChain },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(() => h.depositPasskey.mock.calls.length > 0);
+		expect(h.events).toContain("preflight:31338");
+		expect(h.controller.flow?.type).not.toBe("refused");
+	});
+
+	it("refuses before the ceremony only when every chain refuses, reporting the tenant's own reason", async () => {
+		const notOnThisChain: SponsorshipPreflight = {
+			state: "refused",
+			reason: "sponsorship-disabled",
+			message: "this tenant is not registered on the paymaster",
+			ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+		};
+		const notSponsored: SponsorshipPreflight = {
+			state: "refused",
+			reason: "wallet-management-not-sponsored",
+			message: "off",
+			ruleResults: [],
+		};
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: { 31337: notOnThisChain, 31338: notSponsored },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "refused"));
+		expect(h.controller.flow).toMatchObject({
+			type: "refused",
+			reason: "wallet-management-not-sponsored",
+		});
+		expect(h.depositPasskey).not.toHaveBeenCalled();
 	});
 
 	it("writes the chain before the registry binds, and binds only the chains that confirmed (WM-15, WK-18)", async () => {
@@ -619,6 +672,25 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 		h.controller.startAddAddress();
 		await settle(flowIs(h, "address", "input"));
 	}
+
+	it("reaches the address input when the first chain refuses but a later one sponsors", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesA, bytesB] },
+			},
+			preflights: {
+				31337: {
+					state: "refused",
+					reason: "sponsorship-disabled",
+					message: "this tenant is not registered on the paymaster",
+					ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+				},
+			},
+		});
+		await toInput(h);
+		expect(h.events).toContain("preflight:31338");
+	});
 
 	it("validates the address: checksum, format, and not the wallet itself (WM-25)", async () => {
 		const h = harness();

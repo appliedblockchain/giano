@@ -1,7 +1,11 @@
 import { encodeAddOwnerPublicKey } from "@appliedblockchain/giano-wallet-core";
 import { pad } from "viem";
-import type { SponsorshipPreflight, WalletRuntime } from "../runtimes";
-import { ensureAccount } from "./apply-owner-change";
+import type {
+	SponsorshipPreflight,
+	WalletRuntime,
+	WalletRuntimes,
+} from "../runtimes";
+import { ensureAccount, isPaymasterTenantRefusal } from "./apply-owner-change";
 
 /**
  * Asks the rules engine whether a wallet-management operation would be sponsored, BEFORE
@@ -32,4 +36,40 @@ export async function preflightManagement({
 		to: walletAddress,
 		data: encodeAddOwnerPublicKey(zero, zero),
 	});
+}
+
+/**
+ * {@link preflightManagement} across the served chains, for the add flows, which ask once before
+ * the passkey ceremony. A refusal on one chain says nothing of the others (the tenant's
+ * sponsorship settings are stored per chain, and its balance comes from each chain's ledger), so
+ * the flow is refused only when every chain refuses. Any other answer lets it go on, and
+ * `applyOwnerChange` then asks each chain again before it sends.
+ *
+ * When every chain refuses, the reported refusal is one about the tenant's settings over one about
+ * a paymaster that has not registered the tenant, as `applyOwnerChange` reports it.
+ */
+export async function preflightManagementOnAnyChain({
+	runtimes,
+	walletAddress,
+}: {
+	runtimes: WalletRuntimes;
+	walletAddress: `0x${string}`;
+}): Promise<SponsorshipPreflight> {
+	let refusal: Extract<SponsorshipPreflight, { state: "refused" }> | undefined;
+	let other: SponsorshipPreflight | undefined;
+	for (const chainId of runtimes.servedChainIds) {
+		const result = await preflightManagement({
+			runtime: runtimes.runtimeFor(chainId),
+			walletAddress,
+		});
+		if (result.state === "sponsored") return result;
+		if (result.state === "refused") {
+			if (
+				!refusal ||
+				(!isPaymasterTenantRefusal(result) && isPaymasterTenantRefusal(refusal))
+			)
+				refusal = result;
+		} else other ??= result;
+	}
+	return other ?? refusal ?? { state: "not-applicable" };
 }
