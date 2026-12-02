@@ -373,3 +373,76 @@ describe("migration 0007_tenant_lifecycle", () => {
 		]);
 	});
 });
+
+/**
+ * 0016 adds member invites. Existing pending additions are level-0 device slots and must stay
+ * valid, every tenant starts with invites off, and a slot is reached by exactly one of a claim
+ * code and an invite token.
+ */
+describe("migration 0016_member_invites", () => {
+	let container: StartedPostgreSqlContainer;
+	let client: pg.Client;
+	let tenantId: string;
+	let userId: string;
+
+	beforeAll(async () => {
+		container = await new PostgreSqlContainer("postgres:17-alpine").start();
+		await runMigrations(container.getConnectionUri(), upTo("0015"));
+		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await client.connect();
+		const { rows } = await client.query(
+			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
+       VALUES ('acme', 'https://wallet.acme.app', 'wallet.acme.app', 'Acme', ARRAY['https://wallet.acme.app'])
+       RETURNING id`,
+		);
+		tenantId = rows[0].id;
+		const user = await client.query(
+			`INSERT INTO users (tenant_id, external_id) VALUES ($1, 'user-1') RETURNING id`,
+			[tenantId],
+		);
+		userId = user.rows[0].id;
+		await client.query(
+			`INSERT INTO pending_additions (tenant_id, user_id, wallet_address, claim_code, expires_at)
+       VALUES ($1, $2, '0x${"c".repeat(40)}', 'ABCD1234', now() + interval '5 minutes')`,
+			[tenantId, userId],
+		);
+	}, 120_000);
+
+	afterAll(async () => {
+		await client?.end();
+		await stopPostgres(container);
+	});
+
+	it("keeps existing slots as device slots, and turns invites off for every tenant", async () => {
+		expect(
+			await runMigrations(container.getConnectionUri(), upTo("0016")),
+		).toEqual(["0016_member_invites.sql"]);
+		const slot = await client.query(
+			`SELECT kind, label, invite_token_hash, claim_code FROM pending_additions`,
+		);
+		expect(slot.rows[0]).toEqual({
+			kind: "device",
+			label: null,
+			invite_token_hash: null,
+			claim_code: "ABCD1234",
+		});
+		const tenant = await client.query(`SELECT member_invites FROM tenants`);
+		expect(tenant.rows[0].member_invites).toEqual({ enabled: false });
+	});
+
+	it("requires exactly one of a claim code and an invite token", async () => {
+		const insert = (code: string | null, hash: string | null) =>
+			client.query(
+				`INSERT INTO pending_additions (tenant_id, user_id, wallet_address, claim_code, invite_token_hash, kind, expires_at)
+         VALUES ($1, $2, '0x${"c".repeat(40)}', $3, $4, 'invite', now() + interval '7 days')`,
+				[tenantId, userId, code, hash],
+			);
+		await expect(insert(null, null)).rejects.toThrow(
+			/pending_additions_route_check/,
+		);
+		await expect(insert("WXYZ9876", "hash-1")).rejects.toThrow(
+			/pending_additions_route_check/,
+		);
+		await expect(insert(null, "hash-2")).resolves.toBeDefined();
+	});
+});

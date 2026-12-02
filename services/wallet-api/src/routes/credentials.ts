@@ -3,13 +3,20 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
-import { credentials, walletManagementLog } from "../db/schema.js";
+import {
+	credentials,
+	pendingAdditions,
+	tenants,
+	walletManagementLog,
+} from "../db/schema.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { ApiError } from "../plugins/error-handler.js";
 import type { ChainRegistry } from "../services/chains.js";
+import { closeMemberInvites } from "../services/member-invites.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
 import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionService } from "../services/sessions.js";
+import { memberInvitesOf } from "../services/tenants.js";
 
 /**
  * Identity ALWAYS comes from the session — no endpoint accepts a userId in the URL
@@ -71,15 +78,31 @@ export default async function credentialRoutes(
 						externalUserId: z.string(),
 						walletAddress: z.string(),
 						credentialId: z.string(),
+						/**
+						 * What the session's tenant allows, for a wallet deciding what to offer. Member
+						 * invites: whether the wallet may answer `giano_inviteMember` (openspec member-invites).
+						 */
+						tenant: z.object({
+							memberInvites: z.object({
+								enabled: z.boolean(),
+								ttlSeconds: z.number(),
+							}),
+						}),
 					}),
 				},
 			},
 		},
 		async (request) => {
 			const session = requireSessionOf(request);
-			const credential = await db.query.credentials.findFirst({
-				where: eq(credentials.id, session.credentialId),
-			});
+			const [credential, tenant] = await Promise.all([
+				db.query.credentials.findFirst({
+					where: eq(credentials.id, session.credentialId),
+				}),
+				db.query.tenants.findFirst({
+					columns: { memberInvites: true },
+					where: eq(tenants.id, session.tenantId),
+				}),
+			]);
 			// A session references its credential by foreign key, so the row exists.
 			if (!credential) {
 				throw new Error(
@@ -90,6 +113,7 @@ export default async function credentialRoutes(
 				externalUserId: session.externalUserId,
 				walletAddress: session.walletAddress,
 				credentialId: credential.credentialId,
+				tenant: { memberInvites: memberInvitesOf(tenant?.memberInvites) },
 			};
 		},
 	);
@@ -292,6 +316,17 @@ export default async function credentialRoutes(
 				.where(eq(credentials.id, row.id));
 			// WM-30/WM-31: a removed owner's sessions end now, not at their natural expiry.
 			await sessions.revokeAllForCredential(row.id);
+			// Removing a passkey is how a user evicts whoever held it: the member invites opened for
+			// this wallet close too (openspec member-invites).
+			await closeMemberInvites(
+				db,
+				session.tenantId,
+				and(
+					eq(pendingAdditions.userId, session.userId),
+					eq(pendingAdditions.walletAddress, row.walletAddress),
+				),
+				"credential-removed",
+			);
 			await db.insert(walletManagementLog).values({
 				tenantId: session.tenantId,
 				userId: session.userId,

@@ -1,25 +1,25 @@
 ## 1. Tenant switch and storage (wallet-api)
 
-- [ ] 1.1 Migration: `tenants.member_invites` (default off); `pending_additions.kind`, `label` and `invite_token_hash`; `claim_code` made nullable, with a check that requires exactly one of the code and the token hash.
-- [ ] 1.2 Add `memberInvites` (`enabled`, `ttlSeconds` between 1 hour and 30 days, default 7 days) to the tenant field schema, the platform `PATCH`, the tenant view and the tenant history. The tenant admin API cannot write it.
-- [ ] 1.3 Return `tenant.memberInvites` from `GET /v1/me`.
-- [ ] 1.4 Add `PENDING_INVITE_MAX_OPEN_PER_USER` (default 20) to `config.ts`.
-- [ ] 1.5 Tests: the platform patch with `If-Match` and the history record; the tenant key refused; defaults; the migration on existing pending additions.
+- [x] 1.1 Migration: `tenants.member_invites` (default off); `pending_additions.kind`, `label` and `invite_token_hash`; `claim_code` made nullable, with a check that requires exactly one of the code and the token hash.
+- [x] 1.2 Add `memberInvites` (`enabled`, `ttlSeconds` between 1 hour and 30 days, default 7 days) to the tenant field schema, the platform `PATCH`, the tenant view and the tenant history. The tenant admin API cannot write it.
+- [x] 1.3 Return `tenant.memberInvites` from `GET /v1/me`.
+- [x] 1.4 Add `PENDING_INVITE_MAX_OPEN_PER_USER` (default 20) to `config.ts`.
+- [x] 1.5 Tests: the platform patch with `If-Match` and the history record; the tenant key refused; defaults; the migration on existing pending additions.
 
 ## 2. Invites in wallet-api
 
-- [ ] 2.1 `POST /v1/wallet/pending-additions` with `{ kind: "invite", label }`:
+- [x] 2.1 `POST /v1/wallet/pending-additions` with `{ kind: "invite", label }`:
   - session binding, and refusal with `403 invites-not-enabled`;
   - label validation;
   - a 32-byte token, stored as its sha256 hash;
   - the deadline from `ttlSeconds`;
   - the separate cap (`429`);
   - a `pending-opened` audit record with `kind: "invite"`.
-- [ ] 2.2 Claim and fill accept `{ inviteToken }` (exactly one of token and code), with a lookup by hash and tenant. Claim returns the label. Fill spends the token and restarts the deadline at the fill time, and keeps every existing check.
-- [ ] 2.3 `POST /v1/wallet/pending-additions/invite/status` (no session, ceremony rate limit), which returns only the state.
-- [ ] 2.4 `GET /v1/wallet/pending-additions?kind=invite`, which lists the session user's open and filled invites, with device, browser, provider and public key.
-- [ ] 2.5 Completion names the credential after the invite's label. Decline with reason `cancelled` closes an open invite.
-- [ ] 2.6 Tests:
+- [x] 2.2 Claim and fill accept `{ inviteToken }` (exactly one of token and code), with a lookup by hash and tenant. Claim returns the label. Fill spends the token and restarts the deadline at the fill time, and keeps every existing check.
+- [x] 2.3 `POST /v1/wallet/pending-additions/invite/status` (no session, ceremony rate limit), which returns only the state.
+- [x] 2.4 `GET /v1/wallet/pending-additions?kind=invite`, which lists the session user's open and filled invites, with device, browser, provider and public key.
+- [x] 2.5 Completion names the credential after the invite's label. Decline with reason `cancelled` closes an open invite.
+- [x] 2.6 Tests:
   - the full flow, with no session for the member;
   - a token on another tenant;
   - a spent token;
@@ -30,7 +30,7 @@
   - the cap;
   - the status answers;
   - the token never stored or logged.
-- [ ] 2.7 Regenerate the OpenAPI document, and update the wallet-api README.
+- [x] 2.7 Regenerate the OpenAPI document, and update the wallet-api README.
 
 ## 3. SDK (wallet-core, wallet-kit, connector)
 

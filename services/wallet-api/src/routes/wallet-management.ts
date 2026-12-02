@@ -1,8 +1,18 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
-import { and, count, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	gt,
+	inArray,
+	isNotNull,
+	or,
+	sql,
+} from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -19,7 +29,9 @@ import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
+import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionContext } from "../services/sessions.js";
+import { memberInvitesOf } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { coseToXY } from "./webauthn.js";
 
@@ -58,6 +70,53 @@ export function normaliseClaimCode(input: string): string {
 		.replace(/U/g, "V");
 }
 
+/**
+ * A member invite's token (openspec member-invites): 32 random bytes, base64url. Clicked in a link,
+ * never typed, and open for days, so it carries 256 bits rather than a claim code's 40.
+ */
+export function generateInviteToken(): string {
+	return randomBytes(32).toString("base64url");
+}
+
+/** What is stored for an invite token: its sha256. The token itself is returned once. */
+export function hashInviteToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * What an invite's label may not contain: control characters (C0, DEL and C1), format characters
+ * such as the bidi overrides that would reorder the text on the approval screen, and the line and
+ * paragraph separators.
+ */
+const LABEL_FORBIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+/** An invite's label: display text only, 1 to 120 characters, none of LABEL_FORBIDDEN. */
+const inviteLabelSchema = z
+	.string()
+	.transform((value) => value.trim())
+	.pipe(
+		z
+			.string()
+			.min(1)
+			.max(120)
+			.refine(
+				(value) => !LABEL_FORBIDDEN.test(value),
+				"must not contain control or formatting characters",
+			),
+	);
+
+/** How a new device reaches its slot: a level-0 claim code, or an invite token. Exactly one. */
+const slotRouteSchema = z
+	.object({
+		claimCode: z.string().min(4).max(32).optional(),
+		inviteToken: z.string().min(20).max(100).optional(),
+	})
+	.refine(
+		(route) =>
+			(route.claimCode === undefined) !== (route.inviteToken === undefined),
+		"give exactly one of claimCode and inviteToken",
+	);
+
 type PendingRow = typeof pendingAdditions.$inferSelect;
 
 const errorResponseSchema = z.object({
@@ -67,6 +126,9 @@ const errorResponseSchema = z.object({
 
 const pendingStatusSchema = z.object({
 	id: z.string(),
+	kind: z.enum(["device", "invite"]),
+	/** An invite's label; null for a device slot. */
+	label: z.string().nullable(),
 	status: z.enum(["open", "filled", "consumed", "declined", "expired"]),
 	expiresAt: z.string(),
 	/** Present once a second device deposited a key — what device A derives the fingerprint from. */
@@ -162,8 +224,34 @@ export default async function walletManagementRoutes(
 		return current;
 	};
 
-	/** WM-23: an expired, unknown or consumed slot is refused with a reason the user can act on. */
+	/**
+	 * Every invite request but the bind is refused while a platform admin has invites off for the
+	 * tenant (openspec member-invites): an invite opened before stays unusable, and its deadline
+	 * cannot be restarted, until invites are on again. The bind stays open: it follows an approval
+	 * already signed on-chain, and refusing it would leave an owner that can never sign in.
+	 */
+	const refuseInviteWhenOff = (
+		slot: PendingRow,
+		tenant: { memberInvites: unknown },
+	) => {
+		if (
+			slot.kind === "invite" &&
+			!memberInvitesOf(tenant.memberInvites).enabled
+		) {
+			throw new ApiError(
+				403,
+				"invites-not-enabled",
+				"member invites are not enabled for this wallet",
+			);
+		}
+	};
+
+	/**
+	 * WM-23: an expired, unknown or consumed slot is refused with a reason the user can act on. An
+	 * invite's member cannot start again, so its reasons point to the wallet's admin.
+	 */
 	const refuseDead = (slot: PendingRow): never => {
+		if (slot.kind === "invite") refuseDeadInvite(slot);
 		if (slot.status === "expired") {
 			throw new ApiError(
 				410,
@@ -189,6 +277,35 @@ export default async function walletManagementRoutes(
 			409,
 			"pending-declined",
 			"this pending addition was declined",
+		);
+	};
+
+	const refuseDeadInvite = (slot: PendingRow): never => {
+		if (slot.status === "expired") {
+			throw new ApiError(
+				410,
+				"pending-expired",
+				"this invite has expired — ask the wallet's admin for a new one",
+			);
+		}
+		if (slot.status === "consumed") {
+			throw new ApiError(
+				409,
+				"pending-consumed",
+				"this invite was already used",
+			);
+		}
+		if (slot.status === "filled") {
+			throw new ApiError(
+				409,
+				"pending-already-filled",
+				"a passkey was already set up with this invite — if that was not you, tell the wallet's admin not to approve it",
+			);
+		}
+		throw new ApiError(
+			409,
+			"pending-declined",
+			"this invite was cancelled or declined — ask the wallet's admin for a new one",
 		);
 	};
 
@@ -231,6 +348,56 @@ export default async function walletManagementRoutes(
 		return withExpiry(slot);
 	};
 
+	/** A slot as its authorising device sees it. */
+	const statusView = (
+		slot: PendingRow,
+	): z.infer<typeof pendingStatusSchema> => ({
+		id: slot.id,
+		kind: slot.kind,
+		label: slot.label,
+		status: slot.status,
+		expiresAt: slot.expiresAt.toISOString(),
+		publicKey:
+			slot.publicKeyX && slot.publicKeyY
+				? { x: slot.publicKeyX, y: slot.publicKeyY }
+				: null,
+		addedFrom: slot.publicKeyX
+			? { device: slot.addedDevice, browser: slot.addedBrowser }
+			: null,
+	});
+
+	/**
+	 * The slot a new device names, by its claim code or its invite token, on the tenant whose origin
+	 * presents it. A token from another tenant is unknown here, like a wrong code.
+	 */
+	const slotByRoute = async (
+		tenantId: string,
+		route: { claimCode?: string; inviteToken?: string },
+	): Promise<PendingRow> => {
+		const where =
+			route.inviteToken !== undefined
+				? eq(
+						pendingAdditions.inviteTokenHash,
+						hashInviteToken(route.inviteToken),
+					)
+				: eq(
+						pendingAdditions.claimCode,
+						normaliseClaimCode(route.claimCode ?? ""),
+					);
+		const slot = await db.query.pendingAdditions.findFirst({
+			where: and(where, eq(pendingAdditions.tenantId, tenantId)),
+		});
+		if (!slot)
+			throw new ApiError(
+				404,
+				route.inviteToken !== undefined ? "invite-unknown" : "pending-unknown",
+				route.inviteToken !== undefined
+					? "no invite matches this link — ask for a new one"
+					: "no pending addition matches this code — check it and try again",
+			);
+		return withExpiry(slot);
+	};
+
 	const ceremonyRateLimit = {
 		config: {
 			rateLimit: {
@@ -251,18 +418,111 @@ export default async function walletManagementRoutes(
 			schema: {
 				tags: ["wallet-management"],
 				security: [{ session: [] }],
+				description:
+					"Opens a pending addition bound to the session's tenant, user and wallet (WM-19). Without a body, or " +
+					'with kind "device", it is today\'s real-time slot, reached by a short claim code. With kind "invite" ' +
+					"and a label, it is a member invite (security level 1, openspec member-invites): refused unless a " +
+					"platform admin turned member invites on for the tenant, reached by a token returned only here, and " +
+					"open for the tenant's memberInvites.ttlSeconds.",
+				// Optional, so a client from before invites (which sends no body) still opens a device slot.
+				body: z
+					.object({
+						kind: z.enum(["device", "invite"]).default("device"),
+						label: z.string().optional(),
+					})
+					.nullish(),
 				response: {
 					200: z.object({
 						id: z.string(),
-						claimCode: z.string(),
+						kind: z.enum(["device", "invite"]),
+						/** A device slot's code; null for an invite. */
+						claimCode: z.string().nullable(),
+						/** An invite's token, returned only here and stored only as a hash. */
+						inviteToken: z.string().optional(),
 						expiresAt: z.string(),
 					}),
+					400: errorResponseSchema,
+					403: errorResponseSchema,
 					429: errorResponseSchema,
 				},
 			},
 		},
 		async (request, reply) => {
 			const session = requireSessionOf(request);
+			const kind = request.body?.kind ?? "device";
+
+			if (kind === "invite") {
+				const invites = memberInvitesOf(requireTenantOf(request).memberInvites);
+				if (!invites.enabled) {
+					return reply.code(403).send({
+						error: "invites-not-enabled",
+						message: "member invites are not enabled for this wallet",
+					});
+				}
+				const label = inviteLabelSchema.safeParse(request.body?.label ?? "");
+				if (!label.success) {
+					return reply.code(400).send({
+						error: "invalid-label",
+						message:
+							"label must be 1 to 120 characters with no control characters",
+					});
+				}
+				const token = generateInviteToken();
+				const expiresAt = new Date(Date.now() + invites.ttlSeconds * 1000);
+				// Counted and inserted under one lock per user, so parallel requests cannot pass the
+				// cap. Counted apart from device slots: an invite waits days, a device slot minutes.
+				const slot = await db.transaction(async (tx) => {
+					await tx.execute(
+						sql`SELECT pg_advisory_xact_lock(hashtext(${`member-invites:${session.userId}`}))`,
+					);
+					const [{ value: waiting }] = await tx
+						.select({ value: count() })
+						.from(pendingAdditions)
+						.where(
+							and(
+								eq(pendingAdditions.userId, session.userId),
+								eq(pendingAdditions.kind, "invite"),
+								inArray(pendingAdditions.status, ["open", "filled"]),
+								gt(pendingAdditions.expiresAt, sql`now()`),
+							),
+						);
+					if (waiting >= config.PENDING_INVITE_MAX_OPEN_PER_USER) return null;
+					const [inserted] = await tx
+						.insert(pendingAdditions)
+						.values({
+							tenantId: session.tenantId,
+							userId: session.userId,
+							walletAddress: session.walletAddress,
+							kind: "invite",
+							label: label.data,
+							claimCode: null,
+							inviteTokenHash: hashInviteToken(token),
+							expiresAt,
+						})
+						.returning();
+					return inserted;
+				});
+				if (!slot) {
+					return reply.code(429).send({
+						error: "too-many-pending",
+						message: `at most ${config.PENDING_INVITE_MAX_OPEN_PER_USER} member invites may be open or waiting at once`,
+					});
+				}
+				// The label is recorded; the token never is.
+				await audit(session, session.walletAddress, "pending-opened", "ok", {
+					pendingAdditionId: slot.id,
+					kind: "invite",
+					label: label.data,
+				});
+				return {
+					id: slot.id,
+					kind: "invite" as const,
+					claimCode: null,
+					inviteToken: token,
+					expiresAt: expiresAt.toISOString(),
+				};
+			}
+
 			// WM-19's per-user rate limit, as a cap on concurrently open slots: a claim code is
 			// guessable in proportion to how many are outstanding, so the bound is on that.
 			const [{ value: openCount }] = await db
@@ -271,6 +531,7 @@ export default async function walletManagementRoutes(
 				.where(
 					and(
 						eq(pendingAdditions.userId, session.userId),
+						eq(pendingAdditions.kind, "device"),
 						eq(pendingAdditions.status, "open"),
 						gt(pendingAdditions.expiresAt, sql`now()`),
 					),
@@ -285,13 +546,14 @@ export default async function walletManagementRoutes(
 			const expiresAt = new Date(
 				Date.now() + config.PENDING_ADDITION_TTL_SECONDS * 1000,
 			);
+			const claimCode = generateClaimCode();
 			const [slot] = await db
 				.insert(pendingAdditions)
 				.values({
 					tenantId: session.tenantId,
 					userId: session.userId,
 					walletAddress: session.walletAddress,
-					claimCode: generateClaimCode(),
+					claimCode,
 					expiresAt,
 				})
 				.returning();
@@ -300,7 +562,8 @@ export default async function walletManagementRoutes(
 			});
 			return {
 				id: slot.id,
-				claimCode: slot.claimCode,
+				kind: "device" as const,
+				claimCode,
 				expiresAt: expiresAt.toISOString(),
 			};
 		},
@@ -381,6 +644,65 @@ export default async function walletManagementRoutes(
 		},
 	);
 
+	/**
+	 * The session user's member invites that are open or waiting for approval, newest first: what the
+	 * admin's wallet lists as pending members (openspec member-invites). A filled invite carries the
+	 * passkey's public key, from which the wallet derives the fingerprint, and where it was set up.
+	 */
+	app.get(
+		"/v1/wallet/pending-additions",
+		{
+			preHandler: app.requireSession,
+			schema: {
+				tags: ["wallet-management"],
+				security: [{ session: [] }],
+				querystring: z.object({ kind: z.literal("invite") }),
+				response: {
+					200: z.object({
+						invites: z.array(
+							pendingStatusSchema.extend({
+								createdAt: z.string(),
+								filledAt: z.string().nullable(),
+								/** The passkey provider, from the authenticator's AAGUID; null when unknown. */
+								provider: z.string().nullable(),
+							}),
+						),
+					}),
+				},
+			},
+		},
+		async (request) => {
+			const session = requireSessionOf(request);
+			// Invites off: none is listed, so none can be approved (refuseInviteWhenOff).
+			if (!memberInvitesOf(requireTenantOf(request).memberInvites).enabled)
+				return { invites: [] };
+			const rows = await db
+				.select()
+				.from(pendingAdditions)
+				.where(
+					and(
+						eq(pendingAdditions.userId, session.userId),
+						eq(pendingAdditions.tenantId, session.tenantId),
+						eq(pendingAdditions.walletAddress, session.walletAddress),
+						eq(pendingAdditions.kind, "invite"),
+						inArray(pendingAdditions.status, ["open", "filled"]),
+					),
+				)
+				.orderBy(desc(pendingAdditions.createdAt));
+			const live = (await Promise.all(rows.map(withExpiry))).filter(
+				(slot) => slot.status === "open" || slot.status === "filled",
+			);
+			return {
+				invites: live.map((slot) => ({
+					...statusView(slot),
+					createdAt: slot.createdAt.toISOString(),
+					filledAt: slot.filledAt?.toISOString() ?? null,
+					provider: passkeyProviderName(slot.aaguid),
+				})),
+			};
+		},
+	);
+
 	app.get(
 		"/v1/wallet/pending-additions/:id",
 		{
@@ -389,23 +711,17 @@ export default async function walletManagementRoutes(
 				tags: ["wallet-management"],
 				security: [{ session: [] }],
 				params: z.object({ id: z.string().uuid() }),
-				response: { 200: pendingStatusSchema, 404: errorResponseSchema },
+				response: {
+					200: pendingStatusSchema,
+					403: errorResponseSchema,
+					404: errorResponseSchema,
+				},
 			},
 		},
 		async (request) => {
 			const slot = await ownSlot(request, request.params.id);
-			return {
-				id: slot.id,
-				status: slot.status,
-				expiresAt: slot.expiresAt.toISOString(),
-				publicKey:
-					slot.publicKeyX && slot.publicKeyY
-						? { x: slot.publicKeyX, y: slot.publicKeyY }
-						: null,
-				addedFrom: slot.publicKeyX
-					? { device: slot.addedDevice, browser: slot.addedBrowser }
-					: null,
-			};
+			refuseInviteWhenOff(slot, requireTenantOf(request));
+			return statusView(slot);
 		},
 	);
 
@@ -609,7 +925,9 @@ export default async function walletManagementRoutes(
 						// WM-15: BOUND to the wallet the session already controls — never derived from
 						// the new key, which would name a different wallet.
 						walletAddress: session.walletAddress,
-						name: request.body.name ?? null,
+						// An invite's passkey is named after its label, so a wallet's members can be told apart.
+						name:
+							request.body.name ?? (slot.kind === "invite" ? slot.label : null),
 					})
 					.returning();
 			});
@@ -644,12 +962,14 @@ export default async function walletManagementRoutes(
 			preHandler: app.requireTenant,
 			schema: {
 				tags: ["wallet-management"],
-				body: z.object({ claimCode: z.string().min(4).max(32) }),
+				body: slotRouteSchema,
 				response: {
 					200: z.object({
 						rpId: z.string(),
 						challenge: z.string(),
 						pendingAdditionId: z.string(),
+						/** An invite's label, so the join screen can say who it is for; null for a device slot. */
+						label: z.string().nullable(),
 						/**
 						 * The wallet the new device is joining, so it can show it and name its passkey
 						 * after it. A wallet address is public on-chain, and it grants nothing: adding an
@@ -657,6 +977,7 @@ export default async function walletManagementRoutes(
 						 */
 						walletAddress: z.string(),
 					}),
+					403: errorResponseSchema,
 					404: errorResponseSchema,
 					409: errorResponseSchema,
 					410: errorResponseSchema,
@@ -665,20 +986,8 @@ export default async function walletManagementRoutes(
 		},
 		async (request) => {
 			const tenant = requireTenantOf(request);
-			const code = normaliseClaimCode(request.body.claimCode);
-			let slot = await db.query.pendingAdditions.findFirst({
-				where: and(
-					eq(pendingAdditions.claimCode, code),
-					eq(pendingAdditions.tenantId, tenant.id),
-				),
-			});
-			if (!slot)
-				throw new ApiError(
-					404,
-					"pending-unknown",
-					"no pending addition matches this code — check it and try again",
-				);
-			slot = await withExpiry(slot);
+			const slot = await slotByRoute(tenant.id, request.body);
+			refuseInviteWhenOff(slot, tenant);
 			if (slot.status !== "open") refuseDead(slot);
 
 			// Its own kind, so /v1/webauthn/registration/verify can never redeem it: that endpoint
@@ -693,6 +1002,7 @@ export default async function walletManagementRoutes(
 				challenge,
 				pendingAdditionId: slot.id,
 				walletAddress: slot.walletAddress,
+				label: slot.label,
 			};
 		},
 	);
@@ -710,33 +1020,42 @@ export default async function walletManagementRoutes(
 			preHandler: app.requireTenant,
 			schema: {
 				tags: ["wallet-management"],
-				body: z.object({
-					claimCode: z.string().min(4).max(32),
-					response: z
-						.object({
-							id: z.string(),
-							rawId: z.string(),
-							type: z.literal("public-key"),
-							response: z
-								.object({
-									clientDataJSON: z.string(),
-									attestationObject: z.string(),
-									transports: z.array(z.string()).optional(),
-								})
-								.passthrough(),
-							clientExtensionResults: z
-								.record(z.string(), z.unknown())
-								.default({}),
-							authenticatorAttachment: z.string().optional(),
-						})
-						.passthrough(),
-				}),
+				body: z
+					.object({
+						claimCode: z.string().min(4).max(32).optional(),
+						inviteToken: z.string().min(20).max(100).optional(),
+						response: z
+							.object({
+								id: z.string(),
+								rawId: z.string(),
+								type: z.literal("public-key"),
+								response: z
+									.object({
+										clientDataJSON: z.string(),
+										attestationObject: z.string(),
+										transports: z.array(z.string()).optional(),
+									})
+									.passthrough(),
+								clientExtensionResults: z
+									.record(z.string(), z.unknown())
+									.default({}),
+								authenticatorAttachment: z.string().optional(),
+							})
+							.passthrough(),
+					})
+					.refine(
+						(body) =>
+							(body.claimCode === undefined) !==
+							(body.inviteToken === undefined),
+						"give exactly one of claimCode and inviteToken",
+					),
 				response: {
 					200: z.object({
 						ok: z.literal(true),
 						publicKey: z.object({ x: z.string(), y: z.string() }),
 					}),
 					400: errorResponseSchema,
+					403: errorResponseSchema,
 					404: errorResponseSchema,
 					409: errorResponseSchema,
 					410: errorResponseSchema,
@@ -745,20 +1064,8 @@ export default async function walletManagementRoutes(
 		},
 		async (request) => {
 			const tenant = requireTenantOf(request);
-			const code = normaliseClaimCode(request.body.claimCode);
-			let slot = await db.query.pendingAdditions.findFirst({
-				where: and(
-					eq(pendingAdditions.claimCode, code),
-					eq(pendingAdditions.tenantId, tenant.id),
-				),
-			});
-			if (!slot)
-				throw new ApiError(
-					404,
-					"pending-unknown",
-					"no pending addition matches this code — check it and try again",
-				);
-			slot = await withExpiry(slot);
+			const slot = await slotByRoute(tenant.id, request.body);
+			refuseInviteWhenOff(slot, tenant);
 			if (slot.status !== "open") refuseDead(slot);
 
 			const { response } = request.body;
@@ -849,6 +1156,16 @@ export default async function walletManagementRoutes(
 					backedUp: info.credentialBackedUp,
 					// The NEW device's request: what device A shows it as, and the default name.
 					...addedFromColumns(request.headers["user-agent"]),
+					// An invite's admin may be away for days: the deadline restarts when the member's
+					// passkey arrives, so the admin has a full period to approve (member-invites D3).
+					...(slot.kind === "invite"
+						? {
+								expiresAt: new Date(
+									Date.now() +
+										memberInvitesOf(tenant.memberInvites).ttlSeconds * 1000,
+								),
+							}
+						: {}),
 				})
 				// Guarded re-check of status: two concurrent fills of one slot must not both win.
 				.where(
@@ -873,9 +1190,59 @@ export default async function walletManagementRoutes(
 				"ok",
 				{
 					pendingAdditionId: slot.id,
+					kind: slot.kind,
+					...addedFromColumns(request.headers["user-agent"]),
+					provider: passkeyProviderName(info.aaguid),
 				},
 			);
 			return { ok: true as const, publicKey: { x, y } };
+		},
+	);
+
+	/**
+	 * Where a member's invite stands, for their join screen (openspec member-invites). The token is
+	 * the only credential, so this says nothing but the state: no owners, no label, no other key.
+	 * A POST, so the token travels in the body and never in a URL a log could keep.
+	 */
+	app.post(
+		"/v1/wallet/pending-additions/invite/status",
+		{
+			...ceremonyRateLimit,
+			preHandler: app.requireTenant,
+			schema: {
+				tags: ["wallet-management"],
+				body: z.object({ inviteToken: z.string().min(20).max(100) }),
+				response: {
+					200: z.object({
+						status: z.enum([
+							"open",
+							"waiting",
+							"approved",
+							"declined",
+							"expired",
+						]),
+					}),
+					403: errorResponseSchema,
+					404: errorResponseSchema,
+				},
+			},
+		},
+		async (request) => {
+			const tenant = requireTenantOf(request);
+			const slot = await slotByRoute(tenant.id, {
+				inviteToken: request.body.inviteToken,
+			});
+			refuseInviteWhenOff(slot, tenant);
+			const status = (
+				{
+					open: "open",
+					filled: "waiting",
+					consumed: "approved",
+					declined: "declined",
+					expired: "expired",
+				} as const
+			)[slot.status];
+			return { status };
 		},
 	);
 

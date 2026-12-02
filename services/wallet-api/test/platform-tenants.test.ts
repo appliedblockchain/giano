@@ -388,6 +388,62 @@ describe("update", () => {
 	});
 });
 
+describe("member invites (openspec member-invites)", () => {
+	it("are off for a new tenant", async () => {
+		const { tenant } = await createTenant();
+		const read = await op("GET", `/v1/platform/tenants/${tenant.slug}`);
+		expect(
+			(read.json() as { tenant: { memberInvites: unknown } }).tenant
+				.memberInvites,
+		).toEqual({ enabled: false, ttlSeconds: 604800 });
+	});
+
+	it("a platform admin turns them on with If-Match, and the history records it", async () => {
+		const { tenant } = await createTenant();
+		const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+			payload: { memberInvites: { enabled: true } },
+			headers: { "if-match": `"${tenant.version}"` },
+		});
+		expect(res.statusCode, res.body).toBe(200);
+		expect((res.json() as { memberInvites: unknown }).memberInvites).toEqual({
+			enabled: true,
+			ttlSeconds: 604800,
+		});
+		const history = await historyOf(tenant.id);
+		expect(history.at(-1)?.action).toBe("update");
+	});
+
+	it("keeps the stored lifetime when a PATCH changes only enabled", async () => {
+		const { tenant } = await createTenant();
+		const set = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+			payload: { memberInvites: { enabled: true, ttlSeconds: 86400 } },
+			headers: { "if-match": `"${tenant.version}"` },
+		});
+		expect(set.statusCode, set.body).toBe(200);
+		const version = (set.json() as { version: number }).version;
+		const off = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+			payload: { memberInvites: { enabled: false } },
+			headers: { "if-match": `"${version}"` },
+		});
+		expect(off.statusCode, off.body).toBe(200);
+		expect((off.json() as { memberInvites: unknown }).memberInvites).toEqual({
+			enabled: false,
+			ttlSeconds: 86400,
+		});
+	});
+
+	it("refuses a lifetime outside one hour to thirty days", async () => {
+		const { tenant } = await createTenant();
+		for (const ttlSeconds of [60, 40 * 86400]) {
+			const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+				payload: { memberInvites: { enabled: true, ttlSeconds } },
+				headers: { "if-match": `"${tenant.version}"` },
+			});
+			expect(res.statusCode).toBe(400);
+		}
+	});
+});
+
 describe("no seed-managed tenants", () => {
 	it("fixture tenants are ordinary tenants: every write is allowed", async () => {
 		const [beta] = await ctx.db
