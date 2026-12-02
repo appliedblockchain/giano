@@ -4,6 +4,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
@@ -280,6 +281,74 @@ describe("classify", () => {
 			[],
 		);
 	});
+	it("reads the PR of a Copilot request after any gh pr edit flag with a value", () => {
+		for (const flags of [
+			"--remove-reviewer alice",
+			"-m v2",
+			"--milestone v2",
+			"--remove-assignee bob",
+			"--add-project Roadmap",
+			"--remove-project Roadmap",
+		])
+			assert.deepEqual(
+				classify(`gh pr edit ${flags} --add-reviewer @copilot 412`),
+				[{ kind: "copilot", pr: 412 }],
+				flags,
+			);
+	});
+	it("sees gh pr ready inside command substitutions and eval", () => {
+		for (const command of [
+			"echo `gh pr ready 412`",
+			'echo "`gh pr ready 412`"',
+			'echo "$(gh pr ready 412)"',
+			"echo $(gh pr ready 412)",
+			"eval 'gh pr ready 412'",
+			'x="$(echo "$(gh pr ready 412)")"',
+		])
+			assert.deepEqual(
+				classify(command).filter((e) => e.kind === "ready"),
+				[{ kind: "ready", pr: 412, undo: false }],
+				command,
+			);
+	});
+	it("does not take quoted text or a here-document for a substitution", () => {
+		assert.deepEqual(classify("git commit -m 'see `gh pr ready 5`'"), []);
+		assert.deepEqual(classify('git commit -m "see \\`gh pr ready 5\\`"'), []);
+		// A commit message with parentheses, quotes and backticks in a here-document, then a push.
+		const commit = [
+			`git commit -m "$(cat <<'EOF'`,
+			"fix: x (G1)",
+			"",
+			'1) Say "hi"; it\'s `gh pr ready 5` (after the review',
+			"EOF",
+			`)" && git push origin HEAD:refs/heads/feat`,
+		].join("\n");
+		assert.deepEqual(
+			classify(commit).map((e) => e.kind),
+			["push"],
+		);
+	});
+	it("takes no push or wait from a substitution", () =>
+		assert.deepEqual(classify('echo "$(git push origin feat)"'), []));
+	it("reads a GraphQL markPullRequestReadyForReview as a ready event", () =>
+		assert.deepEqual(
+			classify(
+				`gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+			),
+			[{ kind: "ready", pr: null, api: true, undo: false }],
+		));
+	it("reads the repository gh pr ready names", () => {
+		assert.equal(classify("gh pr ready -R Org/Other 7")[0].repo, "org/other");
+		assert.equal(
+			classify("gh pr ready --repo=org/other 7")[0].repo,
+			"org/other",
+		);
+		assert.equal(
+			classify("gh pr ready https://github.com/Org/Other/pull/7")[0].repo,
+			"org/other",
+		);
+		assert.equal(classify("gh pr ready 7")[0].repo, undefined);
+	});
 });
 
 describe("pushTargets", () => {
@@ -310,6 +379,15 @@ describe("pushTargets", () => {
 		assert.deepEqual(pushTargets(["origin", "v1:refs/tags/v1"]), []);
 		assert.deepEqual(pushTargets(["--delete", "origin", "x"]), []);
 		assert.deepEqual(pushTargets(["--all", "origin"]), []);
+	});
+	it("skips a dry run, which updates nothing", () => {
+		assert.deepEqual(pushTargets(["--dry-run", "origin", "feat"]), []);
+		assert.deepEqual(pushTargets(["-n", "origin", "HEAD:refs/heads/feat"]), []);
+		assert.deepEqual(pushTargets(["-nv", "origin", "feat"]), []);
+		assert.equal(
+			pushTargets(["-u", "--no-verify", "origin", "feat"]).length,
+			1,
+		);
 	});
 	it("keeps the branches of a push that also sends tags", () =>
 		assert.deepEqual(pushTargets(["--tags", "origin", "HEAD:feat"]), [
@@ -379,6 +457,23 @@ describe("GitHub state decisions", () => {
 			state: "fail",
 			failed: [{ bucket: "fail", name: "lint" }],
 		});
+	});
+	it("does not count the local-ci statuses as GitHub CI", () => {
+		const local = [
+			{ bucket: "pass", name: "local-ci/quick", workflow: "" },
+			{ bucket: "pass", name: "local-ci/full", workflow: "" },
+		];
+		assert.deepEqual(ciState(local), { state: "none" });
+		assert.equal(
+			ciState([...local, { bucket: "pending", name: "lint", workflow: "CI" }])
+				.state,
+			"pending",
+		);
+		assert.equal(
+			ciState([...local, { bucket: "pass", name: "lint", workflow: "CI" }])
+				.state,
+			"pass",
+		);
 	});
 	it("matches only Copilot's review after the request", () => {
 		const since = Date.parse("2026-12-01T10:00:00Z");
@@ -949,6 +1044,7 @@ function fakeGh(prJson, comments = []) {
 		`#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
+else if (a[0] === "repo" && a[1] === "view") process.stdout.write("o/r\\n");
 else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success" }]]));
 else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
 else if (a[0] === "api" && /\\/pulls\\/\\d+\\/files/.test(a.join(" "))) process.stdout.write(JSON.stringify([[{ filename: "a.txt" }]]));
@@ -1295,8 +1391,158 @@ describe("pre-bash ready gate", () => {
 		);
 	});
 
+	it("checks gh pr ready inside a substitution or eval", () => {
+		const { work, path } = setup(() => []);
+		for (const command of [
+			"echo `gh pr ready 7`",
+			'echo "$(gh pr ready 7)"',
+			"eval 'gh pr ready 7'",
+		])
+			assert.equal(
+				decision(
+					hook("pre-bash", { cwd: work, tool_input: { command } }, { path }),
+				)?.permissionDecision,
+				"deny",
+				command,
+			);
+	});
+
+	it("denies marking ready through gh api", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("security", h),
+			entry("copilot", h),
+			entry("classify", h, { outcome: "two-way" }),
+		]);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{
+					cwd: work,
+					tool_input: {
+						command: `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+					},
+				},
+				{ path },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /not through `gh api`/);
+	});
+
+	it("checks only this repository's PRs", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("security", h),
+			entry("copilot", h),
+			entry("classify", h, { outcome: "two-way" }),
+		]);
+		const ready = (command) =>
+			decision(
+				hook("pre-bash", { cwd: work, tool_input: { command } }, { path }),
+			);
+		for (const command of [
+			"gh pr ready -R o/other 7",
+			"gh pr ready https://github.com/o/other/pull/7",
+		]) {
+			const d = ready(command);
+			assert.equal(d?.permissionDecision, "deny", command);
+			assert.match(d.permissionDecisionReason, /PRs of o\/r only/);
+		}
+		assert.equal(ready("gh pr ready -R O/R 7"), null);
+	});
+
 	it("keeps the ledger marker in sync with the ledger script", () =>
 		assert.ok(ledgerComment([]).body.startsWith(LEDGER_MARKER)));
+});
+
+describe("pre-bash Copilot request marker", () => {
+	it("is written for the main session only", () => {
+		const { work } = repoWithRemote();
+		const markers = () => {
+			try {
+				return readdirSync(join(work, ".git", "pr-pipeline")).filter((f) =>
+					f.startsWith("copilot-start-"),
+				);
+			} catch {
+				return [];
+			}
+		};
+		const command = "gh pr edit 7 --add-reviewer @copilot";
+		hook("pre-bash", {
+			cwd: work,
+			agent_id: "a1",
+			tool_use_id: "t1",
+			tool_input: { command },
+		});
+		assert.deepEqual(markers(), []);
+		hook("pre-bash", { cwd: work, tool_use_id: "t2", tool_input: { command } });
+		assert.equal(markers().length, 1);
+	});
+});
+
+describe("publish-local-ci", () => {
+	/** A clone whose scripts/ci-local.mjs reports a `tier` stamp (null: none). */
+	function setup(tier) {
+		const { work } = repoWithRemote();
+		mkdirSync(join(work, "scripts"));
+		writeFileSync(
+			join(work, "scripts", "ci-local.mjs"),
+			`const t = process.argv[process.argv.indexOf("--tier") + 1];
+if (${JSON.stringify(tier)} === "full" || t === ${JSON.stringify(tier)}) {
+	process.stdout.write(JSON.stringify({ tier: ${JSON.stringify(tier)}, jobs: [] }));
+} else process.exit(1);
+`,
+		);
+		const head = git(work, "rev-parse", "HEAD");
+		return { work, head };
+	}
+	const publish = (work, path) =>
+		spawnSync("node", [HOOK, "publish-local-ci"], {
+			cwd: work,
+			encoding: "utf8",
+			env: { ...process.env, PATH: `${path}:${process.env.PATH}` },
+		});
+	const prOn = (head) => ({
+		number: 7,
+		state: "OPEN",
+		headRefOid: head,
+		labels: [],
+	});
+
+	it("says what it posted", () => {
+		const { work, head } = setup("full");
+		const r = publish(work, fakeGh(prOn(head)));
+		assert.equal(r.status, 0, r.stderr);
+		assert.match(r.stdout, /posted local-ci\/full/);
+		assert.match(r.stdout, /posted local-ci\/quick/);
+		assert.equal(r.stderr, "");
+	});
+
+	it("fails when the commit has no stamp, and warns off the PR head", () => {
+		const { work } = setup(null);
+		const r = publish(work, fakeGh(prOn(NEW)));
+		assert.equal(r.status, 1);
+		assert.match(r.stderr, /no local CI stamp/);
+		assert.match(r.stderr, /is not the head of PR #7/);
+	});
+
+	it("fails when GitHub refuses the status", () => {
+		const { work, head } = setup("quick");
+		const dir = mkdtempSync(join(tmpdir(), "refusing-gh-"));
+		writeFileSync(
+			join(dir, "gh"),
+			`#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "pr") process.stdout.write(${JSON.stringify(JSON.stringify(prOn(head)))});
+else { process.stderr.write("HTTP 422: No commit found for SHA"); process.exit(1); }
+`,
+		);
+		chmodSync(join(dir, "gh"), 0o755);
+		const r = publish(work, dir);
+		assert.equal(r.status, 1);
+		assert.match(r.stderr, /could not post local-ci\/quick .*HTTP 422/);
+	});
 });
 
 describe("post-bash-failure", () => {

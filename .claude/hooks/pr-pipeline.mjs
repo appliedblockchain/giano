@@ -53,11 +53,38 @@ export const MAX_GH_ERRORS = 10;
  * Split a shell command into words and control operators, honouring quotes and escapes.
  * Redirections (`2>&1`, `> log`, `&>> log`, `< in`) are dropped together with their target, so they
  * never look like arguments, and the bodies of here-documents (`<<EOF` … `EOF`) are skipped.
+ * A command substitution the line does not split on, `` `…` `` (outside single quotes) or `"$(…)"`,
+ * also gives a `{ sub }` token with its text, before the word that holds it; the word itself is
+ * unchanged. The text is best effort (a backtick inside one ends it), so it is classified for
+ * `gh pr ready` and nothing else.
  */
 export function tokenize(command) {
 	const tokens = [];
 	let word = null;
 	let quote = null;
+	let subEnd = -1; // the end of the last substitution recorded: none starts inside it
+	const substitution = (i) => {
+		let end;
+		if (command[i] === "`") {
+			end = command.indexOf("`", i + 1);
+			if (end < 0) end = command.length;
+			tokens.push({ sub: command.slice(i + 1, end) });
+		} else {
+			// The `)` that closes it is the first one the shell would read as an operator at depth
+			// 0: tokenizing the rest skips quotes and here-document bodies.
+			const rest = command.slice(i + 2);
+			let depth = 0;
+			end = command.length;
+			for (const t of tokenize(rest))
+				if (t.op === "(") depth++;
+				else if (t.op === ")" && --depth < 0) {
+					end = i + 2 + t.at;
+					break;
+				}
+			tokens.push({ sub: command.slice(i + 2, end) });
+		}
+		subEnd = end;
+	};
 	let dropNext = false; // the next word is the target of a redirection
 	let heredocNext = null; // ...and that redirection is a here-document: `{ strip }`
 	let heredocs = []; // here-documents whose bodies start after the next newline
@@ -111,6 +138,12 @@ export function tokenize(command) {
 	};
 	for (let i = 0; i < command.length; i++) {
 		const ch = command[i];
+		if (
+			quote !== "'" &&
+			i > subEnd &&
+			(ch === "`" || (quote === '"' && ch === "$" && command[i + 1] === "("))
+		)
+			substitution(i);
 		if (quote) {
 			if (ch === quote) quote = null;
 			else if (ch === "\\" && quote === '"' && command[i + 1] === "\n") i++;
@@ -144,6 +177,7 @@ export function tokenize(command) {
 			if (two === "&&" || two === "||") i++;
 			tokens.push({
 				op: ch === "\n" ? ";" : two === "&&" || two === "||" ? two : ch,
+				at: i,
 			});
 			// A here-document's body is data, not commands.
 			if (ch === "\n" && heredocs.length) i = skipHeredocs(i + 1) - 1;
@@ -155,22 +189,35 @@ export function tokenize(command) {
 	return tokens;
 }
 
-/** The simple commands of a shell line, each as an argv array, with leading VAR=value removed. */
-export function simpleCommands(command) {
+/**
+ * The simple commands of a shell line, each `{ argv, subs }`: its argv array with leading
+ * VAR=value removed, and the text of the command substitutions in its words (see tokenize).
+ */
+export function commands(command) {
 	const out = [];
-	let current = [];
+	let current = { argv: [], subs: [] };
+	const flush = () => {
+		if (current.argv.length || current.subs.length) out.push(current);
+		current = { argv: [], subs: [] };
+	};
 	for (const t of tokenize(command)) {
-		if (t.op) {
-			if (current.length) out.push(current);
-			current = [];
-		} else current.push(t.word);
+		if (t.op) flush();
+		else if (t.sub !== undefined) current.subs.push(t.sub);
+		else current.argv.push(t.word);
 	}
-	if (current.length) out.push(current);
-	return out.map((argv) => {
+	flush();
+	return out.map(({ argv, subs }) => {
 		let i = 0;
 		while (i < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) i++;
-		return argv.slice(i);
+		return { argv: argv.slice(i), subs, words: argv.length };
 	});
+}
+
+/** The simple commands of a shell line, each as an argv array, with leading VAR=value removed. */
+export function simpleCommands(command) {
+	return commands(command)
+		.filter((c) => c.words)
+		.map((c) => c.argv);
 }
 
 const GIT_GLOBAL_WITH_VALUE = new Set([
@@ -222,10 +269,23 @@ function prArg(args) {
 	}
 	return null;
 }
+/** The `gh pr` flags (edit, ready, create, view and the global ones) that take a value. */
 const VALUE_FLAGS = new Set([
 	"--add-reviewer",
+	"--remove-reviewer",
 	"--add-label",
 	"--remove-label",
+	"--remove-assignee",
+	"--add-project",
+	"--remove-project",
+	"--project",
+	"-p",
+	"-m",
+	"--template",
+	"-T",
+	"--json",
+	"--jq",
+	"-q",
 	"--title",
 	"-t",
 	"--body",
@@ -247,6 +307,31 @@ const VALUE_FLAGS = new Set([
 	"--assignee",
 	"-a",
 ]);
+
+/**
+ * `{ repo }` when a `gh pr` command names its repository (`-R`/`--repo`, or a PR URL), lower-cased
+ * as `owner/name`; `{}` otherwise.
+ */
+function repoOf(args) {
+	const named =
+		flagValues(args, "--repo")[0] ??
+		flagValues(args, "-R")[0] ??
+		args
+			.map(
+				(a) =>
+					a.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/)?.[1],
+			)
+			.find(Boolean);
+	return named ? { repo: normalizeRepo(named) } : {};
+}
+export const normalizeRepo = (repo) =>
+	repo
+		.trim()
+		.toLowerCase()
+		.replace(/^https?:\/\//, "")
+		.replace(/^github\.com\//, "")
+		.replace(/\.git$/, "")
+		.replace(/\/$/, "");
 
 /** The values of a flag that may repeat or use `=`, split on commas. */
 function flagValues(args, flag) {
@@ -397,13 +482,34 @@ export function unwrap(argv) {
 export function classify(command, startDir = null) {
 	const events = [];
 	let dir = startDir;
-	for (const raw of simpleCommands(command)) {
+	for (const { argv: raw, subs, words } of commands(command)) {
+		// A substitution runs before its command. Its text is best effort (see tokenize), so it
+		// gives only what the ready gate must see, never a push or a wait.
+		for (const sub of subs)
+			events.push(
+				...classify(sub, dir).filter((e) => e.kind === "ready" && !e.undo),
+			);
+		if (!words) continue;
 		const argv = unwrap(raw);
 		if (SHELLS.has(argv[0])) {
 			// `bash -c "<command>"` runs a command line of its own, in a subshell.
 			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
 			if (c > 0 && argv[c + 1] !== undefined)
 				events.push(...classify(argv[c + 1], dir));
+			continue;
+		}
+		if (argv[0] === "eval") {
+			// `eval "<command>"` runs its words joined as a command line.
+			events.push(...classify(argv.slice(1).join(" "), dir));
+			continue;
+		}
+		if (
+			argv[0] === "gh" &&
+			argv[1] === "api" &&
+			argv.some((a) => /markPullRequestReadyForReview/.test(a))
+		) {
+			// The GraphQL way out of draft: the gate cannot tell which PR, so it denies it.
+			events.push({ kind: "ready", pr: null, api: true, undo: false });
 			continue;
 		}
 		if (argv[0] === "cd") {
@@ -429,6 +535,7 @@ export function classify(command, startDir = null) {
 					kind: "ready",
 					pr: prArg(args),
 					undo: args.includes("--undo"),
+					...repoOf(args),
 					...at,
 				});
 			else if (argv[2] === "create")
@@ -460,16 +567,31 @@ export function classify(command, startDir = null) {
 				});
 		}
 	}
-	return events;
+	// A substitution may also show up as a command of its own (`"$(a "$(gh pr ready 7)")"`): one
+	// ready event per PR is enough for the gate.
+	const seenReady = new Set();
+	return events.filter((e) => {
+		if (e.kind !== "ready") return true;
+		const key = JSON.stringify(e);
+		if (seenReady.has(key)) return false;
+		seenReady.add(key);
+		return true;
+	});
 }
 
 /**
  * The branches a `git push` updates: one `{ branch, source }` per refspec, in order (branch null:
  * the current branch). Tags and deletes are not branch updates and are left out; an `--all` or
- * `--mirror` push gives none.
+ * `--mirror` push gives none, and so does a dry run (`--dry-run`, `-n`), which updates nothing.
  */
 export function pushTargets(args) {
-	if (args.some((a) => ["--all", "--mirror", "--delete", "-d"].includes(a)))
+	if (
+		args.some(
+			(a) =>
+				["--all", "--mirror", "--delete", "--dry-run"].includes(a) ||
+				/^-[a-zA-Z]*[dn][a-zA-Z]*$/.test(a), // `-d`, `-n`, or a bundle like `-nv`
+		)
+	)
 		return [];
 	const positional = [];
 	for (let i = 0; i < args.length; i++) {
@@ -506,9 +628,13 @@ export function pushTargets(args) {
 /**
  * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
  * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
- * without a result, so it is `cancelled`, not green.
+ * without a result, so it is `cancelled`, not green. The `local-ci/*` statuses that a push posts
+ * itself are not GitHub CI and never count: right after a push they may be the only checks.
  */
-export function ciState(checks) {
+export function ciState(all) {
+	const checks = all.filter(
+		(c) => !(!c.workflow && /^local-ci\//.test(c.name ?? "")),
+	);
 	if (!checks.length) return { state: "none" };
 	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
 	const failed = checks.filter((c) => c.bucket === "fail");
@@ -1117,7 +1243,12 @@ function onPreBash(
 			deny: "[pr-pipeline] Run `gh pr ready` as a command of its own, after the push: the ready gate checks the PR's head on GitHub before the command runs, and this push changes it.",
 		};
 	// A Copilot request: remember when the command started, so the wait counts reviews from then.
-	if (input.tool_use_id && events.some((e) => e.kind === "copilot"))
+	// Only the main session's: a subagent's request starts no wait, so nothing would remove it.
+	if (
+		input.tool_use_id &&
+		!input.agent_id &&
+		events.some((e) => e.kind === "copilot")
+	)
 		try {
 			writeFileSync(
 				join(stateDir(cwd), `copilot-start-${safeId(input.tool_use_id)}`),
@@ -1128,12 +1259,17 @@ function onPreBash(
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		if (ev.kind === "ready" && !ev.undo) {
 			if (process.env.GIANO_PR_PIPELINE === "off") continue;
+			if (ev.api)
+				return {
+					deny: "[pr-pipeline] Mark a PR ready with `gh pr ready <PR number>` as a command of its own, so the ready gate can check it, not through `gh api`.",
+				};
 			// Unlike the waits, the gate fails closed: a check that errors or
 			// cannot finish in time denies `gh pr ready` with the reason.
 			const deny = readyGate(
 				ev.pr ?? currentBranch(where),
 				where,
 				deadline - Date.now(),
+				ev.repo,
 			);
 			if (deny) return { deny };
 		}
@@ -1165,12 +1301,14 @@ export const POST_BASH_BUDGET_MS = 20_000;
 /**
  * Post the local CI statuses of every commit a push in the command updated a branch to. Each step
  * stops at `deadline`, so the hook ends before Claude Code kills it; `local-ci/full`, which the ready
- * gate needs, is posted first.
+ * gate needs, is posted first. Returns one `{ sha, stamp, posted, failed }` per commit it looked at
+ * (`stamp`: the tier found, or null; `failed`: `{ context, error }`), for `publish-local-ci`.
  */
 function postLocalCiStatus(
 	input,
 	deadline = Date.now() - process.uptime() * 1000 + POST_BASH_BUDGET_MS,
 ) {
+	const results = [];
 	const left = () => Math.min(8_000, deadline - Date.now());
 	for (const ev of classify(input.tool_input?.command ?? "")) {
 		if (ev.kind !== "push") continue;
@@ -1179,16 +1317,18 @@ function postLocalCiStatus(
 		const runner = top && join(top, "scripts", "ci-local.mjs");
 		if (!runner || !existsSync(runner)) continue;
 		for (const target of pushTargets(ev.args)) {
-			if (left() < 1000) return;
+			if (left() < 1000) return results;
 			const sha = tryRun(
 				"git",
 				["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
 				where,
 			)?.trim();
 			if (!sha) continue;
+			const result = { sha, stamp: null, posted: [], failed: [] };
+			results.push(result);
 			let stamp = null;
 			for (const tier of ["full", "quick"]) {
-				if (left() < 1000) return;
+				if (left() < 1000) return results;
 				const r = spawnSync(
 					process.execPath,
 					[runner, "verify", "--tier", tier, "--rev", sha, "--json"],
@@ -1201,28 +1341,35 @@ function postLocalCiStatus(
 					break;
 				}
 			}
+			result.stamp = stamp?.tier ?? null;
 			for (const st of statusesFor(stamp).reverse()) {
-				if (left() < 1000) return;
-				tryRun(
-					"gh",
-					[
-						"api",
-						"-X",
-						"POST",
-						`repos/{owner}/{repo}/statuses/${sha}`,
-						"-f",
-						`state=${st.state}`,
-						"-f",
-						`context=${st.context}`,
-						"-f",
-						`description=${st.description}`,
-					],
-					where,
-					left(),
-				);
+				if (left() < 1000) return results;
+				try {
+					run(
+						"gh",
+						[
+							"api",
+							"-X",
+							"POST",
+							`repos/{owner}/{repo}/statuses/${sha}`,
+							"-f",
+							`state=${st.state}`,
+							"-f",
+							`context=${st.context}`,
+							"-f",
+							`description=${st.description}`,
+						],
+						where,
+						left(),
+					);
+					result.posted.push(st.context);
+				} catch (err) {
+					result.failed.push({ context: st.context, error: firstLine(err) });
+				}
 			}
 		}
 	}
+	return results;
 }
 
 export const READY_CHECK_MS = 40_000;
@@ -1234,13 +1381,35 @@ const LEDGER_SCRIPT = fileURLToPath(
  * The reason to deny `gh pr ready` for a PR number or branch, or null to allow it, within
  * `budget` ms.
  */
-function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS) {
+function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS, repo = null) {
 	if (/[$`]/.test(String(selector ?? "")))
 		return `[pr-pipeline] Cannot tell which PR \`gh pr ready ${selector}\` marks ready: the shell expands it only when the command runs. Run it with the PR number.`;
 	const started = Date.now();
 	const left = () => budget - (Date.now() - started);
 	if (left() < 10_000)
 		return `[pr-pipeline] Not enough time left in the hook to check that the PR may be marked ready. Run \`gh pr ready\` as a command of its own.`;
+	// The ledger and the lookup below are this repository's: a PR of another one cannot be checked.
+	if (repo) {
+		let here = null;
+		try {
+			here = normalizeRepo(
+				execFileSync(
+					"gh",
+					["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+					{
+						cwd,
+						encoding: "utf8",
+						stdio: ["ignore", "pipe", "pipe"],
+						timeout: Math.min(10_000, left() - 5_000),
+					},
+				),
+			);
+		} catch (err) {
+			return `[pr-pipeline] Could not look up this repository to check \`gh pr ready\` for ${repo}: ${firstLine(err)}. Run \`gh pr ready <PR number>\` without \`-R\` in a checkout of the PR's repository.`;
+		}
+		if (here !== repo)
+			return `[pr-pipeline] The ready gate checks the PRs of ${here} only, and this command marks a PR of ${repo} ready. Run \`gh pr ready <PR number>\` in a checkout of ${repo}.`;
+	}
 	let pr;
 	try {
 		pr = JSON.parse(
@@ -1383,19 +1552,37 @@ async function main([event, ...rest]) {
 		if (event === "publish-local-ci") {
 			// Post local-ci/<tier> for a pushed commit whose tree has a stamp (default HEAD), e.g.
 			// after a full-tier run on a head an agent already pushed.
-			postLocalCiStatus(
-				{
-					cwd,
-					tool_input: {
-						command: `git push origin ${rest[0] ?? "HEAD"}:refs/heads/x`,
-					},
-				},
+			const rev = rest[0] ?? "HEAD";
+			const results = postLocalCiStatus(
+				{ cwd, tool_input: { command: `git push origin ${rev}:refs/heads/x` } },
 				Date.now() + 60_000, // a command, not a hook: no hook timeout to stay under
 			);
-			console.log(
-				`published the local CI status of ${rest[0] ?? "HEAD"}, if it has a stamp`,
-			);
-			return 0;
+			const r = results[0];
+			if (!r) {
+				console.error(
+					`publish-local-ci: nothing posted: ${rev} is not a commit, or this checkout has no scripts/ci-local.mjs`,
+				);
+				return 1;
+			}
+			// The ready gate reads the PR's head: a status on any other commit does not count.
+			const pr = prView(null, cwd, 15_000);
+			if (pr && pr.headRefOid !== r.sha)
+				console.error(
+					`publish-local-ci: warning: ${short(r.sha)} is not the head of PR #${pr.number} (${short(pr.headRefOid)}); push it, or bring this checkout to the head, and publish again`,
+				);
+			if (!r.stamp) {
+				console.error(
+					`publish-local-ci: ${short(r.sha)} has no local CI stamp (run \`node scripts/ci-local.mjs\` on a clean tree first); nothing posted`,
+				);
+				return 1;
+			}
+			for (const c of r.posted)
+				console.log(`posted ${c} on ${short(r.sha)} (${r.stamp} stamp)`);
+			for (const f of r.failed)
+				console.error(
+					`publish-local-ci: could not post ${f.context} on ${short(r.sha)}: ${f.error}`,
+				);
+			return r.failed.length || !r.posted.length ? 1 : 0;
 		}
 		if (event === "finalizing") {
 			const file = join(stateDir(cwd), `${Number(rest[0])}.finalizing`);
