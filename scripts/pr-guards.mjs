@@ -181,17 +181,23 @@ export function pushRange(cwd, rev, branch) {
 	return { from: `origin/${branch}`, to: rev };
 }
 
-/** Files the PR changes on GitHub (before this push): origin/<base>...origin/<branch>. */
+/**
+ * Files the PR changes on GitHub (before this push): origin/<base>...origin/<branch>. Throws when
+ * that diff fails (origin/<base> never fetched): an empty list would put every file out of scope.
+ */
 export function prFilesAt(cwd, branch, base) {
-	return lines(
-		tryGit(
-			cwd,
-			"diff",
-			"--no-renames",
-			"--name-only",
-			`origin/${base}...origin/${branch}`,
-		),
+	const out = tryGit(
+		cwd,
+		"diff",
+		"--no-renames",
+		"--name-only",
+		`origin/${base}...origin/${branch}`,
 	);
+	if (out === null)
+		throw new Error(
+			`cannot list the PR's files: \`git diff origin/${base}...origin/${branch}\` failed; run \`git fetch origin ${base} ${branch}\``,
+		);
+	return lines(out);
 }
 
 /** File changes in from..to with their contents before and after, and added lines. */

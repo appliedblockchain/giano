@@ -222,6 +222,15 @@ describe("guardPush on a real repository", () => {
 			tests: [],
 		});
 	});
+	it("fails instead of treating every file as out of scope when the base is missing", () => {
+		const { work, g, write } = setup();
+		write("services/a/src/x.ts", "export const x = 2;\n");
+		g("commit", "-qam", "fix: x");
+		assert.throws(
+			() => guardPush(work, { rev: "HEAD", branch: "feat", base: "stacked" }),
+			/cannot list the PR's files[\s\S]*git fetch origin stacked feat/,
+		);
+	});
 	it("exits 1 from the CLI with the findings", () => {
 		const { work, g } = setup();
 		rmSync(join(work, "services/a/test/x.test.ts"));

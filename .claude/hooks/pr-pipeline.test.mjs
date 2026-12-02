@@ -13,6 +13,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { LEDGER_MARKER, renderLedger } from "../../scripts/pr-ledger.mjs";
 import {
+	agentPushDeny,
 	CI_DEADLINE_MS,
 	COPILOT_BOT,
 	COPILOT_DEADLINE_MS,
@@ -1142,6 +1143,36 @@ describe("pre-bash push guard", () => {
 		assert.equal(d, null);
 	});
 
+	it("leaves origin/<branch> alone, so a plain --force-with-lease still protects", () => {
+		const { root, origin, work } = repoWithRemote();
+		const before = git(work, "rev-parse", "origin/feat");
+		agentPushes(root, origin);
+		const path = fakeGh({
+			number: 7,
+			state: "OPEN",
+			isDraft: true,
+			headRefOid: "x",
+			headRefName: "feat",
+			baseRefName: "main",
+			labels: [{ name: "ai-pipeline:off" }],
+			url: "u",
+		});
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "git push --force-with-lease" } },
+				{ path },
+			),
+		);
+		assert.equal(d, null, "opted out: the guard allows it");
+		assert.equal(git(work, "rev-parse", "origin/feat"), before);
+		const r = spawnSync("git", ["push", "-q", "--force-with-lease"], {
+			cwd: work,
+			encoding: "utf8",
+		});
+		assert.notEqual(r.status, 0, "git rejects the stale lease");
+	});
+
 	it("does not guard a subagent's own push", () => {
 		const { root, origin, work } = repoWithRemote();
 		const other = join(root, "other");
@@ -1704,6 +1735,24 @@ describe("force pushes and escapes", () => {
 			assert.equal(isForce(a), true, a.join(" "));
 		assert.equal(isForce(["origin", "feat"]), false);
 	});
+	it("denies an agent's force, delete, --all and --mirror pushes", () => {
+		for (const a of [
+			["--force", "--all", "origin"],
+			["origin", "--delete", "feat"],
+			["-d", "origin", "feat"],
+			["origin", ":feat"],
+			["origin", "+:feat"],
+			["--prune", "origin", "refs/heads/*:refs/heads/*"],
+			["--all", "origin"],
+			["--mirror", "origin"],
+		])
+			assert.match(
+				agentPushDeny(a) ?? "",
+				/never|only the PR branch/,
+				a.join(" "),
+			);
+		assert.equal(agentPushDeny(["origin", "HEAD:refs/heads/feat"]), null);
+	});
 	it("treats only a lease with an expected sha as explicit", () => {
 		assert.equal(explicitLease(["--force-with-lease=feat:24a7ffda14c4"]), true);
 		assert.equal(explicitLease(["--force-with-lease"]), false);
@@ -1748,6 +1797,24 @@ describe("pre-bash for agents' pushes", () => {
 		);
 		assert.equal(d.permissionDecision, "deny");
 		assert.match(d.permissionDecisionReason, /never force-push/);
+	});
+	it("denies an agent's push that has no branch target: --all, a delete", () => {
+		const { work } = repoWithRemote();
+		for (const command of [
+			"git push --force --all origin",
+			"git push origin --delete other",
+			"git push origin :other",
+			"git push --mirror origin",
+		]) {
+			const d = decision(
+				hook("pre-bash", {
+					cwd: work,
+					agent_id: "a1",
+					tool_input: { command },
+				}),
+			);
+			assert.equal(d?.permissionDecision, "deny", command);
+		}
 	});
 	it("lets the developer's explicit-lease force push past the foreign-commit guard", () => {
 		const { root, origin, work } = repoWithRemote();

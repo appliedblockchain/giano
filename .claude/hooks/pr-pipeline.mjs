@@ -1231,20 +1231,32 @@ function onPreBash(
 			for (const target of pushTargets(ev.args)) {
 				const branch = target.branch ?? currentBranch(where);
 				if (!branch || slice() < 1000) continue; // out of time: the guard fails open
-				tryRun("git", ["fetch", "-q", "origin", branch], where, slice());
+				// Into a private ref, not origin/<branch>: moving the remote-tracking ref would make a
+				// plain `--force-with-lease` in this push expect the new remote head and overwrite it.
+				const peek = `refs/pr-pipeline/remote/${branch}`;
+				tryRun("git", ["update-ref", "-d", peek], where); // never compare with a stale copy
+				tryRun(
+					"git",
+					[
+						"fetch",
+						"-q",
+						"--no-tags",
+						"--refmap=",
+						"origin",
+						`+refs/heads/${branch}:${peek}`,
+					],
+					where,
+					slice(),
+				);
 				if (
 					slice() < 1000 ||
-					tryRun(
-						"git",
-						["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`],
-						where,
-					) === null
+					tryRun("git", ["rev-parse", "-q", "--verify", peek], where) === null
 				)
 					continue;
 				const foreign = foreignCommits(
 					tryRun(
 						"git",
-						["cherry", target.source, `origin/${branch}`],
+						["cherry", target.source, peek],
 						where,
 						Math.max(1000, slice()),
 					) ?? "",
@@ -1288,10 +1300,13 @@ function onPreBash(
  * without `scripts/ci-local.mjs` (a branch from before local CI) skips the local CI check.
  */
 function pushChecks(ev, where, input, env, slice) {
+	// Before the targets: a force push, a delete or an --all/--mirror push has no branch targets.
+	if (input.agent_id) {
+		const deny = agentPushDeny(ev.args);
+		if (deny) return deny;
+	}
 	const targets = pushTargets(ev.args);
 	if (!targets.length) return null;
-	if (input.agent_id && isForce(ev.args))
-		return "[pr-pipeline] Pipeline agents never force-push. Rebase onto the remote branch and push normally, or report to the developer.";
 	const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
 	if (!top) return null;
 	for (const target of targets) {
@@ -1318,17 +1333,16 @@ function targetChecks(target, where, top, input, env, slice) {
 	if (!branch) return null;
 	let found;
 	try {
-		tryRun(
-			"git",
-			["fetch", "-q", "origin", branch],
-			where,
-			Math.max(1000, slice()),
-		);
-		found = guardPush(where, {
-			rev: target.source,
-			branch,
-			base: prBase(branch, where),
-		});
+		const base = prBase(branch, where);
+		// The PR's files are origin/<base>...origin/<branch>: both must be current.
+		for (const ref of [branch, base])
+			tryRun(
+				"git",
+				["fetch", "-q", "origin", ref],
+				where,
+				Math.max(1000, slice()),
+			);
+		found = guardPush(where, { rev: target.source, branch, base });
 	} catch (err) {
 		return `[pr-pipeline] The scope and test guards could not run (${err.message.slice(0, 160)}). Report this to the developer instead of pushing.`;
 	}
@@ -1438,6 +1452,23 @@ export function isForce(args) {
 			a.startsWith("--force-if-includes") ||
 			/^\+/.test(a),
 	);
+}
+
+/**
+ * Why a pipeline agent may not run this push, or null: agents never force-push, delete a remote
+ * branch (`--delete`, `-d`, `--prune`, a `:branch` refspec) or push every ref (`--all`, `--mirror`).
+ */
+export function agentPushDeny(args) {
+	if (isForce(args))
+		return "[pr-pipeline] Pipeline agents never force-push. Rebase onto the remote branch and push normally, or report to the developer.";
+	const deletes =
+		args.some((a) => ["--delete", "-d", "--prune"].includes(a)) ||
+		args.some((a) => !a.startsWith("-") && /^\+?:/.test(a));
+	if (deletes)
+		return "[pr-pipeline] Pipeline agents never delete a remote branch. Report it to the developer instead.";
+	if (args.some((a) => ["--all", "--mirror", "--branches"].includes(a)))
+		return "[pr-pipeline] Pipeline agents push only the PR branch: `git push origin HEAD:refs/heads/<branch>`, not --all or --mirror.";
+	return null;
 }
 
 /** Whether a push uses `--force-with-lease=<ref>:<expected sha>`, naming the commit it replaces. */
