@@ -89,6 +89,13 @@ jobs:
           # also accepts PNPM_CONFIG_); the npm_config_ and NPM_CONFIG_ forms are ignored and
           # `prepublishOnly` still runs.
           pnpm_config_ignore_scripts: "true"
+          # `changeset publish` asks `npm info <pkg> --registry=<publishConfig.registry>` what is
+          # already out, but the root .npmrc maps @appliedblockchain to npmjs (for the Silent Data
+          # gateway) and a scope mapping beats a plain --registry. The lookup then 404s on npmjs,
+          # every published version looks unpublished, and the job retries it and fails with a 409.
+          # Changesets reads this variable before publishConfig.registry and passes it as
+          # --@appliedblockchain:registry, so the lookup goes to GitHub Packages.
+          npm_config_@appliedblockchain:registry: https://npm.pkg.github.com
 
       - name: Tag the release and build its images
         if: steps.changesets.outputs.published == 'true'
