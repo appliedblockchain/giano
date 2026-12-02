@@ -736,6 +736,20 @@ const envSchema = z
 			});
 		}
 
+		// GIANO_KEY_CUSTODY=tee is for a self-hosted install only: the operator creates the key inside
+		// a measured TEE and passes it to this process there. Refused elsewhere even with sponsorship
+		// off, so the value cannot sit unnoticed in one of Giano's own environments.
+		if (
+			env.GIANO_KEY_CUSTODY === "tee" &&
+			env.GIANO_ENVIRONMENT !== "reference"
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["GIANO_KEY_CUSTODY"],
+				message:
+					"applies only to GIANO_ENVIRONMENT=reference (a self-hosted install); Giano's own environments keep the production rule",
+			});
+		}
 		if (env.SPONSORSHIP_ENABLED) {
 			const anyPaymaster = env.GIANO_CHAINS
 				? env.GIANO_CHAINS.some(
@@ -770,19 +784,8 @@ const envSchema = z
 			// the key locally (on testnet the balances are worthless, and it is what lets the demo stack
 			// provision itself without a credential), and both of those can run as a production build.
 			//
-			// GIANO_KEY_CUSTODY=tee is the one exception, for a self-hosted install only: the operator
-			// creates the key inside a measured TEE and passes it to this process there.
-			if (
-				env.GIANO_KEY_CUSTODY === "tee" &&
-				env.GIANO_ENVIRONMENT !== "reference"
-			) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["GIANO_KEY_CUSTODY"],
-					message:
-						"applies only to GIANO_ENVIRONMENT=reference (a self-hosted install); Giano's own environments keep the production rule",
-				});
-			}
+			// GIANO_KEY_CUSTODY=tee is the one exception, for a self-hosted install only (checked above,
+			// whether or not sponsorship is on).
 			if (
 				env.SPONSORSHIP_SIGNER_KIND === "local" &&
 				env.GIANO_DEPLOYMENT_CLASS === "production" &&

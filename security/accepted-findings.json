@@ -174,6 +174,20 @@
 			"owner": "Diogo Palhais",
 			"reason": "False positive. gitleaks rule generic-api-key flags these values as keys. They are AAGUIDs: the public identifiers passkey providers publish for their authenticators (Google Password Manager, Apple Passwords, 1Password and others), which every authenticator of that provider reports in its registration data. The wallet maps them to a provider name for display only. Each regex matches one whole AAGUID from the table, so any other value still fails the scan.",
 			"followUp": "Update the allowlist with the table: add an AAGUID when the table gains one, remove it when the table drops it."
+		},
+		{
+			"id": "AF-044",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "065ac5f732714e6f634bf0f6f74d76710bac7f6c:openspec/changes/self-hosted-tee-install/proposal.md:generic-api-key:14"
+			},
+			"severity": "informational",
+			"location": "openspec/changes/self-hosted-tee-install/proposal.md:14, commit 065ac5f7 (PR #382).",
+			"accepted": "2026-12-02",
+			"expires": "2027-03-02",
+			"owner": "Rui Sereno",
+			"reason": "False positive. The line is the bullet \"wallet-api: `GIANO_KEY_CUSTODY=tee` lets ...\". Rule generic-api-key reads wallet-api as a name that contains api, the colon as an assignment, and the setting GIANO_KEY_CUSTODY=tee (a wallet-api setting and its documented value) as the secret. Nothing secret is in the file. PRs merge with a merge commit and force-push is not allowed, so the commit stays in the PR's scan range and a new commit cannot remove the finding.",
+			"followUp": "Only PR #382 scans this commit. Remove the entry once #382 is merged."
 		}
 	]
 }

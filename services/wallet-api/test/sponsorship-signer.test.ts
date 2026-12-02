@@ -224,6 +224,19 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			);
 	});
 
+	it("refuses GIANO_KEY_CUSTODY=tee outside reference with sponsorship off", () => {
+		expect(() =>
+			loadConfig(
+				env({
+					GIANO_ENVIRONMENT: "prd",
+					GIANO_DEPLOYMENT_CLASS: "production",
+					GIANO_KEY_CUSTODY: "tee",
+					SPONSORSHIP_ENABLED: "false",
+				}),
+			),
+		).toThrow(/GIANO_KEY_CUSTODY: applies only to GIANO_ENVIRONMENT=reference/);
+	});
+
 	it("treats an empty GIANO_KEY_CUSTODY as unset and still refuses the key", () => {
 		expect(() =>
 			loadConfig(
