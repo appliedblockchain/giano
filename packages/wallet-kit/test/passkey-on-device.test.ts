@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
@@ -10,10 +11,12 @@ describe("what the device remembers about its passkeys", () => {
 		localStorage.removeItem("giano:passkey-on-device");
 	});
 
-	it("knows of no passkey until one is marked", () => {
+	it("knows of no passkey until one is marked, and forgets it when told", () => {
 		expect(hasPasskeyOnDevice()).toBe(false);
 		markPasskeyOnDevice();
 		expect(hasPasskeyOnDevice()).toBe(true);
+		forgetPasskeyOnDevice();
+		expect(hasPasskeyOnDevice()).toBe(false);
 	});
 
 	it("treats blocked storage as holding none, and marking as a no-op", () => {
@@ -44,14 +47,24 @@ describe("passkeyName", () => {
 	});
 
 	it("names a first passkey after the day it was made, when its wallet is not known yet", () => {
+		expect(passkeyName("Giano", undefined, new Date(2026, 10, 25, 18, 2))).toBe(
+			"Giano · 2026-11-25",
+		);
+	});
+
+	it("uses the local day, not the UTC one", () => {
+		// 23:30 local on 25 November is the 25th here, whatever the UTC date is.
 		expect(
-			passkeyName("Giano", undefined, new Date("2026-11-25T18:02:00Z")),
+			passkeyName("Giano", undefined, new Date(2026, 10, 25, 23, 30)),
 		).toBe("Giano · 2026-11-25");
+		expect(passkeyName("Giano", undefined, new Date(2026, 10, 26, 0, 30))).toBe(
+			"Giano · 2026-11-26",
+		);
 	});
 
 	it("ignores something that is not an address", () => {
 		expect(
-			passkeyName("Giano", "not-an-address", new Date("2026-11-25T00:00:00Z")),
+			passkeyName("Giano", "not-an-address", new Date(2026, 10, 25, 12, 0)),
 		).toBe("Giano · 2026-11-25");
 	});
 });

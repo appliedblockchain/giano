@@ -751,12 +751,16 @@ export const createGianoProvider = (
 			selectChain(parseInt(chainIdHex, 16));
 			return null;
 		},
-		eth_requestAccounts: async () => {
+		eth_requestAccounts: async (params?: unknown) => {
 			if (smartAccount) {
 				return [await smartAccount.getAddress()];
 			}
 
-			const credentialInfo = await injection.getCredentialInfo();
+			// The wallet host passes the user's connect choice with this one call (see
+			// connectChoiceOf); a request with none gets the default.
+			const credentialInfo = await injection.getCredentialInfo({
+				connectChoice: connectChoiceOf(params),
+			});
 
 			if (credentialInfo.credentialId !== null) {
 				const signedIn = await signInWithWebAuthn(
@@ -1066,3 +1070,18 @@ export const createGianoProvider = (
 		gianoProvider: provider,
 	};
 };
+
+/**
+ * The connect choice an `eth_requestAccounts` call carries: params `[{ connectChoice }]`, which the
+ * wallet host sets from the user's button on the connect screen and never takes from an
+ * application. Anything else is no choice.
+ */
+function connectChoiceOf(params: unknown): "existing" | "new" | null {
+	if (!Array.isArray(params)) return null;
+	const [first] = params as unknown[];
+	if (typeof first !== "object" || first === null) return null;
+	const { connectChoice } = first as { connectChoice?: unknown };
+	return connectChoice === "existing" || connectChoice === "new"
+		? connectChoice
+		: null;
+}

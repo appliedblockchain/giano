@@ -202,6 +202,8 @@ export default async function webauthnRoutes(
 						userExists: z.boolean(),
 						credentialIds: z.array(z.string()),
 					}),
+					/** `discoverable-needs-authentication`: a discoverable challenge is for sign-in only. */
+					400: errorResponseSchema,
 					401: errorResponseSchema,
 					403: errorResponseSchema,
 					409: errorResponseSchema,

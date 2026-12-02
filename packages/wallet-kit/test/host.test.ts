@@ -195,8 +195,18 @@ describe("the host request handler (WK-08…WK-12)", () => {
 		const FLAG = "giano:passkey-on-device";
 		afterEach(() => localStorage.removeItem(FLAG));
 
-		it("continues a session with no alternative, and sets no choice", async () => {
-			const { handler, requests, context, connectChoices } = harness(31337, {
+		/** The connect choice each eth_requestAccounts call carried to the provider. */
+		const choicesSent = (calls: { method: string; params?: unknown }[]) =>
+			calls
+				.filter((call) => call.method === "eth_requestAccounts")
+				.map(
+					(call) =>
+						(call.params as [{ connectChoice: string | null }])[0]
+							.connectChoice,
+				);
+
+		it("continues a session with no alternative, and sends no choice", async () => {
+			const { handler, requests, context, calls } = harness(31337, {
 				session: "tok",
 			});
 			const call = handler("eth_requestAccounts", [], context);
@@ -204,12 +214,12 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			expect(requests.current?.approveAlternative).toBeUndefined();
 			pendingOf(requests).approve();
 			await call;
-			expect(connectChoices).toEqual([null, null]);
+			expect(choicesSent(calls)).toEqual([null]);
 		});
 
 		it("on a device known to hold a passkey, signs in with whichever one the browser offers", async () => {
 			localStorage.setItem(FLAG, "1");
-			const { handler, requests, context, connectChoices } = harness();
+			const { handler, requests, context, calls } = harness();
 			const call = handler("eth_requestAccounts", [], context);
 			expect(requests.current?.connect).toEqual({
 				primary: "held-passkey",
@@ -217,21 +227,20 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			});
 			pendingOf(requests).approve();
 			await call;
-			// set for this connect, and cleared after it
-			expect(connectChoices).toEqual(["existing", null]);
+			expect(choicesSent(calls)).toEqual(["existing"]);
 		});
 
 		it("on such a device, the alternative creates a new wallet", async () => {
 			localStorage.setItem(FLAG, "1");
-			const { handler, requests, context, connectChoices } = harness();
+			const { handler, requests, context, calls } = harness();
 			const call = handler("eth_requestAccounts", [], context);
 			pendingOf(requests).approveAlternative?.();
 			await call;
-			expect(connectChoices).toEqual(["new", null]);
+			expect(choicesSent(calls)).toEqual(["new"]);
 		});
 
 		it("on a device that never signed in here, keeps the default and offers a held passkey as the alternative", async () => {
-			const { handler, requests, context, connectChoices } = harness();
+			const { handler, requests, context, calls } = harness();
 			const call = handler("eth_requestAccounts", [], context);
 			expect(requests.current?.connect).toEqual({
 				primary: "default",
@@ -239,29 +248,38 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			});
 			pendingOf(requests).approveAlternative?.();
 			await call;
-			expect(connectChoices).toEqual(["existing", null]);
+			expect(choicesSent(calls)).toEqual(["existing"]);
 		});
 
-		it("clears the choice even when the connect fails", async () => {
+		it("sends the choice with the connect alone, never as state other requests could read", async () => {
 			localStorage.setItem(FLAG, "1");
-			const { handler, requests, context, connectChoices, runtime } = harness();
-			vi.mocked(runtime.provider.request).mockRejectedValueOnce(
-				new Error("no passkey selected"),
-			);
+			const { handler, requests, context, connectChoices } = harness();
 			const call = handler("eth_requestAccounts", [], context);
 			pendingOf(requests).approve();
-			await expect(call).rejects.toBeDefined();
-			expect(connectChoices).toEqual(["existing", null]);
+			await call;
+			expect(connectChoices).toEqual([]);
+		});
+
+		it("never lets the application choose: its own params are replaced", async () => {
+			const { handler, requests, context, calls } = harness();
+			const call = handler(
+				"eth_requestAccounts",
+				[{ connectChoice: "new" }],
+				context,
+			);
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual([null]);
 		});
 
 		it("offers no connect choice on other consent screens", async () => {
-			const { handler, requests, context, connectChoices } = harness();
+			const { handler, requests, context, calls } = harness();
 			const call = handler("personal_sign", ["0x68690a", "0xabc"], context);
 			await Promise.resolve();
 			expect(requests.current?.connect).toBeUndefined();
 			pendingOf(requests).approve();
 			await call;
-			expect(connectChoices).toEqual([]);
+			expect(choicesSent(calls)).toEqual([]);
 		});
 	});
 

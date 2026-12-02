@@ -1159,19 +1159,137 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				onExternalUserIdChanged,
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("new");
-
-			const info = await injection.getCredentialInfo();
+			const info = await injection.getCredentialInfo({ connectChoice: "new" });
 
 			expect(info.credentialId).toBeNull();
-			const fresh = injection.getExternalUserId();
+			const [, registration] = optionsBodies(requests);
+			const fresh = registration.externalUserId as string;
 			expect(fresh).not.toBe("has-a-wallet");
 			expect(fresh).toMatch(/^[0-9a-f]{32}$/);
-			expect(onExternalUserIdChanged).toHaveBeenCalledWith(fresh);
 			expect(optionsBodies(requests)).toEqual([
 				{ externalUserId: "has-a-wallet" },
 				{ externalUserId: fresh, kind: "registration" },
 			]);
+			// Not adopted before the passkey exists: a cancelled prompt must leave the stored id.
+			expect(injection.getExternalUserId()).toBe("has-a-wallet");
+			expect(onExternalUserIdChanged).not.toHaveBeenCalled();
+		});
+
+		it("'new' adopts the fresh user id only once the passkey is registered", async () => {
+			const { fetchImpl, requests } = walletApi({
+				"/v1/webauthn/options": {
+					body: {
+						kind: "authentication",
+						challenge: toBase64Url(new Uint8Array([9])),
+						userExists: true,
+						credentialIds: [DEVICE_A],
+					},
+				},
+				"/v1/webauthn/registration/verify": {
+					body: { walletAddress: WALLET, session: { token: "tok-new" } },
+				},
+			});
+			const onExternalUserIdChanged = vi.fn();
+			const injection = createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "has-a-wallet",
+				onExternalUserIdChanged,
+				fetch: fetchImpl as never,
+			});
+			await injection.getCredentialInfo({ connectChoice: "new" });
+			const fresh = optionsBodies(requests)[1].externalUserId as string;
+
+			const authenticator = new MockAuthenticator();
+			const created = await authenticator.create({
+				publicKey: {
+					rp: { id: "localhost", name: "g" },
+					user: { id: new Uint8Array([1]), name: "a", displayName: "a" },
+					challenge: new Uint8Array([9]),
+					pubKeyCredParams: [],
+				},
+			} as CredentialCreationOptions);
+			await injection.onCredentialCreated(
+				"n",
+				new Uint8Array([9]),
+				created as never,
+			);
+
+			const verify = requests.find(
+				(request) => request.path === "/v1/webauthn/registration/verify",
+			);
+			expect(verify?.body.externalUserId).toBe(fresh);
+			expect(injection.getExternalUserId()).toBe(fresh);
+			expect(onExternalUserIdChanged).toHaveBeenCalledWith(fresh);
+		});
+
+		it("a cancelled 'new' leaves the next connect on the stored user", async () => {
+			const { fetchImpl, requests } = walletApi({
+				"/v1/webauthn/options": options([DEVICE_A]),
+			});
+			const injection = createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "has-a-wallet",
+				fetch: fetchImpl as never,
+			});
+			// The user chose a new wallet, then cancelled the prompt: no registration followed.
+			await injection.getCredentialInfo({ connectChoice: "new" });
+			const info = await injection.getCredentialInfo();
+			expect([...(info.credentialId as Uint8Array)]).toEqual([0xa1, 0xa1]);
+			expect(optionsBodies(requests).at(-1)).toEqual({
+				externalUserId: "has-a-wallet",
+			});
+		});
+
+		it("reports a passkey wallet-api does not know, and still fails the sign-in", async () => {
+			const { fetchImpl } = walletApi({
+				"/v1/webauthn/authentication/verify": {
+					status: 401,
+					body: {
+						error: "unknown-credential",
+						message: "this passkey is not registered",
+					},
+				},
+			});
+			const onUnknownCredential = vi.fn();
+			const injection = createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "u",
+				onUnknownCredential,
+				fetch: fetchImpl as never,
+			});
+			const authenticator = new MockAuthenticator();
+			const created = await authenticator.create({
+				publicKey: {
+					rp: { id: "localhost", name: "g" },
+					user: { id: new Uint8Array([1]), name: "a", displayName: "a" },
+					challenge: new Uint8Array([1]),
+					pubKeyCredParams: [],
+				},
+			} as CredentialCreationOptions);
+			const assertion = await authenticator.get({
+				publicKey: {
+					challenge: new Uint8Array([3]),
+					allowCredentials: [{ type: "public-key", id: created.rawId }],
+				},
+			} as CredentialRequestOptions);
+			await expect(
+				injection.onCredentialSignedIn(assertion as never),
+			).rejects.toMatchObject({ code: "unknown-credential" });
+			expect(onUnknownCredential).toHaveBeenCalledOnce();
+		});
+
+		it("a choice passed with the call wins over the deprecated shared one", async () => {
+			const { fetchImpl } = walletApi({
+				"/v1/webauthn/options": options([DEVICE_A]),
+			});
+			const injection = createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "u",
+				fetch: fetchImpl as never,
+			});
+			injection.setConnectChoice("existing");
+			const info = await injection.getCredentialInfo({ connectChoice: null });
+			expect([...(info.credentialId as Uint8Array)]).toEqual([0xa1, 0xa1]);
 		});
 
 		it("'new' keeps the stored external user id when it has no wallet yet", async () => {

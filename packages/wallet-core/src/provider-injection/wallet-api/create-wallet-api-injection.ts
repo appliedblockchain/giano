@@ -26,7 +26,11 @@ export type CreateWalletApiInjectionOptions = {
 	/** The client project's user id — the R6a binding point between app auth and credentials. */
 	externalUserId: string;
 	/** Display name for newly created passkeys. */
-	credentialName?: string;
+	/**
+	 * The name a new passkey shows in the picker. A function is called for each new passkey, so a
+	 * name that carries the day is the day the passkey is made.
+	 */
+	credentialName?: string | (() => string);
 	/**
 	 * Production hook: returns headers authorizing the ceremony-options call for this
 	 * user (e.g. an admin-key-backed grant minted by the client project's backend).
@@ -45,6 +49,12 @@ export type CreateWalletApiInjectionOptions = {
 	 * Persist the adopted id so later ceremonies and silent restores list the credential.
 	 */
 	onExternalUserIdChanged?: (externalUserId: string) => void;
+	/**
+	 * Called when wallet-api does not know the passkey a sign-in used (`unknown-credential`): for
+	 * example one created on this device to join a wallet, whose addition the other device declined
+	 * or let expire. The wallet uses it to stop offering that passkey as the device's own.
+	 */
+	onUnknownCredential?: () => void;
 	/** Initial session token (e.g. restored from storage). */
 	sessionToken?: string | null;
 	fetch?: typeof fetch;
@@ -61,9 +71,10 @@ export type ConnectChoice = "existing" | "new";
 
 export type WalletApiInjection = GianoProviderInjection & {
 	/**
-	 * Sets how the next connect (`getCredentialInfo` without a session) signs in, or `null` for the
-	 * default: the stored user's credentials when it has some, else a new wallet. The wallet host
-	 * sets it from the user's choice on the connect screen, and clears it after.
+	 * @deprecated Pass the choice to the connect call instead: `eth_requestAccounts` with params
+	 * `[{ connectChoice }]`, which reaches `getCredentialInfo({ connectChoice })`. A choice set here
+	 * is one value shared by every request on the injection, so another request can read it while a
+	 * connect runs. It still applies to a `getCredentialInfo` call that names no choice.
 	 */
 	setConnectChoice(choice: ConnectChoice | null): void;
 	/** Current wallet-api session bearer token (null when signed out). */
@@ -132,6 +143,7 @@ export function createWalletApiInjection(
 		getRegistrationGrant,
 		onSessionChanged,
 		onExternalUserIdChanged,
+		onUnknownCredential,
 		fetch: fetchImpl = globalThis.fetch.bind(globalThis),
 	} = options;
 	const preference = resolvePasskeyDevicePreference(
@@ -236,18 +248,44 @@ export function createWalletApiInjection(
 		}
 		if (!response.ok) {
 			let message = `${response.status}`;
+			let code: string | undefined;
 			try {
 				const body = (await response.json()) as {
 					message?: string;
 					error?: string;
 				};
 				message = body.message ?? body.error ?? message;
+				code = body.error;
 			} catch {
 				// non-JSON error body
 			}
-			throw new Error(`wallet-api ${path} failed: ${message}`);
+			// The machine-readable code rides on the error, for callers that act on one reason.
+			throw Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
+				code,
+			});
 		}
 		return (await response.json()) as T;
+	}
+
+	/**
+	 * wallet-api's sign-in check. A passkey it does not know is reported to `onUnknownCredential`
+	 * before the error goes on, whichever sign-in path asked.
+	 */
+	async function verifyAuthentication<T>(
+		credential: PublicKeyCredential,
+	): Promise<T> {
+		try {
+			return await api<T>("/v1/webauthn/authentication/verify", {
+				method: "POST",
+				body: JSON.stringify({
+					response: serializeAuthenticationCredential(credential),
+				}),
+			});
+		} catch (error) {
+			if ((error as { code?: string }).code === "unknown-credential")
+				onUnknownCredential?.();
+			throw error;
+		}
 	}
 
 	/**
@@ -288,6 +326,12 @@ export function createWalletApiInjection(
 	}
 
 	let connectChoice: ConnectChoice | null = null;
+	/**
+	 * The fresh external user id a "new wallet" connect registers under. It is adopted only once the
+	 * passkey is registered (onCredentialCreated): a cancelled prompt must not leave the device with an
+	 * id that has no wallet, which the next restore or sign-in would then look up.
+	 */
+	let pendingExternalUserId: string | null = null;
 
 	type Options = {
 		kind: string;
@@ -341,17 +385,12 @@ export function createWalletApiInjection(
 				),
 			)) as PublicKeyCredential | null;
 			if (!credential) throw new Error("no passkey was selected");
-			const result = await api<{
+			const result = await verifyAuthentication<{
 				walletAddress: Hex;
 				externalUserId: string;
 				credentialId: string;
 				session: { token: string };
-			}>("/v1/webauthn/authentication/verify", {
-				method: "POST",
-				body: JSON.stringify({
-					response: serializeAuthenticationCredential(credential),
-				}),
-			});
+			}>(credential);
 			setSession(result.session.token);
 			adoptExternalUserId(result.externalUserId);
 			return {
@@ -401,9 +440,16 @@ export function createWalletApiInjection(
 			return () => endedListeners.delete(listener);
 		},
 
-		getNameForCredential: () => credentialName,
+		getNameForCredential: () =>
+			typeof credentialName === "function" ? credentialName() : credentialName,
 
-		getCredentialInfo: async () => {
+		getCredentialInfo: async (options) => {
+			// This call's own choice; the deprecated shared one only when the caller named none.
+			const choice =
+				options?.connectChoice !== undefined
+					? options.connectChoice
+					: connectChoice;
+			pendingExternalUserId = null;
 			// A user can hold several credentials, one per device (WM-35), and this device holds only
 			// some of them. With a session, the session names the credential this device signed in
 			// with and the wallet it acts for, whatever external user id this device stores: falling
@@ -424,8 +470,8 @@ export function createWalletApiInjection(
 			// silent restore cannot use this (it returns no account for "user-pick"), so it never
 			// guesses a credential. A user who chose to create a new wallet goes on to create it.
 			if (
-				connectChoice === "existing" ||
-				(session === "unknown" && connectChoice !== "new")
+				choice === "existing" ||
+				(session === "unknown" && choice !== "new")
 			) {
 				// The authenticator offers every passkey it holds for the wallet origin, and the one
 				// the user picks names its own wallet at sign-in (onCredentialSignedIn).
@@ -436,14 +482,19 @@ export function createWalletApiInjection(
 			}
 
 			let result = await ceremonyOptions({});
-			if (connectChoice === "new" && result.userExists) {
+			if (choice === "new" && result.userExists) {
 				// A new wallet needs a user of its own: wallet-api refuses a passkey added to an
-				// existing user outside a pending addition.
-				adoptExternalUserId(globalThis.crypto.randomUUID().replace(/-/g, ""));
-				result = await ceremonyOptions({ kind: "registration" });
+				// existing user outside a pending addition. The id is kept apart until the passkey is
+				// registered, so a cancelled prompt leaves the stored id as it was.
+				const fresh = globalThis.crypto.randomUUID().replace(/-/g, "");
+				result = await ceremonyOptions({
+					kind: "registration",
+					externalUserId: fresh,
+				});
+				pendingExternalUserId = fresh;
 			}
 			const challenge = fromBase64Url(result.challenge);
-			if (connectChoice === "new") return { credentialId: null, challenge };
+			if (choice === "new") return { credentialId: null, challenge };
 
 			// No choice made: the stored user's credentials when it has some, else a new wallet.
 			// Offer them all and let the authenticator present the ones it holds; the sign-in then
@@ -460,17 +511,21 @@ export function createWalletApiInjection(
 		},
 
 		onCredentialCreated: async (name, _challenge, credential) => {
+			const registeringAs = pendingExternalUserId ?? externalUserId;
 			const result = await api<{
 				walletAddress: Hex;
 				session: { token: string };
 			}>("/v1/webauthn/registration/verify", {
 				method: "POST",
 				body: JSON.stringify({
-					externalUserId,
+					externalUserId: registeringAs,
 					credentialName: name,
 					response: serializeRegistrationCredential(credential),
 				}),
 			});
+			// Registered: the new wallet's user is now this device's user.
+			adoptExternalUserId(registeringAs);
+			pendingExternalUserId = null;
 			setSession(result.session.token);
 			// Phase 2: no server-side wallet deployment — returning null lets the provider
 			// keep the counterfactual first-userop factory/factoryData deployment path.
@@ -478,17 +533,12 @@ export function createWalletApiInjection(
 		},
 
 		onCredentialSignedIn: async (credential) => {
-			const result = await api<{
+			const result = await verifyAuthentication<{
 				verified: boolean;
 				walletAddress?: Hex;
 				externalUserId?: string;
 				session: { token: string };
-			}>("/v1/webauthn/authentication/verify", {
-				method: "POST",
-				body: JSON.stringify({
-					response: serializeAuthenticationCredential(credential),
-				}),
-			});
+			}>(credential);
 			setSession(result.session.token);
 			adoptExternalUserId(result.externalUserId);
 			if (!result.verified) return false;

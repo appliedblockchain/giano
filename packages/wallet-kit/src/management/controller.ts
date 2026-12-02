@@ -18,7 +18,11 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
-import { markPasskeyOnDevice, passkeyName } from "../passkey-on-device";
+import {
+	hasPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+} from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
 import { applyOwnerChange, type ChainProgress } from "./apply-owner-change";
 import { preflightManagement } from "./preflight";
@@ -1083,8 +1087,10 @@ export function createManagementController({
 				userName: (walletAddress) =>
 					passkeyName(config.branding.name, walletAddress),
 			});
-			// This device now holds a passkey: its next connect asks the browser for it, rather
-			// than for the passkeys of whichever user this device last knew.
+			// This device now holds a passkey: once the other device approves it, the next connect
+			// signs in with it, even straight from the app (WM-33). If the other device declines it or
+			// the claim expires, that sign-in fails with unknown-credential and the mark is removed
+			// (runtimes: onUnknownCredential), so it misleads one connect at most.
 			markPasskeyOnDevice();
 			log("claim: passkey created and deposited", {
 				fingerprint: deposited.fingerprint,
@@ -1154,7 +1160,13 @@ export function createManagementController({
 
 		signIn: () =>
 			withBusy(async () => {
-				await runtime.provider.request({ method: "eth_requestAccounts" });
+				// A device known to hold a passkey signs in with whichever one the browser offers
+				// (one added from another device included), rather than creating a new wallet.
+				// The connect choice rides on the call's params, as the host sends it (see host.ts).
+				await runtime.provider.request({
+					method: "eth_requestAccounts",
+					params: [{ connectChoice: hasPasskeyOnDevice() ? "existing" : null }],
+				} as never);
 				await load();
 			}),
 

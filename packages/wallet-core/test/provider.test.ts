@@ -418,6 +418,40 @@ describe("explicit smart account address (secondary owner)", () => {
 		expect(isOwner).toHaveBeenCalledOnce();
 	});
 
+	it("passes the connect choice of eth_requestAccounts to getCredentialInfo, and nothing else", async () => {
+		const { credentialId, ownerBytes } = await registerCredential();
+		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+		const getCredentialInfo = vi.fn(base.getCredentialInfo);
+		const { provider } = buildProvider(mock.authenticator, {
+			injection: { ...base, getCredentialInfo },
+			transportOptions: { isOwner: ownsSharedAccount(ownerBytes) },
+		});
+
+		await provider.request({
+			method: "eth_requestAccounts",
+			params: [{ connectChoice: "existing" }],
+		} as never);
+		expect(getCredentialInfo).toHaveBeenLastCalledWith({
+			connectChoice: "existing",
+		});
+	});
+
+	it("treats anything but a known connect choice as none", async () => {
+		const { credentialId, ownerBytes } = await registerCredential();
+		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+		const getCredentialInfo = vi.fn(base.getCredentialInfo);
+		const { provider } = buildProvider(mock.authenticator, {
+			injection: { ...base, getCredentialInfo },
+			transportOptions: { isOwner: ownsSharedAccount(ownerBytes) },
+		});
+
+		await provider.request({
+			method: "eth_requestAccounts",
+			params: [{ connectChoice: "everything" }],
+		} as never);
+		expect(getCredentialInfo).toHaveBeenLastCalledWith({ connectChoice: null });
+	});
+
 	it("restores a secondary owner's session onto the shared account", async () => {
 		const { credentialId, ownerBytes } = await registerCredential();
 		const { provider } = buildProvider(mock.authenticator, {

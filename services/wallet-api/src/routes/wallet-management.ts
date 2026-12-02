@@ -482,8 +482,10 @@ export default async function walletManagementRoutes(
 
 	/**
 	 * Resolves a claim code to a registration challenge for the new device. Deliberately
-	 * issues NO session and discloses only what the ceremony needs; the challenge is bound
-	 * to the slot's tenant and user, which the fill step enforces.
+	 * issues NO session. It returns what the ceremony needs, plus the address of the wallet
+	 * being joined, so the new device can show it and name its passkey after it: an address is
+	 * public on-chain and grants nothing. The challenge is bound to the slot's tenant and user,
+	 * which the fill step enforces.
 	 */
 	app.post(
 		"/v1/wallet/pending-additions/claim",

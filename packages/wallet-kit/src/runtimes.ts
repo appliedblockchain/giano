@@ -25,7 +25,11 @@ import {
 } from "viem/account-abstraction";
 import type { WalletChainConfig, WalletConfig } from "./config";
 import { createTransactionDescriber } from "./describe";
-import { markPasskeyOnDevice, passkeyName } from "./passkey-on-device";
+import {
+	forgetPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+} from "./passkey-on-device";
 
 const USER_ID_KEY = "giano:external-user-id";
 const SESSION_KEY = "giano:session-token";
@@ -238,9 +242,13 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		apiUrl: config.walletApiUrl,
 		passkeyDevicePreference: config.passkeyDevicePreference,
 		externalUserId,
-		// A first passkey's wallet is derived from it afterwards, so its name carries the day.
-		credentialName: passkeyName(config.branding.name),
+		// A first passkey's wallet is derived from it afterwards, so its name carries the day: the
+		// day it is created, in the user's time zone, whenever that is.
+		credentialName: () => passkeyName(config.branding.name),
 		sessionToken: localStorage.getItem(SESSION_KEY),
+		// A passkey wallet-api does not know (a joining passkey that was declined or expired) is
+		// not this device's passkey after all: stop offering it as the way to connect.
+		onUnknownCredential: forgetPasskeyOnDevice,
 		onSessionChanged: (token) => {
 			if (token) {
 				localStorage.setItem(SESSION_KEY, token);

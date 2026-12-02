@@ -254,11 +254,16 @@ export function createHostRequestHandler({
 			const account = assertNoSelfCall(runtime, method, params);
 			if (account) forwarded = pinSender(method, params, account);
 		}
-		let result: unknown;
-		// The user's choice applies to this connect alone.
-		if (connect) {
-			runtime.injection.setConnectChoice(connectChoiceFor(connect, decision));
+		// The user's choice travels with this connect alone, as its params: no other request on the
+		// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
+		// application's own params for eth_requestAccounts are replaced, never passed on, so an
+		// application cannot choose for the user.
+		if (method === "eth_requestAccounts") {
+			forwarded = [
+				{ connectChoice: connect ? connectChoiceFor(connect, decision) : null },
+			];
 		}
+		let result: unknown;
 		try {
 			result = await runtime.provider.request({
 				method,
@@ -266,8 +271,6 @@ export function createHostRequestHandler({
 			} as never);
 		} catch (error) {
 			throw toRpcError(error, runtime.injection.isWalletApiUrl);
-		} finally {
-			if (connect) runtime.injection.setConnectChoice(null);
 		}
 		// The grant is recorded only once the user approved AND the account was established: a
 		// cancelled passkey ceremony after the approval connects nothing.
