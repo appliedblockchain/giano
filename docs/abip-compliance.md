@@ -45,7 +45,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 
 | Workspace | `minimumReleaseAge` | Active exclusions |
 |-----------|---------------------|-------------------|
-| root (`pnpm-workspace.yaml`) | 10080 (7 days) | none |
+| root (`pnpm-workspace.yaml`) | 10080 (7 days) | `cross-spawn@7.1.2` (GHSA-ghv9-86vm-4v8m, transitive; remove on 2026-12-06) |
 | `services/custom-example` | 10080 (7 days) | `@appliedblockchain/*` (deviation, below) |
 
 - **No exemption by name or scope for third-party packages.** The blanket entries `postcss` and
@@ -61,9 +61,11 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
     single internal package by name. Third-party dependencies of our packages still face the full window.
   - **Approval.** Decided by the team on 2026-10-28 (PR #162). It needs the tech lead's sign-off, and it is to be
     raised with the ABIPs owners as an amendment to ABIP-6. Remove the entry if that amendment is rejected.
-- **Exclusions.** For a third-party package, only one exact version (`name@x.y.z`) of a direct dependency carrying a critical security fix may be
-  excluded. The entry carries a comment with the advisory and the removal date, and the PR description gives the
-  reason. List every active exclusion in the table above, and remove it once the version has aged past the window.
+- **Exclusions.** For a third-party package, one exact version (`name@x.y.z`) may be excluded when a critical or
+  high CVE affects a current dependency, direct or transitive, and that version is the fix (ABIP-6 "Exclusions" items 2
+  and 3; the transitive and high cases were added to ABIP-6 on 2026-12-01, PR #378). The entry carries a comment with
+  the advisory and the removal date, and the PR description gives the reason. List every active exclusion in the table
+  above, and remove it once the version has aged past the window.
 - **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
