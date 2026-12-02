@@ -6,6 +6,7 @@
 		"typecheck": "pnpm -r typecheck",
 		"lint": "biome check --error-on-warnings .",
 		"format": "biome check --write .",
+		"prepare": "[ -n \"$CI\" ] || ! git rev-parse --git-dir > /dev/null 2>&1 || git config core.hooksPath .githooks",
 		"demo:dev": "pnpm -C services/custom-example dev",
 		"demo:stock": "pnpm -C services/custom-example dev:stock",
 		"demo:byo": "pnpm -C services/custom-example dev:byo",

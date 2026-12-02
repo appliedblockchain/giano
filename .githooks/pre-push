@@ -1,0 +1,48 @@
+#!/bin/sh
+# Stops a push whose commits have not passed the local CI quick tier (openspec: local-ci, D3).
+#
+# Installed by `pnpm install`: the root package.json `prepare` script sets core.hooksPath to
+# .githooks. For each pushed ref that updates a branch, the pushed commit's tree needs a passing
+# quick-tier stamp from `node scripts/ci-local.mjs` (a full-tier stamp counts too). Deletes and tags
+# are not checked. GIANO_LOCAL_CI=skip lets the push through with a warning.
+#
+# git runs this with the remote's name and URL as arguments, and one line per ref on stdin:
+#   <local ref> <local sha> <remote ref> <remote sha>
+
+if [ "${GIANO_LOCAL_CI:-}" = "skip" ]; then
+	echo "pre-push: GIANO_LOCAL_CI=skip, so the local CI stamp is not checked." >&2
+	exit 0
+fi
+
+# A workflow's own push (release.yml's version PR) has no local run to check. `prepare` does not
+# install this hook when CI is set, so this only matters for a runner that set it up another way.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+	exit 0
+fi
+
+root=$(git rev-parse --show-toplevel) || exit 1
+script="$root/scripts/ci-local.mjs"
+if [ ! -f "$script" ]; then
+	# A checkout from before the local CI runner existed.
+	exit 0
+fi
+
+status=0
+while read -r local_ref local_sha remote_ref _remote_sha; do
+	case "$local_sha" in
+	*[!0]*) ;;
+	*) continue ;; # a delete
+	esac
+	case "$remote_ref" in
+	refs/heads/*) ;;
+	*) continue ;; # a tag, or another kind of ref
+	esac
+	if ! node "$script" verify --tier quick --rev "$local_sha" >/dev/null; then
+		echo "pre-push: ${local_ref#refs/heads/} has not passed the local CI quick tier." >&2
+		echo "  Run \`node scripts/ci-local.mjs\` on that commit, then push again." >&2
+		echo "  To push without it: GIANO_LOCAL_CI=skip git push ..." >&2
+		status=1
+	fi
+done
+
+exit "$status"
