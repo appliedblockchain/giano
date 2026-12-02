@@ -36,9 +36,9 @@ overrides:
   "postcss@>=8.0.0 <8.5.23": "8.5.31"
   # uuid advisory — hardhat, @metamask/*, dockerode ask for 8–10; no fixed release on those lines.
   "uuid@<11.1.1": "11.1.1"
-  # ws advisories (moderate + high)
-  "ws@>=7.0.0 <7.5.11": "7.5.13"
-  "ws@>=8.0.0 <8.21.0": "8.22.0"
+  # ws advisories (moderate + high), and CVE-2026-140009 (high, fixed in 7.5.14 and 8.23.0)
+  "ws@>=7.0.0 <7.5.14": "7.5.14"
+  "ws@>=8.0.0 <8.23.0": "8.23.0"
   # yaml advisory
   "yaml@>=1.0.0 <1.10.3": "1.10.3"
   "yaml@>=2.0.0 <2.8.3": "2.9.1"

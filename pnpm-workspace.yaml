@@ -59,9 +59,9 @@ overrides:
   "protobufjs@>=7.0.0 <7.6.3": "7.6.6"
   # uuid advisory — hardhat, @metamask/*, dockerode ask for 8–10; no fixed release on those lines.
   "uuid@<11.1.1": "11.1.1"
-  # ws advisories (moderate + high)
-  "ws@>=7.0.0 <7.5.11": "7.5.13"
-  "ws@>=8.0.0 <8.21.0": "8.22.0"
+  # ws advisories (moderate + high), and CVE-2026-140009 (high, fixed in 7.5.14 and 8.23.0)
+  "ws@>=7.0.0 <7.5.14": "7.5.14"
+  "ws@>=8.0.0 <8.23.0": "8.23.0"
   # yaml advisory
   "yaml@>=1.0.0 <1.10.3": "1.10.3"
   "yaml@>=2.0.0 <2.8.3": "2.9.1"
@@ -81,6 +81,8 @@ overrides:
   "fast-uri@>=4.0.0 <4.2.3": "4.2.3"
   "find-my-way@>=9.0.0 <9.7.0": "9.10.0"
   "minimatch@>=5.0.0 <5.1.8": "5.1.9"
+  # CVE-2026-140008 (high), fixed in minimatch 11.0.7 — glob 14.0.3 (see the glob entry above)
+  "minimatch@>=11.0.0 <11.0.7": "11.0.8"
   # preact — @coinbase/wallet-sdk via wagmi connectors
   "preact@>=10.0.0 <10.26.10": "10.29.8"
   # socket.io-parser — @metamask/sdk via wagmi connectors
@@ -97,8 +99,8 @@ overrides:
   "body-parser@>=1.20.0 <1.20.9": "1.20.9"
   # GHSA-37ch-88jc-xwx2 (high)
   "path-to-regexp@<0.1.13": "0.1.13"
-  # GHSA-gcq2-9pq2-cxqm (high), GHSA-64mm-vxmg-q3vj
-  "http-proxy-middleware@>=3.0.0 <3.0.7": "3.0.10"
+  # GHSA-gcq2-9pq2-cxqm (high), GHSA-64mm-vxmg-q3vj, GHSA-hvp5-3mrg-q5hg (high, fixed in 3.0.11)
+  "http-proxy-middleware@>=3.0.0 <3.0.11": "3.0.11"
   # GHSA-6pq8-jhm2-2vcw, GHSA-4mjr-xmp4-gh2g, GHSA-q8mj-m7cp-5q26, GHSA-6rw7-vpxm-498p, GHSA-w7fw-mjwx-w883
   "qs@>=6.7.0 <6.16.1": "6.16.2"
   # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical): cross-spawn 7.0.6 via @changesets/cli -> spawndamnit
