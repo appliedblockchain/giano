@@ -39,7 +39,11 @@ import {
 	type ChainProgress,
 	clearAccount,
 } from "./apply-owner-change";
-import { type ManagementPreflight, preflightManagement } from "./preflight";
+import {
+	type ManagementPreflight,
+	preflightManagement,
+	preflightManagementOnAnyChain,
+} from "./preflight";
 
 /**
  * The headless wallet-management controller (WK-16): drives the whole of
@@ -965,9 +969,10 @@ export function createManagementController({
 		setFlow({ type: "add", step: "preparing" });
 		void (async () => {
 			try {
-				// Refusal BEFORE any passkey ceremony (WM-68, WK-13).
-				const preflight = await preflightManagement({
-					runtime,
+				// Refusal BEFORE any passkey ceremony (WM-68, WK-13). Refused only when every chain
+				// refuses: one chain's refusal says nothing of the others.
+				const preflight = await preflightManagementOnAnyChain({
+					runtimes,
 					walletAddress: wallet,
 				});
 				if (generation !== flowGeneration) return; // the flow was dismissed while checking
@@ -1270,8 +1275,9 @@ export function createManagementController({
 		const generation = ++flowGeneration;
 		setFlow({ type: "address", step: "preparing" });
 		void (async () => {
-			const preflight = await preflightManagement({
-				runtime,
+			// Refused only when every chain refuses: one chain's refusal says nothing of the others.
+			const preflight = await preflightManagementOnAnyChain({
+				runtimes,
 				walletAddress: wallet,
 			});
 			if (generation !== flowGeneration) return;
