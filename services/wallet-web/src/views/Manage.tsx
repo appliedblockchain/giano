@@ -3,12 +3,18 @@ import type {
 	ManagementNotice,
 	OwnerRow,
 } from "@appliedblockchain/giano-wallet-kit";
-import { claimCodeFromUrl } from "@appliedblockchain/giano-wallet-kit";
+import {
+	claimCodeFromUrl,
+	inviteTokenFromUrl,
+	type PendingInviteRow,
+} from "@appliedblockchain/giano-wallet-kit";
 import { useManagement } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useRef, useState } from "react";
 import { AddFlow, type AddVariant } from "./manage/AddFlow";
 import { AddressFlow } from "./manage/AddressFlow";
 import { ClaimFlow } from "./manage/ClaimFlow";
+import { InviteFlow } from "./manage/InviteFlow";
+import { JoinFlow } from "./manage/JoinFlow";
 import { RemoveFlow } from "./manage/RemoveFlow";
 import { addedFromLabel, RefusalNotice } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
@@ -36,15 +42,22 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 	useEffect(() => {
 		if (claimedFromLink.current || onClose) return;
 		const code = claimCodeFromUrl(window.location.href);
-		if (!code) return;
+		// A member invite's link (openspec member-invites): the token routes this device to it. A
+		// link whose token does not parse (a mail client added a character) still opens the join
+		// flow, which says the link is not valid instead of showing the plain sign-in page.
+		const inviteToken =
+			inviteTokenFromUrl(window.location.href) ??
+			(/[#&]invite=/.test(window.location.hash) ? "" : null);
+		if (!code && inviteToken === null) return;
 		claimedFromLink.current = true;
-		// The code has done its job: keep it out of the address bar and the history.
+		// The code or token has done its job: keep it out of the address bar and the history.
 		window.history.replaceState(
 			null,
 			"",
 			window.location.pathname + window.location.search,
 		);
-		actions.startClaimOnThisDevice(code);
+		if (inviteToken !== null) actions.joinFromInvite(inviteToken);
+		else if (code) actions.startClaimOnThisDevice(code);
 	}, [actions, onClose]);
 
 	// ── Active flow ──────────────────────────────────────────────────────────────────
@@ -64,20 +77,20 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 			return <RemoveFlow flow={flow} state={state} actions={actions} />;
 		if (flow.type === "claim")
 			return <ClaimFlow flow={flow} actions={actions} />;
-		// A sponsorship refusal met before any passkey prompt (WM-68)
-		if (flow.type === "refused")
-			return (
-				<>
-					<RefusalNotice reason={flow.reason} message={flow.message} />
-					<div className="actions">
-						<button type="button" onClick={flow.back}>
-							Back
-						</button>
-					</div>
-				</>
-			);
-		// Member invites (openspec member-invites) have screens of their own.
-		return null;
+		if (flow.type === "invite")
+			return <InviteFlow flow={flow} actions={actions} />;
+		if (flow.type === "join") return <JoinFlow flow={flow} actions={actions} />;
+		// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
+		return (
+			<>
+				<RefusalNotice reason={flow.reason} message={flow.message} />
+				<div className="actions">
+					<button type="button" onClick={flow.back}>
+						Back
+					</button>
+				</div>
+			</>
+		);
 	}
 
 	// ── Signed out (WM-57): offer sign-in rather than failing ────────────────────────
@@ -275,6 +288,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				</div>
 			)}
 
+			{state.walletAddress && state.pendingInvites.length > 0 ? (
+				<PendingMembers invites={state.pendingInvites} actions={actions} />
+			) : null}
+
 			{state.walletAddress && (
 				<div className="card">
 					<h2>Add a credential</h2>
@@ -352,6 +369,121 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				</button>
 			</div>
 		</>
+	);
+}
+
+/**
+ * The member invites waiting on this admin (openspec member-invites): ones a member has set up a
+ * passkey for, to review and approve or decline, and ones no one has used yet, to cancel.
+ */
+function PendingMembers({
+	invites,
+	actions,
+}: {
+	invites: PendingInviteRow[];
+	actions: ManagementController;
+}) {
+	return (
+		<div className="card" data-testid="manage-pending-members">
+			<h2>Pending members</h2>
+			{invites.map((invite) => (
+				<PendingMemberRow key={invite.id} invite={invite} actions={actions} />
+			))}
+		</div>
+	);
+}
+
+/**
+ * One pending member. Cancelling spends the invite's token for good, and is how an admin stops a
+ * leaked link, so it asks first, shows when it runs, and says when it did not work.
+ */
+function PendingMemberRow({
+	invite,
+	actions,
+}: {
+	invite: PendingInviteRow;
+	actions: ManagementController;
+}) {
+	const [confirming, setConfirming] = useState(false);
+	const [cancelling, setCancelling] = useState(false);
+	const [cancelFailed, setCancelFailed] = useState(false);
+	const cancel = async () => {
+		setCancelling(true);
+		setCancelFailed(false);
+		try {
+			if (!(await actions.cancelInvite(invite.id))) setCancelFailed(true);
+			else setConfirming(false);
+		} finally {
+			setCancelling(false);
+		}
+	};
+	return (
+		<div
+			className="owner-row"
+			data-testid="manage-pending-member"
+			data-status={invite.status}
+		>
+			<div className="owner-head">
+				<span className="owner-name">{invite.label}</span>
+				<span className="owner-badge">
+					{invite.status === "filled" ? "Waiting for you" : "Invited"}
+				</span>
+			</div>
+			<div className="owner-meta">
+				{invite.status === "filled"
+					? `Passkey set up${addedFromLabel(invite) ? ` on ${addedFromLabel(invite)}` : ""}. Review it before you approve.`
+					: `Not used yet. Expires ${new Date(invite.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`}
+			</div>
+			<div className="actions">
+				{invite.status === "filled" ? (
+					<button
+						type="button"
+						className="primary"
+						onClick={() => actions.startApproveInvite(invite.id)}
+						data-testid="manage-review-member"
+					>
+						Review
+					</button>
+				) : confirming ? (
+					<>
+						<span className="owner-meta">
+							Cancel this invite? Its link stops working for good.
+						</span>
+						<button
+							type="button"
+							className="link"
+							onClick={() => setConfirming(false)}
+							disabled={cancelling}
+						>
+							Keep it
+						</button>
+						<button
+							type="button"
+							className="link danger"
+							onClick={() => void cancel()}
+							disabled={cancelling}
+							data-testid="manage-cancel-invite-confirm"
+						>
+							{cancelling ? "Cancelling…" : "Cancel invite"}
+						</button>
+					</>
+				) : (
+					<button
+						type="button"
+						className="link"
+						onClick={() => setConfirming(true)}
+						data-testid="manage-cancel-invite"
+					>
+						Cancel invite
+					</button>
+				)}
+			</div>
+			{cancelFailed ? (
+				<div className="error" data-testid="manage-cancel-invite-error">
+					The invite was not cancelled, so its link still works. Try again.
+				</div>
+			) : null}
+		</div>
 	);
 }
 
