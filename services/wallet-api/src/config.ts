@@ -6,6 +6,7 @@ import {
 	defaultChainName,
 	type GianoDeployment,
 	gianoAddresses,
+	PAYMASTER_MIN_POST_OP_GAS_LIMIT,
 	proxyDeployBlock,
 	validateChainList,
 	walletApiChainSchema,
@@ -339,7 +340,17 @@ const envSchema = z
 		USEROP_MAX_VERIFICATION_GAS: optionalPositiveBigint,
 		USEROP_MAX_PRE_VERIFICATION_GAS: optionalPositiveBigint,
 		USEROP_MAX_PAYMASTER_VERIFICATION_GAS: optionalPositiveBigint,
-		USEROP_MAX_PAYMASTER_POST_OP_GAS: optionalPositiveBigint,
+		// At least the paymaster's post-op minimum: a lower cap refuses every sponsored operation.
+		USEROP_MAX_PAYMASTER_POST_OP_GAS: z.preprocess(
+			(value) => (value === "" ? undefined : value),
+			z.coerce
+				.bigint()
+				.min(
+					PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+					`must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+				)
+				.optional(),
+		),
 		USEROP_MAX_FEE_PER_GAS: optionalPositiveBigint,
 		USEROP_MAX_PRIORITY_FEE_PER_GAS: optionalPositiveBigint,
 		/** Single-chain shorthand only: `any`, or comma-separated addresses. Overrides the stored allowlist. */

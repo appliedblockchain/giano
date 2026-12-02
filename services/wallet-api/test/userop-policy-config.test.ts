@@ -116,6 +116,23 @@ describe("overrides (chain-relay-policy-console D2)", () => {
 		});
 	});
 
+	it("refuses a post-op gas cap below the paymaster's minimum, from a descriptor or the env", () => {
+		expect(() =>
+			loadConfig(
+				multiChain([
+					{ chainId: 8453, policy: { maxPaymasterPostOpGas: "99999" } },
+				]),
+			),
+		).toThrow(/must be at least 100000/);
+		expect(() =>
+			loadConfig(
+				multiChain([{ chainId: 8453 }], {
+					USEROP_MAX_PAYMASTER_POST_OP_GAS: "99999",
+				}),
+			),
+		).toThrow(/must be at least 100000/);
+	});
+
 	it('reads "any", an address list and a legacy empty list from a descriptor and the single-chain env', () => {
 		expect(
 			loadConfig(

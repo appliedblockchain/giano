@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { gianoAddresses } from "./addresses";
+import { PAYMASTER_MIN_POST_OP_GAS_LIMIT } from "./paymaster";
 
 const addressPattern = /^0x[0-9a-fA-F]{40}$/;
 
@@ -111,9 +112,13 @@ export const chainPolicySchema: z.ZodObject<ChainPolicyShape, z.core.$strict> =
 				.string()
 				.regex(/^[1-9]\d*$/)
 				.optional(),
+			// At least the paymaster's own post-op minimum: a lower cap refuses every sponsored operation.
 			maxPaymasterPostOpGas: z
 				.string()
 				.regex(/^[1-9]\d*$/)
+				.refine((value) => BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT, {
+					message: `must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+				})
 				.optional(),
 			maxFeePerGas: z.string().regex(/^\d+$/).optional(),
 			maxPriorityFeePerGas: z.string().regex(/^\d+$/).optional(),

@@ -464,7 +464,13 @@ describe("the stored policy and the platform API", () => {
 
 	it("refuses an empty allowlist, a bad cap and an unknown field with 400 naming each", async () => {
 		const res = await put(
-			{ allowedTargets: [], maxCallGas: "0", maxCallgas: "1" },
+			{
+				allowedTargets: [],
+				maxCallGas: "0",
+				maxCallgas: "1",
+				// below the paymaster's post-op minimum: every sponsored operation would be refused
+				maxPaymasterPostOpGas: "99999",
+			},
 			'"2"',
 		);
 		expect(res.statusCode).toBe(400);
@@ -477,6 +483,7 @@ describe("the stored policy and the platform API", () => {
 		expect(text).toMatch(/allowedTargets/);
 		expect(text).toMatch(/maxCallGas/);
 		expect(text).toMatch(/maxCallgas/);
+		expect(text).toMatch(/maxPaymasterPostOpGas/);
 		// nothing was written
 		expect((await list())[0].version).toBe(2);
 	});

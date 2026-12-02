@@ -528,6 +528,19 @@ describe("mergePolicy", () => {
 		);
 	});
 
+	it("refuses a post-op gas cap below the paymaster's own minimum", () => {
+		expect(
+			tenantPolicySchema.safeParse({
+				perChain: { "8453": { maxPaymasterPostOpGas: "99999" } },
+			}).success,
+		).toBe(false);
+		expect(
+			tenantPolicySchema.safeParse({
+				perChain: { "8453": { maxPaymasterPostOpGas: "100000" } },
+			}).success,
+		).toBe(true);
+	});
+
 	it("surfaces the per-tenant relay rate limit override — shared across chains (MC-63)", () => {
 		expect(
 			mergePolicy(defaults, { relayRateLimitPerMinute: 7 }, 31337)
