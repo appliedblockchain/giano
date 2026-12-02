@@ -20,6 +20,7 @@
 //   lock <PR> <stage> | unlock <PR> <stage>
 //   declined <PR>                        the developer said the PR is not done: stop suggesting finalize
 //   finalizing <PR> on|off               while on, green CI also wakes the session (to mark ready)
+//   publish-local-ci [rev]               post local-ci/<tier> for a pushed commit whose tree has a stamp
 //
 // Hook input from a subagent (it carries agent_id) is ignored: its output would go to the subagent.
 // GIANO_PR_PIPELINE=off or the PR label ai-pipeline:off turns everything off. No dependencies.
@@ -1444,8 +1445,31 @@ function lockCommand(action, pr, stage, cwd, now = Date.now()) {
 // Entry point
 
 async function main([event, ...rest]) {
-	if (["arm", "lock", "unlock", "declined", "finalizing"].includes(event)) {
+	if (
+		[
+			"arm",
+			"lock",
+			"unlock",
+			"declined",
+			"finalizing",
+			"publish-local-ci",
+		].includes(event)
+	) {
 		const cwd = process.cwd();
+		if (event === "publish-local-ci") {
+			// Post local-ci/<tier> for a pushed commit whose tree has a stamp (default HEAD), e.g.
+			// after a full-tier run on a head an agent already pushed.
+			postLocalCiStatus({
+				cwd,
+				tool_input: {
+					command: `git push origin ${rest[0] ?? "HEAD"}:refs/heads/x`,
+				},
+			});
+			console.log(
+				`published the local CI status of ${rest[0] ?? "HEAD"}, if it has a stamp`,
+			);
+			return 0;
+		}
 		if (event === "finalizing") {
 			const file = join(stateDir(cwd), `${Number(rest[0])}.finalizing`);
 			if (rest[1] === "off") rmSync(file, { force: true });

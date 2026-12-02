@@ -179,7 +179,7 @@ Any other file is out of scope. The fix becomes a decision, or a follow-up sugge
 **Enforcement.** `pre-bash`, for a push from a subagent (`agent_id` set), runs the scope check on the commits being
 pushed (`origin/<branch>..<source>`). It denies when any commit touches an out-of-scope file, and lists the files.
 After the developer approves, the agent pushes with `GIANO_SCOPE_APPROVED=1` in that command. The check lives in
-`scripts/pr-ledger.mjs scope <PR> --rev <source>`, so agents can run it before committing.
+`scripts/pr-guards.mjs scope --rev <source>`, so agents can run it before committing.
 
 ### D7. Test-integrity guard
 
@@ -192,7 +192,7 @@ After the developer approves, the agent pushes with `GIANO_SCOPE_APPROVED=1` in 
 - lowering a coverage threshold (`scripts/check-coverage.mjs`, Foundry and Vitest thresholds);
 - adding `continue-on-error`, `|| true` in a workflow, or removing a CI step.
 
-**Enforcement.** `pre-bash`, for a subagent's push, runs `scripts/pr-ledger.mjs test-guard --rev <source>` on the
+**Enforcement.** `pre-bash`, for a subagent's push, runs `scripts/pr-guards.mjs test-guard --rev <source>` on the
 pushed commits' diff. It denies with the hits. It looks at:
 - deleted test files;
 - the count of `it(`/`test(`/`function test` in changed test files, before and after;

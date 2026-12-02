@@ -6,20 +6,28 @@ argument-hint: "[finalize|status|ci|review|copilot] [PR#]"
 
 # PR pipeline
 
-Every Giano PR is a **draft** until it has had both reviews. The order is:
+Every Giano PR is a **draft** until it has had its reviews. The order is:
 
 ```
-draft ── each push ──▶ CI watch (hook) ──red──▶ pr-ci-fixer
+draft ── each push: local quick tier first (ci-local) ──▶ CI watch (hook) ──red──▶ pr-ci-fixer
   │
 finalize (developer confirms)
   ├─ 1. /code-review high <PR#>  ──▶ pr-review-fixer (internal)
-  ├─ 2. archive the OpenSpec change this PR completes
+  ├─ 2. /security-review          ──▶ pr-review-fixer (security), then the archive
   ├─ 3. request Copilot ──▶ wait (hook) ──▶ pr-review-fixer (copilot)
   │      └─ repeat while `pr-ledger copilot-next` says `request` (at most 3 Copilot reviews)
-  └─ 4. CI green + `pr-ledger ready` ──▶ gh pr ready
+  └─ 4. local full tier + CI green + `pr-ledger ready` ──▶ gh pr ready
+                                    (then Docker, E2E and CodeQL run on GitHub for the first time)
 ```
 
-Rules: `openspec/specs/pr-automation/spec.md`. Design: `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`.
+**Local CI.** Before every push, run `node scripts/ci-local.mjs` (the quick tier, a few minutes). Pushes without a
+passing run on the exact tree are denied by the pre-push hook and by git's `pre-push`. `GIANO_LOCAL_CI=skip` bypasses
+it, and you use it only when the developer says so. If the runner stops at its preflight (exit 3), fix what it lists
+(tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts run only `ci.yml` on GitHub; label a
+draft `ci:full` (takes effect at its next push, or `gh workflow run <workflow> --ref <branch>`) to run Docker, E2E and
+CodeQL earlier.
+
+Rules: `openspec/specs/pr-automation/spec.md` and the change `openspec/changes/pr-pipeline-guardrails/` (local CI, security review, scope and test guards, draft CI). Design: `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`.
 Hook script: `.claude/hooks/pr-pipeline.mjs`. Ledger: `scripts/pr-ledger.mjs`.
 
 **Off switch:** label `ai-pipeline:off` on the PR, or `GIANO_PR_PIPELINE=off` in the environment. With either, do
@@ -60,9 +68,17 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
      exactly that: no other level, no `--fix`, no `--comment`, no review prompt of your own. When it returns, start the
      `pr-review-fixer` agent in the background with: stage `internal`, the PR number, the reviewed SHA, and the
      skill's findings verbatim. If there are no findings, the agent only records a `clean` entry.
-4. **Archive.** When the internal stage is addressed (the ledger's latest internal entry is `clean` or `fixed`), the
-   agent handles the archive (see "Archive" below) as part of its internal stage. Wait for its report.
-5. **Copilot rounds.** When the internal stage and the archive are settled, and again after every Copilot round the
+4. **Security review**, when the internal stage is addressed (the ledger's latest internal entry is `clean` or
+   `fixed`). Run `node scripts/pr-ledger.mjs covers <PR#> security`.
+   - Exit 0: say a security review already covers the PR, and go on to the archive (below).
+   - Exit 1: bring this checkout to the PR's head (`git pull --rebase` on the PR branch; it must match
+     `gh pr view <PR#> --json headRefOid`), note the head SHA, and invoke the Skill tool with
+     `skill: "security-review"` and no arguments, exactly as a developer types `/security-review`. No prompt of your
+     own. It reviews this branch against the default branch, inside this session. When it returns, send the
+     `pr-review-fixer` agent (SendMessage, or a new one) stage `security`, the PR number, the reviewed SHA and the
+     findings verbatim. The agent then does the archive as the last part of its stage (see "Archive" below). Wait for
+     its report.
+5. **Copilot rounds.** When the internal and security stages and the archive are settled, and again after every Copilot round the
    agent reports, run `node scripts/pr-ledger.mjs copilot-next <PR#>`. It prints `<action> <round>: <reason>`:
    - `request N`: run `gh pr edit <PR#> --add-reviewer @copilot` **yourself, in the main session**, so the hook
      starts the wait. Say "Copilot round N of 3" in one line. Never request Copilot from a subagent.
@@ -79,11 +95,16 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
 6. When "[pr-pipeline] Copilot reviewed PR #N … review R" arrives, send the `pr-review-fixer` agent from step 3 (with
    SendMessage, so it keeps its context; start a new one if that fails) stage `copilot`, the PR number, review R and
    the round number. Then back to step 5.
-7. **Mark ready.** When `copilot-next` says `done`: if the agent pushed, wait for "[pr-pipeline] CI is green … while it is being
-   finalized". If it pushed nothing, check `gh pr checks <PR#>` yourself. Then run
+7. **Mark ready.** When `copilot-next` says `done`: bring this checkout to the PR's head and run
+   `node scripts/ci-local.mjs --tier full`. If it passes and nothing changed, run
+   `node .claude/hooks/pr-pipeline.mjs publish-local-ci` to post `local-ci/full` on the head. If it fails, fix it
+   like a CI failure (`pr-ci-fixer` with the run's log), then run it again. If the agent pushed, wait for
+   "[pr-pipeline] CI is green … while it is being finalized". If it pushed nothing, check `gh pr checks <PR#>`
+   yourself. Then run
    `node scripts/pr-ledger.mjs ready <PR#>`. If it exits 0 and CI is green, run `gh pr ready <PR#>`, then
-   `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`, and tell the developer in one line with the two ledger
-   entries. Otherwise leave it a draft and say what is missing.
+   `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`, and tell the developer in one line with the ledger
+   entries. Leaving draft starts Docker, E2E and CodeQL on GitHub; their failures come back through the CI watch like
+   any other. Otherwise leave it a draft and say what is missing.
 
 ### Hook messages
 
@@ -103,7 +124,7 @@ then send the answers to the same agent with SendMessage. Stay quiet when there 
 
 ### `/pr-pipeline status [PR#]`
 
-Show `node scripts/pr-ledger.mjs show <PR#>`, `covers <PR#> internal --effort high`, `copilot-next <PR#>`, `gh pr checks <PR#>`, the draft state, and
+Show `node scripts/pr-ledger.mjs show <PR#>`, `covers <PR#> internal --effort high`, `covers <PR#> security`, `copilot-next <PR#>`, `node scripts/ci-local.mjs verify --tier full --json`, `gh pr checks <PR#>`, the draft state, and
 the lock (`ls "$(git rev-parse --git-common-dir)/pr-pipeline"`).
 
 ### `/pr-pipeline ci|review|copilot [PR#]`
@@ -133,13 +154,16 @@ git submodule update --init --recursive
 Before you change the branch, take the lock; release it when you are done, also on failure:
 
 ```sh
-node .claude/hooks/pr-pipeline.mjs lock <PR#> <ci|internal|copilot>    # exit 1: another stage holds it → report, stop
-node .claude/hooks/pr-pipeline.mjs unlock <PR#> <ci|internal|copilot>
+node .claude/hooks/pr-pipeline.mjs lock <PR#> <ci|internal|security|copilot>    # exit 1: another stage holds it → report, stop
+node .claude/hooks/pr-pipeline.mjs unlock <PR#> <ci|internal|security|copilot>
 ```
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
-`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Push with
-`git push origin HEAD:refs/heads/<branch>`. Never `--force`. If the push is rejected, `git fetch` and
+`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before
+pushing, run `node scripts/ci-local.mjs` (quick tier) in your worktree; push only after it passes. Before committing a
+fix, run `node scripts/pr-guards.mjs scope --remote-branch <branch>` and
+`node scripts/pr-guards.mjs test-guard --remote-branch <branch>`: the pre-push hook runs both on your push and denies
+it on any finding. Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push: the hook denies it. If the push is rejected, `git fetch` and
 `git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a
 push, and after a CI re-run (no hook sees either), end your report with the line
 `node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.
@@ -155,6 +179,14 @@ Fix, commit and push without asking only when the fix is clear and inside the PR
 
 Do **not** change, and report as a decision instead:
 
+- **anything outside the PR's scope**: a file the PR does not already change, other than tests in a package it
+  changes, a changeset, and its OpenSpec files. Refactors, extra features and "while I'm here" fixes are follow-ups:
+  list them in your report, do not make them. After the developer approves a specific out-of-scope change, push it
+  with `GIANO_SCOPE_APPROVED=1 git push …`;
+- **anything that weakens a test or a check**: deleting or skipping a test, removing a test case or an assertion,
+  `.skip`/`.only`/`xit`/`vm.skip`, `@ts-ignore`/`@ts-expect-error`/`biome-ignore` and other suppressions, an
+  accepted finding, a lower coverage threshold, `continue-on-error` or `|| true`. A failing test is fixed in the code,
+  or reported. After the developer approves, push with `GIANO_TEST_CHANGE_APPROVED=1 git push …`;
 - behavior, public API, wire format or database schema beyond what the PR already intends;
 - anything under `packages/contracts/src` (it changes bytecode and CREATE2 addresses);
 - dependencies, lockfiles, CI workflows, or `security/accepted-findings.json`;
@@ -210,7 +242,19 @@ Leave a section empty with "none" rather than dropping it.
    decision is open):
    `node scripts/pr-ledger.mjs record <PR#> --stage internal --effort high --sha <reviewed SHA> --outcome <outcome> --fixed N --deferred N --fix-commits <sha,sha> --notes "<one line>"`.
    After the developer's answers, apply them and record a new internal entry with the same reviewed SHA.
-4. **Archive**, when no decision is open. Find the OpenSpec changes the PR touches:
+4. The archive happens at the end of stage `security` (below), so that the security fixes are in before it.
+
+### pr-review-fixer, stage `security`
+
+1. You get the `/security-review` findings verbatim and the reviewed SHA. Do not review the code yourself and do not
+   add findings.
+2. The skill reviewed this branch against the default branch. On a stacked PR that includes the PRs below this one:
+   act only on findings in files this PR changes (`gh pr diff <PR#> --name-only`). List the others under "Belongs to a
+   lower PR" in your report, unfixed.
+3. Apply "Fix or ask" to each finding. Security fixes often change behaviour (auth, validation, error responses): those
+   are decisions unless the fix only restores what the PR clearly meant.
+4. Record `node scripts/pr-ledger.mjs record <PR#> --stage security --sha <reviewed SHA> --outcome <clean|fixed|decisions-pending> --fixed N --deferred N --fix-commits <sha,sha> --notes "<one line>"`.
+5. **Archive**, when no decision is open. Find the OpenSpec changes the PR touches:
    `gh pr diff <PR#> --name-only | grep '^openspec/changes/' | grep -v '^openspec/changes/archive/'`. For each change:
    - Skip it if a PR stacked on this one also touches it (`gh pr list --base <branch> --json number,files`).
    - If its `tasks.md` has unchecked tasks, put it under Decisions: archive now with the open tasks listed as

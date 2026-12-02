@@ -11,10 +11,11 @@ Verify: `node scripts/ci-local.mjs --tier quick` passes on this branch, and its 
 
 ## 2. Pipeline hooks and ledger (D3, D5–D7)
 
-- [ ] 2.1 `pre-bash`: deny a push without a quick stamp (`verify`), with the `GIANO_LOCAL_CI=skip` escape. For subagents, also the scope guard and the test-integrity guard, with their approval variables.
-- [ ] 2.2 `post-bash`: post the `local-ci/<tier>` commit status for a pushed commit whose tree has a stamp.
-- [ ] 2.3 `scripts/pr-ledger.mjs`: a `security` stage (label `ai-review:security`), `scope` and `test-guard` commands, and `ready` requiring a security review and the `local-ci/full` status.
-- [ ] 2.4 Tests for each.
+- [x] 2.1 `pre-bash`: deny a push without a quick stamp (`verify`), with the `GIANO_LOCAL_CI=skip` escape. For subagents, also the scope guard and the test-integrity guard, with their approval variables.
+- [x] 2.2 `post-bash`: post the `local-ci/<tier>` commit status for a pushed commit whose tree has a stamp.
+- [x] 2.3 `scripts/pr-ledger.mjs`: a `security` stage (label `ai-review:security`) and `ready` requiring a security review and the `local-ci/full` status. The `scope` and `test-guard` checks live in `scripts/pr-guards.mjs` (CLI and module), which the hook imports.
+- [x] 2.5 `publish-local-ci [rev]`: post `local-ci/<tier>` for a commit already pushed (after a full-tier run at finalize). An explicit-lease force push (`--force-with-lease=<ref>:<sha>`) from the main session passes the foreign-commit guard; agents' force pushes are denied.
+- [x] 2.4 Tests for each.
 
 ## 3. Workflows (D4)
 
@@ -24,6 +25,6 @@ Verify: `node scripts/check-ci-gate.mjs` passes. A push to the draft runs `ci.ym
 
 ## 4. Skill, agents and guidance
 
-- [ ] 4.1 The `pr-pipeline` skill: the security stage (D5), local CI before every push, the scope and test-integrity rules, the ready conditions.
-- [ ] 4.2 `pr-ci-fixer` and `pr-review-fixer`: run the quick tier before pushing, and the two guards.
-- [ ] 4.3 `AGENTS.md`: local CI before pushing (`node scripts/ci-local.mjs`), drafts and `ci:full`, the security review.
+- [x] 4.1 The `pr-pipeline` skill: the security stage (D5), local CI before every push, the scope and test-integrity rules, the ready conditions.
+- [x] 4.2 `pr-ci-fixer` and `pr-review-fixer`: run the quick tier before pushing, and the two guards.
+- [x] 4.3 `AGENTS.md`: local CI before pushing (`node scripts/ci-local.mjs`), drafts and `ci:full`, the security review.
