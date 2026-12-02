@@ -1090,6 +1090,9 @@ function onPreBash(
 		if (ev.kind === "push" && !input.agent_id) {
 			const target = pushTarget(ev.args);
 			if (target.skip) continue;
+			// A lease naming the exact remote commit it replaces is a deliberate, approved rewrite (a
+			// rebase the developer agreed to force-push): git itself refuses it if the remote moved.
+			if (explicitLease(ev.args)) continue;
 			const branch = target.branch ?? currentBranch(where);
 			if (!branch || slice() < 1000) continue; // out of time: the guard fails open
 			tryRun("git", ["fetch", "-q", "origin", branch], where, slice());
@@ -1151,6 +1154,8 @@ function onPreBash(
 function pushChecks(ev, where, input, env, slice) {
 	const target = pushTarget(ev.args);
 	if (target.skip) return null;
+	if (input.agent_id && isForce(ev.args))
+		return "[pr-pipeline] Pipeline agents never force-push. Rebase onto the remote branch and push normally, or report to the developer.";
 	const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
 	if (!top) return null;
 	const runner = join(top, "scripts", "ci-local.mjs");
@@ -1264,6 +1269,23 @@ function postLocalCiStatus(input) {
 				8000,
 			);
 	}
+}
+
+/** Whether a push rewrites the remote branch (any force form). */
+export function isForce(args) {
+	return args.some(
+		(a) =>
+			a === "-f" ||
+			a === "--force" ||
+			a.startsWith("--force-with-lease") ||
+			a.startsWith("--force-if-includes") ||
+			/^\+/.test(a),
+	);
+}
+
+/** Whether a push uses `--force-with-lease=<ref>:<expected sha>`, naming the commit it replaces. */
+export function explicitLease(args) {
+	return args.some((a) => /^--force-with-lease=[^:]+:[0-9a-f]{7,40}$/.test(a));
 }
 
 /** The PR's base branch for a head branch, or main. */

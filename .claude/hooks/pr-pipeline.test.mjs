@@ -19,19 +19,23 @@ import {
 	ciState,
 	ciWait,
 	classify,
+	commandEnv,
 	commandStart,
 	copilotRequestedAt,
 	copilotReview,
 	copilotVerdict,
 	copilotWait,
+	explicitLease,
 	firstWake,
 	foreignCommits,
+	isForce,
 	LOCK_TTL_MS,
 	lockLive,
 	MAX_GH_ERRORS,
 	pushTarget,
 	shouldNudge,
 	simpleCommands,
+	statusesFor,
 	taskCounts,
 	tokenize,
 	touchedChanges,
@@ -1608,5 +1612,101 @@ describe("waitHome", () => {
 	it("falls back to the directory when it is not a repository", () => {
 		const dir = mkdtempSync(join(tmpdir(), "not-a-repo-"));
 		assert.equal(waitHome(dir), dir);
+	});
+});
+
+describe("force pushes and escapes", () => {
+	it("recognises force forms", () => {
+		for (const a of [
+			["-f"],
+			["--force"],
+			["--force-with-lease"],
+			["origin", "+feat"],
+		])
+			assert.equal(isForce(a), true, a.join(" "));
+		assert.equal(isForce(["origin", "feat"]), false);
+	});
+	it("treats only a lease with an expected sha as explicit", () => {
+		assert.equal(explicitLease(["--force-with-lease=feat:24a7ffda14c4"]), true);
+		assert.equal(explicitLease(["--force-with-lease"]), false);
+		assert.equal(explicitLease(["--force-with-lease=feat"]), false);
+	});
+	it("reads escape variables from the command line only where they apply", () => {
+		assert.deepEqual(
+			commandEnv(
+				"GIANO_LOCAL_CI=skip git push && env GIANO_SCOPE_APPROVED=1 git push; echo A=b",
+			),
+			{
+				GIANO_LOCAL_CI: "skip",
+				GIANO_SCOPE_APPROVED: "1",
+			},
+		);
+		assert.deepEqual(commandEnv('git commit -m "GIANO_LOCAL_CI=skip"'), {});
+	});
+	it("posts quick for a quick stamp and both for a full stamp", () => {
+		assert.deepEqual(statusesFor(null), []);
+		assert.deepEqual(
+			statusesFor({ tier: "quick", jobs: [{ id: "lint" }] }).map(
+				(s) => s.context,
+			),
+			["local-ci/quick"],
+		);
+		assert.deepEqual(
+			statusesFor({ tier: "full", jobs: [] }).map((s) => s.context),
+			["local-ci/quick", "local-ci/full"],
+		);
+	});
+});
+
+describe("pre-bash for agents' pushes", () => {
+	it("denies an agent's force push", () => {
+		const { work } = repoWithRemote();
+		const d = decision(
+			hook("pre-bash", {
+				cwd: work,
+				agent_id: "a1",
+				tool_input: { command: "git push --force origin HEAD:refs/heads/feat" },
+			}),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /never force-push/);
+	});
+	it("lets the developer's explicit-lease force push past the foreign-commit guard", () => {
+		const { root, origin, work } = repoWithRemote();
+		const other = join(root, "other");
+		execFileSync("git", ["clone", "-q", "-b", "feat", origin, other], {
+			stdio: "ignore",
+		});
+		git(
+			other,
+			"-c",
+			"user.email=x@x",
+			"-c",
+			"user.name=x",
+			"commit",
+			"-q",
+			"--allow-empty",
+			"-m",
+			"x",
+		);
+		git(other, "push", "-q", "origin", "HEAD:feat");
+		const remote = git(other, "rev-parse", "HEAD");
+		assert.equal(
+			decision(
+				hook("pre-bash", { cwd: work, tool_input: { command: "git push" } }),
+			).permissionDecision,
+			"deny",
+		);
+		assert.equal(
+			decision(
+				hook("pre-bash", {
+					cwd: work,
+					tool_input: {
+						command: `git push --force-with-lease=feat:${remote} origin HEAD:feat`,
+					},
+				}),
+			),
+			null,
+		);
 	});
 });
