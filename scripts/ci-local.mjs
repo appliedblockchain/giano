@@ -26,7 +26,8 @@
 //
 // Exit codes: 0 passed (and stamped), 1 a job failed (or verify found no stamp), 2 usage or git
 // error, 3 the preflight failed (nothing ran), 4 the jobs passed but no stamp was written because
-// the tracked tree was dirty or HEAD moved during the run.
+// the tracked tree was dirty or HEAD moved during the run, 130 interrupted (after the current
+// job's cleanup steps ran).
 //
 // Dependency-free, so a git hook can run it before `pnpm install`.
 
@@ -116,7 +117,14 @@ export function changedFiles(cwd, explicit, lookupPr = prBase) {
 			`neither origin/${base} nor ${base} exists; run \`git fetch origin ${base}\` or pass --base`,
 		);
 	const mergeBase = git(cwd, ["merge-base", ref, "HEAD"]);
-	const files = git(cwd, ["diff", "--name-only", mergeBase, "HEAD"])
+	// --no-renames: a moved file lists its old path too, so the job that lost it is selected.
+	const files = git(cwd, [
+		"diff",
+		"--no-renames",
+		"--name-only",
+		mergeBase,
+		"HEAD",
+	])
 		.split("\n")
 		.filter(Boolean);
 	return { base, ref, mergeBase, files };
@@ -643,6 +651,10 @@ async function runJob(job, ctx) {
 				break;
 			}
 			const code = await runStep(step, { ...ctx, env, log });
+			if (code !== 0 && ctx.interrupted?.()) {
+				status = "cancelled"; // ended by the interrupt, not a failure of its own
+				break;
+			}
 			if (code !== 0) {
 				status = "fail";
 				failedStep = step.name;
@@ -692,7 +704,7 @@ function tail(file, n = 30) {
 export async function runJobs(jobs, ctx) {
 	const results = [];
 	let failed = false;
-	const cancelled = () => failed && !ctx.keepGoing;
+	const cancelled = () => (failed && !ctx.keepGoing) || !!ctx.interrupted?.();
 	const report = (r) => {
 		results.push(r);
 		if (r.status === "fail") failed = true;
@@ -940,12 +952,23 @@ export async function main(argv, deps = {}) {
 
 	const started = Date.now();
 	print("");
+	// The first Ctrl-C ends the running steps and lets the current job's `after` steps (compose
+	// down, the relay) run; the steps run in their own process groups, so the terminal's signal
+	// does not reach them. A second signal exits at once.
+	let interrupted = false;
 	const onSignal = () => {
+		if (interrupted) {
+			for (const child of live) killGroup(child);
+			process.exit(130);
+		}
+		interrupted = true;
+		printErr(
+			"\nlocal CI: interrupted. Running the current job's cleanup steps; signal again to exit at once.",
+		);
 		for (const child of live) killGroup(child);
-		process.exit(130);
 	};
-	process.once("SIGINT", onSignal);
-	process.once("SIGTERM", onSignal);
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
 	const results = await runJobs(selected, {
 		root,
 		logs: logDir(common, tree),
@@ -961,9 +984,14 @@ export async function main(argv, deps = {}) {
 		keepGoing: opts.keepGoing,
 		verbose: opts.verbose,
 		print,
+		interrupted: () => interrupted,
 	});
 	process.removeListener("SIGINT", onSignal);
 	process.removeListener("SIGTERM", onSignal);
+	if (interrupted) {
+		printErr("\nlocal CI: interrupted. No stamp written.");
+		return 130;
+	}
 
 	const failures = results.filter((r) => r.status === "fail");
 	print(`\n${results.length} jobs in ${seconds(Date.now() - started)}:`);
@@ -981,9 +1009,15 @@ export async function main(argv, deps = {}) {
 		printErr("\nlocal CI: not every job ran. No stamp written.");
 		return 1;
 	}
-	if (dirtyTracked(root).length > 0 || treeOf(root) !== tree) {
+	// A run that started dirty tested the uncommitted changes, not the tree, even when they are gone
+	// (stashed or reverted) by the end.
+	if (
+		dirty.length > 0 ||
+		dirtyTracked(root).length > 0 ||
+		treeOf(root) !== tree
+	) {
 		printErr(
-			"\nlocal CI: every job passed, but the tracked tree is dirty or HEAD moved, so no stamp was written. Commit, then run again.",
+			"\nlocal CI: every job passed, but the tracked tree was dirty or HEAD moved during the run, so no stamp was written. Commit, then run again.",
 		);
 		return 4;
 	}

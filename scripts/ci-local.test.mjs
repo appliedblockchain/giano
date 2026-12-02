@@ -573,6 +573,85 @@ test("a dirty tracked tree runs but is not stamped", async () => {
 	assert.equal(verify(repo, { tier: "quick" }).ok, false);
 });
 
+test("a run that started dirty is not stamped, even when the tree is clean at the end", async () => {
+	const { repo } = tempRepo();
+	writeFileSync(join(repo, "README.md"), "edited\n");
+	// The step reverts the edit, as a `git stash` during a long run would.
+	const jobs = [
+		job("lint", {
+			env: { F: join(repo, "README.md") },
+			run: [
+				{
+					name: "revert",
+					cmd: node("require('fs').writeFileSync(process.env.F, 'hello\\n')"),
+				},
+			],
+		}),
+	];
+	const r = await runMain(repo, [], { jobs });
+	assert.equal(r.code, 4);
+	assert.match(r.err, /tracked tree was dirty/);
+	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+});
+
+test("a renamed file selects the jobs of its old path too", async () => {
+	const { repo } = tempRepo();
+	git(repo, "checkout", "-q", "main");
+	commitFile(repo, "a/x.ts", "export const x = 1;\n");
+	git(repo, "push", "-q", "origin", "main");
+	git(repo, "checkout", "-q", "feature");
+	git(repo, "merge", "-q", "--ff-only", "main");
+	mkdirSync(join(repo, "b"));
+	git(repo, "mv", "a/x.ts", "b/x.ts");
+	git(repo, "commit", "-q", "-m", "move x");
+	const r = await runMain(repo, ["--list"], {
+		jobs: [job("a", { always: false, paths: ["a/"] })],
+	});
+	assert.equal(r.code, 0);
+	assert.match(r.out, /quick\s+a\s+a\/x\.ts/);
+});
+
+test("an interrupt runs the current job's cleanup steps, stops the run and writes no stamp", async () => {
+	const { dir, repo } = tempRepo();
+	const cleaned = join(dir, "cleaned");
+	const second = join(dir, "second-ran");
+	const jobs = [
+		job("e2e", {
+			env: { C: cleaned },
+			// The step interrupts the runner (its parent), as Ctrl-C would, then waits to be ended.
+			run: [
+				{
+					name: "stack",
+					cmd: node(
+						"process.kill(process.ppid, 'SIGINT'); setTimeout(() => {}, 30000)",
+					),
+				},
+			],
+			after: [
+				{
+					name: "down",
+					cmd: node("require('fs').writeFileSync(process.env.C, '')"),
+				},
+			],
+		}),
+		job("second", {
+			env: { M: second },
+			run: [
+				{
+					name: "touch",
+					cmd: node("require('fs').writeFileSync(process.env.M, '')"),
+				},
+			],
+		}),
+	];
+	const r = await runMain(repo, [], { jobs });
+	assert.equal(r.code, 130);
+	assert.match(r.err, /interrupted\. No stamp written/);
+	assert.equal(existsSync(cleaned), true, "the after step ran");
+	assert.equal(existsSync(second), false, "the next job did not start");
+	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+});
+
 test("untracked files under the selected paths are warned about, and the run is still stamped", async () => {
 	const { repo } = tempRepo();
 	writeFileSync(join(repo, "scratch.txt"), "x\n");
