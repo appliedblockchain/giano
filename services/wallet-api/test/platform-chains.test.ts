@@ -8,12 +8,11 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { paymasterState } from "../src/db/schema.js";
 import { BundlerRpcError } from "../src/services/bundler.js";
+import { probeChain, recordVerification } from "../src/services/chain-probe.js";
 import {
-	probeChain,
+	type ChainVerification,
 	probeFailureCategory,
-	recordVerification,
-} from "../src/services/chain-probe.js";
-import type { ChainVerification } from "../src/services/chain-verify.js";
+} from "../src/services/chain-verify.js";
 import {
 	ADMIN,
 	PLATFORM_ENV,

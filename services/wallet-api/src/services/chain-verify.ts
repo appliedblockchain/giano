@@ -36,7 +36,7 @@ import type { ResolvedChain } from "../config.js";
  */
 
 export type ChainVerificationFailure =
-	| { kind: "unreachable"; detail: string } // NOT fatal
+	| { kind: "unreachable"; detail: string } // NOT fatal; detail is a probeFailureCategory
 	| {
 			/**
 			 * NOT fatal. The RPC refuses `eth_getStorageAt`, and the search through the paymaster
@@ -214,7 +214,7 @@ export async function verifyChain(
 	} catch (error) {
 		result.failures.push({
 			kind: "unreachable",
-			detail: (error as Error).message,
+			detail: probeFailureCategory(error),
 		});
 		return result;
 	}
@@ -385,7 +385,7 @@ export async function verifyChain(
 		else
 			result.failures.push({
 				kind: "unreachable",
-				detail: (error as Error).message,
+				detail: probeFailureCategory(error),
 			});
 	}
 
@@ -477,4 +477,35 @@ export function recoveryDivergence(
 	if (previous !== undefined && previous !== probe)
 		return `address-identity violation: chain ${chainId} now derives ${probe} for the probe owner, but it was admitted deriving ${previous}; its existing wallets keep the old addresses (MC-16, MC-22)`;
 	return probeDivergence(new Map([...served, [chainId, probe]]));
+}
+
+/**
+ * What kind of failure `error` is, in words that can be shown to anyone: `timeout`, `http 429`,
+ * `connection refused`, `rpc error -32000` or `unreachable`. Never the message, which for viem's
+ * `HttpRequestError` and `TimeoutError` includes `URL: <the node's URL>` (keys in the path stay).
+ */
+export function probeFailureCategory(error: unknown): string {
+	for (
+		let current: unknown = error, depth = 0;
+		current && typeof current === "object" && depth < 5;
+		current = (current as { cause?: unknown }).cause, depth++
+	) {
+		const { name, status, code } = current as {
+			name?: unknown;
+			status?: unknown;
+			code?: unknown;
+		};
+		if (
+			name === "TimeoutError" ||
+			code === "ETIMEDOUT" ||
+			code === "UND_ERR_CONNECT_TIMEOUT"
+		)
+			return "timeout";
+		if (typeof status === "number") return `http ${status}`;
+		if (code === "ECONNREFUSED") return "connection refused";
+		if (code === "ENOTFOUND" || code === "EAI_AGAIN")
+			return "name not resolved";
+		if (typeof code === "number") return `rpc error ${code}`;
+	}
+	return "unreachable";
 }
