@@ -124,16 +124,21 @@ and the job's declared `env` and `needs.env` variables. Nothing else from the de
 
 ### D4. Heavy workflows skip drafts
 
-`docker.yml`, `e2e.yml` and `codeql.yml` add the `ready_for_review` and `labeled` types to their `pull_request`
-trigger, and give each PR job the condition
+`docker.yml`, `e2e.yml` and `codeql.yml` limit their `pull_request` trigger to `opened`, `synchronize`,
+`reopened` and `ready_for_review`. Each PR job (the Docker `setup` job, which the build depends on, the Playwright legs
+and their summary job, and CodeQL `analyze`) gets the condition
 
 ```yaml
 if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
 ```
 
-- **When they run.** A `labeled` event for any label other than `ci:full` changes nothing, so the condition also
-  requires `github.event.action != 'labeled' || github.event.label.name == 'ci:full'`. Pushes to `main`, tags and the
-  schedule are unchanged.
+- **No `labeled` trigger.** The pipeline adds labels itself (`ai-review:*`). Each `labeled` event would start a run in
+  the workflow's concurrency group that cancels the in-progress real run (`cancel-in-progress`), and would leave skipped
+  checks on the commit. So `ci:full` takes effect on the next push to the draft, or at once with
+  `gh workflow run <workflow> --ref <branch>`.
+- **The E2E summary job.** "Two-tenant Playwright suite" runs `if: always()`. It gets the same condition, so a draft
+  shows it as skipped rather than failed.
+- **Unchanged.** Pushes to `main`, tags and the schedule.
 - **Merge stays gated.** A draft can't be merged, and leaving draft triggers a full run, so the required checks still
   gate merge.
 - **The ready gate.** Before marking a PR ready, `ready` requires the head to have `local-ci/full` = `success`, and

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Source analysis covers TypeScript and workflows
-On every pull request that is not a draft, on a draft labelled `ci:full`, and on `main`, CodeQL SHALL analyse the
+On every pull request that is not a draft, on a draft labelled `ci:full` (at its next push), and on `main`, CodeQL SHALL analyse the
 JavaScript/TypeScript code and the GitHub Actions workflows. Marking a draft ready for review SHALL start the analysis.
 A dismissed CodeQL alert SHALL have a register entry.
 

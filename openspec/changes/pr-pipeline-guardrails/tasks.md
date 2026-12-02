@@ -18,9 +18,9 @@ Verify: `node scripts/ci-local.mjs --tier quick` passes on this branch, and its 
 
 ## 3. Workflows (D4)
 
-- [ ] 3.1 `docker.yml`, `e2e.yml`, `codeql.yml`: add `ready_for_review` and `labeled`, and skip drafts without `ci:full`. Keep `main`, tags and the schedule unchanged.
-- [ ] 3.2 Create the `ci:full` and `ai-review:security` labels.
-Verify: `node scripts/check-ci-gate.mjs` passes. A push to the draft runs `ci.yml` only, and adding `ci:full` starts the heavy workflows.
+- [x] 3.1 `docker.yml`, `e2e.yml`, `codeql.yml`: trigger on `opened`, `synchronize`, `reopened` and `ready_for_review` (no `labeled`, D4), and skip drafts without `ci:full`, including the E2E summary job. Keep `main`, tags and the schedule unchanged.
+- [x] 3.2 Create the `ci:full` and `ai-review:security` labels.
+Verify: `node scripts/check-ci-gate.mjs` passes. A push to the draft runs `ci.yml` only, and a push after adding `ci:full` (or `gh workflow run`) starts the heavy workflows.
 
 ## 4. Skill, agents and guidance
 
