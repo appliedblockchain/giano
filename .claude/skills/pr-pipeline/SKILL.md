@@ -11,7 +11,7 @@ Every Giano PR is a **draft** until it has had its reviews. The order is:
 ```
 draft ── each push: local quick tier first (ci-local) ──▶ CI watch (hook) ──red──▶ pr-ci-fixer
   │
-finalize (developer confirms)
+finalize (developer confirms) ── merge-danger: door label + PR description
   ├─ 1. /code-review high <PR#>  ──▶ pr-review-fixer (internal)
   ├─ 2. /security-review          ──▶ pr-review-fixer (security), then the archive
   ├─ 3. request Copilot ──▶ wait (hook) ──▶ pr-review-fixer (copilot)
@@ -50,8 +50,9 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
 
 1. Find the PR (`gh pr view --json number,isDraft,headRefOid,headRefName,labels`). If it is not a draft, say so and
    stop. If the local branch has uncommitted or unpushed work, ask first.
-2. Classify the PR: `node scripts/pr-door.mjs label <PR#>`. It sets `door:one-way` or `door:two-way` and prints the
-   matched rules. Tell the developer in one line when it is one-way, and why.
+2. Classify the PR: invoke the Skill tool with `skill: "merge-danger"`, `args: "<PR#>"`. It labels the PR
+   `door:one-way` or `door:two-way`, writes the merge danger (door, reasons, blast radius, and a warning for a critical
+   one-way door) into the PR description, and records a `classify` ledger entry on the head.
    Then `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`, and record the start of this finalize (Copilot rounds
    are counted from it, at most 3 per finalize, even when the internal review runs again):
    `node scripts/pr-ledger.mjs record <PR#> --stage finalize --sha <head> --outcome started`. Whenever finalize stops without marking the PR ready
@@ -104,9 +105,10 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
    `node .claude/hooks/pr-pipeline.mjs publish-local-ci` to post `local-ci/full` on the head. If it fails, fix it
    like a CI failure (`pr-ci-fixer` with the run's log), then run it again. If the agent pushed, wait for
    "[pr-pipeline] CI is green … while it is being finalized". If it pushed nothing, check `gh pr checks <PR#>`
-   yourself. For a one-way door (`node scripts/pr-door.mjs classify <PR#>`), ask the developer whom to request as
-   reviewer, and run `gh pr edit <PR#> --add-reviewer <login>`. If the developer says a matched rule doesn't apply,
-   record their override instead: `node scripts/pr-ledger.mjs record <PR#> --stage door --sha <head> --outcome two-way --rules <rule ids> --notes "<their reason>"`.
+   yourself. If the latest `classify` entry is not on the head (fixes were pushed since step 2), run the
+   `merge-danger` skill again. For a one-way door, ask the developer whom to request as
+   reviewer, and run `gh pr edit <PR#> --add-reviewer <login>`. If the developer says a reason doesn't apply,
+   record their override instead: `node scripts/pr-ledger.mjs record <PR#> --stage door --sha <head> --outcome two-way --rules <reason ids> --notes "<their reason>"`.
    Never record an override on your own judgement, and never from an agent. Then run
    `node scripts/pr-ledger.mjs ready <PR#>`. If it exits 0 and CI is green, run `gh pr ready <PR#>`, then
    `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`, and tell the developer in one line with the ledger

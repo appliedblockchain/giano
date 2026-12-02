@@ -10,6 +10,7 @@ import {
 	copilotNext,
 	copilotRounds,
 	coverage,
+	doorClassification,
 	doorOverrides,
 	findLedger,
 	gitMeasure,
@@ -645,6 +646,21 @@ describe("CLI", () => {
 			"--outcome",
 			"clean",
 		);
+		const unclassified = run(gh, dir, "ready", "7");
+		assert.equal(unclassified.status, 1);
+		assert.match(unclassified.stdout, /merge danger/);
+		run(
+			gh,
+			dir,
+			"record",
+			"7",
+			"--stage",
+			"classify",
+			"--sha",
+			head,
+			"--outcome",
+			"two-way",
+		);
 		assert.equal(run(gh, dir, "ready", "7").status, 0);
 	});
 
@@ -1185,6 +1201,56 @@ describe("one-way doors in readiness", () => {
 		];
 		assert.deepEqual(doorOverrides(both), ["infrastructure", "db-migration"]);
 		assert.equal(ready(both, { door: oneWay }).ready, true);
+	});
+	it("reads the classification of the head only", () => {
+		const one = {
+			stage: "classify",
+			sha: A,
+			at,
+			outcome: "one-way",
+			rules: ["db-migration"],
+		};
+		assert.deepEqual(doorClassification([one], A), {
+			door: "one-way",
+			reasons: [{ id: "db-migration" }],
+		});
+		assert.equal(doorClassification([one], B), null);
+		assert.match(
+			ready(base, { door: doorClassification([one], B) }).missing.join(),
+			/merge danger: the head is not classified/,
+		);
+		const later = [
+			...base,
+			one,
+			{ stage: "classify", sha: A, at, outcome: "two-way" },
+		];
+		assert.equal(
+			ready(later, { door: doorClassification(later, A) }).ready,
+			true,
+		);
+	});
+	it("validates classify entries", () => {
+		validateEntry({ stage: "classify", sha: A, at, outcome: "two-way" });
+		assert.throws(
+			() =>
+				validateEntry({ stage: "classify", sha: A, at, outcome: "one-way" }),
+			/--rules/,
+		);
+		assert.throws(
+			() => validateEntry({ stage: "classify", sha: A, at, outcome: "clean" }),
+			/one-way or two-way/,
+		);
+		assert.throws(
+			() =>
+				validateEntry({
+					stage: "door",
+					sha: A,
+					at,
+					outcome: "one-way",
+					rules: ["x"],
+				}),
+			/override/,
+		);
 	});
 	it("validates door entries", () => {
 		validateEntry({

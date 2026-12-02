@@ -1237,11 +1237,30 @@ describe("pre-bash ready gate", () => {
 		);
 	});
 
-	it("allows with both reviews on the head", () => {
+	it("denies when the head is not classified", () => {
 		const { work, path } = setup((h) => [
 			entry("internal", h),
 			entry("security", h),
 			entry("copilot", h),
+		]);
+		assert.match(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: work, tool_input: { command: "gh pr ready" } },
+					{ path },
+				),
+			).permissionDecisionReason,
+			/merge danger: the head is not classified/,
+		);
+	});
+
+	it("allows with both reviews and a classification on the head", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("security", h),
+			entry("copilot", h),
+			entry("classify", h, { outcome: "two-way" }),
 		]);
 		assert.equal(
 			decision(

@@ -24,7 +24,6 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { classifyPr } from "./pr-door.mjs";
 
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
@@ -36,6 +35,7 @@ export const STAGES = [
 	"copilot",
 	"archive",
 	"ci",
+	"classify",
 	"door",
 ];
 export const OUTCOMES = [
@@ -45,6 +45,7 @@ export const OUTCOMES = [
 	"archived",
 	"accepted",
 	"started",
+	"one-way",
 	"two-way",
 ];
 export const MAX_COPILOT_ROUNDS = 3;
@@ -122,12 +123,23 @@ export function validateEntry(entry) {
 		throw new Error("an archive entry needs --change");
 	if (entry.outcome === "accepted" && entry.stage !== "copilot")
 		throw new Error("only a copilot entry can be accepted");
-	if ((entry.stage === "door") !== (entry.outcome === "two-way"))
+	const doorOutcome = ["one-way", "two-way"].includes(entry.outcome);
+	if (["classify", "door"].includes(entry.stage) !== doorOutcome)
 		throw new Error(
-			"a door entry, and only a door entry, has the outcome two-way (the developer's override)",
+			"classify and door entries, and only they, have the outcome one-way or two-way",
+		);
+	if (entry.stage === "door" && entry.outcome !== "two-way")
+		throw new Error(
+			"a door entry is the developer's override: its outcome is two-way",
 		);
 	if (entry.stage === "door" && !entry.rules?.length)
-		throw new Error("a door override needs --rules <rule ids>");
+		throw new Error("a door override needs --rules <reason ids>");
+	if (
+		entry.stage === "classify" &&
+		entry.outcome === "one-way" &&
+		!entry.rules?.length
+	)
+		throw new Error("a one-way classification needs --rules <reason ids>");
 	if ((entry.stage === "finalize") !== (entry.outcome === "started"))
 		throw new Error(
 			"a finalize entry, and only a finalize entry, has the outcome started",
@@ -300,10 +312,32 @@ export function copilotNext(entries, { head, measure }) {
 	return more(`Copilot round ${rounds} had comments`);
 }
 
-/** The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9). */
+/**
+ * The merge-danger classification of `head`: the latest classify entry recorded on it by the
+ * merge-danger skill, as `{ door, reasons: [{ id }] }`, or null when the head is not classified.
+ */
+export function doorClassification(entries, head) {
+	const e = entries
+		.filter((x) => x.stage === "classify" && x.sha === head)
+		.at(-1);
+	return e
+		? { door: e.outcome, reasons: (e.rules ?? []).map((id) => ({ id })) }
+		: null;
+}
+
+/**
+ * The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9).
+ * `door`: `doorClassification` of the head; null when it is not classified.
+ */
 export function readiness(
 	entries,
-	{ head, measure, localCiFull = true, door = null, humanReviewer = false },
+	{
+		head,
+		measure,
+		localCiFull = true,
+		door = { door: "two-way", reasons: [] },
+		humanReviewer = false,
+	},
 ) {
 	const missing = [];
 	const internal = coverage(entries, "internal", {
@@ -317,6 +351,10 @@ export function readiness(
 	if (!localCiFull)
 		missing.push(
 			`local CI: the head has no ${LOCAL_CI_FULL} status of success; run \`node scripts/ci-local.mjs --tier full\` on it and push`,
+		);
+	if (!door)
+		missing.push(
+			"merge danger: the head is not classified; run the merge-danger skill on it",
 		);
 	if (door?.door === "one-way" && !humanReviewer) {
 		const overridden = doorOverrides(entries);
@@ -630,7 +668,7 @@ function prInfo(pr) {
 	]);
 }
 
-/** Rule ids the developer overrode for this PR (door entries). */
+/** Reason ids the developer overrode for this PR (door entries). */
 export function doorOverrides(entries) {
 	return [
 		...new Set(
@@ -807,7 +845,7 @@ function main(argv) {
 			head: info.headRefOid,
 			measure,
 			localCiFull: hasStatus(info.headRefOid, LOCAL_CI_FULL),
-			door: classifyPr(pr),
+			door: doorClassification(ledger.entries, info.headRefOid),
 			humanReviewer: hasHumanReviewer(
 				ghJson([
 					"pr",

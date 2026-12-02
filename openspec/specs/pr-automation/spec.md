@@ -357,17 +357,28 @@ developer says so.
 - **THEN** it runs the local quick tier, and pushes only after it passes
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
-Finalize SHALL classify the PR as a one-way door when it changes something that can't easily be reverted (database
-migrations, contract code and releases, wire formats, infrastructure, or a major release of a published package), and
-as a two-way door otherwise. It SHALL label the PR `door:one-way` or `door:two-way`.
+Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path
+rules: a one-way door when it is destructive or can't easily be reverted (for example database migrations, contract
+code and releases, wire formats, infrastructure, or a major release of a published package), and a two-way door when
+it is cheap to roll back. It SHALL label the PR `door:one-way` or `door:two-way`, write the door, its reasons and the
+blast radius into the PR description, add a warning there for a critical one-way door, and record the classification
+of the head in the review ledger. The PR SHALL NOT be marked ready unless its head is classified.
 
 #### Scenario: Major release
 - **WHEN** a PR adds a changeset with a `major` bump
-- **THEN** it is labelled `door:one-way`, with the rule `major-release`
+- **THEN** it is labelled `door:one-way`, with the reason `major-release`
+
+#### Scenario: Critical one-way door
+- **WHEN** a PR adds a migration that drops a column holding user data
+- **THEN** it is labelled `door:one-way`, and its description carries a critical warning
+
+#### Scenario: Fixes after classification
+- **WHEN** a fixer pushes after the PR was classified
+- **THEN** `gh pr ready` is denied until the merge-danger skill classifies the new head
 
 ### Requirement: One-way-door PRs need a human reviewer
 A one-way PR SHALL NOT be marked ready until a human reviewer is requested or has reviewed, unless the developer
-overrides each matched rule, which the ledger records with their reason. A two-way PR SHALL need no human reviewer.
+overrides each reason, which the ledger records with their reason. A two-way PR SHALL need no human reviewer.
 
 #### Scenario: Migration added
 - **WHEN** a PR adds a file under `services/wallet-api/migrations/`
@@ -379,5 +390,5 @@ overrides each matched rule, which the ledger records with their reason. A two-w
 
 #### Scenario: Developer override
 - **WHEN** a PR only fixes a comment under `infra/`, and the developer says the change is trivially revertible
-- **THEN** the ledger records a `door` override for the `infrastructure` rule with that reason, and the PR may be
+- **THEN** the ledger records a `door` override for the `infrastructure` reason with that reason, and the PR may be
   marked ready without a human reviewer

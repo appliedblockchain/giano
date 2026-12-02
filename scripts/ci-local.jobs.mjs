@@ -433,11 +433,6 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 				"--test",
 				"scripts/pr-guards.test.mjs",
 			]),
-			step("Door classifier unit tests", [
-				"node",
-				"--test",
-				"scripts/pr-door.test.mjs",
-			]),
 		],
 	},
 	{
