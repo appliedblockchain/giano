@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The refusal names its rule
-A refusal for the tenant's paymaster record SHALL be recorded in the decision log under the rule `paymaster-tenant`, failed, with a detail that says whether the tenant is not registered or disabled on the paymaster. A tenant whose configuration is off, missing or unparseable SHALL keep the rule and reason it has today. The sponsorship rules SHALL run first: an operation they refuse for any reason other than the chain's balance (`insufficient-balance`, `tenant-in-deficit`) SHALL keep that reason, because it holds on every chain, and SHALL NOT carry a failed `paymaster-tenant` result.
+A refusal for the tenant's paymaster record SHALL be recorded in the decision log under the rule `paymaster-tenant`, failed, with a detail that says whether the tenant is not registered or disabled on the paymaster. A tenant whose configuration is off, missing or unparseable SHALL keep the rule and reason it has today. The sponsorship rules SHALL run first: an operation they refuse for any reason other than the chain's balance (`insufficient-balance`, `tenant-in-deficit`) SHALL keep that reason, because it is about the tenant's own settings, which the app's team can fix, and SHALL NOT carry a failed `paymaster-tenant` result.
 
 #### Scenario: Detail for a disabled tenant
 - **WHEN** a decision is refused because the tenant is disabled on the paymaster
