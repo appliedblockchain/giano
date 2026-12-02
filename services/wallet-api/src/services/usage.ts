@@ -21,9 +21,11 @@ export const USAGE_DEFAULT_DAYS = 7;
  * fix; the platform's outages and its emergency stop (both recorded as `temporarily-unavailable`)
  * are the platform's. Split, so the Overview does not blame the platform for a tenant's rules.
  *
- * `sponsorship-disabled` is the tenant's own switch: the only one recorded comes from the rules
- * engine (`enabled: false`, which the tenant sets, and which a tenant with no configuration gets).
- * The platform-level "this chain sponsors nothing" refusal returns before a decision is recorded.
+ * `sponsorship-disabled` is two things. From the rules engine it is the tenant's own switch
+ * (`enabled: false`, which the tenant sets, and which a tenant with no configuration gets). With a
+ * failed `paymaster-tenant` rule it is the chain's paymaster, which has not registered the tenant
+ * or has disabled it: the platform's to fix, so it counts under `platform`. The platform-level
+ * "this chain sponsors nothing" refusal returns before a decision is recorded.
  */
 export type RefusalCategory = "rules" | "funds" | "platform" | "other";
 
@@ -39,8 +41,14 @@ const CATEGORY: Record<string, RefusalCategory> = {
 	"temporarily-unavailable": "platform",
 };
 
-export const refusalCategory = (reason: string | null): RefusalCategory =>
-	(reason && CATEGORY[reason]) || "other";
+export const refusalCategory = (
+	reason: string | null,
+	paymasterTenant = false,
+): RefusalCategory =>
+	paymasterTenant ? "platform" : (reason && CATEGORY[reason]) || "other";
+
+/** True for a decision the chain's paymaster refused: a failed `paymaster-tenant` rule. */
+const failedPaymasterTenant = sql<boolean>`(${sponsorshipDecisions.ruleResults} @> '[{"rule":"paymaster-tenant","passed":false}]'::jsonb)`;
 
 export type UsageFigures = {
 	decisions: {
@@ -103,6 +111,7 @@ export function usageQueries(
 				tenantId: sponsorshipDecisions.tenantId,
 				outcome: sponsorshipDecisions.outcome,
 				reason: sponsorshipDecisions.reason,
+				paymasterTenant: failedPaymasterTenant,
 				count: sql<number>`count(*)::int`,
 			})
 			.from(sponsorshipDecisions)
@@ -117,6 +126,7 @@ export function usageQueries(
 				sponsorshipDecisions.tenantId,
 				sponsorshipDecisions.outcome,
 				sponsorshipDecisions.reason,
+				failedPaymasterTenant,
 			),
 		settlements: db
 			.select({
@@ -189,7 +199,9 @@ export async function readUsage(
 			else {
 				const reason = row.reason ?? "unknown";
 				figures.decisions.refused += row.count;
-				figures.decisions.refusedBy[refusalCategory(row.reason)] += row.count;
+				figures.decisions.refusedBy[
+					refusalCategory(row.reason, row.paymasterTenant)
+				] += row.count;
 				figures.decisions.byReason[reason] =
 					(figures.decisions.byReason[reason] ?? 0) + row.count;
 			}
