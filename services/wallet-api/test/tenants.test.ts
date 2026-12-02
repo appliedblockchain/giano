@@ -539,6 +539,13 @@ describe("mergePolicy", () => {
 				perChain: { "8453": { maxPaymasterPostOpGas: "100000" } },
 			}).success,
 		).toBe(true);
+		// a malformed value is a validation issue, never a throw from BigInt
+		for (const value of ["abc", "1.5"])
+			expect(
+				tenantPolicySchema.safeParse({
+					perChain: { "8453": { maxPaymasterPostOpGas: value } },
+				}).success,
+			).toBe(false);
 	});
 
 	it("surfaces the per-tenant relay rate limit override — shared across chains (MC-63)", () => {

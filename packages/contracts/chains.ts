@@ -116,9 +116,15 @@ export const chainPolicySchema: z.ZodObject<ChainPolicyShape, z.core.$strict> =
 			maxPaymasterPostOpGas: z
 				.string()
 				.regex(/^[1-9]\d*$/)
-				.refine((value) => BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT, {
-					message: `must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
-				})
+				// A malformed value is the regex's issue: only a decimal string is converted.
+				.refine(
+					(value) =>
+						!/^\d+$/.test(value) ||
+						BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+					{
+						message: `must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+					},
+				)
 				.optional(),
 			maxFeePerGas: z.string().regex(/^\d+$/).optional(),
 			maxPriorityFeePerGas: z.string().regex(/^\d+$/).optional(),

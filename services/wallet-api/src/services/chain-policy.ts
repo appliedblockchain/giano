@@ -73,7 +73,9 @@ const capSchema = z
 
 /** The paymaster requires this much post-op gas: a lower cap refuses every sponsored operation. */
 const postOpCapSchema = capSchema.refine(
-	(value) => BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+	// A malformed value is the regex's issue: only a decimal string is converted.
+	(value) =>
+		!/^\d+$/.test(value) || BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT,
 	`must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
 );
 

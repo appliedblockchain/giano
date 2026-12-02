@@ -6,6 +6,7 @@ import {
 	resolveChainPolicy,
 	SEED_ACTOR,
 	seedChainPolicy,
+	storedChainPolicySchema,
 } from "../src/services/chain-policy.js";
 import {
 	PLATFORM_ENV,
@@ -486,6 +487,14 @@ describe("the stored policy and the platform API", () => {
 		expect(text).toMatch(/maxPaymasterPostOpGas/);
 		// nothing was written
 		expect((await list())[0].version).toBe(2);
+	});
+
+	it("refuses a malformed post-op gas cap as a validation issue, never by throwing", () => {
+		for (const value of ["abc", "1.5", "0"])
+			expect(
+				storedChainPolicySchema.safeParse({ maxPaymasterPostOpGas: value })
+					.success,
+			).toBe(false);
 	});
 
 	it("refuses a chain wallet-api does not serve with 404", async () => {

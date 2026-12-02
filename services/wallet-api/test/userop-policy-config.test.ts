@@ -131,6 +131,14 @@ describe("overrides (chain-relay-policy-console D2)", () => {
 				}),
 			),
 		).toThrow(/must be at least 100000/);
+		// a malformed descriptor value is a config error naming the field, not a SyntaxError from BigInt
+		expect(() =>
+			loadConfig(
+				multiChain([
+					{ chainId: 8453, policy: { maxPaymasterPostOpGas: "abc" } },
+				]),
+			),
+		).toThrow(/maxPaymasterPostOpGas/);
 	});
 
 	it('reads "any", an address list and a legacy empty list from a descriptor and the single-chain env', () => {

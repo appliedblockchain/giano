@@ -56,6 +56,13 @@ export function chainPolicyToForm(
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
+/**
+ * The paymaster's own post-op gas minimum (`PAYMASTER_MIN_POST_OP_GAS_LIMIT` in giano-contracts,
+ * which this app does not depend on). wallet-api refuses a lower `maxPaymasterPostOpGas`: it would
+ * refuse every sponsored operation.
+ */
+export const MIN_PAYMASTER_POST_OP_GAS = 100_000n;
+
 /** What is wrong with one field, one sentence each; empty when nothing is. */
 function fieldProblems(
 	form: ChainPolicyForm,
@@ -63,11 +70,19 @@ function fieldProblems(
 ): string[] {
 	if ((CAP_FIELDS as readonly string[]).includes(field)) {
 		const value = form[field as CapField].trim();
-		return value && !/^[1-9]\d*$/.test(value)
-			? [
-					`${CAP_LABELS[field as CapField]} must be a positive whole number, or empty to leave it not set.`,
-				]
-			: [];
+		if (!value) return [];
+		if (!/^[1-9]\d*$/.test(value))
+			return [
+				`${CAP_LABELS[field as CapField]} must be a positive whole number, or empty to leave it not set.`,
+			];
+		if (
+			field === "maxPaymasterPostOpGas" &&
+			BigInt(value) < MIN_PAYMASTER_POST_OP_GAS
+		)
+			return [
+				`${CAP_LABELS[field]} must be at least ${MIN_PAYMASTER_POST_OP_GAS.toLocaleString("en-US")}: the paymaster needs that much post-op gas, so a lower cap refuses every sponsored operation.`,
+			];
+		return [];
 	}
 	const list = form[field as ListField];
 	const label = LIST_LABELS[field as ListField];
