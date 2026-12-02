@@ -62,7 +62,9 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
    - `request N`: run `gh pr edit <PR#> --add-reviewer @copilot` **yourself, in the main session**, so the hook
      starts the wait. Say "Copilot round N of 3" in one line. Never request Copilot from a subagent.
    - `wait`: the last round has decisions pending. Ask the developer (see "Agent reports and decisions"), send the
-     answers to the agent, and run `copilot-next` again after its report.
+     answers to the agent, and run `copilot-next` again after its report. When that agent is gone (finalize resumed
+     in a new session), start `pr-review-fixer` with stage `copilot`, the PR number, the review ID and round of the
+     last copilot entry (`node scripts/pr-ledger.mjs show <PR#>`), and the answers.
    - `done`: go to step 7.
    - `exhausted`: three Copilot reviews ran and the last still had comments (the agent has addressed them). Do not
      request a fourth. Send a `PushNotification` and ask the developer whether the PR may be marked ready. Give the
@@ -131,7 +133,8 @@ Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never 
 `Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Push with
 `git push origin HEAD:refs/heads/<branch>`. Never `--force`. If the push is rejected, `git fetch` and
 `git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a
-push, end your report with the line `node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.
+push, and after a CI re-run (no hook sees either), end your report with the line
+`node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.
 
 ### Fix or ask
 
@@ -174,7 +177,7 @@ End with exactly these sections, short:
 ## Ledger
 - <the record command you ran, or "none">
 ## Next
-- <arm line, if you pushed>
+- <arm line, if you pushed or re-ran CI>
 ```
 
 Leave a section empty with "none" rather than dropping it.
@@ -206,6 +209,9 @@ Leave a section empty with "none" rather than dropping it.
      `node scripts/pr-ledger.mjs record <PR#> --stage archive --change <change> --sha <head before the archive> --outcome archived --fix-commits <archive sha>`.
 
 ### pr-review-fixer, stage `copilot`
+
+When you are started with the developer's answers to a round's open decisions, apply them, reply on the decision
+threads, resolve them, and record a new copilot entry for the same review R (step 6). Skip the other steps.
 
 1. Read Copilot's review R and its threads:
    ```sh
