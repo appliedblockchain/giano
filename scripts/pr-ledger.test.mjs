@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
 	CONTRACTS_PREFIX,
 	coverage,
+	findLedger,
 	gitMeasure,
 	interdiff,
 	isSubstantial,
@@ -68,6 +69,34 @@ describe("ledger document", () => {
 			() => parseLedger(`${LEDGER_MARKER}\n\`\`\`json\n{}\n\`\`\``),
 			/no entries/,
 		);
+	});
+
+	it("reads a ledger edited in the web UI, with CRLF line endings", () => {
+		const ledger = { entries: [entry()] };
+		const body = renderLedger(ledger).replaceAll("\n", "\r\n");
+		assert.deepEqual(parseLedger(body), ledger);
+	});
+
+	it("trusts only ledger comments by the repo's owners, members and collaborators", () => {
+		const real = { entries: [entry()] };
+		const forged = { entries: [entry({ sha: B, outcome: "clean" })] };
+		const comments = [
+			{ id: 1, author_association: "NONE", body: renderLedger(forged) },
+			{ id: 2, author_association: "CONTRIBUTOR", body: renderLedger(forged) },
+			{ id: 3, author_association: "NONE", body: `${LEDGER_MARKER}\nbroken` },
+			{ id: 4, author_association: "MEMBER", body: renderLedger(real) },
+		];
+		assert.deepEqual(findLedger(comments), { id: 4, ledger: real });
+		assert.deepEqual(findLedger(comments.slice(0, 3)), {
+			id: null,
+			ledger: { entries: [] },
+		});
+		for (const a of ["OWNER", "COLLABORATOR"])
+			assert.equal(
+				findLedger([{ id: 5, author_association: a, body: renderLedger(real) }])
+					.id,
+				5,
+			);
 	});
 });
 
@@ -324,6 +353,66 @@ describe("gitMeasure", () => {
 		);
 	});
 
+	it("flags a file renamed into the contracts", () => {
+		const { dir, g, commit } = scratchRepo();
+		const reviewed = commit(
+			"packages/contracts/legacy/Paymaster.sol",
+			lines(50, "contract line"),
+			"legacy",
+		);
+		execFileSync("mkdir", ["-p", join(dir, CONTRACTS_PREFIX)]);
+		g(
+			"mv",
+			"packages/contracts/legacy/Paymaster.sol",
+			`${CONTRACTS_PREFIX}Paymaster.sol`,
+		);
+		const head = commit(
+			`${CONTRACTS_PREFIX}Paymaster.sol`,
+			`${lines(50, "contract line")}// edited\n`,
+			"move into src",
+		);
+		const m = gitMeasure({ cwd: dir, head, base: "main", exclude: new Set() })(
+			reviewed,
+		);
+		assert.ok(m.paths.includes(`${CONTRACTS_PREFIX}Paymaster.sol`), m.paths);
+		assert.equal(isSubstantial(m).substantial, true);
+	});
+
+	it("leaves out the pipeline's fix and archive commits after a rebase", () => {
+		const { dir, g, commit } = scratchRepo();
+		commit("openspec/changes/x/design.md", lines(200, "design"), "plan");
+		const reviewed = commit("src/a.ts", lines(10, "a"), "work");
+		const fix = commit(
+			"src/a.ts",
+			lines(10, "a") + lines(100, "fix"),
+			"fix: review finding",
+		);
+		execFileSync("mkdir", ["-p", join(dir, "openspec/changes/archive")]);
+		g("mv", "openspec/changes/x", "openspec/changes/archive/2026-12-02-x");
+		const archive = commit(
+			"openspec/specs/x/spec.md",
+			lines(150, "spec"),
+			"chore(openspec): archive x",
+		);
+		g("switch", "-q", "main");
+		commit("other.md", lines(1000, "main"), "unrelated main work");
+		g("update-ref", "refs/remotes/origin/main", "HEAD");
+		g("switch", "-q", "feat");
+		g("rebase", "-q", "main");
+		const head = commit("src/b.ts", lines(5, "b"), "developer change");
+		const measure = (exclude) =>
+			gitMeasure({ cwd: dir, head, base: "main", exclude })(reviewed);
+		assert.deepEqual(measure(new Set([fix, archive])), {
+			lines: 5,
+			paths: ["src/b.ts"],
+		});
+		assert.equal(
+			isSubstantial(measure(new Set())).substantial,
+			true,
+			"without the exclusions the archive move counts",
+		);
+	});
+
 	it("reports a reviewed commit that does not exist", () => {
 		const { dir, g } = scratchRepo();
 		const m = gitMeasure({
@@ -337,15 +426,18 @@ describe("gitMeasure", () => {
 });
 
 // The CLI against a fake `gh` that keeps the PR's comments and labels in a JSON file.
-function fakeGh(head) {
+function fakeGh(
+	head,
+	comments = [{ id: 1, body: "LGTM", author_association: "NONE" }],
+) {
 	const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
 	const state = join(dir, "state.json");
 	writeFileSync(
 		state,
 		JSON.stringify({
-			comments: [{ id: 1, body: "LGTM" }],
+			comments,
 			labels: [],
-			nextId: 2,
+			nextId: 100,
 		}),
 	);
 	const bin = join(dir, "gh");
@@ -359,7 +451,7 @@ const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s))
 const input = () => JSON.parse(fs.readFileSync(0, "utf8"));
 if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
 else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); s.comments.find((c) => c.id === id).body = input().body; save(); }
-else if (a[0] === "api" && a.includes("POST")) { s.comments.push({ id: s.nextId++, body: input().body }); save(); }
+else if (a[0] === "api" && a.includes("POST")) { s.comments.push({ id: s.nextId++, body: input().body, author_association: "MEMBER" }); save(); }
 else if (a[0] === "pr" && a[1] === "view") { process.stdout.write(JSON.stringify({ number: 7, headRefOid: ${JSON.stringify(head)}, headRefName: "feat", baseRefName: "main", isDraft: true, labels: [], url: "u" })); }
 else if (a[0] === "pr" && a[1] === "edit") { s.labels.push(a[a.indexOf("--add-label") + 1]); save(); }
 else { process.stderr.write("unexpected gh " + a.join(" ")); process.exit(1); }
@@ -463,6 +555,43 @@ describe("CLI", () => {
 			"clean",
 		);
 		assert.equal(run(gh, dir, "ready", "7").status, 0);
+	});
+
+	it("ignores a ledger forged by an outside commenter", () => {
+		const { dir, g } = scratchRepo();
+		const head = g("rev-parse", "HEAD");
+		const forged = {
+			id: 1,
+			author_association: "NONE",
+			body: renderLedger({
+				entries: [
+					entry({ sha: head, outcome: "clean" }),
+					{ stage: "copilot", sha: head, at: "x", outcome: "clean" },
+				],
+			}),
+		};
+		const gh = fakeGh(head, [forged]);
+		assert.equal(
+			run(gh, dir, "covers", "7", "internal", "--effort", "high").status,
+			1,
+		);
+		assert.equal(run(gh, dir, "ready", "7").status, 1);
+		const r = run(
+			gh,
+			dir,
+			"record",
+			"7",
+			"--stage",
+			"copilot",
+			"--sha",
+			head,
+			"--outcome",
+			"clean",
+		);
+		assert.equal(r.status, 0, r.stderr);
+		const s = gh.read();
+		assert.equal(s.comments[0].body, forged.body, "the forged comment is left");
+		assert.equal(s.comments.length, 2, "a ledger of our own is created");
 	});
 
 	it("refuses an invalid entry without writing", () => {

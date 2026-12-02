@@ -35,7 +35,8 @@ export const LABELS = {
 /** Parse a ledger comment body. Returns `{ entries }`, or null when the body is not a ledger. */
 export function parseLedger(body) {
 	if (typeof body !== "string" || !body.startsWith(LEDGER_MARKER)) return null;
-	const match = body.match(/```json\n([\s\S]*?)\n```/);
+	// A comment edited in the GitHub web UI comes back with CRLF line endings.
+	const match = body.match(/```json\r?\n([\s\S]*?)\r?\n```/);
 	if (!match) throw new Error("ledger comment has no JSON block");
 	const data = JSON.parse(match[1]);
 	if (!Array.isArray(data.entries))
@@ -201,17 +202,30 @@ export function patchLines(diff) {
 	return files;
 }
 
-/** Lines and paths that differ between two patches of the same PR (used after a rebase). */
-export function interdiff(before, after) {
-	const a = patchLines(before);
-	const b = patchLines(after);
+/**
+ * Lines and paths that differ between two patches of the same PR (used after a rebase). Each
+ * `+line` counts +1 and each `-line` -1 for its path, so patches add up: `extra` holds patches
+ * (the pipeline's own commits) that are expected on top of `before` and are not counted.
+ */
+export function interdiff(before, after, extra = []) {
+	const counts = new Map(); // path -> (line -> signed count)
+	const add = (patch, sign) => {
+		for (const [path, ls] of patchLines(patch)) {
+			const c = counts.get(path) ?? new Map();
+			counts.set(path, c);
+			for (const l of ls) {
+				const n = (l[0] === "+" ? 1 : -1) * sign;
+				c.set(l.slice(1), (c.get(l.slice(1)) ?? 0) + n);
+			}
+		}
+	};
+	add(before, 1);
+	for (const p of extra) add(p, 1);
+	add(after, -1);
 	let lines = 0;
 	const paths = [];
-	for (const path of new Set([...a.keys(), ...b.keys()])) {
-		const counts = new Map();
-		for (const l of a.get(path) ?? []) counts.set(l, (counts.get(l) ?? 0) + 1);
-		for (const l of b.get(path) ?? []) counts.set(l, (counts.get(l) ?? 0) - 1);
-		const delta = [...counts.values()].reduce((s, n) => s + Math.abs(n), 0);
+	for (const [path, c] of counts) {
+		const delta = [...c.values()].reduce((s, n) => s + Math.abs(n), 0);
 		if (delta > 0) {
 			lines += delta;
 			paths.push(path);
@@ -250,12 +264,58 @@ const tryGit = (cwd, ...args) => {
 	}
 };
 
+/** The patch IDs in `git log -p` / `git show` output (each commit headed `commit <sha>`). */
+function patchIds(cwd, patches) {
+	const out = execFileSync("git", ["patch-id", "--stable"], {
+		cwd,
+		input: patches,
+		encoding: "utf8",
+		maxBuffer: 256 * 1024 * 1024,
+	});
+	return out
+		.split("\n")
+		.filter(Boolean)
+		.map((l) => l.split(" ")[0]);
+}
+
+const available = (cwd, sha) => {
+	if (tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) === null)
+		tryGit(cwd, "fetch", "-q", "origin", sha);
+	return tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) !== null;
+};
+
+/**
+ * The patches of the pipeline's commits that are in `range` (matched by patch ID, so rebased
+ * copies count) and not in `reviewedRange`: what the PR gained since the review that is not a
+ * developer change.
+ */
+function pipelinePatches(cwd, exclude, reviewedRange, range) {
+	const log = (r) =>
+		git(
+			cwd,
+			"log",
+			"-p",
+			"--no-renames",
+			"--no-merges",
+			"--format=commit %H",
+			r,
+		);
+	const reviewed = new Set(patchIds(cwd, log(reviewedRange)));
+	const now = new Set(patchIds(cwd, log(range)));
+	const patches = [];
+	for (const c of exclude) {
+		if (!available(cwd, c)) continue;
+		const patch = git(cwd, "show", "--no-renames", "--format=commit %H", c);
+		const [id] = patchIds(cwd, patch);
+		if (id && now.has(id) && !reviewed.has(id)) patches.push(patch);
+	}
+	return patches;
+}
+
 /** A `measure` function over local git history, for the PR's head and base branch. */
 export function gitMeasure({ cwd, head, base, exclude }) {
 	return (sha) => {
-		if (tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) === null)
-			tryGit(cwd, "fetch", "-q", "origin", sha);
-		if (tryGit(cwd, "cat-file", "-e", `${sha}^{commit}`) === null)
+		if (!available(cwd, sha))
 			return { unknown: `the reviewed commit ${short(sha)} is not available` };
 		const isAncestor =
 			tryGit(cwd, "merge-base", "--is-ancestor", sha, head) !== null;
@@ -269,7 +329,9 @@ export function gitMeasure({ cwd, head, base, exclude }) {
 			let total = { lines: 0, paths: [] };
 			for (const c of commits) {
 				if (exclude.has(c)) continue;
-				const s = sumNumstat(git(cwd, "show", "--numstat", "--format=", c));
+				const s = sumNumstat(
+					git(cwd, "show", "--numstat", "--no-renames", "--format=", c),
+				);
 				total = {
 					lines: total.lines + s.lines,
 					paths: [...new Set([...total.paths, ...s.paths])],
@@ -277,12 +339,19 @@ export function gitMeasure({ cwd, head, base, exclude }) {
 			}
 			return total;
 		}
-		// Rebased or merged: compare the PR's patch then and now.
+		// Rebased or merged: compare the PR's patch then and now, with the pipeline's commits since
+		// the review (fixes, the archive move) added to the patch then.
 		const mbBefore = git(cwd, "merge-base", sha, `origin/${base}`).trim();
 		const mbAfter = git(cwd, "merge-base", head, `origin/${base}`).trim();
 		return interdiff(
-			git(cwd, "diff", mbBefore, sha),
-			git(cwd, "diff", mbAfter, head),
+			git(cwd, "diff", "--no-renames", mbBefore, sha),
+			git(cwd, "diff", "--no-renames", mbAfter, head),
+			pipelinePatches(
+				cwd,
+				exclude,
+				`${mbBefore}..${sha}`,
+				`${mbAfter}..${head}`,
+			),
 		);
 	};
 }
@@ -307,7 +376,23 @@ function ghJson(args, input) {
 	return out.trim() ? JSON.parse(out) : null;
 }
 
-/** Find the ledger comment on a PR: `{ id, ledger }`, or `{ id: null, ledger: { entries: [] } }`. */
+/** Who may write the ledger. Anyone can comment on a public repo, so other comments are ignored. */
+export const LEDGER_AUTHORS = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * The ledger among a PR's comments: the first comment with the marker written by a repo owner,
+ * member or collaborator. Returns `{ id, ledger }`, or `{ id: null, ledger: { entries: [] } }`.
+ */
+export function findLedger(comments) {
+	for (const c of comments) {
+		if (!LEDGER_AUTHORS.includes(c.author_association)) continue;
+		const ledger = parseLedger(c.body);
+		if (ledger) return { id: c.id, ledger };
+	}
+	return { id: null, ledger: { entries: [] } };
+}
+
+/** Find the ledger comment on a PR (see findLedger). */
 export function readLedger(pr) {
 	const pages = ghJson([
 		"api",
@@ -315,11 +400,7 @@ export function readLedger(pr) {
 		"--slurp",
 		`repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`,
 	]);
-	for (const c of pages.flat()) {
-		const ledger = parseLedger(c.body);
-		if (ledger) return { id: c.id, ledger };
-	}
-	return { id: null, ledger: { entries: [] } };
+	return findLedger(pages.flat());
 }
 
 function writeLedger(pr, id, ledger) {
