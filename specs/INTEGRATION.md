@@ -65,8 +65,12 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, userop policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
-  has no console host, so it registers no platform route. Neither tenants nor platform admins are
-  configuration: both are rows.
+  has no console host, so it registers no platform route, unless you run your own console:
+  `GIANO_CONSOLE_DOMAIN` (its hostname, which becomes the sign-in domain) and
+  `GIANO_BOOTSTRAP_ADMINS` (comma-separated addresses), on both wallet-api and the init step. Any
+  other environment refuses them. Neither tenants nor platform admins are configuration: both are
+  rows. For a production class with a local sponsorship key inside a measured TEE, see
+  `GIANO_KEY_CUSTODY` in the sponsorship variables of `specs/DEVELOPER-GUIDE.md`.
 - **wallet-web** — `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`, `GIANO_RP_ID`,
   `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array), `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS`
   (default from the contracts registry). No node or bundler URL: the wallet uses wallet-api's
@@ -77,6 +81,11 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   overrides, not `debug_traceCall`), and `BUNDLER_EXECUTOR_PRIVATE_KEYS` (from a secret, funded on
   every chain served). One process serves every chain at `POST /<chainId>`; a multi-chain wallet-api
   points `BUNDLER_BASE_URL` at it. The old `BUNDLER_RPC_URL` and `ALTO_*` variables are refused.
+  `bundler.lookupRpcUrl` moves `eth_getUserOperationReceipt` and `eth_getUserOperationByHash` to
+  another RPC. These two answer anyone, so give them an RPC users may read through when submission
+  uses one they may not. On Silent Data that is the public RPC, and there the by-hash lookup
+  answers null. The bundler checks at start-up that the lookup RPC serves the same chain, and waits
+  until it does (see `packages/contracts/chains.ts`).
 
 `ENTRYPOINT_ADDRESS`/`FACTORY_ADDRESS` default from
 `@appliedblockchain/giano-contracts` for known chains; set them explicitly for others.
@@ -110,10 +119,19 @@ keys kept in 1Password (`docs/key-ceremony.md`) and are never given to a client 
 Adopting a new chain is a request to Applied Blockchain; the Job fails on a chain where a contract is
 missing.
 
+**Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
+chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
+on the deployer (`core --self-hosted`). That key becomes the chain's deployer for the run, so its
+own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
+be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet
+addresses exist only on your deployment. Then `timelock` and `handoff` (`deploy:cli`, with the same
+`--record-dir`) hand the paymaster's timelocked roles to your timelock. They take the contracts from
+the record, so they need no flag.
+
 ## 6. Tenants
 
-Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins, in the
-paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
+Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins (on a
+`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in the paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
 The platform admins are rows too: the init step bootstraps an environment's first platform admins
 into an empty table, and from then on they add and remove each other in the console's Admins tab.
 wallet-api boots with no tenants. Each tenant carries its `walletOrigin` (host = RP ID),

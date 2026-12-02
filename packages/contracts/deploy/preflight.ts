@@ -28,6 +28,7 @@ import {
 	isClassDeployer,
 	isMainnetChain,
 	isProductionChain,
+	LOCAL_CHAIN_IDS,
 	type NetworkClass,
 } from "./config";
 import { CREATEX_ADDRESS } from "./create3";
@@ -598,6 +599,25 @@ export function privateTestTokenProblem(options: {
 	if (local || !signer) return undefined;
 	if (!canonical || getAddress(signer) !== getAddress(canonical))
 		return `signer ${getAddress(signer)} is not the ${network} canonical deployer ${canonical ?? "(not configured)"}: the private test token would land at another address. Load the canonical deployer key as DEPLOYER_PRIVATE_KEY for this command only, without an operator file`;
+	return undefined;
+}
+
+/**
+ * Why `--self-hosted` must not run, or undefined when it may (deploy/config.ts activateSelfHosted):
+ * only `core` takes it; never on a local chain, which has its own fixed deployer; and only with a
+ * key, because the key is what it names as the chain's deployer.
+ */
+export function selfHostedProblem(options: {
+	command: string | undefined;
+	local: boolean;
+	signer?: Address;
+}): string | undefined {
+	if (options.command !== "core")
+		return "--self-hosted is for `core` only: `timelock` and `handoff` read the contracts from the deployment record, and `upgrade` does not support a self-hosted mainnet install yet";
+	if (options.local)
+		return `--self-hosted is for a testnet or mainnet chain; a local chain (${LOCAL_CHAIN_IDS.join(", ")}) has its own fixed deployer`;
+	if (!options.signer)
+		return "--self-hosted needs DEPLOYER_PRIVATE_KEY: that key becomes this chain's deployer";
 	return undefined;
 }
 

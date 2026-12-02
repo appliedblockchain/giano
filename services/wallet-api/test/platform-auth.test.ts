@@ -9,6 +9,7 @@ import {
 	platformAdmins,
 } from "../src/db/schema.js";
 import { resolveEnvironment } from "../src/environments.js";
+import { platformAdminInputSchema } from "../src/services/platform-admins.js";
 import {
 	ADMIN,
 	ADMIN_KEY,
@@ -354,6 +355,28 @@ describe("configuration", () => {
 		}
 	});
 
+	it("registers the admin routes for a reference install with a console domain", async () => {
+		const enabled = await buildApp({
+			config: {
+				...ctx.config,
+				ENVIRONMENT: resolveEnvironment("reference", {
+					consoleDomain: "console.giano.example.com",
+				}),
+			},
+			db: ctx.db,
+		});
+		try {
+			const res = await enabled.inject({
+				method: "POST",
+				url: "/v1/platform/auth/challenge",
+				payload: { address: ADMIN.address, chainId: 1 },
+			});
+			expect(res.statusCode).not.toBe(404);
+		} finally {
+			await enabled.close();
+		}
+	});
+
 	const baseEnv = {
 		NODE_ENV: "test",
 		GIANO_DEPLOYMENT_CLASS: "development",
@@ -381,6 +404,127 @@ describe("configuration", () => {
 		expect(load({ GIANO_ENVIRONMENT: "e2e" })().ENVIRONMENT.siweUri).toBe(
 			"http://paymaster.localhost",
 		);
+	});
+
+	describe("a reference install's console (GIANO_CONSOLE_DOMAIN, GIANO_BOOTSTRAP_ADMINS)", () => {
+		const ADMIN_A = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
+		const ADMIN_B = "0x1111111111111111111111111111111111111111";
+
+		it("runs no console without the values, as before", () => {
+			expect(
+				load({ GIANO_ENVIRONMENT: "reference" })().ENVIRONMENT,
+			).toMatchObject({ siweDomain: null, siweUri: null, bootstrapAdmins: [] });
+			expect(
+				load({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_CONSOLE_DOMAIN: "",
+					GIANO_BOOTSTRAP_ADMINS: "",
+				})().ENVIRONMENT.siweDomain,
+			).toBeNull();
+		});
+
+		it("takes the sign-in domain and the bootstrap admins from the values", () => {
+			const { ENVIRONMENT } = load({
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.giano.example.com",
+				GIANO_BOOTSTRAP_ADMINS: ` ${ADMIN_A}, ${ADMIN_B} `,
+			})();
+			expect(ENVIRONMENT).toMatchObject({
+				name: "reference",
+				siweDomain: "console.giano.example.com",
+				siweUri: "https://console.giano.example.com",
+				localStack: false,
+			});
+			expect(ENVIRONMENT.bootstrapAdmins).toEqual([
+				{ id: `admin-${ADMIN_A.slice(2).toLowerCase()}`, address: ADMIN_A },
+				{ id: `admin-${ADMIN_B.slice(2)}`, address: ADMIN_B },
+			]);
+		});
+
+		it("gives each bootstrap admin an id the platform admin table accepts", () => {
+			const { ENVIRONMENT } = load({
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.giano.example.com",
+				GIANO_BOOTSTRAP_ADMINS: ADMIN_A,
+			})();
+			for (const seed of ENVIRONMENT.bootstrapAdmins) {
+				expect(() => platformAdminInputSchema.parse(seed)).not.toThrow();
+			}
+		});
+
+		it("accepts a console domain with no bootstrap admins", () => {
+			const { ENVIRONMENT } = load({
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.giano.example.com",
+			})();
+			expect(ENVIRONMENT.siweDomain).toBe("console.giano.example.com");
+			expect(ENVIRONMENT.bootstrapAdmins).toEqual([]);
+		});
+
+		it("refuses either value on any other environment", () => {
+			expect(
+				load({
+					GIANO_ENVIRONMENT: "dev",
+					GIANO_CONSOLE_DOMAIN: "evil.example",
+				}),
+			).toThrow(/apply only to GIANO_ENVIRONMENT=reference/);
+			expect(
+				load({ GIANO_ENVIRONMENT: "test", GIANO_BOOTSTRAP_ADMINS: ADMIN_A }),
+			).toThrow(/apply only to GIANO_ENVIRONMENT=reference/);
+		});
+
+		it("refuses bootstrap admins without a console domain", () => {
+			expect(
+				load({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_BOOTSTRAP_ADMINS: ADMIN_A,
+				}),
+			).toThrow(/without GIANO_CONSOLE_DOMAIN/);
+		});
+
+		it.each([
+			"https://console.example.com",
+			"console.example.com/path",
+			"console.example.com:8443",
+			"Console.Example.com",
+			"localhost",
+		])("refuses the console domain %s", (domain) => {
+			expect(
+				load({ GIANO_ENVIRONMENT: "reference", GIANO_CONSOLE_DOMAIN: domain }),
+			).toThrow(/GIANO_CONSOLE_DOMAIN must be a lowercase hostname/);
+		});
+
+		it.each([
+			["a bad address", "0x1234"],
+			["an empty entry", `${ADMIN_A},`],
+		])("refuses a bootstrap admin list with %s", (_, admins) => {
+			expect(
+				load({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_CONSOLE_DOMAIN: "console.giano.example.com",
+					GIANO_BOOTSTRAP_ADMINS: admins,
+				}),
+			).toThrow(/comma-separated list of 0x addresses/);
+		});
+
+		it("refuses the same admin twice, whatever the case", () => {
+			expect(
+				load({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_CONSOLE_DOMAIN: "console.giano.example.com",
+					GIANO_BOOTSTRAP_ADMINS: `${ADMIN_A},${ADMIN_A.toLowerCase()}`,
+				}),
+			).toThrow(/twice/);
+		});
+
+		it("validates the same way when the init step resolves the environment", () => {
+			expect(() =>
+				resolveEnvironment("dev", { consoleDomain: "evil.example" }),
+			).toThrow(/apply only to GIANO_ENVIRONMENT=reference/);
+			expect(() =>
+				resolveEnvironment("reference", { bootstrapAdmins: ADMIN_A }),
+			).toThrow(/without GIANO_CONSOLE_DOMAIN/);
+		});
 	});
 
 	it("ignores the retired OPERATOR_* variables", () => {

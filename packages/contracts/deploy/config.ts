@@ -138,12 +138,54 @@ export function resetRehearsal(): void {
 	rehearsalDeployer = null;
 }
 
+let selfHostedDeployer: Address | null = null;
+
+/**
+ * A self-hosted install: an operator who deploys their own Giano for the one chain their install
+ * serves, with their own key (`core --self-hosted`). The canonical deployers exist so that one
+ * wallet has the same address on every chain. A single-chain install has no use for that, and it
+ * must never hold a canonical deployer key.
+ *
+ * From activation on, `deployer` answers for every non-local class's canonical deployer, so its own
+ * CREATE3 addresses are the expected ones and a mainnet needs no wizard for them. Everything else
+ * stays as it is: an override or a contract recorded elsewhere is still a deviation, and the
+ * mainnet gate still refuses it. Refused during a rehearsal, and for a configured canonical deployer.
+ */
+export function activateSelfHosted(deployer: Address): Address {
+	if (rehearsalDeployer)
+		throw new Error(
+			`--self-hosted cannot run during a rehearsal (${REHEARSAL_DEPLOYER_ENV})`,
+		);
+	const address = getAddress(deployer);
+	if (
+		[DEPLOYERS.local, DEPLOYERS.mainnet, DEPLOYERS.testnet].some(
+			(d) => d !== null && getAddress(d) === address,
+		)
+	)
+		throw new Error(
+			`--self-hosted is for an operator's own key, and ${address} is a Giano canonical deployer`,
+		);
+	selfHostedDeployer = address;
+	return address;
+}
+
+/** The active self-hosted deployer, or null when none is active. */
+export function selfHostedDeployerAddress(): Address | null {
+	return selfHostedDeployer;
+}
+
+/** Ends self-hosted mode in this process. For tests. */
+export function resetSelfHosted(): void {
+	selfHostedDeployer = null;
+}
+
 /**
  * The canonical deployer of `network`, or null when it is not configured yet. During a rehearsal, the
- * stand-in answers for every non-local class.
+ * stand-in answers for every non-local class; in self-hosted mode, the operator's own deployer does.
  */
 export function classDeployer(network: NetworkClass): Address | null {
 	if (network !== "local" && rehearsalDeployer) return rehearsalDeployer;
+	if (network !== "local" && selfHostedDeployer) return selfHostedDeployer;
 	return DEPLOYERS[network];
 }
 
@@ -268,9 +310,12 @@ export function forbidsPermissivePaymaster(
  * never hold a role on one, which is what keeps its key outside ABIP-8 (docs/key-ceremony.md).
  */
 export function isClassDeployer(address: Address): boolean {
-	return [DEPLOYERS.mainnet, DEPLOYERS.testnet, rehearsalDeployer].some(
-		(d) => d !== null && getAddress(d) === getAddress(address),
-	);
+	return [
+		DEPLOYERS.mainnet,
+		DEPLOYERS.testnet,
+		rehearsalDeployer,
+		selfHostedDeployer,
+	].some((d) => d !== null && getAddress(d) === getAddress(address));
 }
 
 /** ERC-4337 EntryPoint v0.9; the wallet implementation hardcodes it. */

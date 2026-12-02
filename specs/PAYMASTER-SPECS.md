@@ -1282,6 +1282,14 @@ at boot, with a legible message, rather than at the first sponsorship request. R
 be stated rather than defaulted is deliberate: a default that happens to be permissive is how an
 env-var key reaches production.
 
+One configuration is exempt: `GIANO_KEY_CUSTODY=tee`, on a self-hosted install
+(`GIANO_ENVIRONMENT=reference`) only. wallet-api then runs inside a measured trusted execution
+environment, such as a TDX confidential VM. The operator creates the key inside that VM and passes it
+to wallet-api there, so the key never leaves the VM unencrypted and no person holds it. That is the
+custody an HSM gives, by other means. wallet-api does not create the key and cannot check the claim:
+only the TEE's operator can make it true. On an ordinary host it changes nothing about the key, so it
+must never be set there. Giano's own environments refuse the value.
+
 `giano-doctor chain` cannot corroborate this today: it reads the chain, so it asserts the on-chain
 signer *set* and not which key the service is actually signing with. Closing that gap means having it
 read `/readyz` (which reports the signer's `keyId`) and cross-check it against the expected key —
@@ -1505,7 +1513,8 @@ New `wallet-api` environment, following the existing zod-validated conventions:
 | `SPONSORSHIP_ENABLED` | Deployment-wide master switch; off means the routes 404 and nothing is signed |
 | `PAYMASTER_ADDRESS` | The sponsorship paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. No default — it must be stated, and it is what gates the signer (§9.1) |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — `local` refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66) |
+| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — `local` refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66), unless `GIANO_KEY_CUSTODY=tee` |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs in a measured TEE that creates and keeps the sponsorship key, so R-66 accepts `local` (§9.1) |
 | `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or the dev private key |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | The platform cost cap on wallet-management operations (§6.3). A tenant may lower it, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window; minutes, not hours (R-07) |

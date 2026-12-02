@@ -216,7 +216,10 @@ The `giano-contracts-deployer` image (`Dockerfile.deployer`) runs `core` (and `t
 optionally `CHAIN_PROFILE_JSON` and `DEPLOYMENT_RECORD_JSON` (the chain's profile and committed record)
 so a chain at non-deterministic addresses is verified where it is; see
 `scripts/deployer-entrypoint.mjs`. On an RPC that refuses `eth_getStorageAt` (Silent Data),
-`ACCEPT_UNVERIFIED_IMPLEMENTATION=true` passes `--accept-unverified-implementation` to `core`. Without `DEPLOYER_PRIVATE_KEY` it only verifies, which is how the
+`ACCEPT_UNVERIFIED_IMPLEMENTATION=true` passes `--accept-unverified-implementation` to `core`.
+`SELF_HOSTED=true` passes `--self-hosted`: a self-hosted install's own `DEPLOYER_PRIVATE_KEY` deploys
+the contracts for the one chain it serves, at that key's own addresses, also on a mainnet
+([the mainnet guard](../../deploy/contracts/README.md#the-mainnet-guard)). Without `DEPLOYER_PRIVATE_KEY` it only verifies, which is how the
 Helm pre-install Job runs in a client's cluster. Never give it a canonical deployer key there.
 The image's `giano-addresses.<chainId>.json` lists the private test token only on a chain that gets
 it (a local chain, or a profile that opts in, with `DEPLOY_TESTING=true`).

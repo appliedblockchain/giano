@@ -661,8 +661,9 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_ENABLED` | Master switch. Off means the sponsorship routes 404 and nothing is signed |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | The production paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. **Required, no default** — it is what gates the signer below. Not `NODE_ENV`: a testnet deployment runs as a production build, and testnet is where a local key is allowed |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`** |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or (development and testnet only) a 32-byte hex key |
+| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee` |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept `SPONSORSHIP_SIGNER_KIND=local`. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or a 32-byte hex key for `local` (development and testnet, or production with `GIANO_KEY_CUSTODY=tee`) |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
@@ -1012,6 +1013,8 @@ P-256 passkey).
 - [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KIND=hsm`, backed by an AWS HSM key through
       [`evm-hsm-signer`](https://github.com/appliedblockchain/evm-hsm-signer) — a local key is refused
       for a production deployment class, and this key authorises spending against customer funds.
+      The one exception is a self-hosted wallet-api inside a measured TEE, where the operator creates
+      the key inside the TEE (`GIANO_KEY_CUSTODY=tee`, `GIANO_ENVIRONMENT=reference` only).
 - [ ] **`SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` calibrated for this chain.** Wallet management is
       sponsored whatever a tenant lists, so this cap is what bounds it. Sized for a passkey addition
       at this chain's fee levels — too tight refuses account recovery, too loose leaves a tenant's one

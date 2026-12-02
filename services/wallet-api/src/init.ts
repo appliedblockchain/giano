@@ -6,8 +6,8 @@
  *   DATABASE_URL=… GIANO_ENVIRONMENT=dev node dist/init.js
  *
  * 1. Applies pending migrations.
- * 2. Writes the environment's bootstrap platform admins (src/environments.ts) — only into an empty
- *    platform admins table. Once a database has a platform admin, the table is the platform admins' to manage.
+ * 2. Writes the environment's bootstrap platform admins (src/environments.ts; for `reference`, from
+ *    GIANO_BOOTSTRAP_ADMINS) — only into an empty platform admins table. Once a database has a platform admin, the table is the platform admins' to manage.
  * 3. On a local stack only, creates the test tenants in TENANT_FIXTURES that do not exist yet
  *    (services/tenant-fixtures.ts). Refused anywhere else, so no live configuration creates a tenant.
  *
@@ -32,7 +32,10 @@ const databaseUrl =
 	process.env.DATABASE_URL ?? fail("DATABASE_URL is required");
 let environment!: ReturnType<typeof resolveEnvironment>;
 try {
-	environment = resolveEnvironment(process.env.GIANO_ENVIRONMENT);
+	environment = resolveEnvironment(process.env.GIANO_ENVIRONMENT, {
+		consoleDomain: process.env.GIANO_CONSOLE_DOMAIN,
+		bootstrapAdmins: process.env.GIANO_BOOTSTRAP_ADMINS,
+	});
 } catch (error) {
 	fail((error as Error).message);
 }
