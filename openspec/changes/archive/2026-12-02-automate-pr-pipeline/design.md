@@ -129,10 +129,15 @@ block, and `scripts/pr-ledger.mjs` rewrites it in place:
     { "stage": "internal", "effort": "high", "sha": "abc1234…", "at": "2026-12-01T10:00:00Z",
       "outcome": "clean|fixed|decisions-pending", "fixed": 4, "deferred": 1,
       "fixCommits": ["def5678…"], "notes": "1 deferred: changes the relay API (asked the developer)" },
-    { "stage": "copilot", "sha": "def5678…", "reviewId": 6086884658, "outcome": "fixed", "fixed": 2, "replied": 3 }
+    { "stage": "copilot", "sha": "def5678…", "reviewId": 6086884658, "outcome": "fixed", "fixed": 2, "replied": 3 },
+    { "stage": "ci", "sha": "0a1b2c3…", "outcome": "fixed", "fixCommits": ["0a1b2c3…"] }
   ]
 }
 ```
+
+The `ci` stage is not a review. The CI fixer records one after each push, only so that its commits join the
+`fixCommits` that coverage leaves out (added after the pilot on #379). It gets no label, and coverage, readiness and
+the Copilot rounds ignore it.
 
 Labels `ai-review:high` and `ai-review:copilot` mirror the last entry of each stage, so the PR list can be filtered by
 them. The ledger is authoritative. Sub-commands: `show`, `record`, `covers <stage> [--effort high]`.

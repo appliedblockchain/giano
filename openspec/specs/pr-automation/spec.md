@@ -253,12 +253,17 @@ the same agent, so the agent keeps its context.
 Each internal or Copilot review stage SHALL write an entry to the PR's review ledger: one PR comment marked
 `<!-- giano-pr-ledger v1 -->`, updated in place. An entry SHALL record the stage, the effort (for internal reviews),
 the reviewed commit SHA, the time, the outcome, the counts of fixed and deferred findings, and the pipeline's fix
-commits.
+commits. The CI fixer SHALL record its pushed commits in a `ci` entry. A `ci` entry SHALL NOT count as a review, and
+its commits SHALL be left out of the change measured since a review, like the review stages' fix commits.
 
 #### Scenario: Ledger written
 - **WHEN** an internal review fixes 3 findings and defers 1
 - **THEN** the PR has exactly one ledger comment, and its JSON has an `internal` entry with effort `high`, the
   reviewed SHA, `fixed: 3` and `deferred: 1`
+
+#### Scenario: CI fix after the review
+- **WHEN** a high internal review covers the PR, and the CI fixer then pushes a 400-line formatting fix and records it
+- **THEN** the ledger has a `ci` entry with that commit, and `covers internal --effort high` still exits 0
 
 ### Requirement: Labels mirror the ledger, and agents read it first
 Labels `ai-review:high` and `ai-review:copilot` SHALL mirror the latest ledger entry of each stage. Before running a

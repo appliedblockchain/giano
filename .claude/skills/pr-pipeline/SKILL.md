@@ -187,7 +187,10 @@ Leave a section empty with "none" rather than dropping it.
 1. `gh pr checks <PR#>` and `gh run view <run-id> --log-failed` for each failed check. Find the cause.
 2. If the head moved past the SHA you were given, check the new head's CI instead, and do not fix what is already
    fixed.
-3. Apply "Fix or ask". The CI fixer writes no ledger entry.
+3. Apply "Fix or ask".
+4. After every push, record your commits, so a review that already covers the PR does not look out of date because
+   of them: `node scripts/pr-ledger.mjs record <PR#> --stage ci --sha <head you pushed> --outcome fixed --fix-commits <sha,sha>`.
+   A `ci` entry is not a review: it gets no label and never counts as one.
 
 ### pr-review-fixer, stage `internal`
 

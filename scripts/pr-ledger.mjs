@@ -2,7 +2,7 @@
 // PR review ledger (openspec: pr-automation, design D4).
 //
 //   node scripts/pr-ledger.mjs show <PR>
-//   node scripts/pr-ledger.mjs record <PR> --stage internal|copilot|archive --sha <sha> --outcome <outcome>
+//   node scripts/pr-ledger.mjs record <PR> --stage internal|copilot|archive|ci --sha <sha> --outcome <outcome>
 //        [--effort high] [--fixed N] [--deferred N] [--replied N] [--repeats N] [--fix-commits a,b] [--review-id ID]
 //        [--change NAME] [--notes TEXT]
 //   node scripts/pr-ledger.mjs covers <PR> <internal|copilot> [--effort high]   exit 0 covered, 1 not
@@ -13,7 +13,8 @@
 // The ledger is one PR comment that starts with LEDGER_MARKER and holds a table and a JSON block.
 // It records which reviews ran on which commit, so no session or teammate runs a review twice.
 // `covers` measures the change since the reviewed commit, without the pipeline's own fix commits,
-// and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX.
+// and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX. A `ci`
+// entry is not a review: it only records the CI fixer's commits, so they are left out too.
 // Copilot runs in rounds (design D12): after a round with comments is addressed, Copilot is asked
 // again, up to MAX_COPILOT_ROUNDS reviews per finalize. When the last allowed round still had
 // comments, the developer decides, and an `accepted` copilot entry records their sign-off.
@@ -27,7 +28,7 @@ import { parseArgs } from "node:util";
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
 export const CONTRACTS_PREFIX = "packages/contracts/src/";
-export const STAGES = ["internal", "copilot", "archive"];
+export const STAGES = ["internal", "copilot", "archive", "ci"];
 export const OUTCOMES = [
 	"clean",
 	"fixed",
@@ -107,6 +108,10 @@ export function validateEntry(entry) {
 		throw new Error("an archive entry needs --change");
 	if (entry.outcome === "accepted" && entry.stage !== "copilot")
 		throw new Error("only a copilot entry can be accepted");
+	if (entry.stage === "ci" && entry.outcome !== "fixed")
+		throw new Error("a ci entry records fixes: its outcome is fixed");
+	if (entry.stage === "ci" && !entry.fixCommits?.length)
+		throw new Error("a ci entry needs --fix-commits");
 	for (const c of entry.fixCommits ?? [])
 		if (!/^[0-9a-f]{40}$/.test(c))
 			throw new Error(`fix commit ${c} is not a full SHA`);
@@ -121,7 +126,7 @@ export function latest(entries, stage, effort) {
 	return undefined;
 }
 
-/** Every commit the pipeline itself made (fixes and archives), across all entries. */
+/** Every commit the pipeline itself made (review fixes, archives, CI fixes), across all entries. */
 export function pipelineCommits(entries) {
 	return new Set(entries.flatMap((e) => e.fixCommits ?? []));
 }

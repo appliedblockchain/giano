@@ -740,3 +740,104 @@ describe("Copilot rounds", () => {
 			/only a copilot entry/,
 		));
 });
+
+describe("ci entries", () => {
+	const ci = (fixCommits = [C], over = {}) => ({
+		stage: "ci",
+		sha: B,
+		at: "2026-12-01T12:00:00Z",
+		outcome: "fixed",
+		fixCommits,
+		...over,
+	});
+	const copilot = {
+		stage: "copilot",
+		sha: A,
+		at: "2026-12-01T11:00:00Z",
+		reviewId: 1,
+		outcome: "clean",
+	};
+
+	it("validates: outcome fixed, with fix commits, no effort", () => {
+		validateEntry(ci());
+		assert.throws(() => validateEntry(ci([])), /needs --fix-commits/);
+		assert.throws(
+			() => validateEntry(ci([C], { outcome: "clean" })),
+			/outcome is fixed/,
+		);
+	});
+
+	it("adds its commits to the coverage exclusions", () =>
+		assert.deepEqual([...pipelineCommits([entry(), ci([B, C])])].sort(), [
+			B,
+			C,
+		]));
+
+	it("is not a review: no effect on coverage, rounds or readiness", () => {
+		const measure = () => ({ lines: 1000, paths: ["src/x.ts"] });
+		assert.equal(
+			coverage([ci()], "internal", { effort: "high", head: B, measure })
+				.covered,
+			false,
+			"a ci entry on the head does not cover it",
+		);
+		assert.equal(copilotRounds([entry(), copilot, ci()]), 1);
+		assert.deepEqual(
+			copilotNext([entry(), copilot, ci()], { head: A, measure: small }),
+			copilotNext([entry(), copilot], { head: A, measure: small }),
+		);
+		assert.deepEqual(
+			readiness([entry(), copilot, ci()], { head: A, measure: small }),
+			{ ready: true, missing: [] },
+		);
+		assert.equal(readiness([ci()], { head: B, measure: small }).ready, false);
+	});
+
+	it("keeps a review covering the PR after a large CI fix", () => {
+		const { dir, commit } = scratchRepo();
+		const reviewed = commit("src/a.ts", lines(10, "a"), "work");
+		const fix = commit("src/a.ts", lines(400, "formatted"), "fix: format");
+		const head = commit("src/c.ts", lines(2, "c"), "small");
+		const entries = [entry({ sha: reviewed }), ci([fix], { sha: fix })];
+		const measure = gitMeasure({
+			cwd: dir,
+			head,
+			base: "main",
+			exclude: pipelineCommits(entries),
+		});
+		const r = coverage(entries, "internal", { effort: "high", head, measure });
+		assert.equal(r.covered, true, r.reason);
+	});
+
+	it("records from the CLI without a label", () => {
+		const { dir, g } = scratchRepo();
+		const head = g("rev-parse", "HEAD");
+		const gh = fakeGh(head);
+		const r = spawnSync(
+			"node",
+			[
+				SCRIPT,
+				"record",
+				"7",
+				"--stage",
+				"ci",
+				"--sha",
+				head,
+				"--outcome",
+				"fixed",
+				"--fix-commits",
+				head,
+			],
+			{
+				cwd: dir,
+				encoding: "utf8",
+				env: { ...process.env, PATH: `${gh.dir}:${process.env.PATH}` },
+			},
+		);
+		assert.equal(r.status, 0, r.stderr);
+		const s = gh.read();
+		assert.deepEqual(s.labels, []);
+		const ledger = s.comments.find((c) => c.body.startsWith(LEDGER_MARKER));
+		assert.equal(parseLedger(ledger.body).entries[0].stage, "ci");
+	});
+});

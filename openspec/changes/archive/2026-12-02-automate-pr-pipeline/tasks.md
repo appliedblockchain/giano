@@ -86,3 +86,7 @@ Verify: `pnpm lint` passes, and the hook and ledger tests pass in CI.
   gate.
 - [x] 7.2 Update the main spec `pr-automation` (rounds, repeats, mark-ready and gate conditions), the `pr-pipeline`
   skill (the loop, repeat handling, `--repeats`), `AGENTS.md` and the `pr-review-fixer` agent.
+- [x] 7.3 Add a `ci` ledger stage (outcome `fixed`, fix commits required) that the CI fixer records after each push.
+  Its commits join the coverage exclusions; it is not a review (no label; ignored by coverage, readiness and the
+  Copilot rounds). Update the main spec, D4, the skill and the `pr-ci-fixer` agent. Verify with unit tests for
+  validation, the exclusion, a large CI fix after a review, and no effect on rounds or readiness.
