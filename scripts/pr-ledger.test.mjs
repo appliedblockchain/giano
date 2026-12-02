@@ -1048,6 +1048,41 @@ describe("Copilot rounds per finalize", () => {
 			["request", 1],
 		);
 	});
+	it("does not carry an acceptance into a new finalize", () => {
+		const entries = [
+			fin,
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			cop(3, "fixed"),
+			cop(undefined, "accepted"),
+			fin,
+		];
+		assert.deepEqual(
+			[next(entries).action, next(entries).round],
+			["request", 1],
+		);
+	});
+	it("asks again when an acceptance is out of date", () => {
+		const entries = [
+			fin,
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			cop(3, "fixed"),
+			{ ...cop(undefined, "accepted"), sha: B },
+		];
+		const stale = copilotNext(entries, {
+			head: A,
+			measure: () => ({ lines: 900, paths: ["x"] }),
+		});
+		assert.equal(stale.action, "exhausted", "the developer decides again");
+		assert.equal(
+			copilotNext(entries, { head: A, measure: small }).action,
+			"done",
+			"a small change since the acceptance keeps it",
+		);
+	});
 	it("counts the whole ledger when there is no finalize entry", () => {
 		assert.equal(
 			copilotRounds([
@@ -1199,8 +1234,28 @@ describe("one-way doors in readiness", () => {
 				rules: ["db-migration"],
 			},
 		];
-		assert.deepEqual(doorOverrides(both), ["infrastructure", "db-migration"]);
+		assert.deepEqual(doorOverrides(both, A), [
+			"infrastructure",
+			"db-migration",
+		]);
 		assert.equal(ready(both, { door: oneWay }).ready, true);
+	});
+	it("applies an override only to the commit it was recorded on", () => {
+		const earlier = [
+			...base,
+			{
+				stage: "door",
+				sha: B,
+				at,
+				outcome: "two-way",
+				rules: ["infrastructure", "db-migration"],
+			},
+		];
+		assert.deepEqual(doorOverrides(earlier, A), []);
+		assert.match(
+			ready(earlier, { door: oneWay }).missing.join(),
+			/one-way door \(infrastructure, db-migration\)/,
+		);
 	});
 	it("reads the classification of the head only", () => {
 		const one = {

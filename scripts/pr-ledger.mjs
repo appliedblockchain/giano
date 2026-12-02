@@ -251,14 +251,16 @@ export function copilotRounds(entries) {
 /**
  * The next Copilot step of the current finalize (D12):
  * - `request`: ask Copilot for review `round` (none yet, or the last round had comments and
- *   rounds are left, or a clean review is out of date);
- * - `done`: the last review was clean and still covers the head, or the developer accepted;
+ *   rounds are left, or a clean review or an acceptance is out of date);
+ * - `done`: the last review was clean, or the developer accepted, and that still covers the head;
  * - `wait`: the developer must answer the last round's decisions first;
  * - `exhausted`: MAX_COPILOT_ROUNDS reviews ran and the last still had comments.
+ * Only entries of the current finalize after its latest internal review count.
  */
 export function copilotNext(entries, { head, measure }) {
 	const rounds = copilotRounds(entries);
-	const last = sinceInternal(entries)
+	const current = sinceFinalize(entries);
+	const last = sinceInternal(current)
 		.filter((e) => e.stage === "copilot")
 		.at(-1);
 	const more = (why) =>
@@ -279,35 +281,24 @@ export function copilotNext(entries, { head, measure }) {
 			: more(
 					`no Copilot review since the latest internal review (${rounds} round(s) used)`,
 				);
-	if (last.outcome === "accepted")
-		return {
-			action: "done",
-			round: rounds,
-			reason: `the developer accepted the PR after ${rounds} Copilot round(s)`,
-		};
 	if (last.outcome === "decisions-pending")
 		return {
 			action: "wait",
 			round: rounds,
 			reason: `Copilot round ${rounds} has decisions pending (${last.notes ?? "see the ledger"})`,
 		};
-	if (last.outcome === "clean") {
+	if (last.outcome === "clean" || last.outcome === "accepted") {
+		// An acceptance covers the commit it was given on, like a clean round.
+		const what =
+			last.outcome === "accepted"
+				? `the developer accepted the PR after ${rounds} Copilot round(s)`
+				: `Copilot round ${rounds} was clean`;
 		if (last.sha === head)
-			return {
-				action: "done",
-				round: rounds,
-				reason: `Copilot round ${rounds} was clean on the head`,
-			};
+			return { action: "done", round: rounds, reason: `${what} on the head` };
 		const verdict = isSubstantial(measure(last.sha));
 		return verdict.substantial
-			? more(
-					`Copilot round ${rounds} was clean, but since then: ${verdict.reason}`,
-				)
-			: {
-					action: "done",
-					round: rounds,
-					reason: `Copilot round ${rounds} was clean; ${verdict.reason}`,
-				};
+			? more(`${what}, but since then: ${verdict.reason}`)
+			: { action: "done", round: rounds, reason: `${what}; ${verdict.reason}` };
 	}
 	return more(`Copilot round ${rounds} had comments`);
 }
@@ -357,7 +348,7 @@ export function readiness(
 			"merge danger: the head is not classified; run the merge-danger skill on it",
 		);
 	if (door?.door === "one-way" && !humanReviewer) {
-		const overridden = doorOverrides(entries);
+		const overridden = doorOverrides(entries, head);
 		const open = door.reasons.filter((r) => !overridden.includes(r.id));
 		if (open.length)
 			missing.push(
@@ -668,11 +659,16 @@ function prInfo(pr) {
 	]);
 }
 
-/** Reason ids the developer overrode for this PR (door entries). */
-export function doorOverrides(entries) {
+/**
+ * Reason ids the developer overrode on `head` (door entries recorded on it). An override is given
+ * for one commit's change: a later commit with the same reason needs its own.
+ */
+export function doorOverrides(entries, head) {
 	return [
 		...new Set(
-			entries.filter((e) => e.stage === "door").flatMap((e) => e.rules ?? []),
+			entries
+				.filter((e) => e.stage === "door" && e.sha === head)
+				.flatMap((e) => e.rules ?? []),
 		),
 	];
 }
