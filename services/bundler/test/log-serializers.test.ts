@@ -4,10 +4,12 @@ import {
 	CallExecutionError,
 	encodeFunctionData,
 	HttpRequestError,
+	InternalRpcError,
 	parseAbi,
 	RpcRequestError,
 } from "viem";
 import { describe, expect, it } from "vitest";
+import { nodeErrorText } from "../src/errors.js";
 import { logSerializers } from "../src/log-serializers.js";
 
 /** A logger with the service's serializers, and the lines it wrote. */
@@ -112,5 +114,31 @@ describe("log serializers", () => {
 		expect(first.err.stack).toContain("TypeError: not a viem error");
 		expect(second.err.message).toBe("passed as the first argument");
 		expect(third.error).toBe("a plain string");
+	});
+});
+
+describe("nodeErrorText", () => {
+	it("keeps the node's own error message, never the URL or the request body", () => {
+		const refused = new InternalRpcError(
+			new RpcRequestError({
+				body,
+				url,
+				error: { code: -32603, message: "nonce too low" },
+			}),
+		);
+		expect(nodeErrorText(refused)).toBe(
+			"An internal error was received. Details: nonce too low",
+		);
+		// A fetch error's message can name the URL: viem puts it in `details`, so it is left out.
+		const unreachable = new HttpRequestError({
+			url,
+			body,
+			cause: new TypeError(`Failed to parse URL from ${url}`),
+		});
+		expect(nodeErrorText(unreachable)).toBe("HTTP request failed.");
+		for (const text of [nodeErrorText(refused), nodeErrorText(unreachable)]) {
+			expect(text).not.toContain("sk-provider-key");
+			expect(text).not.toContain(calldata.slice(2));
+		}
 	});
 });

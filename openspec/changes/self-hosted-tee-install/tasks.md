@@ -15,7 +15,7 @@
 
 - [x] 3.1 Review each bundler method and the logs (design, "Privacy review").
 - [x] 3.2 Decide on the log serializer: a separate pull request, stacked on this one (design, "Privacy review").
-- [x] 3.3 Add the log serializer to wallet-api and the bundler (`src/log-serializers.ts`). A viem or ox error, or an error that one caused, is logged with its `shortMessage` and its stack's frames only. A chain's `unreachable` failure keeps a failure category (`timeout`, `http 429`), not the error's message.
+- [x] 3.3 Add the log serializer to wallet-api and the bundler (`src/log-serializers.ts`). A viem or ox error, or an error that one caused, is logged with its `shortMessage` and its stack's frames only. A chain's `unreachable` failure keeps a failure category (`timeout`, `http 429`), not the error's message. The bundler's send failure carries viem's `shortMessage` and the node's own error text, not viem's message. wallet-api's paymaster balance read failure answers with a category.
 
 ## 4. Separate bundler lookup URL
 

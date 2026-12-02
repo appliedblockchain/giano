@@ -85,7 +85,14 @@ const servedProbes = new Map<number, string>();
 				fatal = true;
 				app.log.fatal({ chainId: chain.chainId, failure }, line);
 			} else {
-				app.log.warn({ chainId: chain.chainId, failure }, line);
+				app.log.warn(
+					{
+						chainId: chain.chainId,
+						failure,
+						err: verification.unreachableError,
+					},
+					line,
+				);
 			}
 		}
 		if (verification.implementationUnchecked)

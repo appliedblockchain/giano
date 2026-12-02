@@ -14,6 +14,7 @@ import type { ChainType } from "./config.js";
 import {
 	decodeEntryPointRevert,
 	ERROR_CODES,
+	nodeErrorText,
 	RpcError,
 	validationError,
 } from "./errors.js";
@@ -430,7 +431,7 @@ export function createSubmitter(options: SubmitterOptions) {
 					}
 					throw new RpcError(
 						ERROR_CODES.internal,
-						`the bundler could not send its transaction: ${(error as Error).message}`,
+						`the bundler could not send its transaction: ${nodeErrorText(error)}`,
 					);
 				}
 			}

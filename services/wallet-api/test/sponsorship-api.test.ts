@@ -1145,5 +1145,10 @@ describe("tenant reads", () => {
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect(res.statusCode).toBe(503);
+		// A category, never the error's message: viem's names the node's URL.
+		expect(res.json()).toEqual({
+			error: "chain-unreachable",
+			message: "the chain's RPC failed (unreachable)",
+		});
 	});
 });

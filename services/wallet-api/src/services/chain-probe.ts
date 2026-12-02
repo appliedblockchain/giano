@@ -31,17 +31,6 @@ export type ChainVerificationRecord = {
  */
 export type ChainProbeRecord = { at: Date; ok: boolean; detail?: string };
 
-/** A verification's failures as the registry keeps them: `unreachable` with a category, not a message. */
-function withoutMessages(
-	failures: readonly ChainVerificationFailure[],
-): ChainVerificationFailure[] {
-	return failures.map((failure) =>
-		failure.kind === "unreachable"
-			? { kind: "unreachable", detail: "unreachable" }
-			: failure,
-	);
-}
-
 export const CHAIN_PROBE_INTERVAL_MS = 15_000;
 
 /** Keeps a full verification's outcome; a full verification is also a reachability probe. */
@@ -50,14 +39,17 @@ export function recordVerification(
 	verification: ChainVerification,
 	at = new Date(),
 ): void {
-	chain.verification = {
-		checkedAt: at,
-		failures: withoutMessages(verification.failures),
-	};
+	// An `unreachable` failure's detail is a category (probeFailureCategory), never a message.
+	chain.verification = { checkedAt: at, failures: [...verification.failures] };
+	const unreachable = verification.failures.find(
+		(failure) => failure.kind === "unreachable",
+	);
 	chain.lastProbe = {
 		at,
 		ok: verification.reachable,
-		...(verification.reachable ? {} : { detail: "unreachable" }),
+		...(verification.reachable
+			? {}
+			: { detail: unreachable?.detail ?? "unreachable" }),
 	};
 }
 
@@ -156,7 +148,11 @@ export async function probeChain(
 		} else if (verification.reachable) {
 			// Reachable, but the verification did not complete: not admitted until one does.
 			log.warn(
-				{ chainId: chain.chainId, failures: verification.failures },
+				{
+					chainId: chain.chainId,
+					failures: verification.failures,
+					err: verification.unreachableError,
+				},
 				"chain answered but its verification did not complete — it stays unavailable",
 			);
 		}

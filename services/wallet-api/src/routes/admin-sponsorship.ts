@@ -12,6 +12,7 @@ import {
 } from "../db/schema.js";
 import { requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
+import { probeFailureCategory } from "../services/chain-verify.js";
 import type { ChainRegistry } from "../services/chains.js";
 import {
 	type PaymasterReader,
@@ -430,9 +431,14 @@ export default async function adminSponsorshipRoutes(
 					paymaster.blockNumber(),
 				]);
 			} catch (error) {
+				// viem's message names the node's URL: the response gets a category, the log the error.
+				request.log.warn(
+					{ chainId, err: error },
+					"the paymaster balance read failed",
+				);
 				return reply.code(503).send({
 					error: "chain-unreachable",
-					message: (error as Error).message,
+					message: `the chain's RPC failed (${probeFailureCategory(error)})`,
 				});
 			}
 
