@@ -27,7 +27,9 @@ it, and you use it only when the developer says so. If the runner stops at its p
 draft `ci:full` (takes effect at its next push, or `gh workflow run <workflow> --ref <branch>`) to run Docker, E2E and
 CodeQL earlier.
 
-Rules: `openspec/specs/pr-automation/spec.md` and the change `openspec/changes/pr-pipeline-guardrails/` (local CI, security review, scope and test guards, draft CI). Design: `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`.
+Rules: `openspec/specs/pr-automation/spec.md` and `openspec/specs/local-ci/spec.md`. Design:
+`openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review, the scope
+and test guards and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
 Hook script: `.claude/hooks/pr-pipeline.mjs`. Ledger: `scripts/pr-ledger.mjs`.
 
 **Off switch:** label `ai-pipeline:off` on the PR, or `GIANO_PR_PIPELINE=off` in the environment. With either, do
