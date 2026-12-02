@@ -41,8 +41,15 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
    stop. If the local branch has uncommitted or unpushed work, ask first.
 2. `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`.
 3. **Internal review.** Run `node scripts/pr-ledger.mjs covers <PR#> internal --effort high`.
-   - Exit 0: tell the developer a high review already covers the PR (the output names the commit) and go to step 4,
-     unless they ask to review again.
+   - Exit 0: tell the developer a high review already covers the PR (the output names the commit), unless they ask
+     to review again. No review runs, so check what that review left unfinished
+     (`node scripts/pr-ledger.mjs show <PR#>`), then go to step 4:
+     - latest internal entry `decisions-pending`: its notes name the open decisions. Ask the developer, then start
+       `pr-review-fixer` with stage `internal`, the PR number, the entry's reviewed SHA and the answers (no
+       findings); it applies them and goes on to the archive.
+     - `clean` or `fixed`, and the PR touches an OpenSpec change with no `archive` entry: start `pr-review-fixer`
+       with stage `internal`, the PR number, the entry's reviewed SHA and "archive only"; it does only the Archive
+       step.
    - Exit 1: note the head SHA, then invoke the Skill tool with `skill: "code-review"`, `args: "high <PR#>"`. Use
      exactly that: no other level, no `--fix`, no `--comment`, no review prompt of your own. When it returns, start the
      `pr-review-fixer` agent in the background with: stage `internal`, the PR number, the reviewed SHA, and the
@@ -171,6 +178,8 @@ Leave a section empty with "none" rather than dropping it.
 ### pr-review-fixer, stage `internal`
 
 1. You get the `/code-review high` findings verbatim. Do not review the code yourself and do not add findings.
+   When you are started to resume (finalize found the review already covering the PR), you get either the
+   developer's answers to the open decisions (apply them, then step 3) or "archive only" (go to step 4).
 2. For each finding: fix it, or put it under Decisions with your reasoning.
 3. Record the stage (`fixed` if you pushed fixes, `clean` if there was nothing to fix, `decisions-pending` if any
    decision is open):
@@ -189,9 +198,10 @@ Leave a section empty with "none" rather than dropping it.
 
 1. Read Copilot's review R and its threads:
    ```sh
-   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:20){nodes{databaseId author{login} body path line pullRequestReview{databaseId}}}}}}}}' -F o=appliedblockchain -F r=giano -F n=<PR#>
+   gh api graphql --paginate -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:20){nodes{databaseId author{login} body path line pullRequestReview{databaseId}}}}}}}}' -F o=appliedblockchain -F r=giano -F n=<PR#>
    ```
-   The threads of review R are those whose first comment's `pullRequestReview.databaseId` is R. Also read R's body
+   `--paginate` follows every page, so a PR with more than 100 threads is read whole. The threads of review R are
+   those whose first comment's `pullRequestReview.databaseId` is R. Also read R's body
    (`gh api repos/{owner}/{repo}/pulls/<PR#>/reviews/R`) for findings outside threads.
 2. Apply "Fix or ask" to each.
 3. Reply to **every** thread of R (`gh api -X POST repos/{owner}/{repo}/pulls/<PR#>/comments/<first comment databaseId>/replies -f body='…'`):
