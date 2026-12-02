@@ -195,8 +195,8 @@ The whole sequence runs on the draft:
    fixes go through the CI loop like any other push.
 3. When every internal finding is addressed (fixed, or decided by the developer and applied), the pipeline archives
    the OpenSpec change if this PR completes it (D10), then requests Copilot on the draft without asking. It does so only when `covers copilot` says no Copilot review covers the head.
-4. `copilot-wait`, then `pr-review-fixer copilot`. Copilot is not re-requested after the pipeline's own fixes, because
-   `covers` does not count `fixCommits`.
+4. `copilot-wait`, then `pr-review-fixer copilot`. Then the Copilot rounds of D12: `pr-ledger copilot-next` says
+   whether to request another review (back to step 3's request), wait for decisions, stop, or report to the developer.
 5. Mark ready (D9).
 
 A PR turned back into a draft and finalized again runs step 2 only when `covers` says the change since the last
@@ -258,6 +258,35 @@ not notice that a PR is finished, so the AI points it out. There are two trigger
 Both triggers suggest at most once per head commit. The marker
 `$(git rev-parse --git-common-dir)/pr-pipeline/<PR#>.suggested` holds the SHA. When the developer declines, the AI
 writes the current head there, and it suggests again only after a new commit.
+
+### D12. Copilot runs in up to three rounds, and repeats of rejected findings do not count
+
+Added after the pilot on #379 (2026-12-02). One Copilot review is often not enough. Its second look at the fixed code
+finds what the first fixes broke, or what the first review missed. The pipeline therefore asks Copilot again after
+each round whose comments it addressed:
+
+- **Rounds.** A round is one Copilot review in the current finalize: the copilot entries after the latest internal
+  entry, counted by review ID (`copilotRounds`). The limit is `MAX_COPILOT_ROUNDS` = 3, which bounds cost and time
+  (about 10 minutes and one premium request per round). The fixer records each round's entry, and `record` stores the
+  round number.
+- **The next step is computed, not judged.** `node scripts/pr-ledger.mjs copilot-next <PR>` prints one of:
+  - `request N`: no round yet, or the last round had comments and rounds are left, or a clean review is out of date
+    (D4's substantial-change rule);
+  - `wait`: the last round has decisions pending;
+  - `done`: the last round was clean and still covers the head, or the developer accepted;
+  - `exhausted`: three rounds ran and the last still had comments.
+
+  The ready gate (D9) requires `done`.
+- **After three rounds.** The fixer still addresses the third round's comments, so the PR does not keep known
+  problems. Nothing requests a fourth review. The session reports the remaining comments to the developer and leaves
+  the PR a draft. When the developer accepts, the session records
+  `record <PR> --stage copilot --sha <head> --outcome accepted`, and finalize goes on to mark ready.
+- **Repeated false positives.** GitHub documents that Copilot "may repeat previous comments, even if you resolved or
+  downvoted them". If every repeat counted as a comment, one false positive would use up all three rounds. So when a
+  comment repeats a finding that the pipeline rejected in an earlier round of this finalize (same file, same claim),
+  the fixer replies with a link to the earlier thread and its reasoning, resolves the thread, and counts it under
+  `--repeats`, not as a comment. A round with only repeats is recorded as `clean`. A repeat of a finding that was
+  fixed, not rejected, is a real comment: the fix did not work.
 
 ## Risks / Trade-offs
 

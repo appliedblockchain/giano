@@ -3,15 +3,20 @@
 //
 //   node scripts/pr-ledger.mjs show <PR>
 //   node scripts/pr-ledger.mjs record <PR> --stage internal|copilot|archive --sha <sha> --outcome <outcome>
-//        [--effort high] [--fixed N] [--deferred N] [--replied N] [--fix-commits a,b] [--review-id ID]
+//        [--effort high] [--fixed N] [--deferred N] [--replied N] [--repeats N] [--fix-commits a,b] [--review-id ID]
 //        [--change NAME] [--notes TEXT]
 //   node scripts/pr-ledger.mjs covers <PR> <internal|copilot> [--effort high]   exit 0 covered, 1 not
 //   node scripts/pr-ledger.mjs ready <PR>                                      exit 0 ready to mark, 1 not
+//   node scripts/pr-ledger.mjs copilot-next <PR>     prints "<action> <round>: <reason>", action is
+//                                                    request | done | wait | exhausted
 //
 // The ledger is one PR comment that starts with LEDGER_MARKER and holds a table and a JSON block.
 // It records which reviews ran on which commit, so no session or teammate runs a review twice.
 // `covers` measures the change since the reviewed commit, without the pipeline's own fix commits,
 // and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX.
+// Copilot runs in rounds (design D12): after a round with comments is addressed, Copilot is asked
+// again, up to MAX_COPILOT_ROUNDS reviews per finalize. When the last allowed round still had
+// comments, the developer decides, and an `accepted` copilot entry records their sign-off.
 // No dependencies; GitHub through `gh`, history through `git`.
 
 import { execFileSync } from "node:child_process";
@@ -23,7 +28,14 @@ export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
 export const CONTRACTS_PREFIX = "packages/contracts/src/";
 export const STAGES = ["internal", "copilot", "archive"];
-export const OUTCOMES = ["clean", "fixed", "decisions-pending", "archived"];
+export const OUTCOMES = [
+	"clean",
+	"fixed",
+	"decisions-pending",
+	"archived",
+	"accepted",
+];
+export const MAX_COPILOT_ROUNDS = 3;
 export const LABELS = {
 	internal: "ai-review:high",
 	copilot: "ai-review:copilot",
@@ -50,7 +62,9 @@ const short = (sha) => (sha ? sha.slice(0, 8) : "");
 export function renderLedger(ledger) {
 	const rows = ledger.entries.map((e) =>
 		[
-			e.stage + (e.change ? ` (${e.change})` : ""),
+			e.stage +
+				(e.change ? ` (${e.change})` : "") +
+				(e.round ? ` (round ${e.round})` : ""),
 			e.effort ?? "",
 			`\`${short(e.sha)}\``,
 			e.outcome,
@@ -91,6 +105,8 @@ export function validateEntry(entry) {
 		throw new Error("an internal entry needs --effort");
 	if (entry.stage === "archive" && !entry.change)
 		throw new Error("an archive entry needs --change");
+	if (entry.outcome === "accepted" && entry.stage !== "copilot")
+		throw new Error("only a copilot entry can be accepted");
 	for (const c of entry.fixCommits ?? [])
 		if (!/^[0-9a-f]{40}$/.test(c))
 			throw new Error(`fix commit ${c} is not a full SHA`);
@@ -162,6 +178,81 @@ export function coverage(entries, stage, { effort, head, measure }) {
 			};
 }
 
+/** The entries after the latest internal entry: the current finalize. */
+function sinceInternal(entries) {
+	let i = entries.length - 1;
+	while (i >= 0 && entries[i].stage !== "internal") i--;
+	return entries.slice(i + 1);
+}
+
+/** Copilot reviews in the current finalize: distinct review IDs, `accepted` entries left out. */
+export function copilotRounds(entries) {
+	const reviews = sinceInternal(entries).filter(
+		(e) => e.stage === "copilot" && e.outcome !== "accepted",
+	);
+	return new Set(reviews.map((e, i) => e.reviewId ?? `entry-${i}`)).size;
+}
+
+/**
+ * The next Copilot step of the current finalize (D12):
+ * - `request`: ask Copilot for review `round` (none yet, or the last round had comments and
+ *   rounds are left, or a clean review is out of date);
+ * - `done`: the last review was clean and still covers the head, or the developer accepted;
+ * - `wait`: the developer must answer the last round's decisions first;
+ * - `exhausted`: MAX_COPILOT_ROUNDS reviews ran and the last still had comments.
+ */
+export function copilotNext(entries, { head, measure }) {
+	const rounds = copilotRounds(entries);
+	const last = sinceInternal(entries)
+		.filter((e) => e.stage === "copilot")
+		.at(-1);
+	const more = (why) =>
+		rounds < MAX_COPILOT_ROUNDS
+			? { action: "request", round: rounds + 1, reason: why }
+			: {
+					action: "exhausted",
+					round: rounds,
+					reason: `${why}, and all ${MAX_COPILOT_ROUNDS} Copilot rounds are used: the developer decides`,
+				};
+	if (!last)
+		return {
+			action: "request",
+			round: 1,
+			reason: "no Copilot review since the internal review",
+		};
+	if (last.outcome === "accepted")
+		return {
+			action: "done",
+			round: rounds,
+			reason: `the developer accepted the PR after ${rounds} Copilot round(s)`,
+		};
+	if (last.outcome === "decisions-pending")
+		return {
+			action: "wait",
+			round: rounds,
+			reason: `Copilot round ${rounds} has decisions pending (${last.notes ?? "see the ledger"})`,
+		};
+	if (last.outcome === "clean") {
+		if (last.sha === head)
+			return {
+				action: "done",
+				round: rounds,
+				reason: `Copilot round ${rounds} was clean on the head`,
+			};
+		const verdict = isSubstantial(measure(last.sha));
+		return verdict.substantial
+			? more(
+					`Copilot round ${rounds} was clean, but since then: ${verdict.reason}`,
+				)
+			: {
+					action: "done",
+					round: rounds,
+					reason: `Copilot round ${rounds} was clean; ${verdict.reason}`,
+				};
+	}
+	return more(`Copilot round ${rounds} had comments`);
+}
+
 /** The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9). */
 export function readiness(entries, { head, measure }) {
 	const missing = [];
@@ -171,8 +262,9 @@ export function readiness(entries, { head, measure }) {
 		measure,
 	});
 	if (!internal.covered) missing.push(`internal review: ${internal.reason}`);
-	const copilot = coverage(entries, "copilot", { head, measure });
-	if (!copilot.covered) missing.push(`Copilot review: ${copilot.reason}`);
+	const copilot = copilotNext(entries, { head, measure });
+	if (copilot.action !== "done")
+		missing.push(`Copilot review (${copilot.action}): ${copilot.reason}`);
 	for (const stage of STAGES) {
 		const e = latest(entries, stage);
 		if (e?.outcome === "decisions-pending")
@@ -479,6 +571,7 @@ function main(argv) {
 			fixed: { type: "string" },
 			deferred: { type: "string" },
 			replied: { type: "string" },
+			repeats: { type: "string" },
 			"fix-commits": { type: "string" },
 			"review-id": { type: "string" },
 			change: { type: "string" },
@@ -489,7 +582,7 @@ function main(argv) {
 	const pr = Number(prArg);
 	if (!command || !Number.isInteger(pr) || pr <= 0) {
 		console.error(
-			"usage: pr-ledger.mjs show|record|covers|ready <PR> [...] (see the header of this file)",
+			"usage: pr-ledger.mjs show|record|covers|ready|copilot-next <PR> [...] (see the header of this file)",
 		);
 		return 2;
 	}
@@ -511,6 +604,7 @@ function main(argv) {
 				fixed: num(values.fixed),
 				deferred: num(values.deferred),
 				replied: num(values.replied),
+				repeats: num(values.repeats),
 				fixCommits: values["fix-commits"]?.split(",").filter(Boolean),
 				reviewId: num(values["review-id"]),
 				change: values.change,
@@ -518,6 +612,15 @@ function main(argv) {
 			}).filter(([, v]) => v !== undefined),
 		);
 		validateEntry(entry);
+		if (entry.stage === "copilot" && entry.outcome !== "accepted") {
+			const known = sinceInternal(ledger.entries).some(
+				(e) =>
+					e.stage === "copilot" &&
+					e.reviewId !== undefined &&
+					e.reviewId === entry.reviewId,
+			);
+			entry.round = copilotRounds(ledger.entries) + (known ? 0 : 1);
+		}
 		ledger.entries.push(entry);
 		writeLedger(pr, id, ledger);
 		const label = LABELS[entry.stage];
@@ -543,6 +646,12 @@ function main(argv) {
 			`${result.covered ? "covered" : "not covered"}: ${result.reason}`,
 		);
 		return result.covered ? 0 : 1;
+	}
+	if (command === "copilot-next") {
+		const { info, measure } = measureFor(pr, ledger);
+		const r = copilotNext(ledger.entries, { head: info.headRefOid, measure });
+		console.log(`${r.action} ${r.round}: ${r.reason}`);
+		return 0;
 	}
 	if (command === "ready") {
 		const { info, measure } = measureFor(pr, ledger);

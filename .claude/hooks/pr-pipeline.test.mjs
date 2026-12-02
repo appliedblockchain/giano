@@ -930,7 +930,7 @@ describe("pre-bash ready gate", () => {
 		assert.equal(d.permissionDecision, "deny");
 		assert.match(
 			d.permissionDecisionReason,
-			/Copilot review: no copilot review/,
+			/Copilot review \(request\): no Copilot review since the internal review/,
 		);
 		assert.match(d.permissionDecisionReason, /\/pr-pipeline finalize/);
 	});

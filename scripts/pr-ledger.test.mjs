@@ -7,6 +7,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	CONTRACTS_PREFIX,
+	copilotNext,
+	copilotRounds,
 	coverage,
 	findLedger,
 	gitMeasure,
@@ -14,6 +16,7 @@ import {
 	isSubstantial,
 	LEDGER_MARKER,
 	latest,
+	MAX_COPILOT_ROUNDS,
 	parseLedger,
 	pipelineCommits,
 	readiness,
@@ -212,10 +215,11 @@ describe("coverage", () => {
 });
 
 describe("readiness", () => {
+	// A clean Copilot round on the head: no comments, so no further round is due.
 	const copilot = entry({
 		stage: "copilot",
 		effort: undefined,
-		outcome: "fixed",
+		outcome: "clean",
 	});
 	it("is ready with both reviews on the head and nothing pending", () =>
 		assert.deepEqual(
@@ -225,7 +229,10 @@ describe("readiness", () => {
 	it("names a missing Copilot review", () => {
 		const r = readiness([entry()], { head: A, measure: small });
 		assert.equal(r.ready, false);
-		assert.match(r.missing.join(), /Copilot review: no copilot review/);
+		assert.match(
+			r.missing.join(),
+			/Copilot review \(request\): no Copilot review since the internal review/,
+		);
 	});
 	it("names pending decisions", () => {
 		const r = readiness(
@@ -631,4 +638,105 @@ describe("CLI", () => {
 		assert.equal(r.status, 2);
 		assert.equal(gh.read().comments.length, 1);
 	});
+});
+
+describe("Copilot rounds", () => {
+	const internal = entry({ sha: A });
+	const cop = (reviewId, outcome, over = {}) => ({
+		stage: "copilot",
+		sha: A,
+		at: "2026-12-01T11:00:00Z",
+		reviewId,
+		outcome,
+		...over,
+	});
+	const next = (entries, measure = small) =>
+		copilotNext(entries, { head: A, measure });
+
+	it("asks for round 1 when no Copilot review ran since the internal review", () => {
+		assert.deepEqual(next([internal]), {
+			action: "request",
+			round: 1,
+			reason: "no Copilot review since the internal review",
+		});
+		const old = [cop(1, "clean"), internal];
+		assert.equal(
+			next(old).action,
+			"request",
+			"a review before the internal one does not count",
+		);
+	});
+	it("asks again after a round with comments, up to the maximum", () => {
+		assert.deepEqual(
+			[
+				next([internal, cop(1, "fixed")]).action,
+				next([internal, cop(1, "fixed")]).round,
+			],
+			["request", 2],
+		);
+		const two = [internal, cop(1, "fixed"), cop(2, "fixed")];
+		assert.equal(next(two).round, 3);
+	});
+	it("is exhausted when the last allowed round still had comments", () => {
+		const three = [internal, cop(1, "fixed"), cop(2, "fixed"), cop(3, "fixed")];
+		assert.equal(MAX_COPILOT_ROUNDS, 3);
+		assert.equal(copilotRounds(three), 3);
+		const r = next(three);
+		assert.equal(r.action, "exhausted");
+		assert.match(r.reason, /all 3 Copilot rounds are used/);
+	});
+	it("is done after a clean round, including one of repeats only", () => {
+		assert.equal(
+			next([internal, cop(1, "fixed"), cop(2, "clean", { repeats: 2 })]).action,
+			"done",
+		);
+	});
+	it("asks again when a clean review is out of date", () => {
+		const r = copilotNext([internal, cop(1, "clean", { sha: B })], {
+			head: A,
+			measure: () => ({ lines: 900, paths: ["x"] }),
+		});
+		assert.deepEqual([r.action, r.round], ["request", 2]);
+	});
+	it("waits for decisions, and counts a re-recorded review once", () => {
+		const pending = [internal, cop(1, "decisions-pending", { notes: "API" })];
+		assert.equal(next(pending).action, "wait");
+		const answered = [...pending, cop(1, "fixed")];
+		assert.equal(copilotRounds(answered), 1);
+		assert.equal(next(answered).round, 2);
+	});
+	it("is done when the developer accepts after the last round", () => {
+		const accepted = [
+			internal,
+			cop(1, "fixed"),
+			cop(2, "fixed"),
+			cop(3, "fixed"),
+			cop(undefined, "accepted"),
+		];
+		assert.equal(next(accepted).action, "done");
+		assert.equal(copilotRounds(accepted), 3);
+	});
+	it("gates readiness on the Copilot rounds", () => {
+		assert.equal(
+			readiness([internal, cop(1, "fixed")], { head: A, measure: small }).ready,
+			false,
+		);
+		assert.equal(
+			readiness([internal, cop(1, "fixed"), cop(2, "clean")], {
+				head: A,
+				measure: small,
+			}).ready,
+			true,
+		);
+		const r = readiness(
+			[internal, cop(1, "fixed"), cop(2, "fixed"), cop(3, "fixed")],
+			{ head: A, measure: small },
+		);
+		assert.match(r.missing.join(), /Copilot review \(exhausted\)/);
+	});
+	it("only accepts an accepted outcome on a copilot entry", () =>
+		assert.throws(
+			() => validateEntry(entry({ outcome: "accepted" })),
+			/only a copilot entry/,
+		));
 });

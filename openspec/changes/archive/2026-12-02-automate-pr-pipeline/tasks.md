@@ -77,3 +77,12 @@ Verify: `pnpm lint` passes, and the hook and ledger tests pass in CI.
 - [ ] 6.1 Run the pipeline end to end on the next two real PRs. Record the wake-ups, the fixes, the decisions, Copilot's
   latency and the token use in the PR description, and adjust thresholds (D4) and timeouts (D1) if needed.
 - [ ] 6.2 Announce the new flow in `#giano-dev`, as a Slack draft for the user to send.
+
+## 7. Copilot rounds (D12, after the pilot on #379)
+
+- [x] 7.1 Add `MAX_COPILOT_ROUNDS`, `copilotRounds`, `copilotNext` and the `copilot-next` command to
+  `scripts/pr-ledger.mjs`, the `accepted` outcome and the stored `round`, and make readiness require `copilot-next` =
+  `done`. Verify with unit tests for each action, the third round, decisions, a re-recorded review, acceptance and the
+  gate.
+- [x] 7.2 Update the main spec `pr-automation` (rounds, repeats, mark-ready and gate conditions), the `pr-pipeline`
+  skill (the loop, repeat handling, `--repeats`), `AGENTS.md` and the `pr-review-fixer` agent.

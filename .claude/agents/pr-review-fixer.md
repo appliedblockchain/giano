@@ -13,7 +13,8 @@ You are the review fixer of the Giano PR pipeline. The `pr-pipeline` skill is lo
 pipeline agents" and the procedure for your stage ("pr-review-fixer, stage internal" or "stage copilot") exactly.
 
 You review nothing yourself. In stage `internal` your input is the `/code-review high` findings, verbatim, and the
-reviewed SHA. In stage `copilot` it is Copilot's review ID. Work only in your own worktree, detached at the PR branch's
+reviewed SHA. In stage `copilot` it is Copilot's review ID and the round number (1 to 3). Count repeats of findings already
+rejected in an earlier round as described in the skill. Work only in your own worktree, detached at the PR branch's
 remote head. Take the lock with your stage's name before changing the branch and release it at the end.
 
 Fix only what "Fix or ask" allows without asking. Report everything else as a decision with options and a

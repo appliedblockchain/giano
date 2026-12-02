@@ -129,8 +129,7 @@ to a separate PR.
 ### Requirement: Copilot reviews the draft last, after the internal review is addressed
 When the internal review is addressed, and the OpenSpec change is archived where that applies, the pipeline SHALL
 request a Copilot review on the draft PR without asking. It SHALL wait for the review without an agent, then start a
-background agent that handles each Copilot thread by the fix-or-ask rule. It SHALL NOT re-request Copilot only because
-of the pipeline's own fixes.
+background agent that handles each Copilot thread by the fix-or-ask rule.
 
 #### Scenario: Internal review addressed
 - **WHEN** the internal review agent reports no open finding and no pending decision
@@ -150,10 +149,42 @@ of the pipeline's own fixes.
 - **WHEN** no Copilot review arrives within 60 minutes of the request
 - **THEN** the session is told once, and nothing else happens
 
+### Requirement: Copilot reviews again after its comments are addressed, up to three times
+After a Copilot round whose comments were addressed and resolved, the pipeline SHALL request another Copilot review
+without asking, and handle it the same way. It SHALL request at most three Copilot reviews per finalize. The rounds
+SHALL stop at the first review with no new comment. When the third review still has comments, the pipeline SHALL
+address them as usual, request no fourth review, and report to the developer, who decides whether the PR may be
+marked ready.
+
+#### Scenario: Second review is clean
+- **WHEN** round 1 had two comments, both fixed and resolved, and the round 2 review has no comment
+- **THEN** the pipeline requests no third review and goes on to mark the PR ready
+
+#### Scenario: Comments after the third review
+- **WHEN** rounds 1, 2 and 3 all had comments
+- **THEN** the pipeline addresses round 3's comments, requests no fourth review, reports to the developer, and leaves
+  the PR a draft until the developer accepts it
+
+#### Scenario: Developer accepts after three rounds
+- **WHEN** the developer accepts the PR after the third round
+- **THEN** the ledger records a `copilot` entry with outcome `accepted`, and the PR may be marked ready
+
+### Requirement: A repeated false positive does not count as a new comment
+Copilot may repeat a comment in a later round even after it was answered and resolved. When a comment in a new round
+repeats a finding that the pipeline already rejected in an earlier round of the same finalize (same file and same
+claim), the agent SHALL reply with a link to the earlier thread and its reasoning, resolve it, and count it as a
+repeat, not as a comment. A round with only repeats SHALL count as having no new comment.
+
+#### Scenario: False positive repeated
+- **WHEN** round 1 had a comment the agent rejected as a false positive, and round 2 repeats it with no other comment
+- **THEN** the agent replies with a link to the round 1 thread, resolves the thread, records round 2 as `clean` with
+  one repeat, and no third review is requested
+
 ### Requirement: The pipeline marks the PR ready as the final step
 After the Copilot stage, the pipeline SHALL mark the PR ready for review itself (`gh pr ready`) when all of these hold
-on the head commit: the ledger has an internal review at level `high` and a Copilot review that cover it, no decision
-is pending, and CI is green. It SHALL tell the developer when it does. When any condition fails, it SHALL leave the PR
+on the head commit: the ledger has an internal review at level `high` that covers it, the Copilot rounds are done (the
+last round had no new comment and still covers the head, or the developer accepted the PR), no decision is pending,
+and CI is green. It SHALL tell the developer when it does. When any condition fails, it SHALL leave the PR
 a draft and report what is missing.
 
 #### Scenario: Everything clean
@@ -166,7 +197,7 @@ a draft and report what is missing.
 
 ### Requirement: Marking ready is gated on both reviews
 When Claude runs `gh pr ready`, the pipeline SHALL deny it unless the ledger shows an internal review at level `high`
-and a Copilot review that both cover the head commit. The denial SHALL name what is missing. The opt-out (label
+that covers the head commit and finished Copilot rounds. The denial SHALL name what is missing. The opt-out (label
 `ai-pipeline:off` or `GIANO_PR_PIPELINE=off`) lifts the gate.
 
 #### Scenario: Ready without Copilot

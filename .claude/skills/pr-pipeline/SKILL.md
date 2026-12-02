@@ -15,6 +15,7 @@ finalize (developer confirms)
   ├─ 1. /code-review high <PR#>  ──▶ pr-review-fixer (internal)
   ├─ 2. archive the OpenSpec change this PR completes
   ├─ 3. request Copilot ──▶ wait (hook) ──▶ pr-review-fixer (copilot)
+  │      └─ repeat while `pr-ledger copilot-next` says `request` (at most 3 Copilot reviews)
   └─ 4. CI green + `pr-ledger ready` ──▶ gh pr ready
 ```
 
@@ -56,12 +57,22 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
      skill's findings verbatim. If there are no findings, the agent only records a `clean` entry.
 4. **Archive.** When the internal stage is addressed (the ledger's latest internal entry is `clean` or `fixed`), the
    agent handles the archive (see "Archive" below) as part of its internal stage. Wait for its report.
-5. **Copilot.** When the internal stage and the archive are settled, run
-   `node scripts/pr-ledger.mjs covers <PR#> copilot`. If it exits 1, run `gh pr edit <PR#> --add-reviewer @copilot`
-   **yourself, in the main session**, so the hook starts the wait. Do not request Copilot from a subagent.
+5. **Copilot rounds.** When the internal stage and the archive are settled, and again after every Copilot round the
+   agent reports, run `node scripts/pr-ledger.mjs copilot-next <PR#>`. It prints `<action> <round>: <reason>`:
+   - `request N`: run `gh pr edit <PR#> --add-reviewer @copilot` **yourself, in the main session**, so the hook
+     starts the wait. Say "Copilot round N of 3" in one line. Never request Copilot from a subagent.
+   - `wait`: the last round has decisions pending. Ask the developer (see "Agent reports and decisions"), send the
+     answers to the agent, and run `copilot-next` again after its report.
+   - `done`: go to step 7.
+   - `exhausted`: three Copilot reviews ran and the last still had comments (the agent has addressed them). Do not
+     request a fourth. Send a `PushNotification` and ask the developer whether the PR may be marked ready. Give the
+     third round's comments and what the agent did with each, from its report. If they accept, run
+     `node scripts/pr-ledger.mjs record <PR#> --stage copilot --sha <head> --outcome accepted --notes "<their words>"`
+     and go to step 7. Otherwise leave the PR a draft and do what they ask.
 6. When "[pr-pipeline] Copilot reviewed PR #N … review R" arrives, send the `pr-review-fixer` agent from step 3 (with
-   SendMessage, so it keeps its context; start a new one if that fails) stage `copilot`, the PR number and review R.
-7. **Mark ready.** After the Copilot stage: if the agent pushed, wait for "[pr-pipeline] CI is green … while it is being
+   SendMessage, so it keeps its context; start a new one if that fails) stage `copilot`, the PR number, review R and
+   the round number. Then back to step 5.
+7. **Mark ready.** When `copilot-next` says `done`: if the agent pushed, wait for "[pr-pipeline] CI is green … while it is being
    finalized". If it pushed nothing, check `gh pr checks <PR#>` yourself. Then run
    `node scripts/pr-ledger.mjs ready <PR#>`. If it exits 0 and CI is green, run `gh pr ready <PR#>`, then
    `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`, and tell the developer in one line with the two ledger
@@ -82,7 +93,7 @@ then send the answers to the same agent with SendMessage. Stay quiet when there 
 
 ### `/pr-pipeline status [PR#]`
 
-Show `node scripts/pr-ledger.mjs show <PR#>`, `covers` for both stages, `gh pr checks <PR#>`, the draft state, and
+Show `node scripts/pr-ledger.mjs show <PR#>`, `covers <PR#> internal --effort high`, `copilot-next <PR#>`, `gh pr checks <PR#>`, the draft state, and
 the lock (`ls "$(git rev-parse --git-common-dir)/pr-pipeline"`).
 
 ### `/pr-pipeline ci|review|copilot [PR#]`
@@ -203,11 +214,26 @@ Leave a section empty with "none" rather than dropping it.
    `--paginate` follows every page, so a PR with more than 100 threads is read whole. The threads of review R are
    those whose first comment's `pullRequestReview.databaseId` is R. Also read R's body
    (`gh api repos/{owner}/{repo}/pulls/<PR#>/reviews/R`) for findings outside threads.
-2. Apply "Fix or ask" to each.
-3. Reply to **every** thread of R (`gh api -X POST repos/{owner}/{repo}/pulls/<PR#>/comments/<first comment databaseId>/replies -f body='…'`):
+2. **Repeats first.** Copilot may repeat a comment from an earlier round even after it was answered and resolved.
+   For each thread of R, look for a thread from an earlier Copilot review of this PR (after the latest internal ledger
+   entry) on the same file that makes the same claim. When that earlier finding was **rejected** (your reply gave
+   reasoning instead of a fix), this thread is a repeat:
+   - reply "Repeat of <link to the earlier thread>: <one line of the earlier reasoning>";
+   - resolve it, and count it under `--repeats`, not as a comment.
+
+   When the earlier finding was **fixed**, the repeat is a real comment, because the fix did not work. Handle it like
+   any other.
+3. Apply "Fix or ask" to each thread that is not a repeat.
+4. Reply to **every** thread of R (`gh api -X POST repos/{owner}/{repo}/pulls/<PR#>/comments/<first comment databaseId>/replies -f body='…'`):
    the fix commit, your reasoning when you disagree, or "Asked the developer: …" for a decision.
-4. Resolve the threads you fixed or answered conclusively
+5. Resolve the threads you fixed or answered conclusively
    (`gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=<thread id>`).
    Leave decision threads open.
-5. Record `node scripts/pr-ledger.mjs record <PR#> --stage copilot --sha <R's commit_id> --review-id R --outcome <outcome> --fixed N --deferred N --replied N --fix-commits <sha,sha>`.
-   Do not request another Copilot review.
+6. Record `node scripts/pr-ledger.mjs record <PR#> --stage copilot --sha <R's commit_id> --review-id R --outcome <outcome> --fixed N --deferred N --replied N --repeats N --fix-commits <sha,sha>`.
+   The outcome is:
+   - `clean` when R had no comment other than repeats (also when R had no thread at all);
+   - `fixed` when you addressed comments and no decision is open;
+   - `decisions-pending` when one is open.
+   The script numbers the round. Do not request another Copilot review; the main session decides with `copilot-next`.
+   In your report, list every comment of R that was not a repeat with what you did, because after round 3 the
+   developer decides from that list.
