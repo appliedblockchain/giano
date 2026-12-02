@@ -1,4 +1,4 @@
-import type { Hex } from "viem";
+import type { Address, Hex } from "viem";
 import type {
 	SponsorshipPreflight,
 	WalletRuntime,
@@ -70,13 +70,32 @@ export type ApplyOwnerChangeOptions = {
 const log = (label: string, data: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data);
 
-/** Restores the in-memory account from the persisted session — no passkey prompt. */
-export async function ensureAccount(runtime: WalletRuntime): Promise<boolean> {
-	if (runtime.provider.getSmartAccount()) return true;
+/**
+ * Makes sure the provider holds the account of `walletAddress`, restoring it from the persisted
+ * session when needed — no passkey prompt. A cached account of another wallet (left over from before
+ * a sign-in that named a different wallet) is dropped first, never used: an owner change signed from
+ * it would send the wallet's self-call from the wrong account.
+ */
+export async function ensureAccount(
+	runtime: WalletRuntime,
+	walletAddress: Address,
+): Promise<boolean> {
+	const holds = () =>
+		runtime.provider.getSmartAccount()?.address.toLowerCase() ===
+		walletAddress.toLowerCase();
+	if (holds()) return true;
+	if (runtime.provider.getSmartAccount()) await clearAccount(runtime);
 	await runtime.provider
 		.request({ method: "giano_restoreAccount", params: [] })
 		.catch(() => undefined);
-	return !!runtime.provider.getSmartAccount();
+	return holds();
+}
+
+/** Drops the provider's in-memory account, with no event (see giano_clearAccount). */
+export async function clearAccount(runtime: WalletRuntime): Promise<void> {
+	await runtime.provider
+		.request({ method: "giano_clearAccount", params: [] } as never)
+		.catch(() => undefined);
 }
 
 export async function applyOwnerChange(
@@ -129,7 +148,7 @@ export async function applyOwnerChange(
 				continue;
 			}
 
-			if (!(await ensureAccount(runtime))) {
+			if (!(await ensureAccount(runtime, walletAddress))) {
 				update(chainId, {
 					state: "failed",
 					detail: "no signed-in account for this chain",

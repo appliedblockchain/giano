@@ -21,7 +21,11 @@ import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
 import { markJoiningPasskeyOnDevice, passkeyName } from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
-import { applyOwnerChange, type ChainProgress } from "./apply-owner-change";
+import {
+	applyOwnerChange,
+	type ChainProgress,
+	clearAccount,
+} from "./apply-owner-change";
 import { preflightManagement } from "./preflight";
 
 /**
@@ -246,6 +250,11 @@ export type ManagementController = {
 	signIn: () => Promise<void>;
 	/** @deprecated The same as {@link signIn}, which is now discoverable. Kept for existing callers. */
 	signInWithExistingPasskey: () => Promise<void>;
+	/**
+	 * Creates a passkey and a new wallet on this device. `signIn` only signs in with a passkey the
+	 * device already holds, so a user with no wallet yet needs this.
+	 */
+	createWallet: () => Promise<void>;
 	logout: () => Promise<void>;
 	/** Signs out of every device holding a session for this user (G5 R2). */
 	logoutAll: () => Promise<void>;
@@ -493,6 +502,7 @@ export function createManagementController({
 		unwatchSession = runtime.injection.onSessionEnded((reason) => {
 			if (reason !== "unauthorized") return;
 			log("session ended by wallet-api");
+			void clearAccounts();
 			flowGeneration++;
 			stopPolling();
 			activeSlot = null;
@@ -1147,8 +1157,37 @@ export function createManagementController({
 		return withBusy(async () => {
 			const result = await runtime.injection.signInWithExistingPasskey();
 			log("signed in", { walletAddress: result.walletAddress });
+			// The passkey may belong to another wallet than the account a provider still holds.
+			await clearAccounts();
 			await load();
 		});
+	}
+
+	/**
+	 * Creates a passkey and a new wallet: the connect a device with no wallet makes. The sign-in is
+	 * for a passkey the device holds, so a new user needs this path.
+	 */
+	function createWallet() {
+		return withBusy(async () => {
+			await clearAccounts();
+			await runtime.provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "new" }],
+			} as never);
+			await load();
+		});
+	}
+
+	/**
+	 * Drops every runtime's in-memory account, so the next owner change restores the account of the
+	 * session in force (ensureAccount) instead of signing from one left over from another wallet.
+	 */
+	async function clearAccounts() {
+		await Promise.all(
+			runtimes.servedChainIds.map((chainId) =>
+				clearAccount(runtimes.runtimeFor(chainId)),
+			),
+		);
 	}
 
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
@@ -1192,10 +1231,12 @@ export function createManagementController({
 
 		signIn: () => signInWithHeldPasskey(),
 		signInWithExistingPasskey: () => signInWithHeldPasskey(),
+		createWallet,
 
 		logout: () =>
 			withBusy(async () => {
 				await runtime.injection.logout();
+				await clearAccounts();
 				resetToSignedOut();
 				notice = null;
 			}),
@@ -1204,6 +1245,7 @@ export function createManagementController({
 			withBusy(async () => {
 				notice = null;
 				const confirmed = await runtime.injection.logoutAll();
+				await clearAccounts();
 				resetToSignedOut();
 				// A session wallet-api had already ended was refused, not unreachable: "Your session
 				// ended" stays, rather than "try again once you're back online".

@@ -37,6 +37,14 @@ describe("describeUserAgent", () => {
 		expect(describeUserAgent(UA[name])).toEqual({ device, browser });
 	});
 
+	it("names Opera on iOS as Opera", () => {
+		expect(
+			describeUserAgent(
+				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 OPT/5.0.0 Safari/604.1",
+			),
+		).toEqual({ device: "iPhone", browser: "Opera" });
+	});
+
 	it("says nothing it does not know", () => {
 		expect(describeUserAgent(undefined)).toEqual({
 			device: null,

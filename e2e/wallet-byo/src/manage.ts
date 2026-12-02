@@ -356,6 +356,14 @@ export function renderManage(
 						dataset: { testid: "byo-manage-unlock" },
 						onclick: () => void mgmt.signIn(),
 					}),
+					// Unlock signs in with a passkey the device holds; a new user creates a wallet.
+					el("button", {
+						className: "secondary",
+						textContent: "Create a wallet",
+						disabled: state.busy,
+						dataset: { testid: "byo-manage-create" },
+						onclick: () => void mgmt.createWallet(),
+					}),
 				),
 			);
 			return;

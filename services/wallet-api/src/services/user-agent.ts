@@ -14,6 +14,7 @@ const DEVICES: readonly [RegExp, string][] = [
 	[/Android/, "Android"],
 	[/CrOS/, "ChromeOS"],
 	[/Windows/, "Windows"],
+	// iPadOS Safari sends the Mac User-Agent by default, so an iPad on Safari reads as Mac.
 	[/Macintosh|Mac OS X/, "Mac"],
 	[/Linux/, "Linux"],
 ];
@@ -22,7 +23,8 @@ const DEVICES: readonly [RegExp, string][] = [
 // also says "Safari".
 const BROWSERS: readonly [RegExp, string][] = [
 	[/EdgiOS|EdgA|Edg\//, "Edge"],
-	[/OPR\/|Opera/, "Opera"],
+	// OPT/ is Opera on iOS. Brave and Vivaldi send Chrome's User-Agent, so they read as Chrome.
+	[/OPR\/|OPT\/|Opera/, "Opera"],
 	[/SamsungBrowser/, "Samsung Internet"],
 	[/FxiOS|Firefox\//, "Firefox"],
 	[/CriOS|Chrome\/|Chromium\//, "Chrome"],

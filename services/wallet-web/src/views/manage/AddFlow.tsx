@@ -168,7 +168,9 @@ export function AddFlow({
 				</div>
 				{addedFromLabel(flow) ? (
 					<div className="kv">
-						<span className="k">Created on</span>
+						{/* Self-reported by the new device's browser, with no session: say so, so it is not
+						    taken as proof of which device it is. The fingerprint is the check. */}
+						<span className="k">Reported by the new device</span>
 						<span className="v" data-testid="manage-consent-added-from">
 							{addedFromLabel(flow)}
 						</span>

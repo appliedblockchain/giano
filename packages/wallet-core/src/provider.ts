@@ -157,6 +157,17 @@ type GianoProviderCustomMethods = [
 		ReturnType: Address[];
 	},
 	{
+		/**
+		 * Drops the in-memory smart account, with no event: the wallet calls it when the account the
+		 * provider holds may no longer be the signed-in one (a logout, a sign-in that may name another
+		 * wallet), so the next operation restores the account of the session in force rather than
+		 * signing from a stale one. Never available to an application (the wallet host refuses it).
+		 */
+		Method: "giano_clearAccount";
+		Parameters: [];
+		ReturnType: null;
+	},
+	{
 		Method: "signed_eth_call";
 		Parameters: readonly [call: ExactPartial<RpcTransactionRequest>];
 		ReturnType: Hex;
@@ -484,6 +495,12 @@ export const createGianoProvider = (
 	const methods = {
 		eth_accounts: async () => {
 			return smartAccount ? [await smartAccount.getAddress()] : [];
+		},
+		giano_clearAccount: async () => {
+			smartAccount = null;
+			// The cached authenticated-read signature belongs to the dropped account.
+			clearStaticSignatures();
+			return null;
 		},
 		giano_restoreAccount: async () => {
 			if (smartAccount) {

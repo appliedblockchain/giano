@@ -35,9 +35,12 @@ const ACCOUNT_METHODS = new Set([
 /**
  * Provider methods the host calls for itself and never accepts from an application (WK-34):
  * `giano_restoreAccount` rebuilds the account with no prompt, so a dApp that could call it would
- * learn the address without connecting.
+ * learn the address without connecting; `giano_clearAccount` is the wallet's own bookkeeping.
  */
-const INTERNAL_METHODS = new Set(["giano_restoreAccount"]);
+const INTERNAL_METHODS = new Set([
+	"giano_restoreAccount",
+	"giano_clearAccount",
+]);
 /** Provider events relayed to the dApp. */
 const RELAYED_EVENTS = [
 	"accountsChanged",

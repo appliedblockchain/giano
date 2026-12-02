@@ -98,6 +98,15 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					>
 						Add this device to an existing wallet
 					</button>
+					{/* Sign-in uses a passkey the device holds; a new user creates their wallet here. */}
+					<button
+						type="button"
+						onClick={() => void actions.createWallet()}
+						disabled={state.busy}
+						data-testid="manage-create-wallet"
+					>
+						Create a new wallet
+					</button>
 					{onClose ? (
 						<button type="button" onClick={onClose}>
 							Close
