@@ -3,9 +3,9 @@
 ## Purpose
 
 Defines the automated stages a Giano pull request goes through in a developer's Claude Code session: the CI watch on
-every push, the internal review when the PR is marked ready, and the Copilot review after it. It also defines what an
-agent may fix on its own, what it must ask about, how reviews are recorded, and how agents and the developer stay out
-of each other's way.
+every push; then, while the PR is still a draft, the internal review, the archive of its OpenSpec change and the
+Copilot review; and finally marking the PR ready. It also defines what an agent may fix on its own, what it must ask
+about, how reviews are recorded, and how agents and the developer stay out of each other's way.
 
 ## Requirements
 
