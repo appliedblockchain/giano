@@ -28,6 +28,11 @@ export type PlatformTenant = {
 	openRegistration: boolean;
 	policy: Record<string, unknown>;
 	branding: Record<string, unknown>;
+	/**
+	 * Security level 1 for adding a passkey (openspec member-invites). Absent from a wallet-api that
+	 * predates it, which means off.
+	 */
+	memberInvites?: { enabled: boolean; ttlSeconds: number };
 	createdAt: string;
 	updatedAt: string;
 	statusChangedAt: string | null;
@@ -100,7 +105,10 @@ export type TenantPatchInput = Partial<
 		| "openRegistration"
 		| "policy"
 		| "branding"
-	>
+	> & {
+		/** Only the fields named change: wallet-api merges them onto the stored value. */
+		memberInvites: Partial<NonNullable<PlatformTenant["memberInvites"]>>;
+	}
 >;
 
 /** A refusal, exactly as the API stated it: `error` is its code, the rest is its detail. */

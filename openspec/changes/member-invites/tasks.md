@@ -43,10 +43,10 @@
 
 ## 4. Wallet and console UI
 
-- [ ] 4.1 wallet-web: the invite consent screen, with the dApp origin, the label and the warning.
-- [ ] 4.2 wallet-web: a "Pending members" section in Manage, with label, device, browser, provider, time, fingerprint, the warning, approve and decline.
-- [ ] 4.3 wallet-web: the join screen for `#invite=` links. It reads and clears the fragment, shows who the invite is for, creates the passkey, shows the fingerprint and the status, and marks the device after approval.
-- [ ] 4.4 paymaster-admin: the member-invites switch and lifetime in the tenant page and editor, with the risk statement.
+- [x] 4.1 wallet-web: the invite consent screen, with the dApp origin, the label and the warning.
+- [x] 4.2 wallet-web: a "Pending members" section in Manage, with label, device, browser, provider, time, fingerprint, the warning, approve and decline.
+- [x] 4.3 wallet-web: the join screen for `#invite=` links. It reads and clears the fragment, shows who the invite is for, creates the passkey, shows the fingerprint and the status, and marks the device after approval.
+- [x] 4.4 paymaster-admin: the member-invites switch and lifetime in the tenant page and editor, with the risk statement.
 
 ## 5. End-to-end coverage and docs
 
