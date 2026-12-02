@@ -576,10 +576,12 @@ export function readLedger(pr) {
 }
 
 /**
- * Append the entry `build(ledger)` makes to the PR's ledger, without losing a concurrent writer's
- * entry: the comment is written only when its `updated_at` is unchanged since it was read, and
- * the write is checked by reading it back; on a conflict the whole step runs again on the new
- * ledger. A ledger comment created at the same time as another one is deleted again.
+ * Append the entry `build(ledger)` makes to the PR's ledger, trying not to lose a concurrent
+ * writer's entry: the comment is written only when its `updated_at` is unchanged since it was read,
+ * and the write is checked by reading it back; on a conflict the whole step runs again on the new
+ * ledger. A ledger comment created at the same time as another one is deleted again. GitHub has no
+ * conditional PATCH, so two writers that pass the check at the same moment can still overwrite each
+ * other's entry (design D4, Risks).
  */
 export function appendEntry(pr, build, attempts = 5) {
 	const api = (method, path, body) =>
@@ -637,13 +639,27 @@ export function doorOverrides(entries) {
 	];
 }
 
-/** Whether a PR has a human reviewer: a requested user or team, or a review, other than bots and Copilot. */
-export function hasHumanReviewer({ reviewRequests = [], reviews = [] }) {
-	const human = (login) => !!login && !/copilot|\[bot\]$/i.test(login);
+/** Review states that are a reviewer's verdict; a reply to a review thread is a COMMENTED review. */
+const VERDICTS = ["APPROVED", "CHANGES_REQUESTED"];
+
+/**
+ * Whether a PR has a human reviewer: a requested user or team, or an approving or change-requesting
+ * review, from someone other than the PR's author, bots and Copilot. The Copilot stage replies to
+ * threads as the developer, which GitHub records as the author's COMMENTED reviews: they never count.
+ */
+export function hasHumanReviewer({
+	author,
+	reviewRequests = [],
+	reviews = [],
+}) {
+	const self = author?.login?.toLowerCase();
+	const human = (login) =>
+		!!login && !/copilot|\[bot\]$/i.test(login) && login.toLowerCase() !== self;
 	return (
 		reviewRequests.some((r) =>
 			r.login ? human(r.login) : !!(r.name || r.slug),
-		) || reviews.some((r) => human(r.author?.login))
+		) ||
+		reviews.some((r) => VERDICTS.includes(r.state) && human(r.author?.login))
 	);
 }
 
@@ -798,7 +814,7 @@ function main(argv) {
 					"view",
 					String(pr),
 					"--json",
-					"reviewRequests,reviews",
+					"author,reviewRequests,reviews",
 				]) ?? {},
 			),
 		});

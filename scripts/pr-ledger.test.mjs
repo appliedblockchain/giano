@@ -518,6 +518,7 @@ const a = process.argv.slice(2);
 const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
 const input = () => JSON.parse(fs.readFileSync(0, "utf8"));
 if (a[0] === "api" && a.join(" ").includes("/statuses")) { process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success", updated_at: "2026-12-02T10:00:00Z" }]])); }
+else if (a[0] === "api" && a.join(" ").includes("/pulls/7/files")) { process.stdout.write(JSON.stringify([[{ filename: "README.md" }]])); }
 else if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
 else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); const c = s.comments.find((c) => c.id === id); c.body = input().body; c.updated_at = String(++s.clock); save(); }
 else if (a[0] === "api" && a.includes("POST")) { const c = { id: s.nextId++, body: input().body, author_association: "MEMBER", updated_at: String(++s.clock) }; s.comments.push(c); save(); process.stdout.write(JSON.stringify(c)); }
@@ -527,7 +528,7 @@ else if (a[0] === "api" && a.length === 2 && a[1].includes("/issues/comments/"))
   if (s.race) { const m = c.body.match(/\`\`\`json\\n([\\s\\S]*?)\\n\`\`\`/); const d = JSON.parse(m[1]); d.entries.push(s.race); c.body = c.body.replace(m[1], JSON.stringify(d, null, 2)); c.updated_at = String(++s.clock); s.race = null; save(); }
   process.stdout.write(JSON.stringify(c));
 }
-else if (a[0] === "pr" && a[1] === "view") { process.stdout.write(JSON.stringify({ number: 7, headRefOid: ${JSON.stringify(head)}, headRefName: "feat", baseRefName: "main", isDraft: true, labels: [], url: "u" })); }
+else if (a[0] === "pr" && a[1] === "view") { process.stdout.write(JSON.stringify({ number: 7, headRefOid: ${JSON.stringify(head)}, headRefName: "feat", baseRefName: "main", isDraft: true, labels: [], url: "u", changedFiles: 1 })); }
 else if (a[0] === "pr" && a[1] === "edit") { s.labels.push(a[a.indexOf("--add-label") + 1]); save(); }
 else { process.stderr.write("unexpected gh " + a.join(" ")); process.exit(1); }
 `,
@@ -1235,7 +1236,53 @@ describe("one-way doors in readiness", () => {
 			true,
 		);
 		assert.equal(
-			hasHumanReviewer({ reviews: [{ author: { login: "diogopalhais" } }] }),
+			hasHumanReviewer({
+				reviews: [{ author: { login: "diogopalhais" }, state: "APPROVED" }],
+			}),
+			true,
+		);
+		assert.equal(
+			hasHumanReviewer({
+				reviews: [
+					{ author: { login: "diogopalhais" }, state: "CHANGES_REQUESTED" },
+				],
+			}),
+			true,
+		);
+	});
+	it("does not count the author's replies or comment-only reviews", () => {
+		const author = { login: "jophj" };
+		assert.equal(
+			hasHumanReviewer({
+				author,
+				reviews: [
+					{
+						author: { login: "copilot-pull-request-reviewer" },
+						state: "COMMENTED",
+					},
+					{ author: { login: "jophj" }, state: "COMMENTED" },
+				],
+			}),
+			false,
+			"the fixer's replies to Copilot threads are the author's COMMENTED reviews",
+		);
+		assert.equal(
+			hasHumanReviewer({
+				author,
+				reviews: [{ author: { login: "JOPHJ" }, state: "APPROVED" }],
+			}),
+			false,
+			"the author is never their own reviewer",
+		);
+		assert.equal(
+			hasHumanReviewer({
+				author,
+				reviews: [{ author: { login: "diogopalhais" }, state: "COMMENTED" }],
+			}),
+			false,
+		);
+		assert.equal(
+			hasHumanReviewer({ author, reviewRequests: [{ login: "diogopalhais" }] }),
 			true,
 		);
 	});

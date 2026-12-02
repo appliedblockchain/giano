@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { changesetIsMajor, classifyDoor, openReasons } from "./pr-door.mjs";
+import {
+	changesetIsMajor,
+	classifyDoor,
+	openReasons,
+	prFilePaths,
+} from "./pr-door.mjs";
 
 const ids = (r) => r.reasons.map((x) => x.id);
 
@@ -75,5 +80,31 @@ describe("classifyDoor", () => {
 			openReasons(r, ["infrastructure"]).map((x) => x.id),
 			["db-migration"],
 		);
+	});
+});
+
+describe("prFilePaths", () => {
+	it("lists every page's files and the old path of a rename", () =>
+		assert.deepEqual(
+			prFilePaths(
+				[
+					[{ filename: "a.ts" }],
+					[
+						{
+							filename: "services/x/m.sql",
+							previous_filename: "services/wallet-api/migrations/1.sql",
+						},
+					],
+				],
+				2,
+			),
+			["a.ts", "services/x/m.sql", "services/wallet-api/migrations/1.sql"],
+		));
+	it("throws on a list shorter than the PR's file count, or without one", () => {
+		assert.throws(
+			() => prFilePaths([[{ filename: "a.ts" }]], 3500),
+			/listed 1 of the PR's 3500/,
+		);
+		assert.throws(() => prFilePaths([], undefined), /cannot be classified/);
 	});
 });

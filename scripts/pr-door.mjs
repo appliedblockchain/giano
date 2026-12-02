@@ -106,18 +106,60 @@ const tryRun = (cmd, args, cwd) => {
 };
 const lines = (s) => (s ?? "").split("\n").filter(Boolean);
 
-/** The changed files and changeset texts of PR `pr` (GitHub), or of this branch vs origin/main. */
+/**
+ * The paths in a PR's file list (the pages of `gh api pulls/<n>/files`): each file, and the old path
+ * of a renamed one. Throws when the list has fewer files than the PR changes (GitHub lists at most
+ * 3000), so that a short list never classifies a PR as two-way.
+ */
+export function prFilePaths(pages, changedFiles) {
+	const entries = pages.flat();
+	if (!Number.isInteger(changedFiles) || entries.length < changedFiles)
+		throw new Error(
+			`GitHub listed ${entries.length} of the PR's ${changedFiles ?? "?"} changed files, so it cannot be classified`,
+		);
+	return [
+		...new Set(
+			entries.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean)),
+		),
+	];
+}
+
+/**
+ * The changed files and changeset texts of PR `pr` (GitHub), or of this branch vs origin/main. Any
+ * error reading the PR's files throws: the ready gate fails closed on it.
+ */
 export function prInputs(pr, cwd = process.cwd()) {
 	let files;
 	let rev;
 	if (pr) {
-		files = lines(tryRun("gh", ["pr", "diff", String(pr), "--name-only"], cwd));
 		const info = JSON.parse(
 			run(
 				"gh",
-				["pr", "view", String(pr), "--json", "headRefOid,headRefName"],
+				[
+					"pr",
+					"view",
+					String(pr),
+					"--json",
+					"headRefOid,headRefName,changedFiles",
+				],
 				cwd,
 			),
+		);
+		// Not `gh pr diff --name-only`: GitHub refuses the diff of a large PR (HTTP 406).
+		files = prFilePaths(
+			JSON.parse(
+				run(
+					"gh",
+					[
+						"api",
+						"--paginate",
+						"--slurp",
+						`repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`,
+					],
+					cwd,
+				),
+			),
+			info.changedFiles,
 		);
 		tryRun("git", ["fetch", "-q", "origin", info.headRefName], cwd);
 		rev = info.headRefOid;
