@@ -255,13 +255,12 @@ export const JOBS = [
 		always: true,
 		needs: { tools: [pnpm], workspaces: [ROOT_WS] },
 		run: [
+			// CI runs `biome ci --error-on-warnings .` on a fresh checkout. Locally, the same check runs
+			// on tracked files only, so untracked build output in the developer's tree doesn't fail it.
 			step("Lint and format check (Biome)", [
-				"pnpm",
-				"exec",
-				"biome",
-				"ci",
+				"node",
+				"scripts/biome-tracked.mjs",
 				"--error-on-warnings",
-				".",
 			]),
 		],
 	},
