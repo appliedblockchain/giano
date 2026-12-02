@@ -1,3 +1,4 @@
+import { PAYMASTER_MIN_POST_OP_GAS_LIMIT } from "@appliedblockchain/giano-contracts";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ResolvedChain } from "../config.js";
@@ -70,6 +71,12 @@ const capSchema = z
 	.string()
 	.regex(/^[1-9]\d*$/, "must be a positive integer, as a decimal string");
 
+/** The paymaster requires this much post-op gas: a lower cap refuses every sponsored operation. */
+const postOpCapSchema = capSchema.refine(
+	(value) => BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+	`must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+);
+
 const allowlistSchema = z
 	.union(
 		[
@@ -99,7 +106,7 @@ export const storedChainPolicySchema = z
 		maxVerificationGas: capSchema.optional(),
 		maxPreVerificationGas: capSchema.optional(),
 		maxPaymasterVerificationGas: capSchema.optional(),
-		maxPaymasterPostOpGas: capSchema.optional(),
+		maxPaymasterPostOpGas: postOpCapSchema.optional(),
 		maxFeePerGas: capSchema.optional(),
 		maxPriorityFeePerGas: capSchema.optional(),
 		allowedTargets: allowlistSchema.optional(),

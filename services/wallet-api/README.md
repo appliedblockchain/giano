@@ -101,7 +101,7 @@ none, and never touches an existing one:
 | --- | --- |
 | `maxCallGas`, `maxVerificationGas` | 5,000,000 |
 | `maxPreVerificationGas` | 10,000,000 (on OP Stack chains it also carries the L1 data fee) |
-| `maxPaymasterVerificationGas`, `maxPaymasterPostOpGas` | 1,000,000 |
+| `maxPaymasterVerificationGas`, `maxPaymasterPostOpGas` | 1,000,000 (`maxPaymasterPostOpGas` is refused below 100,000, the paymaster's own post-op minimum) |
 | `maxFeePerGas`, `maxPriorityFeePerGas` | wallet-api's value for the chain (`src/services/chain-fee-caps.ts`: 300/20 gwei on Ethereum, 500/50 on Sepolia, 10/1 on OP Mainnet, Base and Base Sepolia); not set for any other chain |
 | `allowedTargets` | `"any"` |
 | `allowedPaymasters` | the chain's own Giano sponsorship paymaster; not set for a chain without one. An operation with no paymaster always passes this rule |
@@ -112,6 +112,10 @@ If the seed cannot be written, wallet-api does not start.
 (`GIANO_CHAINS`), else the matching `USEROP_*` env var when set, else the stored row. Then the
 tenant's `policy`, then its `policy.perChain[chainId]`; later wins. Allowlists are per chain only
 (MC-61): a tenant with no `perChain` entry for a chain inherits the chain's.
+A tenant's value replaces the chain's rather than narrowing it, so it can widen the chain's policy:
+a tenant `perChain` allowlist of `"any"` lets that tenant's operations through to any target or
+paymaster on that chain, even where the chain lists only some. This is intended, and the same as an
+empty tenant list did before `"any"`: only a platform admin can write a tenant's policy.
 
 **Allowlists are decisions.** Each is `"any"` or a non-empty list of addresses. The tenant and chain
 policy APIs refuse an empty list (it reads as "none" but meant "any"); a list stored before that,

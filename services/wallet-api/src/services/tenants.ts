@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { PAYMASTER_MIN_POST_OP_GAS_LIMIT } from "@appliedblockchain/giano-contracts";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
@@ -43,6 +44,12 @@ const positiveBigintString = z
 	.string()
 	.regex(/^[1-9]\d*$/, "must be a positive integer, as a decimal string");
 
+/** The paymaster requires this much post-op gas: a lower cap refuses every sponsored operation. */
+const postOpCapString = positiveBigintString.refine(
+	(value) => BigInt(value) >= PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+	`must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+);
+
 /**
  * A relay allowlist is a recorded choice: `"any"`, or the addresses allowed. An empty list is
  * refused: it reads as "nothing allowed" but has always meant "any address", and the two must
@@ -72,7 +79,7 @@ const gasAndFeeCaps = {
 	maxVerificationGas: bigintString.optional(),
 	maxPreVerificationGas: positiveBigintString.optional(),
 	maxPaymasterVerificationGas: positiveBigintString.optional(),
-	maxPaymasterPostOpGas: positiveBigintString.optional(),
+	maxPaymasterPostOpGas: postOpCapString.optional(),
 	maxFeePerGas: bigintString.optional(),
 	maxPriorityFeePerGas: bigintString.optional(),
 };
