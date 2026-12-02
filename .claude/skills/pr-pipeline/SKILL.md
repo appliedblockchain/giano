@@ -40,7 +40,10 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
 
 1. Find the PR (`gh pr view --json number,isDraft,headRefOid,headRefName,labels`). If it is not a draft, say so and
    stop. If the local branch has uncommitted or unpushed work, ask first.
-2. `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`.
+2. `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`. Whenever finalize stops without marking the PR ready
+   (the developer declines, says "not yet" or abandons it, or finalize ends with the PR still a draft), run
+   `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`. A marker left on makes every later green CI ask the
+   session to mark the PR ready.
 3. **Internal review.** Run `node scripts/pr-ledger.mjs covers <PR#> internal --effort high`.
    - Exit 0: tell the developer a high review already covers the PR (the output names the commit), unless they ask
      to review again. No review runs, so check what that review left unfinished
@@ -70,7 +73,7 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
      request a fourth. Send a `PushNotification` and ask the developer whether the PR may be marked ready. Give the
      third round's comments and what the agent did with each, from its report. If they accept, run
      `node scripts/pr-ledger.mjs record <PR#> --stage copilot --sha <head> --outcome accepted --notes "<their words>"`
-     and go to step 7. Otherwise leave the PR a draft and do what they ask.
+     and go to step 7. Otherwise leave the PR a draft, run `finalizing <PR#> off`, and do what they ask.
 6. When "[pr-pipeline] Copilot reviewed PR #N … review R" arrives, send the `pr-review-fixer` agent from step 3 (with
    SendMessage, so it keeps its context; start a new one if that fails) stage `copilot`, the PR number, review R and
    the round number. Then back to step 5.
