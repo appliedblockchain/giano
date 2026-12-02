@@ -2,13 +2,16 @@
 // PR pipeline hooks (openspec: pr-automation, design D1, D3, D7, D9, D11).
 //
 // Claude Code runs this script from .claude/settings.json:
-//   post-bash  PostToolUse, sync         `gh pr create` without --draft: tell the model to open a draft
+//   post-bash  PostToolUse, sync         `gh pr create` without --draft: tell the model to open a draft;
+//                                        a push: post the local-ci/<tier> commit status from the stamp
 //   wait       PostToolUse, asyncRewake  `git push` / `arm ci`: wait for CI on the pushed commit
 //                                        `gh pr edit --add-reviewer @copilot` / `arm copilot`: wait for Copilot
 //                                        exit 0 = nothing to do (silent), exit 2 = wake the session (stderr)
 //   post-bash-failure  PostToolUseFailure, sync  a failed Bash call whose push landed, or that
 //                                        requested Copilot: ask the model to run the `arm` line
-//   pre-bash   PreToolUse, sync          `git push`: deny when the remote branch has commits we lack
+//   pre-bash   PreToolUse, sync          `git push`: deny without a local quick-tier pass (ci-local verify),
+//                                        for a subagent also on scope or test-integrity findings (pr-guards),
+//                                        and when the remote branch has commits we lack
 //                                        `gh pr ready`: deny until both reviews cover the head (ledger);
 //                                        this gate fails closed, everything else fails open
 // Agents and the pipeline skill call it directly:
@@ -34,6 +37,7 @@ import {
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { guardPush } from "../../scripts/pr-guards.mjs";
 import { readLedger } from "../../scripts/pr-ledger.mjs";
 
 export const OPT_OUT_LABEL = "ai-pipeline:off";
@@ -171,6 +175,35 @@ export function simpleCommands(command) {
 		return argv.slice(i);
 	});
 }
+
+/**
+ * Variables a command line sets for its own commands (`VAR=x cmd`, `env VAR=x cmd`). They never reach
+ * the hook's environment, so the escapes (`GIANO_LOCAL_CI=skip`, the approvals) are read from here.
+ */
+export function commandEnv(command) {
+	const env = {};
+	let start = true;
+	let afterEnv = false;
+	for (const t of tokenize(command)) {
+		if (t.op) {
+			start = true;
+			afterEnv = false;
+			continue;
+		}
+		const m = t.word.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s);
+		if (m && (start || afterEnv)) env[m[1]] = m[2];
+		else if (start && basename(t.word) === "env") afterEnv = true;
+		else {
+			start = false;
+			afterEnv = false;
+		}
+	}
+	return env;
+}
+
+/** Whether an escape variable is set, on the command line or in the session's environment. */
+const escaped = (env, name, value) =>
+	env[name] === value || process.env[name] === value;
 
 const GIT_GLOBAL_WITH_VALUE = new Set([
 	"-C",
@@ -1047,8 +1080,13 @@ function onPreBash(
 		: 0;
 	// The timeout for one call of the push guard: what is left, minus the gate's reserve.
 	const slice = () => Math.min(15_000, deadline - Date.now() - reserve);
+	const env = commandEnv(input.tool_input?.command ?? "");
 	for (const ev of events) {
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
+		if (ev.kind === "push") {
+			const deny = pushChecks(ev, where, input, env, slice);
+			if (deny) return { deny };
+		}
 		if (ev.kind === "push" && !input.agent_id) {
 			const target = pushTarget(ev.args);
 			if (target.skip) continue;
@@ -1102,6 +1140,142 @@ function onPreBash(
 		}
 	}
 	return null;
+}
+
+/**
+ * The checks every push gets before it runs (openspec pr-pipeline-guardrails): a passing local
+ * quick-tier run on the pushed tree (D3), and for a subagent's push the scope and test-integrity
+ * guards (D6, D7). Returns a deny reason or null. A repository without `scripts/ci-local.mjs` (a
+ * branch from before local CI) skips the local CI check.
+ */
+function pushChecks(ev, where, input, env, slice) {
+	const target = pushTarget(ev.args);
+	if (target.skip) return null;
+	const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
+	if (!top) return null;
+	const runner = join(top, "scripts", "ci-local.mjs");
+	if (!escaped(env, "GIANO_LOCAL_CI", "skip") && existsSync(runner)) {
+		const r = spawnSync(
+			process.execPath,
+			[runner, "verify", "--tier", "quick", "--rev", target.source],
+			{ cwd: where, encoding: "utf8", timeout: Math.max(2000, slice()) },
+		);
+		if (r.status !== 0)
+			return `[pr-pipeline] No passing local CI run for this commit's tree. Run \`node scripts/ci-local.mjs\` (quick tier) and push again once it passes.${r.status === 1 ? "" : ` (The check could not finish: ${(r.stderr || r.error?.message || "").trim().slice(0, 200)})`} Push without it only if the developer says so, with GIANO_LOCAL_CI=skip.`;
+	}
+	if (!input.agent_id) return null;
+	const branch = target.branch ?? currentBranch(where);
+	if (!branch) return null;
+	let found;
+	try {
+		tryRun(
+			"git",
+			["fetch", "-q", "origin", branch],
+			where,
+			Math.max(1000, slice()),
+		);
+		found = guardPush(where, {
+			rev: target.source,
+			branch,
+			base: prBase(branch, where),
+		});
+	} catch (err) {
+		return `[pr-pipeline] The scope and test guards could not run (${err.message.slice(0, 160)}). Report this to the developer instead of pushing.`;
+	}
+	const reasons = [];
+	if (found.scope.length && !escaped(env, "GIANO_SCOPE_APPROVED", "1"))
+		reasons.push(
+			`These files are outside the PR's scope (D6):\n- ${found.scope.join("\n- ")}\nReport the change as a decision. Push it only after the developer approves, with GIANO_SCOPE_APPROVED=1.`,
+		);
+	if (found.tests.length && !escaped(env, "GIANO_TEST_CHANGE_APPROVED", "1"))
+		reasons.push(
+			`These changes weaken tests or checks (D7):\n- ${found.tests.join("\n- ")}\nReport them as a decision. Push only after the developer approves, with GIANO_TEST_CHANGE_APPROVED=1.`,
+		);
+	return reasons.length ? `[pr-pipeline] ${reasons.join("\n\n")}` : null;
+}
+
+/**
+ * After a push, publish each pushed commit's local CI result as a commit status (D3):
+ * `local-ci/quick`, and `local-ci/full` too when the tree has a full stamp.
+ */
+export function statusesFor(stamp) {
+	if (!stamp || !["quick", "full"].includes(stamp.tier)) return [];
+	const jobs = (stamp.jobs ?? []).map((j) => j.id);
+	const description =
+		`Local ${stamp.tier} run passed: ${jobs.length} job(s)`.slice(0, 140);
+	return (stamp.tier === "full" ? ["quick", "full"] : ["quick"]).map(
+		(tier) => ({
+			context: `local-ci/${tier}`,
+			state: "success",
+			description,
+		}),
+	);
+}
+
+function postLocalCiStatus(input) {
+	for (const ev of classify(input.tool_input?.command ?? "")) {
+		if (ev.kind !== "push") continue;
+		const target = pushTarget(ev.args);
+		if (target.skip) continue;
+		const where = ev.cwd ? resolve(input.cwd, ev.cwd) : input.cwd;
+		const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
+		const runner = top && join(top, "scripts", "ci-local.mjs");
+		if (!runner || !existsSync(runner)) continue;
+		const sha = tryRun(
+			"git",
+			["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
+			where,
+		)?.trim();
+		if (!sha) continue;
+		let stamp = null;
+		for (const tier of ["full", "quick"]) {
+			const r = spawnSync(
+				process.execPath,
+				[runner, "verify", "--tier", tier, "--rev", sha, "--json"],
+				{
+					cwd: where,
+					encoding: "utf8",
+					timeout: 8000,
+				},
+			);
+			if (r.status === 0) {
+				try {
+					stamp = JSON.parse(r.stdout);
+				} catch {}
+				break;
+			}
+		}
+		for (const st of statusesFor(stamp))
+			tryRun(
+				"gh",
+				[
+					"api",
+					"-X",
+					"POST",
+					`repos/{owner}/{repo}/statuses/${sha}`,
+					"-f",
+					`state=${st.state}`,
+					"-f",
+					`context=${st.context}`,
+					"-f",
+					`description=${st.description}`,
+				],
+				where,
+				8000,
+			);
+	}
+}
+
+/** The PR's base branch for a head branch, or main. */
+function prBase(branch, cwd) {
+	return (
+		tryRun(
+			"gh",
+			["pr", "view", branch, "--json", "baseRefName", "--jq", ".baseRefName"],
+			cwd,
+			8000,
+		)?.trim() || "main"
+	);
 }
 
 export const READY_CHECK_MS = 40_000;
@@ -1297,6 +1471,10 @@ async function main([event, ...rest]) {
 			);
 		return 0;
 	}
+	if (event === "post-bash")
+		try {
+			postLocalCiStatus(input); // for agents' pushes too
+		} catch {} // a status only: fail silent
 	if (input.agent_id) return 0; // D1: waits and reminders only from the main session.
 	if (event === "post-bash-failure") {
 		let r = null;
