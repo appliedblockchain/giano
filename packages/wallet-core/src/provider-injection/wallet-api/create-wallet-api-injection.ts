@@ -26,8 +26,10 @@ export type CreateWalletApiInjectionOptions = {
 	/** The client project's user id — the R6a binding point between app auth and credentials. */
 	externalUserId: string;
 	/**
-	 * The name a new passkey shows in the picker. A function is called for each new passkey, so a
-	 * name that carries the day is the day the passkey is made.
+	 * The name the authenticator shows for a new passkey in its picker (for example the brand and the
+	 * day). A function is called for each new passkey. It reaches the authenticator only: it is not
+	 * sent to wallet-api, so the passkey has no label in wallet-api's registry until the user names
+	 * it, and a wallet shows it by the device and browser it was added from until then.
 	 */
 	credentialName?: string | (() => string);
 	/**

@@ -210,15 +210,18 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					{state.chains.length > 1 && state.referenceChainName ? (
 						<p className="owner-meta">Read from {state.referenceChainName}.</p>
 					) : null}
-					{state.owners.map((row) => (
-						<OwnerRowView
-							key={row.ownerBytes}
-							row={row}
-							actions={actions}
-							canRemove={state.owners.length > 1}
-							onRemove={() => actions.startRemove(row)}
-						/>
-					))}
+					{/* Wrapped, so the last owner row is the last child whatever follows the list. */}
+					<div className="owner-list">
+						{state.owners.map((row) => (
+							<OwnerRowView
+								key={row.ownerBytes}
+								row={row}
+								actions={actions}
+								canRemove={state.owners.length > 1}
+								onRemove={() => actions.startRemove(row)}
+							/>
+						))}
+					</div>
 					{state.owners.length === 1 ? (
 						<p data-testid="manage-last-owner-note">
 							This is the only credential that can act on the wallet, so it
@@ -233,7 +236,9 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							data-testid="manage-stray-credential"
 						>
 							<span className="k">
+								{/* A passkey has no stored name until the user gives one: show its device first. */}
 								{stray.name ??
+									addedFromLabel(stray) ??
 									`${(stray.credentialId ?? stray.fingerprint).slice(0, 12)}…`}
 							</span>
 							<span className="v">
@@ -408,13 +413,24 @@ function OwnerRowView({
 					</span>
 				) : row.credentialId ? (
 					<>
-						{/* A user-given name hides the device from the title, so it moves here. */}
-						{row.name && device && row.name !== device ? `${device} · ` : null}
-						{storage ? (
-							<span data-testid="manage-owner-storage">{storage}</span>
-						) : null}
-						{storage && added ? " · " : null}
-						{added}
+						{/* A user-given name hides the device from the title, so it moves here. Only the
+						    parts that exist are shown, with a separator between them and none at the end. */}
+						{[
+							row.name && device && row.name !== device ? device : null,
+							storage ? (
+								<span key="storage" data-testid="manage-owner-storage">
+									{storage}
+								</span>
+							) : null,
+							added,
+						]
+							.filter(Boolean)
+							.map((part, index) => (
+								<span key={typeof part === "string" ? part : `part-${index}`}>
+									{index > 0 ? " · " : null}
+									{part}
+								</span>
+							))}
 					</>
 				) : (
 					// WM-04: an owner with no registry row is listed, never silently omitted.
@@ -437,6 +453,18 @@ function OwnerRowView({
 						}}
 						data-testid="manage-rename-input"
 					/>
+					<button
+						type="button"
+						className="link"
+						onClick={() => {
+							setRenaming(false);
+							setName(row.name ?? "");
+						}}
+						disabled={saving}
+						data-testid="manage-rename-cancel"
+					>
+						Cancel
+					</button>
 					<button
 						type="button"
 						className="link"

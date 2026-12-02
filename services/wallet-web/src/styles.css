@@ -227,7 +227,7 @@ button:disabled {
 	padding: 12px 0;
 	border-bottom: 1px solid var(--border);
 }
-.owner-row:last-of-type {
+.owner-list > .owner-row:last-child {
 	border-bottom: none;
 }
 .owner-head {
