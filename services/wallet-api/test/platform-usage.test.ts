@@ -43,6 +43,7 @@ beforeAll(async () => {
 		reason: string | null,
 		ageDays: number,
 		chainId = 31337,
+		ruleResults: { rule: string; passed: boolean; detail?: string }[] = [],
 	) => ({
 		tenantId,
 		chainId,
@@ -50,6 +51,7 @@ beforeAll(async () => {
 		sender: SENDER,
 		outcome,
 		reason,
+		ruleResults,
 		createdAt: new Date(now - ageDays * DAY),
 	});
 	await ctx.db.insert(sponsorshipDecisions).values([
@@ -59,6 +61,15 @@ beforeAll(async () => {
 		decision(idA, "refused", "insufficient-balance", 3),
 		decision(idB, "refused", "temporarily-unavailable", 1),
 		decision(idB, "refused", "sponsorship-disabled", 1),
+		// the chain's paymaster has not registered the tenant: the platform's to fix
+		decision(idB, "refused", "sponsorship-disabled", 1, 31337, [
+			{ rule: "sponsorship-enabled", passed: true },
+			{
+				rule: "paymaster-tenant",
+				passed: false,
+				detail: "not registered on the paymaster",
+			},
+		]),
 		// outside the default seven days, and on another chain: neither counts
 		decision(idA, "allowed", null, 10),
 		decision(idB, "allowed", null, 1, 31338),
@@ -119,14 +130,14 @@ describe("GET /v1/platform/usage", () => {
 		expect(body.total).toEqual({
 			decisions: {
 				allowed: 2,
-				refused: 4,
-				// sponsorship-disabled is the tenant's own switch
-				refusedBy: { rules: 2, funds: 1, platform: 1, other: 0 },
+				refused: 5,
+				// sponsorship-disabled is the tenant's own switch, unless the paymaster refused it
+				refusedBy: { rules: 2, funds: 1, platform: 2, other: 0 },
 				byReason: {
 					"contract-not-allowed": 1,
 					"insufficient-balance": 1,
 					"temporarily-unavailable": 1,
-					"sponsorship-disabled": 1,
+					"sponsorship-disabled": 2,
 				},
 			},
 			settled: 3,
@@ -152,7 +163,7 @@ describe("GET /v1/platform/usage", () => {
 			gasWei: "2000",
 		});
 		expect(bySlug[TENANT_B.slug].decisions.refusedBy).toMatchObject({
-			platform: 1,
+			platform: 2,
 			rules: 1,
 		});
 	});
@@ -255,6 +266,7 @@ describe("refusalCategory", () => {
 	it("puts a tenant's rules, its own switch and its funds apart from the platform's outages", () => {
 		expect(refusalCategory("function-not-allowed")).toBe("rules");
 		expect(refusalCategory("sponsorship-disabled")).toBe("rules");
+		expect(refusalCategory("sponsorship-disabled", true)).toBe("platform");
 		expect(refusalCategory("tenant-in-deficit")).toBe("funds");
 		expect(refusalCategory("temporarily-unavailable")).toBe("platform");
 		expect(refusalCategory("not-your-wallet")).toBe("other");
