@@ -18,7 +18,7 @@ finalize (developer confirms)
   └─ 4. CI green + `pr-ledger ready` ──▶ gh pr ready
 ```
 
-Design and rules: `openspec/changes/automate-pr-pipeline/design.md` (after archive: `openspec/specs/pr-automation`).
+Rules: `openspec/specs/pr-automation/spec.md`. Design: `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`.
 Hook script: `.claude/hooks/pr-pipeline.mjs`. Ledger: `scripts/pr-ledger.mjs`.
 
 **Off switch:** label `ai-pipeline:off` on the PR, or `GIANO_PR_PIPELINE=off` in the environment. With either, do
