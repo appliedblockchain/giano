@@ -28,11 +28,12 @@ import {
 	explicitLease,
 	firstWake,
 	foreignCommits,
+	headMovers,
 	isForce,
 	LOCK_TTL_MS,
 	lockLive,
 	MAX_GH_ERRORS,
-	pushTarget,
+	pushTargets,
 	shouldNudge,
 	simpleCommands,
 	statusesFor,
@@ -202,6 +203,26 @@ describe("classify", () => {
 			"x.mjs",
 		]);
 	});
+	it("sees a push behind timeout, nice and other wrappers with values", () => {
+		for (const cmd of [
+			"timeout 120 git push origin HEAD --force",
+			"timeout -k 5 -s KILL 2m git push origin HEAD --force",
+			"nice -n 10 git push origin HEAD --force",
+			"nice git push origin HEAD --force",
+			"ionice -c 2 -n 7 git push origin HEAD --force",
+			"stdbuf -o L git push origin HEAD --force",
+			"caffeinate -i -t 600 git push origin HEAD --force",
+			"env -u GIT_DIR -C . A=1 git push origin HEAD --force",
+			"sudo -u dev git push origin HEAD --force",
+			"env -- git push origin HEAD --force",
+			"xargs -n 1 git push origin HEAD --force",
+			"time -p timeout 60 git push origin HEAD --force",
+		]) {
+			const ev = classify(cmd);
+			assert.equal(ev[0]?.kind, "push", cmd);
+			assert.ok(isForce(ev[0].args), cmd);
+		}
+	});
 	it("keeps a branch selector of gh pr ready and gh pr edit", () => {
 		assert.equal(classify("gh pr ready feat/foo")[0].pr, "feat/foo");
 		assert.equal(classify("gh pr ready --repo o/r feat/foo")[0].pr, "feat/foo");
@@ -267,34 +288,67 @@ describe("classify", () => {
 	});
 });
 
-describe("pushTarget", () => {
+describe("pushTargets", () => {
 	it("defaults to the current branch and HEAD", () =>
-		assert.deepEqual(pushTarget([]), { branch: null, source: "HEAD" }));
+		assert.deepEqual(pushTargets([]), [{ branch: null, source: "HEAD" }]));
 	it("uses the destination of a refspec", () => {
-		assert.deepEqual(pushTarget(["origin", "HEAD:refs/heads/feat/x"]), {
-			branch: "feat/x",
-			source: "HEAD",
-		});
-		assert.deepEqual(pushTarget(["-u", "origin", "feat"]), {
-			branch: "feat",
-			source: "feat",
-		});
-		assert.deepEqual(pushTarget(["origin", "+wip:feat"]), {
-			branch: "feat",
-			source: "wip",
-		});
+		assert.deepEqual(pushTargets(["origin", "HEAD:refs/heads/feat/x"]), [
+			{ branch: "feat/x", source: "HEAD" },
+		]);
+		assert.deepEqual(pushTargets(["-u", "origin", "feat"]), [
+			{ branch: "feat", source: "feat" },
+		]);
+		assert.deepEqual(pushTargets(["origin", "+wip:feat"]), [
+			{ branch: "feat", source: "wip" },
+		]);
 	});
+	it("returns every refspec of a push, not only the last", () =>
+		assert.deepEqual(
+			pushTargets(["origin", "HEAD:feat/x", "v1:refs/tags/v1", "other:feat/y"]),
+			[
+				{ branch: "feat/x", source: "HEAD" },
+				{ branch: "feat/y", source: "other" },
+			],
+		));
 	it("skips tags, deletes and mass pushes", () => {
-		assert.deepEqual(pushTarget(["origin", "--tags"]), { skip: true });
-		assert.deepEqual(pushTarget(["origin", ":old"]), { skip: true });
-		assert.deepEqual(pushTarget(["origin", "v1:refs/tags/v1"]), { skip: true });
-		assert.deepEqual(pushTarget(["--delete", "origin", "x"]), { skip: true });
+		assert.deepEqual(pushTargets(["origin", "--tags"]), []);
+		assert.deepEqual(pushTargets(["origin", ":old"]), []);
+		assert.deepEqual(pushTargets(["origin", "v1:refs/tags/v1"]), []);
+		assert.deepEqual(pushTargets(["--delete", "origin", "x"]), []);
+		assert.deepEqual(pushTargets(["--all", "origin"]), []);
 	});
+	it("keeps the branches of a push that also sends tags", () =>
+		assert.deepEqual(pushTargets(["--tags", "origin", "HEAD:feat"]), [
+			{ branch: "feat", source: "HEAD" },
+		]));
 	it("skips the value of -o", () =>
 		assert.deepEqual(
-			pushTarget(["-o", "ci.skip", "origin", "feat"]).branch,
+			pushTargets(["-o", "ci.skip", "origin", "feat"])[0].branch,
 			"feat",
 		));
+});
+
+describe("headMovers", () => {
+	it("finds commits, amends, rebases and resets beside a push", () => {
+		assert.deepEqual(headMovers("git commit -am fix && git push"), [
+			"git commit",
+		]);
+		assert.deepEqual(
+			headMovers("git commit --amend --no-edit; git push origin HEAD:feat"),
+			["git commit"],
+		);
+		assert.deepEqual(
+			headMovers('bash -c "git -C wt rebase origin/feat && git push"'),
+			["git rebase"],
+		);
+		assert.deepEqual(headMovers("timeout 60 git reset --hard x"), [
+			"git reset",
+		]);
+	});
+	it("ignores pushes, reads and look-alikes", () => {
+		assert.deepEqual(headMovers("git fetch && git status && git push"), []);
+		assert.deepEqual(headMovers('echo "git commit" && git push'), []);
+	});
 });
 
 describe("GitHub state decisions", () => {
@@ -928,6 +982,7 @@ const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
 else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success" }]]));
 else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
+else if (a[0] === "api" && /\\/pulls\\/\\d+\\/files/.test(a.join(" "))) process.stdout.write(JSON.stringify([[{ filename: "a.txt" }]]));
 else { process.stderr.write("unexpected: " + a.join(" ")); process.exit(1); }
 `,
 	);
@@ -1144,6 +1199,7 @@ describe("pre-bash ready gate", () => {
 			baseRefName: "main",
 			labels: [],
 			url: "u",
+			changedFiles: 1,
 			...prOver,
 		};
 		return { work, head, path: fakeGh(prJson, [ledgerComment(entries(head))]) };
@@ -1768,6 +1824,37 @@ describe("pre-bash local CI and agent guards", () => {
 			),
 			null,
 		);
+	});
+	it("denies an agent's push in the same call as a commit", () => {
+		const { work } = withRunner();
+		writeFileSync(join(work, ".stamp-ok"), "");
+		for (const command of [
+			"git commit -am fix && git push origin HEAD:refs/heads/feat",
+			"git commit --amend --no-edit; timeout 60 git push",
+		]) {
+			const d = push(work, command, { agent_id: "a1" });
+			assert.equal(d?.permissionDecision, "deny", command);
+			assert.match(d.permissionDecisionReason, /Bash call of its own/);
+		}
+		assert.equal(
+			push(work, "git commit -am fix && git push"),
+			null,
+			"the developer's own push is not affected",
+		);
+	});
+	it("checks every branch of an agent's multi-refspec push", () => {
+		const { work } = withRunner();
+		writeFileSync(join(work, ".stamp-ok"), "");
+		writeFileSync(join(work, "unrelated.ts"), "x\n");
+		git(work, "add", "unrelated.ts");
+		git(work, "commit", "-qm", "fix: something");
+		const d = push(
+			work,
+			"git push origin HEAD:refs/heads/feat HEAD~1:refs/heads/other",
+			{ agent_id: "a1" },
+		);
+		assert.equal(d?.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /unrelated\.ts/);
 	});
 	it("does not apply the agent guards to the developer's push", () => {
 		const { work } = withRunner();

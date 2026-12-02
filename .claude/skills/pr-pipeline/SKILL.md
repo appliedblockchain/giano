@@ -168,7 +168,8 @@ Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never 
 pushing, run `node scripts/ci-local.mjs` (quick tier) in your worktree; push only after it passes. Before committing a
 fix, run `node scripts/pr-guards.mjs scope --remote-branch <branch>` and
 `node scripts/pr-guards.mjs test-guard --remote-branch <branch>`: the pre-push hook runs both on your push and denies
-it on any finding. Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push: the hook denies it. If the push is rejected, `git fetch` and
+it on any finding. Push with `git push origin HEAD:refs/heads/<branch>`, as a Bash call of its own: the hook denies
+an agent's push in the same call as a commit, rebase or reset, whose commits its checks could not see. Never force-push: the hook denies it. If the push is rejected, `git fetch` and
 `git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a
 push, and after a CI re-run (no hook sees either), end your report with the line
 `node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.

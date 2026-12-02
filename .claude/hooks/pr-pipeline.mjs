@@ -214,8 +214,8 @@ const GIT_GLOBAL_WITH_VALUE = new Set([
 	"--namespace",
 ]);
 
-/** For `git [globals] push ...`: `{ cwd, args }`, or null. */
-function gitPush(argv) {
+/** For `git [globals] <sub> ...`: `{ sub, cwd, args }`, or null. */
+function gitCommand(argv) {
 	if (argv[0] !== "git") return null;
 	let i = 1;
 	let cwd = null;
@@ -223,7 +223,52 @@ function gitPush(argv) {
 		if (argv[i] === "-C") cwd = argv[i + 1];
 		i += GIT_GLOBAL_WITH_VALUE.has(argv[i]) ? 2 : 1;
 	}
-	return argv[i] === "push" ? { cwd, args: argv.slice(i + 1) } : null;
+	return i < argv.length
+		? { sub: argv[i], cwd, args: argv.slice(i + 1) }
+		: null;
+}
+
+/** For `git [globals] push ...`: `{ cwd, args }`, or null. */
+function gitPush(argv) {
+	const g = gitCommand(argv);
+	return g?.sub === "push" ? { cwd: g.cwd, args: g.args } : null;
+}
+
+/** git commands that make a commit or move HEAD or a branch. */
+const HEAD_MOVERS = new Set([
+	"commit",
+	"merge",
+	"rebase",
+	"reset",
+	"cherry-pick",
+	"revert",
+	"am",
+	"pull",
+	"checkout",
+	"switch",
+	"update-ref",
+	"branch",
+]);
+
+/**
+ * The git commands in a command line that make a commit or move HEAD or a branch (`git commit`,
+ * `git rebase`, ...), also inside `bash -c`. The pre-bash checks run before the command, so they
+ * cannot see a commit that the same command makes before it pushes.
+ */
+export function headMovers(command) {
+	const found = [];
+	for (const raw of simpleCommands(command)) {
+		const argv = unwrap(raw);
+		if (SHELLS.has(argv[0])) {
+			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
+			if (c > 0 && argv[c + 1] !== undefined)
+				found.push(...headMovers(argv[c + 1]));
+			continue;
+		}
+		const g = gitCommand(argv);
+		if (g && HEAD_MOVERS.has(g.sub)) found.push(`git ${g.sub}`);
+	}
+	return found;
 }
 
 /** The PR selector of a `gh pr <sub>` command: a number (also from a PR URL), a branch, or null. */
@@ -290,14 +335,85 @@ function chdir(base, dir) {
 	return isAbsolute(expanded) ? expanded : join(base ?? ".", expanded);
 }
 
-const WRAPPERS = new Set([
-	"command",
-	"builtin",
-	"exec",
-	"nohup",
-	"time",
-	"sudo",
-]);
+/**
+ * Commands that run the command after them: the options that take a value as the next word, whether
+ * `NAME=value` words may come before the command (env), and how many positional words precede it
+ * (timeout's duration).
+ */
+const WRAPPERS = {
+	command: {},
+	builtin: {},
+	exec: { values: ["-a"] },
+	nohup: {},
+	time: { values: ["-f", "-o", "--format", "--output"] },
+	sudo: {
+		values: [
+			"-u",
+			"-g",
+			"-C",
+			"-D",
+			"-h",
+			"-p",
+			"-r",
+			"-t",
+			"-T",
+			"-U",
+			"--user",
+			"--group",
+			"--close-from",
+			"--chdir",
+			"--host",
+			"--prompt",
+			"--role",
+			"--type",
+			"--command-timeout",
+			"--other-user",
+		],
+	},
+	env: {
+		values: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+		assignments: true,
+	},
+	timeout: {
+		values: ["-s", "-k", "--signal", "--kill-after"],
+		positionals: 1,
+	},
+	nice: { values: ["-n", "--adjustment"] },
+	ionice: {
+		values: [
+			"-c",
+			"-n",
+			"-p",
+			"-P",
+			"-u",
+			"--class",
+			"--classdata",
+			"--pid",
+			"--pgid",
+			"--uid",
+		],
+	},
+	stdbuf: { values: ["-i", "-o", "-e", "--input", "--output", "--error"] },
+	caffeinate: { values: ["-t", "-w"] },
+	xargs: {
+		values: [
+			"-a",
+			"-d",
+			"-E",
+			"-I",
+			"-L",
+			"-n",
+			"-P",
+			"-s",
+			"--arg-file",
+			"--delimiter",
+			"--max-args",
+			"--max-chars",
+			"--max-procs",
+			"--process-slot-var",
+		],
+	},
+};
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
 /** Shell words that may stand before a command: `if gh pr ready 7; then …`, `while …; do git push`. */
 const KEYWORDS = new Set([
@@ -313,24 +429,29 @@ const KEYWORDS = new Set([
 ]);
 
 /**
- * The command a simple command runs, without wrappers (`env A=1`, `command`, `time`, `nohup`,
- * ...) and shell keywords (`if`, `then`, `do`, `!`, ...), with `gh` and `git` named by their
- * basename (`/opt/homebrew/bin/gh`).
+ * The command a simple command runs, without wrappers (`env -u X A=1`, `timeout 60`, `nice -n 5`,
+ * `command`, `time`, `nohup`, ...) and shell keywords (`if`, `then`, `do`, `!`, ...), with `gh` and
+ * `git` named by their basename (`/opt/homebrew/bin/gh`).
  */
 export function unwrap(argv) {
 	let a = argv;
 	for (;;) {
 		const name = basename(a[0] ?? "");
 		let i = 1;
-		if (name === "env")
-			while (
-				i < a.length &&
-				(a[i].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(a[i]))
-			)
-				i++;
-		else if (WRAPPERS.has(name))
-			while (i < a.length && a[i].startsWith("-")) i++;
-		else if (!KEYWORDS.has(a[0])) break;
+		const w = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
+		if (w) {
+			while (i < a.length) {
+				const word = a[i];
+				if (word === "--") {
+					i++;
+					break;
+				}
+				if (word.startsWith("-")) i += w.values?.includes(word) ? 2 : 1;
+				else if (w.assignments && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) i++;
+				else break;
+			}
+			i += w.positionals ?? 0;
+		} else if (!KEYWORDS.has(a[0])) break;
 		a = a.slice(i);
 	}
 	const name = basename(a[0] ?? "");
@@ -413,16 +534,13 @@ export function classify(command, startDir = null) {
 }
 
 /**
- * The branch a `git push` updates: the destination of the last refspec, or null for the current
- * branch. Tags, deletes and `--all`/`--mirror` pushes are not branch updates (`{ skip: true }`).
+ * The branches a `git push` updates: one `{ branch, source }` per refspec, in order (branch null:
+ * the current branch). Tags and deletes are not branch updates and are left out; an `--all` or
+ * `--mirror` push gives none.
  */
-export function pushTarget(args) {
-	if (
-		args.some((a) =>
-			["--all", "--mirror", "--tags", "--delete", "-d"].includes(a),
-		)
-	)
-		return { skip: true };
+export function pushTargets(args) {
+	if (args.some((a) => ["--all", "--mirror", "--delete", "-d"].includes(a)))
+		return [];
 	const positional = [];
 	for (let i = 0; i < args.length; i++) {
 		if (args[i].startsWith("-")) {
@@ -437,13 +555,19 @@ export function pushTarget(args) {
 		positional.push(args[i]);
 	}
 	const refspecs = positional.slice(1);
-	if (refspecs.length === 0) return { branch: null, source: "HEAD" };
-	const spec = refspecs[refspecs.length - 1].replace(/^\+/, "");
-	if (spec.startsWith(":")) return { skip: true };
-	const [src, dst = src] = spec.split(":");
-	if (dst.startsWith("refs/tags/")) return { skip: true };
-	const branch = dst.replace(/^refs\/heads\//, "");
-	return { branch: branch === "HEAD" ? null : branch, source: src };
+	// `git push --tags` with no refspec pushes the tags only.
+	if (refspecs.length === 0)
+		return args.includes("--tags") ? [] : [{ branch: null, source: "HEAD" }];
+	const targets = [];
+	for (const refspec of refspecs) {
+		const spec = refspec.replace(/^\+/, "");
+		if (spec.startsWith(":")) continue;
+		const [src, dst = src] = spec.split(":");
+		if (dst.startsWith("refs/tags/")) continue;
+		const branch = dst.replace(/^refs\/heads\//, "");
+		targets.push({ branch: branch === "HEAD" ? null : branch, source: src });
+	}
+	return targets;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -910,33 +1034,36 @@ async function onWait(input) {
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		const home = waitHome(where);
 		if (ev.kind === "push" || (ev.kind === "arm" && ev.stage === "ci")) {
-			let pr;
-			if (ev.kind === "arm") pr = prView(ev.pr, where);
-			else {
-				const target = pushTarget(ev.args);
-				if (target.skip) continue;
-				pr = prView(target.branch ?? currentBranch(where), where);
-				if (pr)
-					pr.pushed = tryRun(
-						"git",
-						["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
-						where,
-					)?.trim();
+			// One wait per PR: every branch a push updates may have one.
+			const prs =
+				ev.kind === "arm"
+					? [prView(ev.pr, where)]
+					: pushTargets(ev.args).map((target) => {
+							const pr = prView(target.branch ?? currentBranch(where), where);
+							if (pr)
+								pr.pushed = tryRun(
+									"git",
+									["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
+									where,
+								)?.trim();
+							return pr;
+						});
+			for (const pr of prs) {
+				if (!pr || optedOut(pr) || seen.has(`ci ${pr.number}`)) continue;
+				seen.add(`ci ${pr.number}`);
+				jobs.push({
+					arm: `${ARM} ci ${pr.number}`,
+					run: () =>
+						ciWait({
+							number: pr.number,
+							sha: pr.pushed || pr.headRefOid,
+							cwd: home,
+							nudge: nudgeFor(home),
+							finalizing: (n) =>
+								existsSync(join(stateDir(home), `${n}.finalizing`)),
+						}),
+				});
 			}
-			if (!pr || optedOut(pr) || seen.has(`ci ${pr.number}`)) continue;
-			seen.add(`ci ${pr.number}`);
-			jobs.push({
-				arm: `${ARM} ci ${pr.number}`,
-				run: () =>
-					ciWait({
-						number: pr.number,
-						sha: pr.pushed || pr.headRefOid,
-						cwd: home,
-						nudge: nudgeFor(home),
-						finalizing: (n) =>
-							existsSync(join(stateDir(home), `${n}.finalizing`)),
-					}),
-			});
 		} else if (
 			ev.kind === "copilot" ||
 			(ev.kind === "arm" && ev.stage === "copilot")
@@ -1003,29 +1130,30 @@ function onPostBashFailure(
 		if (left() < 1000) break;
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		if (ev.kind === "push") {
-			const target = pushTarget(ev.args);
-			if (target.skip) continue;
-			const branch = target.branch ?? currentBranch(where);
-			if (!branch) continue;
-			const pushed = tryRun(
-				"git",
-				["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
-				where,
-			)?.trim();
-			const remote = tryRun(
-				"git",
-				["ls-remote", "origin", `refs/heads/${branch}`],
-				where,
-				left(),
-			)
-				?.trim()
-				.split(/\s/)[0];
-			if (!pushed || remote !== pushed || left() < 1000) continue;
-			const pr = prView(branch, where, left());
-			if (pr && !optedOut(pr))
-				lines.push(
-					`- the push of ${short(pushed)} to ${branch} landed: run \`${ARM} ci ${pr.number}\``,
-				);
+			for (const target of pushTargets(ev.args)) {
+				if (left() < 1000) break;
+				const branch = target.branch ?? currentBranch(where);
+				if (!branch) continue;
+				const pushed = tryRun(
+					"git",
+					["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
+					where,
+				)?.trim();
+				const remote = tryRun(
+					"git",
+					["ls-remote", "origin", `refs/heads/${branch}`],
+					where,
+					left(),
+				)
+					?.trim()
+					.split(/\s/)[0];
+				if (!pushed || remote !== pushed || left() < 1000) continue;
+				const pr = prView(branch, where, left());
+				if (pr && !optedOut(pr))
+					lines.push(
+						`- the push of ${short(pushed)} to ${branch} landed: run \`${ARM} ci ${pr.number}\``,
+					);
+			}
 		} else if (ev.kind === "copilot") {
 			const pr = prView(ev.pr ?? currentBranch(where), where, left());
 			if (!pr || optedOut(pr)) continue;
@@ -1068,6 +1196,15 @@ function onPreBash(
 		return {
 			deny: "[pr-pipeline] Run `gh pr ready` as a command of its own, after the push: the ready gate checks the PR's head on GitHub before the command runs, and this push changes it.",
 		};
+	// The local CI check and an agent's scope and test guards look at the commits as they are before
+	// the command runs; a commit the same command makes before it pushes would go unchecked.
+	if (input.agent_id && push >= 0) {
+		const movers = [...new Set(headMovers(input.tool_input?.command ?? ""))];
+		if (movers.length)
+			return {
+				deny: `[pr-pipeline] Push in a Bash call of its own. This command also runs ${movers.join(", ")}, and the push checks run before the command, so they would not see what it commits. Run that first, then the local CI and the guards, then \`git push\` alone.`,
+			};
+	}
 	// A Copilot request: remember when the command started, so the wait counts reviews from then.
 	if (input.tool_use_id && events.some((e) => e.kind === "copilot"))
 		try {
@@ -1088,49 +1225,47 @@ function onPreBash(
 			const deny = pushChecks(ev, where, input, env, slice);
 			if (deny) return { deny };
 		}
-		if (ev.kind === "push" && !input.agent_id) {
-			const target = pushTarget(ev.args);
-			if (target.skip) continue;
-			// A lease naming the exact remote commit it replaces is a deliberate, approved rewrite (a
-			// rebase the developer agreed to force-push): git itself refuses it if the remote moved.
-			if (explicitLease(ev.args)) continue;
-			const branch = target.branch ?? currentBranch(where);
-			if (!branch || slice() < 1000) continue; // out of time: the guard fails open
-			tryRun("git", ["fetch", "-q", "origin", branch], where, slice());
-			if (
-				slice() < 1000 ||
-				tryRun(
-					"git",
-					["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`],
-					where,
-				) === null
-			)
-				continue;
-			const foreign = foreignCommits(
-				tryRun(
-					"git",
-					["cherry", target.source, `origin/${branch}`],
-					where,
-					Math.max(1000, slice()),
-				) ?? "",
-			);
-			// The label opt-out lifts the guard too; look it up only when the guard would deny.
-			const pr =
-				foreign.length && slice() >= 1000
-					? prView(branch, where, slice())
-					: null;
-			if (foreign.length && !(pr && optedOut(pr))) {
-				const log = foreign
-					.map(
-						(c) =>
-							`- ${tryRun("git", ["log", "-1", "--format=%h %s (%an)", c], where)?.trim() ?? c}`,
-					)
-					.join("\n");
-				return {
-					deny: `[pr-pipeline] origin/${branch} has ${foreign.length} commit(s) that are not in your branch, probably pushed by a pipeline agent:\n${log}\nRun \`git pull --rebase\` and push again. Do not force-push.`,
-				};
+		// A lease naming the exact remote commit it replaces is a deliberate, approved rewrite (a
+		// rebase the developer agreed to force-push): git itself refuses it if the remote moved.
+		if (ev.kind === "push" && !input.agent_id && !explicitLease(ev.args))
+			for (const target of pushTargets(ev.args)) {
+				const branch = target.branch ?? currentBranch(where);
+				if (!branch || slice() < 1000) continue; // out of time: the guard fails open
+				tryRun("git", ["fetch", "-q", "origin", branch], where, slice());
+				if (
+					slice() < 1000 ||
+					tryRun(
+						"git",
+						["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`],
+						where,
+					) === null
+				)
+					continue;
+				const foreign = foreignCommits(
+					tryRun(
+						"git",
+						["cherry", target.source, `origin/${branch}`],
+						where,
+						Math.max(1000, slice()),
+					) ?? "",
+				);
+				// The label opt-out lifts the guard too; look it up only when the guard would deny.
+				const pr =
+					foreign.length && slice() >= 1000
+						? prView(branch, where, slice())
+						: null;
+				if (foreign.length && !(pr && optedOut(pr))) {
+					const log = foreign
+						.map(
+							(c) =>
+								`- ${tryRun("git", ["log", "-1", "--format=%h %s (%an)", c], where)?.trim() ?? c}`,
+						)
+						.join("\n");
+					return {
+						deny: `[pr-pipeline] origin/${branch} has ${foreign.length} commit(s) that are not in your branch, probably pushed by a pipeline agent:\n${log}\nRun \`git pull --rebase\` and push again. Do not force-push.`,
+					};
+				}
 			}
-		}
 		if (ev.kind === "ready" && !ev.undo) {
 			if (process.env.GIANO_PR_PIPELINE === "off") continue;
 			// Unlike the push guard and the waits, the gate fails closed: a check that errors or
@@ -1149,16 +1284,25 @@ function onPreBash(
 /**
  * The checks every push gets before it runs (openspec pr-pipeline-guardrails): a passing local
  * quick-tier run on the pushed tree (D3), and for a subagent's push the scope and test-integrity
- * guards (D6, D7). Returns a deny reason or null. A repository without `scripts/ci-local.mjs` (a
- * branch from before local CI) skips the local CI check.
+ * guards (D6, D7), for every branch the push updates. Returns a deny reason or null. A repository
+ * without `scripts/ci-local.mjs` (a branch from before local CI) skips the local CI check.
  */
 function pushChecks(ev, where, input, env, slice) {
-	const target = pushTarget(ev.args);
-	if (target.skip) return null;
+	const targets = pushTargets(ev.args);
+	if (!targets.length) return null;
 	if (input.agent_id && isForce(ev.args))
 		return "[pr-pipeline] Pipeline agents never force-push. Rebase onto the remote branch and push normally, or report to the developer.";
 	const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
 	if (!top) return null;
+	for (const target of targets) {
+		const deny = targetChecks(target, where, top, input, env, slice);
+		if (deny) return deny;
+	}
+	return null;
+}
+
+/** pushChecks for one branch the push updates. */
+function targetChecks(target, where, top, input, env, slice) {
 	const runner = join(top, "scripts", "ci-local.mjs");
 	if (!escaped(env, "GIANO_LOCAL_CI", "skip") && existsSync(runner)) {
 		const r = spawnSync(
@@ -1218,57 +1362,69 @@ export function statusesFor(stamp) {
 	);
 }
 
-function postLocalCiStatus(input) {
+/** Time the post-bash hook may spend posting statuses, below its 30 s timeout in .claude/settings.json. */
+export const POST_BASH_BUDGET_MS = 20_000;
+
+/**
+ * Post the local CI statuses of every commit a push in the command updated a branch to. Each step
+ * stops at `deadline`, so the hook ends before Claude Code kills it; `local-ci/full`, which the ready
+ * gate needs, is posted first.
+ */
+function postLocalCiStatus(
+	input,
+	deadline = Date.now() - process.uptime() * 1000 + POST_BASH_BUDGET_MS,
+) {
+	const left = () => Math.min(8_000, deadline - Date.now());
 	for (const ev of classify(input.tool_input?.command ?? "")) {
 		if (ev.kind !== "push") continue;
-		const target = pushTarget(ev.args);
-		if (target.skip) continue;
 		const where = ev.cwd ? resolve(input.cwd, ev.cwd) : input.cwd;
 		const top = tryRun("git", ["rev-parse", "--show-toplevel"], where)?.trim();
 		const runner = top && join(top, "scripts", "ci-local.mjs");
 		if (!runner || !existsSync(runner)) continue;
-		const sha = tryRun(
-			"git",
-			["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
-			where,
-		)?.trim();
-		if (!sha) continue;
-		let stamp = null;
-		for (const tier of ["full", "quick"]) {
-			const r = spawnSync(
-				process.execPath,
-				[runner, "verify", "--tier", tier, "--rev", sha, "--json"],
-				{
-					cwd: where,
-					encoding: "utf8",
-					timeout: 8000,
-				},
-			);
-			if (r.status === 0) {
-				try {
-					stamp = JSON.parse(r.stdout);
-				} catch {}
-				break;
+		for (const target of pushTargets(ev.args)) {
+			if (left() < 1000) return;
+			const sha = tryRun(
+				"git",
+				["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
+				where,
+			)?.trim();
+			if (!sha) continue;
+			let stamp = null;
+			for (const tier of ["full", "quick"]) {
+				if (left() < 1000) return;
+				const r = spawnSync(
+					process.execPath,
+					[runner, "verify", "--tier", tier, "--rev", sha, "--json"],
+					{ cwd: where, encoding: "utf8", timeout: left() },
+				);
+				if (r.status === 0) {
+					try {
+						stamp = JSON.parse(r.stdout);
+					} catch {}
+					break;
+				}
+			}
+			for (const st of statusesFor(stamp).reverse()) {
+				if (left() < 1000) return;
+				tryRun(
+					"gh",
+					[
+						"api",
+						"-X",
+						"POST",
+						`repos/{owner}/{repo}/statuses/${sha}`,
+						"-f",
+						`state=${st.state}`,
+						"-f",
+						`context=${st.context}`,
+						"-f",
+						`description=${st.description}`,
+					],
+					where,
+					left(),
+				);
 			}
 		}
-		for (const st of statusesFor(stamp))
-			tryRun(
-				"gh",
-				[
-					"api",
-					"-X",
-					"POST",
-					`repos/{owner}/{repo}/statuses/${sha}`,
-					"-f",
-					`state=${st.state}`,
-					"-f",
-					`context=${st.context}`,
-					"-f",
-					`description=${st.description}`,
-				],
-				where,
-				8000,
-			);
 	}
 }
 
@@ -1459,12 +1615,15 @@ async function main([event, ...rest]) {
 		if (event === "publish-local-ci") {
 			// Post local-ci/<tier> for a pushed commit whose tree has a stamp (default HEAD), e.g.
 			// after a full-tier run on a head an agent already pushed.
-			postLocalCiStatus({
-				cwd,
-				tool_input: {
-					command: `git push origin ${rest[0] ?? "HEAD"}:refs/heads/x`,
+			postLocalCiStatus(
+				{
+					cwd,
+					tool_input: {
+						command: `git push origin ${rest[0] ?? "HEAD"}:refs/heads/x`,
+					},
 				},
-			});
+				Date.now() + 60_000, // a command, not a hook: no hook timeout to stay under
+			);
 			console.log(
 				`published the local CI status of ${rest[0] ?? "HEAD"}, if it has a stamp`,
 			);
