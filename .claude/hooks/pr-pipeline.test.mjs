@@ -1375,6 +1375,67 @@ describe("pre-bash ready gate", () => {
 		assert.ok(ledgerComment([]).body.startsWith(LEDGER_MARKER)));
 });
 
+describe("post-bash-failure", () => {
+	const prJson = {
+		number: 7,
+		state: "OPEN",
+		isDraft: true,
+		headRefOid: "x",
+		headRefName: "feat",
+		baseRefName: "main",
+		labels: [],
+		url: "u",
+	};
+	const context = (r) =>
+		r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
+	const failed = (work, command, over = {}) =>
+		hook(
+			"post-bash-failure",
+			{ cwd: work, tool_input: { command }, ...over },
+			{ path: fakeGh(prJson) },
+		);
+	function committed() {
+		const { work } = repoWithRemote();
+		writeFileSync(join(work, "c.txt"), "c\n");
+		git(work, "add", "-A");
+		git(work, "commit", "-qm", "work");
+		return work;
+	}
+
+	it("asks for the arm line when the push landed", () => {
+		const work = committed();
+		git(work, "push", "-q");
+		const r = failed(work, "git push && npm test");
+		assert.equal(r.status, 0);
+		const c = context(r);
+		assert.equal(c.hookEventName, "PostToolUseFailure");
+		assert.match(
+			c.additionalContext,
+			/landed: run `node \.claude\/hooks\/pr-pipeline\.mjs arm ci 7`/,
+		);
+	});
+	it("says nothing when the push did not land", () => {
+		const work = committed();
+		assert.equal(context(failed(work, "git push && npm test")), null);
+	});
+	it("says nothing for a subagent or a command without a push", () => {
+		const work = committed();
+		git(work, "push", "-q");
+		assert.equal(
+			context(failed(work, "git push && false", { agent_id: "a1" })),
+			null,
+		);
+		assert.equal(context(failed(work, "npm test")), null);
+	});
+	it("asks to check a Copilot request", () => {
+		const work = committed();
+		const c = context(
+			failed(work, "gh pr edit 7 --add-reviewer @copilot && false"),
+		);
+		assert.match(c.additionalContext, /arm copilot 7/);
+	});
+});
+
 describe("post-bash and wait from the CLI", () => {
 	it("reminds the model to open a draft", () => {
 		const d = decision(

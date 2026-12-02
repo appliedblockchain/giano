@@ -6,6 +6,8 @@
 //   wait       PostToolUse, asyncRewake  `git push` / `arm ci`: wait for CI on the pushed commit
 //                                        `gh pr edit --add-reviewer @copilot` / `arm copilot`: wait for Copilot
 //                                        exit 0 = nothing to do (silent), exit 2 = wake the session (stderr)
+//   post-bash-failure  PostToolUseFailure, sync  a failed Bash call whose push landed, or that
+//                                        requested Copilot: ask the model to run the `arm` line
 //   pre-bash   PreToolUse, sync          `git push`: deny when the remote branch has commits we lack
 //                                        `gh pr ready`: deny until both reviews cover the head (ledger);
 //                                        this gate fails closed, everything else fails open
@@ -947,6 +949,65 @@ function onPostBash(input) {
 	return null;
 }
 
+/** Time the post-bash-failure hook may use, well below its 30 s timeout in .claude/settings.json. */
+export const POST_FAILURE_BUDGET_MS = 20_000;
+
+/**
+ * A failed Bash call fires PostToolUseFailure, not PostToolUse, so the `wait` hook never sees it;
+ * yet a push or a Copilot request earlier in the command may have gone through (`git push &&
+ * false`). Returns context asking the model to run the matching `arm` lines, or null. Quick and
+ * synchronous: it never waits itself.
+ */
+function onPostBashFailure(
+	input,
+	deadline = Date.now() - process.uptime() * 1000 + POST_FAILURE_BUDGET_MS,
+) {
+	const cwd = input.cwd;
+	const left = () => Math.min(8_000, deadline - Date.now());
+	const lines = [];
+	for (const ev of classify(input.tool_input?.command ?? "")) {
+		if (left() < 1000) break;
+		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
+		if (ev.kind === "push") {
+			const target = pushTarget(ev.args);
+			if (target.skip) continue;
+			const branch = target.branch ?? currentBranch(where);
+			if (!branch) continue;
+			const pushed = tryRun(
+				"git",
+				["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
+				where,
+			)?.trim();
+			const remote = tryRun(
+				"git",
+				["ls-remote", "origin", `refs/heads/${branch}`],
+				where,
+				left(),
+			)
+				?.trim()
+				.split(/\s/)[0];
+			if (!pushed || remote !== pushed || left() < 1000) continue;
+			const pr = prView(branch, where, left());
+			if (pr && !optedOut(pr))
+				lines.push(
+					`- the push of ${short(pushed)} to ${branch} landed: run \`${ARM} ci ${pr.number}\``,
+				);
+		} else if (ev.kind === "copilot") {
+			const pr = prView(ev.pr ?? currentBranch(where), where, left());
+			if (!pr || optedOut(pr)) continue;
+			const since = commandStart(input, cwd);
+			lines.push(
+				`- if the Copilot request for PR #${pr.number} went through (\`gh pr view ${pr.number} --json reviewRequests\` lists Copilot, or it already reviewed), run \`${ARM} copilot ${pr.number}${since ? ` --since ${since}` : ""}\``,
+			);
+		}
+	}
+	return lines.length
+		? {
+				context: `[pr-pipeline] This Bash call failed, so no wait started, but part of it went through:\n${lines.join("\n")}`,
+			}
+		: null;
+}
+
 /**
  * Time the pre-bash hook may use, from the start of the process: below the hook's 60 s timeout in
  * .claude/settings.json, because Claude Code runs the command anyway when the hook is killed.
@@ -1237,6 +1298,22 @@ async function main([event, ...rest]) {
 		return 0;
 	}
 	if (input.agent_id) return 0; // D1: waits and reminders only from the main session.
+	if (event === "post-bash-failure") {
+		let r = null;
+		try {
+			r = onPostBashFailure(input);
+		} catch {} // a hint only: fail silent
+		if (r)
+			process.stdout.write(
+				JSON.stringify({
+					hookSpecificOutput: {
+						hookEventName: "PostToolUseFailure",
+						additionalContext: r.context,
+					},
+				}),
+			);
+		return 0;
+	}
 	if (event === "post-bash") {
 		const r = onPostBash(input);
 		if (r)
