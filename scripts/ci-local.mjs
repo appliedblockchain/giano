@@ -266,7 +266,8 @@ export function systemProbes(root, shellEnv = process.env) {
 			};
 		},
 		dockerLogins() {
-			const dir = shellEnv.DOCKER_CONFIG || join(env.HOME, ".docker");
+			// The config the jobs' docker reads: they get HOME but not DOCKER_CONFIG (buildEnv).
+			const dir = join(env.HOME, ".docker");
 			try {
 				const config = JSON.parse(
 					readFileSync(join(dir, "config.json"), "utf8"),

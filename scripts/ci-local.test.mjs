@@ -25,6 +25,7 @@ import {
 	selectJobs,
 	stampPath,
 	stampSatisfies,
+	systemProbes,
 	verify,
 	versionMatches,
 	writeStamp,
@@ -331,6 +332,29 @@ test("preflight: a missing variable fails with where it comes from, never a valu
 	assert.equal(fails(r).length, 1);
 	assert.equal(fails(r)[0].subject, "GITHUB_TOKEN");
 	assert.equal(fails(r)[0].fix, "gh auth token");
+});
+
+test("preflight: reads the docker logins the jobs use, not DOCKER_CONFIG's", () => {
+	const home = mkdtempSync(join(tmpdir(), "ci-local-home-"));
+	const other = mkdtempSync(join(tmpdir(), "ci-local-docker-"));
+	mkdirSync(join(home, ".docker"));
+	writeFileSync(
+		join(home, ".docker", "config.json"),
+		JSON.stringify({ auths: { "ghcr.io": {} } }),
+	);
+	writeFileSync(
+		join(other, "config.json"),
+		JSON.stringify({ auths: { "dhi.io": {} } }),
+	);
+	assert.deepEqual(
+		systemProbes(home, { HOME: home, DOCKER_CONFIG: other }).dockerLogins(),
+		["ghcr.io"],
+	);
+	assert.equal(
+		buildEnv({ id: "j" }, { shellEnv: { HOME: home, DOCKER_CONFIG: other } })
+			.DOCKER_CONFIG,
+		undefined,
+	);
 });
 
 test("preflight: a registry without a docker login fails", () => {
