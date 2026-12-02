@@ -40,6 +40,10 @@ fix-or-ask rule. A newer push to the same branch SHALL replace the wait for the 
 - **WHEN** a second push lands on the branch before CI for the first one ends
 - **THEN** the wait for the first commit ends without waking the session
 
+#### Scenario: Push inside a failed command
+- **WHEN** Claude runs `git push && npm test`, the push lands, and the tests fail, so the whole command fails
+- **THEN** the pipeline tells the model that the push landed, and the model starts the CI wait with the `arm ci` line
+
 ### Requirement: Both reviews happen while the PR is a draft
 PRs SHALL be opened as drafts and SHALL stay drafts through the internal review and the Copilot review. The project
 treats both reviews as part of development: a PR is marked ready for review only after both are done.

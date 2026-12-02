@@ -93,3 +93,7 @@ Verify: `pnpm lint` passes, and the hook and ledger tests pass in CI.
 - [x] 7.4 Count Copilot rounds per finalize: a `finalize` ledger entry (outcome `started`) marks the start, and a second
   internal review no longer resets the count. Verify with unit tests (no reset, exhausted after a re-review, a new
   finalize, legacy ledgers, validation) and `copilot-next 379` = `request 3`.
+- [x] 7.5 After Copilot round 3 on #379: add a synchronous `post-bash-failure` hook (PostToolUseFailure, matcher
+  Bash) that asks the model to run the `arm` line when a failed command's push landed or it requested Copilot, and
+  document the remaining ledger write gap in D4 and Risks. Verify with unit tests (landed push, push not landed,
+  subagent, no push, Copilot request).

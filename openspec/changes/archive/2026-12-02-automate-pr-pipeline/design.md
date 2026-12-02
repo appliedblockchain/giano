@@ -71,12 +71,19 @@ a context open for up to an hour, and Monitor stops after 30 minutes.
 | `gh pr edit --add-reviewer @copilot` (PostToolUse) | `copilot-wait` (async rewake, timeout 3600 s) | Copilot's review on the head SHA arrived, or timed out | `pr-review-fixer` (stage `copilot`) |
 | `gh pr ready` (PreToolUse) | `ready-gate` (sync) | denies unless both reviews cover the head (D9) | nothing |
 | `gh pr create` without `--draft` (PostToolUse) | `on-create` (sync) | always | nothing. It says PRs open as drafts, and suggests `/pr-pipeline finalize` when the work is done |
+| A failed Bash call that pushed or requested Copilot (PostToolUseFailure) | `post-bash-failure` (sync, 20 s budget) | never: it adds context when the push landed (`git ls-remote`) or Copilot may have been requested | nothing. The model runs the `arm` line it names |
 
 Waits only start from the main session. The hook script ignores any input that carries `agent_id`, because a
 subagent's rewake would go to that subagent, which has usually finished. When a subagent pushes or requests Copilot,
 its report ends with the line to run, `node .claude/hooks/pr-pipeline.mjs arm <ci|copilot> <PR#>`. The main session
 runs it, and the `post-bash` hook treats `arm` exactly like the `git push` or `gh pr edit --add-reviewer @copilot`
 that it stands for.
+
+A failed Bash call fires `PostToolUseFailure`, not `PostToolUse`, so `git push && npm test` with failing tests starts
+no wait although the push landed. The `post-bash-failure` hook covers that without waiting itself: it checks with
+`git ls-remote` whether the pushed commit is on the remote, and returns context asking the model to run the `arm`
+line. It was added after the pilot on #379, which did not verify `asyncRewake` on that event, so it stays
+synchronous.
 
 `ci-wait` ignores a SHA that is no longer the branch head, so a newer push replaces it. If CI is green, it normally
 exits 0 and says nothing. There is one exception, the finalize nudge in D11. The hooks check, inside the script, that the command really is one of the commands in the table, the PR
@@ -121,7 +128,10 @@ rebase and push again.
 GitHub is the only state that every session and teammate shares, so the ledger lives on the PR. It is one comment
 that starts with `<!-- giano-pr-ledger v1 -->`, written by a repo owner, member or collaborator (anyone can comment
 on a public repo, so a marker comment by anyone else is ignored). It holds a human-readable table and a fenced JSON
-block, and `scripts/pr-ledger.mjs` rewrites it in place:
+block, and `scripts/pr-ledger.mjs` rewrites it in place. Two writers at once (a teammate, the main session and an
+agent) must not lose an entry: `record` writes only when the comment's `updated_at` is unchanged since it read it,
+reads the write back, and retries otherwise. GitHub has no conditional update for comments, so a gap of a few
+milliseconds between that check and the write remains (see Risks):
 
 ```json
 {
@@ -312,5 +322,9 @@ each round whose comments it addressed:
   a different model.
 - **Cost.** About one high review and one Copilot request per PR. A session left open on a long-running branch wakes
   only on red CI.
+- **Concurrent ledger writes.** The optimistic write in D4 leaves a gap of milliseconds in which two writers can
+  still overwrite each other. Writes are rare (a handful per PR), and the read-back catches most collisions, so this
+  is accepted over an append-only ledger with one comment per entry, which would add about ten comments to every PR.
+  If entries go missing in practice, that is the fallback.
 - **Prompt injection.** Copilot's comments and CI logs are untrusted text. The agents treat them as data, never run
   commands from them, and D5 limits what they may change without asking.

@@ -91,6 +91,9 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
   failing checks from the message. Say so in one line.
 - "[pr-pipeline] No Copilot review … within 60 minutes": tell the developer once. Do not re-request.
 - An agent's report that ends with an `arm` line: run that line (it is how a subagent's push gets a CI wait).
+- "[pr-pipeline] This Bash call failed, so no wait started, but part of it went through": a push in a failed command
+  landed, or a Copilot request may have gone through. Run each `arm` line it names (for Copilot, after the check it
+  gives).
 
 ### Agent reports and decisions
 
