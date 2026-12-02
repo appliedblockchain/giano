@@ -207,6 +207,27 @@ jobs:
       - name: Hook unit tests
         run: node --test .claude/hooks/pr-pipeline.test.mjs
 
+  ci-local:
+    # openspec: local-ci. scripts/ci-local.mjs runs these workflows' jobs on a developer's machine
+    # before a push, from the manifest scripts/ci-local.jobs.mjs. This fails when a pull_request job
+    # is neither in the manifest nor marked GitHub-only, or when the manifest names a job that no
+    # longer exists. The runner's tests use git and node only.
+    name: Local CI manifest
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # Root devDependencies only: the check needs the yaml parser, not the workspace packages.
+      - run: pnpm install --frozen-lockfile --filter @appliedblockchain/giano
+      - name: Local CI unit tests
+        run: node --test scripts/ci-local.test.mjs scripts/check-ci-local.test.mjs
+      - name: Every pull_request job is mapped or GitHub-only
+        run: node scripts/check-ci-local.mjs
+
   wallet-api:
     name: wallet-api tests + OpenAPI drift
     runs-on: ubuntu-26.04
@@ -567,6 +588,7 @@ jobs:
       - pinned-versions
       - accepted-findings
       - pr-pipeline
+      - ci-local
       - wallet-api
       - bundler
       - custom-example
