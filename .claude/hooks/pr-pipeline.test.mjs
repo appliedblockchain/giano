@@ -19,6 +19,7 @@ import {
 	ciState,
 	ciWait,
 	classify,
+	commandStart,
 	copilotRequestedAt,
 	copilotReview,
 	copilotVerdict,
@@ -163,6 +164,20 @@ describe("classify", () => {
 		assert.deepEqual(kinds('git commit -m "git push later"'), []);
 		assert.deepEqual(kinds("git push-something"), []);
 		assert.deepEqual(kinds("gh pr view 5"), []);
+	});
+	it("sees commands behind shell keywords", () => {
+		for (const cmd of [
+			"if gh pr ready 7; then echo ready; fi",
+			"if true; then gh pr ready 7; fi",
+			"while false; do gh pr ready 7; done",
+			"! gh pr ready 7",
+			"{ gh pr ready 7; }",
+		])
+			assert.equal(classify(cmd).find((e) => e.kind === "ready")?.pr, 7, cmd);
+		assert.equal(
+			classify("if git push origin feat; then echo ok; fi")[0].kind,
+			"push",
+		);
 	});
 	it("sees through wrappers, paths and nested shells", () => {
 		for (const cmd of [
@@ -724,6 +739,43 @@ describe("copilotWait", () => {
 		submitted_at: new Date(at).toISOString(),
 		body: "### x",
 	});
+	it("finds a review that is already there before the deadline counts", async () => {
+		const since = 0;
+		const c = clock();
+		c.now = () => COPILOT_DEADLINE_MS + 5 * 60_000; // re-armed long after the request
+		const r = await copilotWait({
+			number: 7,
+			since,
+			...c,
+			poll: async () => assert.fail("looked before waiting"),
+			view: () => pr(),
+			reviews: () => [
+				{
+					id: 56,
+					commit_id: SHA,
+					user: { login: COPILOT_BOT },
+					submitted_at: new Date(3 * 60_000).toISOString(),
+					body: "### ok",
+				},
+			],
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /review 56\)/);
+	});
+	it("counts a direct request from when its command started", () => {
+		const { work } = repoWithRemote();
+		const input = { tool_use_id: "toolu_01/x", cwd: work };
+		const r = hook("pre-bash", {
+			...input,
+			tool_input: {
+				command: "gh pr edit 7 --add-reviewer @copilot && sleep 1",
+			},
+		});
+		assert.equal(r.status, 0);
+		const at = commandStart(input, work);
+		assert.ok(at > Date.now() - 60_000 && at <= Date.now(), String(at));
+		assert.equal(commandStart(input, work), null, "the marker is used once");
+	});
 	it("takes the request time of an earlier request from the timeline", () => {
 		assert.equal(
 			copilotRequestedAt([
@@ -1207,6 +1259,53 @@ describe("pre-bash ready gate", () => {
 		assert.equal(d.permissionDecision, "deny");
 		assert.match(d.permissionDecisionReason, /could not be checked/);
 		assert.match(d.permissionDecisionReason, /no JSON block/);
+	});
+
+	it("denies gh pr ready after a push in the same command", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("copilot", h),
+		]);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "git push && gh pr ready 7" } },
+				{ path },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(
+			d.permissionDecisionReason,
+			/command of its own, after the push/,
+		);
+	});
+
+	it("fails closed on a selector it cannot resolve", () => {
+		const { work, path } = setup(() => []);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: 'PR=7; gh pr ready "$PR"' } },
+				{ path },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /Run it with the PR number/);
+		const dir = mkdtempSync(join(tmpdir(), "nopr-gh-"));
+		writeFileSync(
+			join(dir, "gh"),
+			'#!/bin/sh\necho "no pull requests found for branch \\"x\\"" >&2\nexit 1\n',
+		);
+		chmodSync(join(dir, "gh"), 0o755);
+		const miss = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready x" } },
+				{ path: dir },
+			),
+		);
+		assert.equal(miss.permissionDecision, "deny");
+		assert.match(miss.permissionDecisionReason, /Found no PR for `x`/);
 	});
 
 	it("denies when the hook's time budget is too short for the check", () => {

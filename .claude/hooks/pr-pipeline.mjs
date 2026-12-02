@@ -263,10 +263,23 @@ const WRAPPERS = new Set([
 	"sudo",
 ]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+/** Shell words that may stand before a command: `if gh pr ready 7; then …`, `while …; do git push`. */
+const KEYWORDS = new Set([
+	"if",
+	"then",
+	"elif",
+	"else",
+	"do",
+	"while",
+	"until",
+	"!",
+	"{",
+]);
 
 /**
  * The command a simple command runs, without wrappers (`env A=1`, `command`, `time`, `nohup`,
- * ...), with `gh` and `git` named by their basename (`/opt/homebrew/bin/gh`).
+ * ...) and shell keywords (`if`, `then`, `do`, `!`, ...), with `gh` and `git` named by their
+ * basename (`/opt/homebrew/bin/gh`).
  */
 export function unwrap(argv) {
 	let a = argv;
@@ -281,7 +294,7 @@ export function unwrap(argv) {
 				i++;
 		else if (WRAPPERS.has(name))
 			while (i < a.length && a[i].startsWith("-")) i++;
-		else break;
+		else if (!KEYWORDS.has(a[0])) break;
 		a = a.slice(i);
 	}
 	const name = basename(a[0] ?? "");
@@ -749,8 +762,13 @@ export async function copilotWait({
 				],
 				cwd,
 			)?.flat() ?? []);
-	while (now() - since < COPILOT_DEADLINE_MS) {
-		await poll(POLL_MS);
+	// Look before checking the deadline, and look at once: a re-armed wait for an old request
+	// may find its review already there.
+	for (let first = true; ; first = false) {
+		if (!first) {
+			if (now() - since >= COPILOT_DEADLINE_MS) break;
+			await poll(POLL_MS);
+		}
 		let pr;
 		try {
 			pr = view(number, cwd);
@@ -830,6 +848,24 @@ export function firstWake(jobs) {
 
 const ARM = "node .claude/hooks/pr-pipeline.mjs arm";
 
+const safeId = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+
+/** When pre-bash saw this Bash call start (ms), or null; the marker is removed. */
+export function commandStart(input, cwd) {
+	if (!input.tool_use_id) return null;
+	try {
+		const file = join(
+			stateDir(cwd),
+			`copilot-start-${safeId(input.tool_use_id)}`,
+		);
+		const at = Number(readFileSync(file, "utf8"));
+		rmSync(file, { force: true });
+		return at > 0 ? at : null;
+	} catch {
+		return null;
+	}
+}
+
 async function onWait(input) {
 	const cwd = input.cwd;
 	const jobs = [];
@@ -872,10 +908,12 @@ async function onWait(input) {
 			const pr = prView(ev.pr ?? currentBranch(where), where);
 			if (!pr || optedOut(pr) || seen.has(`copilot ${pr.number}`)) continue;
 			seen.add(`copilot ${pr.number}`);
-			// A request in this command happened just now. `arm copilot` without --since waits for
-			// an earlier request: take its time from the PR's timeline.
+			// A request in this command: from when the command started (recorded by pre-bash), so a
+			// review that lands before the command ends still counts. `arm copilot` without
+			// --since waits for an earlier request: take its time from the PR's timeline.
 			const since =
 				ev.since ??
+				(ev.kind === "copilot" ? commandStart(input, cwd) : null) ??
 				(ev.kind === "arm"
 					? copilotRequestedAt(
 							ghJson(
@@ -924,6 +962,25 @@ function onPreBash(
 ) {
 	const cwd = input.cwd;
 	const events = classify(input.tool_input?.command ?? "");
+	// The gate reads the PR's head on GitHub before the command runs; a push earlier in the same
+	// command would change that head after the check, so the two must be separate calls.
+	const push = events.findIndex((e) => e.kind === "push");
+	if (
+		process.env.GIANO_PR_PIPELINE !== "off" &&
+		push >= 0 &&
+		events.some((e, i) => i > push && e.kind === "ready" && !e.undo)
+	)
+		return {
+			deny: "[pr-pipeline] Run `gh pr ready` as a command of its own, after the push: the ready gate checks the PR's head on GitHub before the command runs, and this push changes it.",
+		};
+	// A Copilot request: remember when the command started, so the wait counts reviews from then.
+	if (input.tool_use_id && events.some((e) => e.kind === "copilot"))
+		try {
+			writeFileSync(
+				join(stateDir(cwd), `copilot-start-${safeId(input.tool_use_id)}`),
+				`${Date.now()}\n`,
+			);
+		} catch {}
 	const reserve = events.some((e) => e.kind === "ready" && !e.undo)
 		? READY_RESERVE_MS
 		: 0;
@@ -996,6 +1053,8 @@ const LEDGER_SCRIPT = fileURLToPath(
  * `budget` ms.
  */
 function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS) {
+	if (/[$`]/.test(String(selector ?? "")))
+		return `[pr-pipeline] Cannot tell which PR \`gh pr ready ${selector}\` marks ready: the shell expands it only when the command runs. Run it with the PR number.`;
 	const started = Date.now();
 	const left = () => budget - (Date.now() - started);
 	if (left() < 10_000)
@@ -1021,7 +1080,8 @@ function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS) {
 			),
 		);
 	} catch (err) {
-		if (/no pull requests? found/i.test(err.stderr ?? "")) return null;
+		if (/no pull requests? found/i.test(err.stderr ?? ""))
+			return `[pr-pipeline] Found no PR for ${selector ? `\`${selector}\`` : "the current branch"}, so the ready gate cannot check it. Run \`gh pr ready <PR number>\`.`;
 		return `[pr-pipeline] Could not look up the PR to check that it may be marked ready: ${firstLine(err)}. Try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
 	}
 	if (pr.state !== "OPEN" || optedOut(pr)) return null;
