@@ -30,7 +30,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readLedger } from "../../scripts/pr-ledger.mjs";
 
@@ -110,6 +110,7 @@ export function tokenize(command) {
 		const ch = command[i];
 		if (quote) {
 			if (ch === quote) quote = null;
+			else if (ch === "\\" && quote === '"' && command[i + 1] === "\n") i++;
 			else if (ch === "\\" && quote === '"' && i + 1 < command.length)
 				word += command[++i];
 			else word += ch;
@@ -118,6 +119,8 @@ export function tokenize(command) {
 		if (ch === "'" || ch === '"') {
 			quote = ch;
 			word ??= "";
+		} else if (ch === "\\" && command[i + 1] === "\n") {
+			i++; // a line continuation joins the lines
 		} else if (ch === "\\" && i + 1 < command.length) {
 			word = (word ?? "") + command[++i];
 		} else if (/\s/.test(ch) && ch !== "\n") {
@@ -251,16 +254,58 @@ function chdir(base, dir) {
 	return isAbsolute(expanded) ? expanded : join(base ?? ".", expanded);
 }
 
+const WRAPPERS = new Set([
+	"command",
+	"builtin",
+	"exec",
+	"nohup",
+	"time",
+	"sudo",
+]);
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+
+/**
+ * The command a simple command runs, without wrappers (`env A=1`, `command`, `time`, `nohup`,
+ * ...), with `gh` and `git` named by their basename (`/opt/homebrew/bin/gh`).
+ */
+export function unwrap(argv) {
+	let a = argv;
+	for (;;) {
+		const name = basename(a[0] ?? "");
+		let i = 1;
+		if (name === "env")
+			while (
+				i < a.length &&
+				(a[i].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(a[i]))
+			)
+				i++;
+		else if (WRAPPERS.has(name))
+			while (i < a.length && a[i].startsWith("-")) i++;
+		else break;
+		a = a.slice(i);
+	}
+	const name = basename(a[0] ?? "");
+	return ["gh", "git", ...SHELLS].includes(name) ? [name, ...a.slice(1)] : a;
+}
+
 /**
  * Classify a Bash command line into the pipeline events it contains, in order.
  * Each is `{ kind, ... }` with kind push | ready | create | copilot | arm. A `cd <dir>` earlier in
  * the line moves the directory of later commands: push events carry it in `cwd` (null: the
  * session's cwd), ready and copilot events only when it is set.
  */
-export function classify(command) {
+export function classify(command, startDir = null) {
 	const events = [];
-	let dir = null;
-	for (const argv of simpleCommands(command)) {
+	let dir = startDir;
+	for (const raw of simpleCommands(command)) {
+		const argv = unwrap(raw);
+		if (SHELLS.has(argv[0])) {
+			// `bash -c "<command>"` runs a command line of its own, in a subshell.
+			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
+			if (c > 0 && argv[c + 1] !== undefined)
+				events.push(...classify(argv[c + 1], dir));
+			continue;
+		}
 		if (argv[0] === "cd") {
 			const target = argv.find((a, i) => i > 0 && !a.startsWith("-"));
 			if (target !== undefined) dir = chdir(dir, target);
@@ -357,45 +402,53 @@ export function pushTarget(args) {
 
 /**
  * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
- * and a cancelled duplicate beside a run of the same workflow that passed is ignored; but a
- * workflow whose checks were all cancelled has no result, so CI is `cancelled`, not green.
+ * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
+ * without a result, so it is `cancelled`, not green.
  */
 export function ciState(checks) {
 	if (!checks.length) return { state: "none" };
 	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
 	const failed = checks.filter((c) => c.bucket === "fail");
 	if (failed.length) return { state: "fail", failed };
-	const passed = new Set(
-		checks.filter((c) => c.bucket === "pass").map((c) => c.workflow ?? ""),
-	);
+	// A cancelled check is a duplicate run's only when the same job passed (same workflow and
+	// name), or when its name is an unexpanded matrix template (a run cancelled before it
+	// started) beside a passing check of the same workflow.
+	const pass = checks.filter((c) => c.bucket === "pass");
+	const duplicate = (c) =>
+		pass.some(
+			(p) =>
+				(p.workflow ?? "") === (c.workflow ?? "") &&
+				(p.name === c.name || /\$\{\{/.test(c.name ?? "")),
+		);
 	const cancelled = checks.filter(
-		(c) => c.bucket === "cancel" && !passed.has(c.workflow ?? ""),
+		(c) => c.bucket === "cancel" && !duplicate(c),
 	);
 	return cancelled.length
 		? { state: "cancelled", cancelled }
 		: { state: "pass" };
 }
 
-/** Copilot's review of the PR submitted at or after `since` (ms), or undefined. */
-export function copilotReview(reviews, since, baseline = new Set()) {
+/**
+ * Copilot's review of the PR submitted at or after `since` (ms), the time of the request, or
+ * undefined. A review from before the request is never its answer. No slack for clock skew: a
+ * review takes minutes, far more than any skew.
+ */
+export function copilotReview(reviews, since) {
 	return reviews.find(
-		(r) =>
-			r.user?.login === COPILOT_BOT &&
-			!baseline.has(r.id) &&
-			Date.parse(r.submitted_at) >= since - 60_000,
+		(r) => r.user?.login === COPILOT_BOT && Date.parse(r.submitted_at) >= since,
 	);
 }
 
-/** Copilot's reviews submitted before the request at `since`: never the answer to it. */
-export function copilotBaseline(reviews, since) {
-	return new Set(
-		reviews
-			.filter(
-				(r) =>
-					r.user?.login === COPILOT_BOT && Date.parse(r.submitted_at) < since,
-			)
-			.map((r) => r.id),
-	);
+/** The time (ms) of the latest Copilot review request in a PR's timeline events, or null. */
+export function copilotRequestedAt(events) {
+	const times = events
+		.filter(
+			(e) =>
+				e.event === "review_requested" &&
+				/copilot/i.test(e.requested_reviewer?.login ?? ""),
+		)
+		.map((e) => Date.parse(e.created_at));
+	return times.length ? Math.max(...times) : null;
 }
 
 /** The verdict line of a Copilot review body (`### 🟡 Changes recommended`), if any. */
@@ -453,23 +506,23 @@ export function lockLive(content, now) {
 // ---------------------------------------------------------------------------------------------
 // I/O
 
-const run = (cmd, args, cwd) =>
+const run = (cmd, args, cwd, timeout = 120_000) =>
 	execFileSync(cmd, args, {
 		cwd,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 		maxBuffer: 64 * 1024 * 1024,
-		timeout: 120_000,
+		timeout,
 	});
-const tryRun = (cmd, args, cwd) => {
+const tryRun = (cmd, args, cwd, timeout) => {
 	try {
-		return run(cmd, args, cwd);
+		return run(cmd, args, cwd, timeout);
 	} catch (err) {
 		return err.stdout ?? null;
 	}
 };
-const ghJson = (args, cwd) => {
-	const out = tryRun("gh", args, cwd);
+const ghJson = (args, cwd, timeout) => {
+	const out = tryRun("gh", args, cwd, timeout);
 	try {
 		return out?.trim() ? JSON.parse(out) : null;
 	} catch {
@@ -508,10 +561,10 @@ const PR_FIELDS =
 	"number,state,isDraft,headRefOid,headRefName,baseRefName,labels,url";
 
 /** The open PR for a number or branch, or null (none, closed, or `gh` failed). */
-function prView(selector, cwd) {
+function prView(selector, cwd, timeout) {
 	const args = ["pr", "view", "--json", PR_FIELDS];
 	if (selector) args.splice(2, 0, String(selector));
-	const pr = ghJson(args, cwd);
+	const pr = ghJson(args, cwd, timeout);
 	return pr && pr.state === "OPEN" ? pr : null;
 }
 
@@ -590,6 +643,14 @@ export async function ciWait({
 }) {
 	const started = now();
 	const getChecks = checks ?? (() => prChecks(number, cwd));
+	// A finalizing session waits for this wait's verdict, so it is told when there is none.
+	const stalled = (why) =>
+		finalizing?.(number)
+			? {
+					code: 2,
+					message: `[pr-pipeline] Stopped waiting for CI on PR #${number} at ${short(sha)} while it is being finalized: ${why}. Check \`gh pr checks ${number}\`; when CI is running, re-arm with \`node .claude/hooks/pr-pipeline.mjs arm ci ${number}\`. Do not mark it ready until CI is green.`,
+				}
+			: { code: 0, message: why };
 	let errors = 0;
 	while (now() - started < CI_DEADLINE_MS) {
 		await poll(POLL_MS);
@@ -621,7 +682,7 @@ export async function ciWait({
 		if (ci.state === "pending") continue;
 		if (ci.state === "none") {
 			if (now() - started < NO_CHECKS_GRACE_MS) continue;
-			return { code: 0, message: "no CI checks reported" };
+			return stalled("no CI checks were reported");
 		}
 		if (ci.state === "cancelled") {
 			const list = ci.cancelled
@@ -663,7 +724,7 @@ export async function ciWait({
 		if (n) return { code: 2, message: n };
 		return { code: 0, message: "CI green" };
 	}
-	return { code: 0, message: "CI wait deadline reached" };
+	return stalled(`CI did not finish within ${CI_DEADLINE_MS / 60_000} minutes`);
 }
 
 /** Wait for Copilot's review of PR `number`, requested at `since`. */
@@ -688,9 +749,6 @@ export async function copilotWait({
 				],
 				cwd,
 			)?.flat() ?? []);
-	// The slack in copilotReview absorbs clock skew; the baseline keeps a review that landed
-	// just before the request from passing as its answer.
-	const baseline = copilotBaseline(getReviews(), since);
 	while (now() - since < COPILOT_DEADLINE_MS) {
 		await poll(POLL_MS);
 		let pr;
@@ -701,7 +759,7 @@ export async function copilotWait({
 		}
 		if (pr === null || (pr && optedOut(pr)))
 			return { code: 0, message: "PR closed or opted out" };
-		const review = copilotReview(getReviews(), since, baseline);
+		const review = copilotReview(getReviews(), since);
 		if (review)
 			return {
 				code: 2,
@@ -814,7 +872,24 @@ async function onWait(input) {
 			const pr = prView(ev.pr ?? currentBranch(where), where);
 			if (!pr || optedOut(pr) || seen.has(`copilot ${pr.number}`)) continue;
 			seen.add(`copilot ${pr.number}`);
-			const since = ev.since ?? Date.now();
+			// A request in this command happened just now. `arm copilot` without --since waits for
+			// an earlier request: take its time from the PR's timeline.
+			const since =
+				ev.since ??
+				(ev.kind === "arm"
+					? copilotRequestedAt(
+							ghJson(
+								[
+									"api",
+									"--paginate",
+									"--slurp",
+									`repos/{owner}/{repo}/issues/${pr.number}/timeline?per_page=100`,
+								],
+								where,
+							)?.flat() ?? [],
+						)
+					: null) ??
+				Date.now();
 			jobs.push({
 				arm: `${ARM} copilot ${pr.number} --since ${since}`,
 				run: () => copilotWait({ number: pr.number, cwd: home, since }),
@@ -834,17 +909,36 @@ function onPostBash(input) {
 	return null;
 }
 
-function onPreBash(input) {
+/**
+ * Time the pre-bash hook may use, from the start of the process: below the hook's 60 s timeout in
+ * .claude/settings.json, because Claude Code runs the command anyway when the hook is killed.
+ */
+export const PRE_BASH_BUDGET_MS =
+	Number(process.env.GIANO_PR_PIPELINE_PRE_BASH_MS) || 50_000; // the env knob is for tests
+/** Time kept back for the ready gate when the same command also pushes. */
+const READY_RESERVE_MS = 30_000;
+
+function onPreBash(
+	input,
+	deadline = Date.now() - process.uptime() * 1000 + PRE_BASH_BUDGET_MS,
+) {
 	const cwd = input.cwd;
-	for (const ev of classify(input.tool_input?.command ?? "")) {
+	const events = classify(input.tool_input?.command ?? "");
+	const reserve = events.some((e) => e.kind === "ready" && !e.undo)
+		? READY_RESERVE_MS
+		: 0;
+	// The timeout for one call of the push guard: what is left, minus the gate's reserve.
+	const slice = () => Math.min(15_000, deadline - Date.now() - reserve);
+	for (const ev of events) {
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		if (ev.kind === "push" && !input.agent_id) {
 			const target = pushTarget(ev.args);
 			if (target.skip) continue;
 			const branch = target.branch ?? currentBranch(where);
-			if (!branch) continue;
-			tryRun("git", ["fetch", "-q", "origin", branch], where);
+			if (!branch || slice() < 1000) continue; // out of time: the guard fails open
+			tryRun("git", ["fetch", "-q", "origin", branch], where, slice());
 			if (
+				slice() < 1000 ||
 				tryRun(
 					"git",
 					["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`],
@@ -853,11 +947,18 @@ function onPreBash(input) {
 			)
 				continue;
 			const foreign = foreignCommits(
-				tryRun("git", ["cherry", target.source, `origin/${branch}`], where) ??
-					"",
+				tryRun(
+					"git",
+					["cherry", target.source, `origin/${branch}`],
+					where,
+					Math.max(1000, slice()),
+				) ?? "",
 			);
 			// The label opt-out lifts the guard too; look it up only when the guard would deny.
-			const pr = foreign.length ? prView(branch, where) : null;
+			const pr =
+				foreign.length && slice() >= 1000
+					? prView(branch, where, slice())
+					: null;
 			if (foreign.length && !(pr && optedOut(pr))) {
 				const log = foreign
 					.map(
@@ -874,7 +975,11 @@ function onPreBash(input) {
 			if (process.env.GIANO_PR_PIPELINE === "off") continue;
 			// Unlike the push guard and the waits, the gate fails closed: a check that errors or
 			// cannot finish in time denies `gh pr ready` with the reason.
-			const deny = readyGate(ev.pr ?? currentBranch(where), where);
+			const deny = readyGate(
+				ev.pr ?? currentBranch(where),
+				where,
+				deadline - Date.now(),
+			);
 			if (deny) return { deny };
 		}
 	}
@@ -886,8 +991,15 @@ const LEDGER_SCRIPT = fileURLToPath(
 	new URL("../../scripts/pr-ledger.mjs", import.meta.url),
 );
 
-/** The reason to deny `gh pr ready` for a PR number or branch, or null to allow it. */
-function readyGate(selector, cwd) {
+/**
+ * The reason to deny `gh pr ready` for a PR number or branch, or null to allow it, within
+ * `budget` ms.
+ */
+function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS) {
+	const started = Date.now();
+	const left = () => budget - (Date.now() - started);
+	if (left() < 10_000)
+		return `[pr-pipeline] Not enough time left in the hook to check that the PR may be marked ready. Run \`gh pr ready\` as a command of its own.`;
 	let pr;
 	try {
 		pr = JSON.parse(
@@ -904,7 +1016,7 @@ function readyGate(selector, cwd) {
 					cwd,
 					encoding: "utf8",
 					stdio: ["ignore", "pipe", "pipe"],
-					timeout: 15_000,
+					timeout: Math.min(15_000, left() - 5_000),
 				},
 			),
 		);
@@ -913,13 +1025,14 @@ function readyGate(selector, cwd) {
 		return `[pr-pipeline] Could not look up the PR to check that it may be marked ready: ${firstLine(err)}. Try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
 	}
 	if (pr.state !== "OPEN" || optedOut(pr)) return null;
+	const limit = Math.min(READY_CHECK_MS, left() - 1_000);
 	const r = spawnSync(
 		process.execPath,
 		[LEDGER_SCRIPT, "ready", String(pr.number)],
 		{
 			cwd,
 			encoding: "utf8",
-			timeout: READY_CHECK_MS,
+			timeout: limit,
 		},
 	);
 	if (r.status === 0) return null;
@@ -929,7 +1042,7 @@ function readyGate(selector, cwd) {
 	}
 	const why =
 		r.error?.code === "ETIMEDOUT" || r.signal
-			? `the check did not finish within ${READY_CHECK_MS / 1000} s`
+			? `the check did not finish within ${Math.round(limit / 1000)} s`
 			: (r.stderr || r.stdout || `exit ${r.status}`).trim();
 	return `[pr-pipeline] PR #${pr.number} stays a draft: the review ledger could not be checked (${why}). Run \`node scripts/pr-ledger.mjs ready ${pr.number}\` to see why, fix it, and try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
 }
@@ -1087,7 +1200,10 @@ async function main([event, ...rest]) {
 	return 0;
 }
 
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+	process.argv[1] &&
+	resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
 	main(process.argv.slice(2)).then(
 		(code) => {
 			process.exitCode = code;

@@ -19,6 +19,7 @@ import {
 	ciState,
 	ciWait,
 	classify,
+	copilotRequestedAt,
 	copilotReview,
 	copilotVerdict,
 	copilotWait,
@@ -33,6 +34,7 @@ import {
 	taskCounts,
 	tokenize,
 	touchedChanges,
+	unwrap,
 	waitHome,
 } from "./pr-pipeline.mjs";
 
@@ -67,6 +69,19 @@ describe("tokenize and simpleCommands", () => {
 			tokenize("a\\ b").map((t) => t.word),
 			["a b"],
 		));
+	it("joins backslash-newline continuations", () => {
+		assert.deepEqual(classify("gh pr ready \\\n  379"), [
+			{ kind: "ready", pr: 379, undo: false },
+		]);
+		assert.deepEqual(simpleCommands("git push \\\n origin feat"), [
+			["git", "push", "origin", "feat"],
+		]);
+		assert.deepEqual(simpleCommands('echo "a\\\nb"'), [["echo", "ab"]]);
+		assert.equal(
+			classify("gh pr edit \\\n 379 --add-reviewer @copilot")[0].pr,
+			379,
+		);
+	});
 	it("skips here-document bodies", () => {
 		assert.deepEqual(
 			classify(
@@ -148,6 +163,25 @@ describe("classify", () => {
 		assert.deepEqual(kinds('git commit -m "git push later"'), []);
 		assert.deepEqual(kinds("git push-something"), []);
 		assert.deepEqual(kinds("gh pr view 5"), []);
+	});
+	it("sees through wrappers, paths and nested shells", () => {
+		for (const cmd of [
+			"env gh pr ready 379",
+			"env -i A=1 gh pr ready 379",
+			"command gh pr ready 379",
+			"time nohup gh pr ready 379",
+			"/opt/homebrew/bin/gh pr ready 379",
+			'bash -c "gh pr ready 379"',
+			"sh -lc 'cd x && gh pr ready 379'",
+			"echo $(gh pr ready 379)",
+		])
+			assert.equal(classify(cmd).find((e) => e.kind === "ready")?.pr, 379, cmd);
+		assert.equal(classify("/usr/bin/git push origin feat")[0].kind, "push");
+		assert.equal(classify('bash -c "cd ../wt && git push"')[0].cwd, "../wt");
+		assert.deepEqual(unwrap(["env", "FOO=1", "node", "x.mjs"]), [
+			"node",
+			"x.mjs",
+		]);
 	});
 	it("keeps a branch selector of gh pr ready and gh pr edit", () => {
 		assert.equal(classify("gh pr ready feat/foo")[0].pr, "feat/foo");
@@ -245,24 +279,42 @@ describe("pushTarget", () => {
 });
 
 describe("GitHub state decisions", () => {
-	it("does not call CI green when a workflow was only cancelled", () => {
+	it("does not call CI green when a job was cancelled", () => {
+		const template = ["Build $", "{{ matrix.image.name }}"].join("");
 		const r = ciState([
 			{ bucket: "pass", workflow: "Docker", name: "Build api" },
-			{ bucket: "cancel", workflow: "Docker", name: "Build duplicate" },
+			{ bucket: "cancel", workflow: "Docker", name: template },
 			{ bucket: "cancel", workflow: "CI", name: "Lint", link: "l" },
 		]);
 		assert.equal(r.state, "cancelled");
 		assert.deepEqual(
 			r.cancelled.map((c) => c.name),
 			["Lint"],
+			"an unexpanded matrix name beside a pass is a cancelled duplicate run",
 		);
 		assert.equal(
 			ciState([
-				{ bucket: "pass", workflow: "Docker" },
-				{ bucket: "cancel", workflow: "Docker" },
+				{ bucket: "pass", workflow: "CI", name: "lint" },
+				{ bucket: "cancel", workflow: "CI", name: "e2e" },
+			]).state,
+			"cancelled",
+			"a cancelled job next to another job that passed is not green",
+		);
+		assert.equal(
+			ciState([
+				{ bucket: "pass", workflow: "Docker", name: "Build api" },
+				{ bucket: "cancel", workflow: "Docker", name: "Build web" },
+			]).state,
+			"cancelled",
+			"one matrix image cancelled, another passed",
+		);
+		assert.equal(
+			ciState([
+				{ bucket: "pass", workflow: "Docker", name: "Build api" },
+				{ bucket: "cancel", workflow: "Docker", name: "Build api" },
 			]).state,
 			"pass",
-			"a cancelled duplicate beside a passing run is ignored",
+			"a cancelled duplicate of a job that passed is ignored",
 		);
 	});
 	it("reads CI state; cancelled is not a failure", () => {
@@ -473,6 +525,31 @@ describe("ciWait", () => {
 		assert.equal(r.code, 0);
 		assert.ok(c.now() >= CI_DEADLINE_MS);
 	});
+	it("tells a finalizing session when the wait ends without a verdict", async () => {
+		const noChecks = await ciWait({
+			number: 7,
+			sha: SHA,
+			...clock(),
+			view: () => pr(),
+			checks: () => [],
+			finalizing: () => true,
+			isAncestor: () => false,
+		});
+		assert.equal(noChecks.code, 2);
+		assert.match(noChecks.message, /no CI checks were reported/);
+		const deadline = await ciWait({
+			number: 7,
+			sha: SHA,
+			...clock(),
+			view: () => pr(),
+			checks: () => [{ bucket: "pending" }],
+			finalizing: () => true,
+			isAncestor: () => false,
+		});
+		assert.equal(deadline.code, 2);
+		assert.match(deadline.message, /did not finish within 110 minutes/);
+		assert.match(deadline.message, /arm ci 7/);
+	});
 	it("reports cancelled CI to a finalizing session, never as green", async () => {
 		const cancelled = () => [
 			{ bucket: "cancel", workflow: "CI", name: "Lint", link: "https://x/2" },
@@ -646,6 +723,30 @@ describe("copilotWait", () => {
 		user: { login: COPILOT_BOT },
 		submitted_at: new Date(at).toISOString(),
 		body: "### x",
+	});
+	it("takes the request time of an earlier request from the timeline", () => {
+		assert.equal(
+			copilotRequestedAt([
+				{
+					event: "review_requested",
+					created_at: "2026-12-02T08:16:39Z",
+					requested_reviewer: { login: "Copilot" },
+				},
+				{
+					event: "review_requested",
+					created_at: "2026-12-02T09:00:00Z",
+					requested_reviewer: { login: "alice" },
+				},
+				{
+					event: "review_requested",
+					created_at: "2026-12-02T08:56:35Z",
+					requested_reviewer: { login: "Copilot" },
+				},
+				{ event: "labeled", created_at: "2026-12-02T10:00:00Z" },
+			]),
+			Date.parse("2026-12-02T08:56:35Z"),
+		);
+		assert.equal(copilotRequestedAt([]), null);
 	});
 	it("does not take a review from just before the request for its answer", async () => {
 		const since = 10 * 60_000;
@@ -1108,6 +1209,36 @@ describe("pre-bash ready gate", () => {
 		assert.match(d.permissionDecisionReason, /no JSON block/);
 	});
 
+	it("denies when the hook's time budget is too short for the check", () => {
+		const { work, path } = setup(() => []);
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready 7" } },
+				{ path, env: { GIANO_PR_PIPELINE_PRE_BASH_MS: "5000" } },
+			),
+		);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /Not enough time left/);
+	});
+
+	it("denies within its budget when gh hangs", () => {
+		const { work } = setup(() => []);
+		const dir = mkdtempSync(join(tmpdir(), "slow-gh-"));
+		writeFileSync(join(dir, "gh"), "#!/bin/sh\nsleep 30\n");
+		chmodSync(join(dir, "gh"), 0o755);
+		const started = Date.now();
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "gh pr ready 7" } },
+				{ path: dir, env: { GIANO_PR_PIPELINE_PRE_BASH_MS: "11000" } },
+			),
+		);
+		assert.ok(Date.now() - started < 11_000, "finished within the budget");
+		assert.equal(d.permissionDecision, "deny");
+	});
+
 	it("fails closed when gh fails", () => {
 		const { work } = setup(() => []);
 		const dir = mkdtempSync(join(tmpdir(), "broken-gh-"));
@@ -1190,6 +1321,18 @@ describe("post-bash and wait from the CLI", () => {
 		});
 		assert.equal(r.status, 0);
 		assert.equal(r.stderr, "");
+	});
+});
+
+describe("module loading", () => {
+	it("imports without a script path (node -e)", () => {
+		const r = spawnSync(
+			"node",
+			["-e", `import(${JSON.stringify(HOOK)}).then(() => console.log("ok"))`],
+			{ encoding: "utf8" },
+		);
+		assert.equal(r.status, 0, r.stderr);
+		assert.match(r.stdout, /ok/);
 	});
 });
 
