@@ -678,27 +678,36 @@ describe("passkey signatures against webauthn-sol's checks", () => {
 		const type = '"type":"webauthn.get"';
 
 		// The mock signs with WebCrypto: a random nonce and no low-s, like a real authenticator.
+		// A 31-byte r shows up in only about 39% of runs of 128 signatures, so this loop does not
+		// reliably cover it; the fixed RFC 6979 corpus above and "decodes a 31-byte r that ox
+		// misreads" do.
 		for (let i = 0; i < 128; i++) {
 			const hash = toHex(crypto.getRandomValues(new Uint8Array(32)));
-			const [auth] = decodeAbiParameters(
-				WEBAUTHN_AUTH,
-				await signHelper({ hash, owner }),
-			);
+			const signature = await signHelper({ hash, owner });
+			const [auth] = decodeAbiParameters(WEBAUTHN_AUTH, signature);
+			// The nonce is random, so the hash alone cannot replay a failure: print the signature too,
+			// so a failing case can become a fixed test.
+			const detail = `hash ${hash}, signature ${signature}`;
 			const clientDataJSON = hexToString(auth.clientDataJSON);
 			const typeIndex = Number(auth.typeIndex);
 			const challengeIndex = Number(auth.challengeIndex);
 			// GianoSmartWallet passes `abi.encode(hash)`, which for a bytes32 is the hash's 32 bytes.
 			const challenge = `"challenge":"${base64UrlNoPad(hexToBytes(hash))}"`;
 
-			expect(auth.s <= P256_N / 2n, `high s for ${hash}`).toBe(true);
-			expect(clientDataJSON.slice(typeIndex, typeIndex + type.length)).toBe(
-				type,
-			);
+			expect(auth.s <= P256_N / 2n, `high s for ${detail}`).toBe(true);
+			expect(
+				clientDataJSON.slice(typeIndex, typeIndex + type.length),
+				`type for ${detail}`,
+			).toBe(type);
 			expect(
 				clientDataJSON.slice(challengeIndex, challengeIndex + challenge.length),
+				`challenge for ${detail}`,
 			).toBe(challenge);
 			// UP (0x01) and UV (0x04).
-			expect(hexToBytes(auth.authenticatorData)[32] & 0x05).toBe(0x05);
+			expect(
+				hexToBytes(auth.authenticatorData)[32] & 0x05,
+				`UP/UV flags for ${detail}`,
+			).toBe(0x05);
 			const message = sha256(
 				concat([auth.authenticatorData, sha256(auth.clientDataJSON)]),
 			);
@@ -708,7 +717,7 @@ describe("passkey signatures against webauthn-sol's checks", () => {
 					publicKey,
 					signature: { r: auth.r, s: auth.s },
 				}),
-				`P-256 verify for ${hash}`,
+				`P-256 verify for ${detail}`,
 			).toBe(true);
 		}
 	});
