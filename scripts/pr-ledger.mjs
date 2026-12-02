@@ -287,14 +287,16 @@ export function readiness(entries, { head, measure }) {
 export function patchLines(diff) {
 	const files = new Map();
 	let current = null;
+	let inHunk = false; // `---`/`+++` are file headers only before a file's first `@@`
 	for (const line of diff.split("\n")) {
 		const header = line.match(/^diff --git a\/(.+) b\/(.+)$/);
 		if (header) {
 			current = header[2];
 			files.set(current, []);
-		} else if (current && /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)) {
+			inHunk = false;
+		} else if (line.startsWith("@@")) inHunk = true;
+		else if (current && inHunk && /^[+-]/.test(line))
 			files.get(current).push(line);
-		}
 	}
 	return files;
 }
@@ -493,7 +495,12 @@ export function findLedger(comments) {
 	for (const c of comments) {
 		if (!LEDGER_AUTHORS.includes(c.author_association)) continue;
 		const ledger = parseLedger(c.body);
-		if (ledger) return { id: c.id, ledger };
+		if (ledger)
+			return {
+				id: c.id,
+				...(c.updated_at ? { updatedAt: c.updated_at } : {}),
+				ledger,
+			};
 	}
 	return { id: null, ledger: { entries: [] } };
 }
@@ -509,32 +516,47 @@ export function readLedger(pr) {
 	return findLedger(pages.flat());
 }
 
-function writeLedger(pr, id, ledger) {
-	const body = JSON.stringify({ body: renderLedger(ledger) });
-	if (id)
-		ghJson(
-			[
-				"api",
-				"-X",
-				"PATCH",
-				`repos/{owner}/{repo}/issues/comments/${id}`,
-				"--input",
-				"-",
-			],
-			body,
-		);
-	else
-		ghJson(
-			[
-				"api",
-				"-X",
+/**
+ * Append the entry `build(ledger)` makes to the PR's ledger, without losing a concurrent writer's
+ * entry: the comment is written only when its `updated_at` is unchanged since it was read, and
+ * the write is checked by reading it back; on a conflict the whole step runs again on the new
+ * ledger. A ledger comment created at the same time as another one is deleted again.
+ */
+export function appendEntry(pr, build, attempts = 5) {
+	const api = (method, path, body) =>
+		ghJson(["api", "-X", method, path, "--input", "-"], body);
+	const has = (ledger, entry) =>
+		ledger.entries.some((e) => JSON.stringify(e) === JSON.stringify(entry));
+	for (let i = 0; i < attempts; i++) {
+		const { id, updatedAt, ledger } = readLedger(pr);
+		const entry = build(ledger);
+		const body = JSON.stringify({
+			body: renderLedger({ entries: [...ledger.entries, entry] }),
+		});
+		if (id) {
+			const now = ghJson(["api", `repos/{owner}/{repo}/issues/comments/${id}`]);
+			if (now?.updated_at !== updatedAt) continue;
+			api("PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, body);
+			if (has(readLedger(pr).ledger, entry)) return entry;
+		} else {
+			const created = api(
 				"POST",
 				`repos/{owner}/{repo}/issues/${pr}/comments`,
-				"--input",
-				"-",
-			],
-			body,
-		);
+				body,
+			);
+			if (readLedger(pr).id === created?.id) return entry;
+			if (created?.id)
+				gh(
+					"api",
+					"-X",
+					"DELETE",
+					`repos/{owner}/{repo}/issues/comments/${created.id}`,
+				);
+		}
+	}
+	throw new Error(
+		`the ledger of #${pr} kept changing during ${attempts} attempts; nothing recorded, try again`,
+	);
 }
 
 function prInfo(pr) {
@@ -591,7 +613,7 @@ function main(argv) {
 		);
 		return 2;
 	}
-	const { id, ledger } = readLedger(pr);
+	const { ledger } = readLedger(pr);
 
 	if (command === "show") {
 		console.log(JSON.stringify(ledger, null, 2));
@@ -617,17 +639,20 @@ function main(argv) {
 			}).filter(([, v]) => v !== undefined),
 		);
 		validateEntry(entry);
-		if (entry.stage === "copilot" && entry.outcome !== "accepted") {
-			const known = sinceInternal(ledger.entries).some(
+		appendEntry(pr, (current) => {
+			if (entry.stage !== "copilot" || entry.outcome === "accepted")
+				return entry;
+			const known = sinceInternal(current.entries).some(
 				(e) =>
 					e.stage === "copilot" &&
 					e.reviewId !== undefined &&
 					e.reviewId === entry.reviewId,
 			);
-			entry.round = copilotRounds(ledger.entries) + (known ? 0 : 1);
-		}
-		ledger.entries.push(entry);
-		writeLedger(pr, id, ledger);
+			return {
+				...entry,
+				round: copilotRounds(current.entries) + (known ? 0 : 1),
+			};
+		});
 		const label = LABELS[entry.stage];
 		if (label && (entry.stage !== "internal" || entry.effort === "high"))
 			gh("pr", "edit", String(pr), "--add-label", label);
@@ -675,7 +700,10 @@ function main(argv) {
 	return 2;
 }
 
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+	process.argv[1] &&
+	resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
 	try {
 		process.exitCode = main(process.argv.slice(2));
 	} catch (err) {

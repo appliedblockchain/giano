@@ -18,6 +18,7 @@ import {
 	latest,
 	MAX_COPILOT_ROUNDS,
 	parseLedger,
+	patchLines,
 	pipelineCommits,
 	readiness,
 	renderLedger,
@@ -272,7 +273,7 @@ describe("patch arithmetic", () => {
 	});
 	it("counts a reordering under the contracts, and only there", () => {
 		const patch = (path, ...ls) =>
-			`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${ls.map((l) => `+${l}\n`).join("")}`;
+			`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n${ls.map((l) => `+${l}\n`).join("")}`;
 		const sol = `${CONTRACTS_PREFIX}P.sol`;
 		const reordered = interdiff(
 			patch(sol, "check();", "pay();"),
@@ -290,10 +291,23 @@ describe("patch arithmetic", () => {
 		);
 	});
 	it("counts lines that differ between two patches", () => {
-		const before = "diff --git a/x b/x\n--- a/x\n+++ b/x\n+one\n";
+		const before =
+			"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+one\n";
 		const after =
-			"diff --git a/x b/x\n--- a/x\n+++ b/x\n+one\n+two\ndiff --git a/y b/y\n+y\n";
+			"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+one\n+two\ndiff --git a/y b/y\n@@ -0,0 +1 @@\n+y\n";
 		assert.deepEqual(interdiff(before, after), { lines: 2, paths: ["x", "y"] });
+	});
+	it("counts content lines that look like file headers", () => {
+		const header = "diff --git a/m.sql b/m.sql\n--- a/m.sql\n+++ b/m.sql\n";
+		const comments = Array.from({ length: 400 }, (_, i) => `--- note ${i}`);
+		const before = `${header}@@ -0,0 +1,400 @@\n${comments.map((l) => `+-${l.slice(1)}`).join("\n")}\n`;
+		assert.equal(patchLines(before).get("m.sql").length, 400);
+		const deleted = `${header}@@ -1,400 +0,0 @@\n${comments.map((l) => `-${l.slice(1)}`).join("\n")}\n`;
+		assert.equal(
+			patchLines(deleted).get("m.sql").length,
+			400,
+			"deleted `-- note` lines show as `--- note` and still count",
+		);
 	});
 });
 
@@ -455,6 +469,7 @@ describe("gitMeasure", () => {
 function fakeGh(
 	head,
 	comments = [{ id: 1, body: "LGTM", author_association: "NONE" }],
+	race = null, // an entry another writer adds to the ledger just before our first write
 ) {
 	const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
 	const state = join(dir, "state.json");
@@ -464,6 +479,8 @@ function fakeGh(
 			comments,
 			labels: [],
 			nextId: 100,
+			clock: 1,
+			race,
 		}),
 	);
 	const bin = join(dir, "gh");
@@ -476,8 +493,14 @@ const a = process.argv.slice(2);
 const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
 const input = () => JSON.parse(fs.readFileSync(0, "utf8"));
 if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
-else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); s.comments.find((c) => c.id === id).body = input().body; save(); }
-else if (a[0] === "api" && a.includes("POST")) { s.comments.push({ id: s.nextId++, body: input().body, author_association: "MEMBER" }); save(); }
+else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); const c = s.comments.find((c) => c.id === id); c.body = input().body; c.updated_at = String(++s.clock); save(); }
+else if (a[0] === "api" && a.includes("POST")) { const c = { id: s.nextId++, body: input().body, author_association: "MEMBER", updated_at: String(++s.clock) }; s.comments.push(c); save(); process.stdout.write(JSON.stringify(c)); }
+else if (a[0] === "api" && a.includes("DELETE")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); s.comments = s.comments.filter((c) => c.id !== id); save(); }
+else if (a[0] === "api" && a.length === 2 && a[1].includes("/issues/comments/")) {
+  const c = s.comments.find((c) => c.id === Number(a[1].split("/").pop()));
+  if (s.race) { const m = c.body.match(/\`\`\`json\\n([\\s\\S]*?)\\n\`\`\`/); const d = JSON.parse(m[1]); d.entries.push(s.race); c.body = c.body.replace(m[1], JSON.stringify(d, null, 2)); c.updated_at = String(++s.clock); s.race = null; save(); }
+  process.stdout.write(JSON.stringify(c));
+}
 else if (a[0] === "pr" && a[1] === "view") { process.stdout.write(JSON.stringify({ number: 7, headRefOid: ${JSON.stringify(head)}, headRefName: "feat", baseRefName: "main", isDraft: true, labels: [], url: "u" })); }
 else if (a[0] === "pr" && a[1] === "edit") { s.labels.push(a[a.indexOf("--add-label") + 1]); save(); }
 else { process.stderr.write("unexpected gh " + a.join(" ")); process.exit(1); }
@@ -618,6 +641,51 @@ describe("CLI", () => {
 		const s = gh.read();
 		assert.equal(s.comments[0].body, forged.body, "the forged comment is left");
 		assert.equal(s.comments.length, 2, "a ledger of our own is created");
+	});
+
+	it("keeps a concurrent writer's entry", () => {
+		const { dir, g } = scratchRepo();
+		const head = g("rev-parse", "HEAD");
+		const first = { ...entry({ sha: head }), at: "2026-12-01T09:00:00Z" };
+		const theirs = {
+			stage: "copilot",
+			sha: head,
+			at: "2026-12-01T10:00:00Z",
+			outcome: "accepted",
+		};
+		const gh = fakeGh(
+			head,
+			[
+				{
+					id: 5,
+					author_association: "MEMBER",
+					updated_at: "1",
+					body: renderLedger({ entries: [first] }),
+				},
+			],
+			theirs,
+		);
+		const r = run(
+			gh,
+			dir,
+			"record",
+			"7",
+			"--stage",
+			"copilot",
+			"--sha",
+			head,
+			"--outcome",
+			"fixed",
+			"--review-id",
+			"9",
+		);
+		assert.equal(r.status, 0, r.stderr);
+		const ledger = parseLedger(gh.read().comments.find((c) => c.id === 5).body);
+		assert.deepEqual(
+			ledger.entries.map((e) => `${e.stage} ${e.outcome}`),
+			["internal fixed", "copilot accepted", "copilot fixed"],
+			"the entry written meanwhile is kept, and ours is added after it",
+		);
 	});
 
 	it("refuses an invalid entry without writing", () => {
