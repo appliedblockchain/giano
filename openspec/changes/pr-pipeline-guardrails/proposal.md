@@ -39,6 +39,8 @@ close all five, plus one that follows from the first:
   Marking ready requires it.
 - **Scope guard.** An agent's fix may change only the files the PR already changed, plus their tests and a changeset.
   Anything else is a decision. A check run at the agent's push denies commits that touch other files.
+- **One-way and two-way doors.** Finalize classifies the PR. A one-way PR (migrations, contracts, wire format,
+  infrastructure, a major release) needs a human reviewer before it leaves draft. A two-way PR is AI-reviewed only.
 - **Test-integrity guard.** Deleting, skipping or weakening a test, adding a suppression, or loosening a check is
   always a decision. A check run at the agent's push denies commits that do any of these. Developers' own pushes are
   not checked.
@@ -71,6 +73,5 @@ close all five, plus one that follows from the first:
 - **Cost:** Docker, E2E and CodeQL run once per PR (when it leaves draft) instead of on every push. Local runs cost
   developer machine time.
 - **Out of scope:**
-  - the one-way/two-way door classifier;
   - shared CI recipes across projects;
   - running Docker amd64 builds locally on Apple silicon (only the native architecture is built locally).

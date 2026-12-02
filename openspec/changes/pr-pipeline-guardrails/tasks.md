@@ -28,3 +28,9 @@ Verify: `node scripts/check-ci-gate.mjs` passes. A push to the draft runs `ci.ym
 - [x] 4.1 The `pr-pipeline` skill: the security stage (D5), local CI before every push, the scope and test-integrity rules, the ready conditions.
 - [x] 4.2 `pr-ci-fixer` and `pr-review-fixer`: run the quick tier before pushing, and the two guards.
 - [x] 4.3 `AGENTS.md`: local CI before pushing (`node scripts/ci-local.mjs`), drafts and `ci:full`, the security review.
+
+## 5. One-way and two-way doors (D8)
+
+- [x] 5.1 `scripts/pr-door.mjs` (rules, `classify`, `label`), with tests for each rule, changeset major bumps, and a two-way PR.
+- [x] 5.2 Ledger: a `door` override stage (outcome `two-way`, `--rules`), and `ready` requiring a human reviewer for a one-way door unless every matched rule is overridden.
+- [x] 5.3 The `door:one-way` and `door:two-way` labels, the skill (classify at finalize, ask for the human reviewer at mark ready), and AGENTS.md.

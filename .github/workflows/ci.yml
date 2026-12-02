@@ -208,6 +208,8 @@ jobs:
         run: node --test .claude/hooks/pr-pipeline.test.mjs
       - name: Scope and test-integrity guard unit tests
         run: node --test scripts/pr-guards.test.mjs
+      - name: Door classifier unit tests
+        run: node --test scripts/pr-door.test.mjs
 
   ci-local:
     # openspec: local-ci. scripts/ci-local.mjs runs these workflows' jobs on a developer's machine

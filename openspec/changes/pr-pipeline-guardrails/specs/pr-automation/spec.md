@@ -46,6 +46,32 @@ developer says so.
 - **WHEN** the CI fixer has a lint fix ready
 - **THEN** it runs the local quick tier, and pushes only after it passes
 
+### Requirement: Finalize classifies the PR as a one-way or two-way door
+Finalize SHALL classify the PR as a one-way door when it changes something that can't easily be reverted (database
+migrations, contract code and releases, wire formats, infrastructure, or a major release of a published package), and
+as a two-way door otherwise. It SHALL label the PR `door:one-way` or `door:two-way`.
+
+#### Scenario: Major release
+- **WHEN** a PR adds a changeset with a `major` bump
+- **THEN** it is labelled `door:one-way`, with the rule `major-release`
+
+### Requirement: One-way-door PRs need a human reviewer
+A one-way PR SHALL NOT be marked ready until a human reviewer is requested or has reviewed, unless the developer
+overrides each matched rule, which the ledger records with their reason. A two-way PR SHALL need no human reviewer.
+
+#### Scenario: Migration added
+- **WHEN** a PR adds a file under `services/wallet-api/migrations/`
+- **THEN** it is labelled `door:one-way`, and `gh pr ready` is denied until a human reviewer is requested
+
+#### Scenario: Styling change
+- **WHEN** a PR changes only `services/wallet-web` components and styles
+- **THEN** it is labelled `door:two-way`, and the pipeline marks it ready with no human reviewer
+
+#### Scenario: Developer override
+- **WHEN** a PR only fixes a comment under `infra/`, and the developer says the change is trivially revertible
+- **THEN** the ledger records a `door` override for the `infrastructure` rule with that reason, and the PR may be
+  marked ready without a human reviewer
+
 ## MODIFIED Requirements
 
 ### Requirement: The pipeline marks the PR ready as the final step

@@ -201,7 +201,38 @@ pushed commits' diff. It denies with the hits. It looks at:
 
 After the developer approves, the push carries `GIANO_TEST_CHANGE_APPROVED=1`. Developers' own pushes are not checked.
 
+### D8. One-way and two-way doors
+
+Added after the stand-up (Rui's suggestion, from Matt Pocock): a PR that can't easily be reverted is a **one-way door**
+and needs a human reviewer. Every other PR is a **two-way door** and can be reviewed by AI alone. The definition is the
+revert test, not a fuzzy judgement of risk.
+
+- **Rules.** `scripts/pr-door.mjs` classifies a PR from its changed files and changesets. Each rule has an id and a
+  reason. Any match makes the PR one-way:
+  - `db-migration`: `services/wallet-api/migrations/`, which is applied to live data;
+  - `contracts`: `packages/contracts/src/`, `releases/`, `storage-layout/`, `deployments/`,
+    `address-overrides.json` and `release-fingerprints.ts` (bytecode, CREATE2 addresses, upgrade layout);
+  - `wire-format`: `services/wallet-api/openapi/` and `packages/wallet-transport/src/`, which deployed clients
+    already speak;
+  - `infrastructure`: `infra/`, `deploy/helm/`, `deploy/chains/`, and `.github/workflows/release.yml` and
+    `deploy.yml`;
+  - `major-release`: a changeset with a `major` bump, because a published npm version can't be unpublished.
+- **Labels.** Finalize starts by classifying the PR and setting `door:one-way` or `door:two-way`
+  (`node scripts/pr-door.mjs label <PR>`), so reviewers can filter on it.
+- **The gate.** `ready` computes the door from the current diff, so a later push that adds a migration is caught. A
+  one-way PR needs a human reviewer before it may leave draft: a requested user or team other than Copilot, or a
+  human review already given. At step 7, the session asks the developer whom to request and runs
+  `gh pr edit <PR> --add-reviewer <login>`.
+- **Override.** When the developer decides that a matched rule doesn't apply ("this infra change is a comment"), the
+  session records `record <PR> --stage door --sha <head> --outcome two-way --rules <ids> --notes "<their reason>"`. The
+  override covers those rule ids only. A new one-way rule matched later needs its own decision. Agents never record an
+  override.
+
 ## Risks / Trade-offs
+
+- **Door rules are path-based.** A one-way change in an unexpected place (a data backfill in application code) is
+  missed, and a harmless edit under `infra/` is flagged. The first costs a missed human review; the second costs one
+  override. The rule list lives in one file and grows as such cases appear.
 
 - **Local differs from Linux.** A local pass can still fail on GitHub: native modules, timing, amd64 images. GitHub
   stays the authority, and the CI watch still runs after every push.

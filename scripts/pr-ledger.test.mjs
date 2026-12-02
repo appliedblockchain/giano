@@ -10,8 +10,10 @@ import {
 	copilotNext,
 	copilotRounds,
 	coverage,
+	doorOverrides,
 	findLedger,
 	gitMeasure,
+	hasHumanReviewer,
 	interdiff,
 	isSubstantial,
 	LEDGER_MARKER,
@@ -1113,6 +1115,128 @@ describe("security stage and local CI in readiness", () => {
 				"local-ci/full",
 			),
 			false,
+		);
+	});
+});
+
+describe("one-way doors in readiness", () => {
+	const at = "2026-12-01T10:00:00Z";
+	const base = [
+		entry({ sha: A }),
+		{ stage: "security", sha: A, at, outcome: "clean" },
+		{ stage: "copilot", sha: A, at, reviewId: 1, outcome: "clean" },
+	];
+	const oneWay = {
+		door: "one-way",
+		reasons: [
+			{ id: "infrastructure", why: "", files: ["infra/x.tf"] },
+			{
+				id: "db-migration",
+				why: "",
+				files: ["services/wallet-api/migrations/1.sql"],
+			},
+		],
+	};
+	const ready = (entries, opts) =>
+		readiness(entries, { head: A, measure: small, ...opts });
+
+	it("needs a human reviewer for a one-way PR", () => {
+		const r = ready(base, { door: oneWay });
+		assert.equal(r.ready, false);
+		assert.match(
+			r.missing.join(),
+			/one-way door \(infrastructure, db-migration\)/,
+		);
+		assert.equal(
+			ready(base, { door: oneWay, humanReviewer: true }).ready,
+			true,
+		);
+	});
+	it("needs nothing more for a two-way PR", () =>
+		assert.equal(
+			ready(base, { door: { door: "two-way", reasons: [] } }).ready,
+			true,
+		));
+	it("accepts overrides only for the rules they name", () => {
+		const one = [
+			...base,
+			{
+				stage: "door",
+				sha: A,
+				at,
+				outcome: "two-way",
+				rules: ["infrastructure"],
+			},
+		];
+		assert.match(
+			ready(one, { door: oneWay }).missing.join(),
+			/one-way door \(db-migration\)/,
+		);
+		const both = [
+			...one,
+			{
+				stage: "door",
+				sha: A,
+				at,
+				outcome: "two-way",
+				rules: ["db-migration"],
+			},
+		];
+		assert.deepEqual(doorOverrides(both), ["infrastructure", "db-migration"]);
+		assert.equal(ready(both, { door: oneWay }).ready, true);
+	});
+	it("validates door entries", () => {
+		validateEntry({
+			stage: "door",
+			sha: A,
+			at,
+			outcome: "two-way",
+			rules: ["infrastructure"],
+		});
+		assert.throws(
+			() => validateEntry({ stage: "door", sha: A, at, outcome: "two-way" }),
+			/--rules/,
+		);
+		assert.throws(
+			() =>
+				validateEntry({
+					stage: "door",
+					sha: A,
+					at,
+					outcome: "clean",
+					rules: ["x"],
+				}),
+			/two-way/,
+		);
+	});
+	it("recognises human reviewers, not Copilot or bots", () => {
+		assert.equal(
+			hasHumanReviewer({ reviewRequests: [{ login: "Copilot" }] }),
+			false,
+		);
+		assert.equal(
+			hasHumanReviewer({
+				reviews: [{ author: { login: "copilot-pull-request-reviewer" } }],
+			}),
+			false,
+		);
+		assert.equal(
+			hasHumanReviewer({ reviewRequests: [{ login: "dependabot[bot]" }] }),
+			false,
+		);
+		assert.equal(
+			hasHumanReviewer({ reviewRequests: [{ login: "ruisereno" }] }),
+			true,
+		);
+		assert.equal(
+			hasHumanReviewer({
+				reviewRequests: [{ name: "giano-reviewers", slug: "giano-reviewers" }],
+			}),
+			true,
+		);
+		assert.equal(
+			hasHumanReviewer({ reviews: [{ author: { login: "diogopalhais" } }] }),
+			true,
 		);
 	});
 });

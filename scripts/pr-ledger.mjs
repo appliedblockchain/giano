@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { classifyPr } from "./pr-door.mjs";
 
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
@@ -35,6 +36,7 @@ export const STAGES = [
 	"copilot",
 	"archive",
 	"ci",
+	"door",
 ];
 export const OUTCOMES = [
 	"clean",
@@ -43,6 +45,7 @@ export const OUTCOMES = [
 	"archived",
 	"accepted",
 	"started",
+	"two-way",
 ];
 export const MAX_COPILOT_ROUNDS = 3;
 export const LABELS = {
@@ -119,6 +122,12 @@ export function validateEntry(entry) {
 		throw new Error("an archive entry needs --change");
 	if (entry.outcome === "accepted" && entry.stage !== "copilot")
 		throw new Error("only a copilot entry can be accepted");
+	if ((entry.stage === "door") !== (entry.outcome === "two-way"))
+		throw new Error(
+			"a door entry, and only a door entry, has the outcome two-way (the developer's override)",
+		);
+	if (entry.stage === "door" && !entry.rules?.length)
+		throw new Error("a door override needs --rules <rule ids>");
 	if ((entry.stage === "finalize") !== (entry.outcome === "started"))
 		throw new Error(
 			"a finalize entry, and only a finalize entry, has the outcome started",
@@ -292,7 +301,10 @@ export function copilotNext(entries, { head, measure }) {
 }
 
 /** The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9). */
-export function readiness(entries, { head, measure, localCiFull = true }) {
+export function readiness(
+	entries,
+	{ head, measure, localCiFull = true, door = null, humanReviewer = false },
+) {
 	const missing = [];
 	const internal = coverage(entries, "internal", {
 		effort: "high",
@@ -306,6 +318,14 @@ export function readiness(entries, { head, measure, localCiFull = true }) {
 		missing.push(
 			`local CI: the head has no ${LOCAL_CI_FULL} status of success; run \`node scripts/ci-local.mjs --tier full\` on it and push`,
 		);
+	if (door?.door === "one-way" && !humanReviewer) {
+		const overridden = doorOverrides(entries);
+		const open = door.reasons.filter((r) => !overridden.includes(r.id));
+		if (open.length)
+			missing.push(
+				`one-way door (${open.map((r) => r.id).join(", ")}): request a human reviewer (gh pr edit <PR> --add-reviewer <login>), or record the developer's override`,
+			);
+	}
 	const copilot = copilotNext(entries, { head, measure });
 	if (copilot.action !== "done")
 		missing.push(`Copilot review (${copilot.action}): ${copilot.reason}`);
@@ -608,6 +628,25 @@ function prInfo(pr) {
 	]);
 }
 
+/** Rule ids the developer overrode for this PR (door entries). */
+export function doorOverrides(entries) {
+	return [
+		...new Set(
+			entries.filter((e) => e.stage === "door").flatMap((e) => e.rules ?? []),
+		),
+	];
+}
+
+/** Whether a PR has a human reviewer: a requested user or team, or a review, other than bots and Copilot. */
+export function hasHumanReviewer({ reviewRequests = [], reviews = [] }) {
+	const human = (login) => !!login && !/copilot|\[bot\]$/i.test(login);
+	return (
+		reviewRequests.some((r) =>
+			r.login ? human(r.login) : !!(r.name || r.slug),
+		) || reviews.some((r) => human(r.author?.login))
+	);
+}
+
 /** Whether a commit has a commit status `context` with state success (latest per context). */
 export function statusSucceeded(statuses, context) {
 	const latestOf = (statuses ?? [])
@@ -663,6 +702,7 @@ function main(argv) {
 			"fix-commits": { type: "string" },
 			"review-id": { type: "string" },
 			change: { type: "string" },
+			rules: { type: "string" },
 			notes: { type: "string" },
 		},
 	});
@@ -696,6 +736,7 @@ function main(argv) {
 				fixCommits: values["fix-commits"]?.split(",").filter(Boolean),
 				reviewId: num(values["review-id"]),
 				change: values.change,
+				rules: values.rules?.split(",").filter(Boolean),
 				notes: values.notes,
 			}).filter(([, v]) => v !== undefined),
 		);
@@ -750,6 +791,16 @@ function main(argv) {
 			head: info.headRefOid,
 			measure,
 			localCiFull: hasStatus(info.headRefOid, LOCAL_CI_FULL),
+			door: classifyPr(pr),
+			humanReviewer: hasHumanReviewer(
+				ghJson([
+					"pr",
+					"view",
+					String(pr),
+					"--json",
+					"reviewRequests,reviews",
+				]) ?? {},
+			),
 		});
 		console.log(
 			result.ready
