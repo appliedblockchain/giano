@@ -131,8 +131,8 @@ export type SponsorshipService = {
 
 /**
  * The rule refusals that are about this chain's ledger, not the tenant: the `paymaster-tenant`
- * refusal takes their place for a tenant the chain's paymaster cannot sponsor. Every other reason
- * holds on every chain and wins over it.
+ * refusal takes their place for a tenant the chain's paymaster cannot sponsor. Every other reason is
+ * about the tenant's own settings for this chain, which the app's team can fix, and wins over it.
  */
 const CHAIN_SCOPED_REASONS: ReadonlySet<SponsorshipRefusalReason> = new Set([
 	"insufficient-balance",
