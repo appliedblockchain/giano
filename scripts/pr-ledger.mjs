@@ -28,7 +28,14 @@ import { parseArgs } from "node:util";
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
 export const CONTRACTS_PREFIX = "packages/contracts/src/";
-export const STAGES = ["finalize", "internal", "copilot", "archive", "ci"];
+export const STAGES = [
+	"finalize",
+	"internal",
+	"security",
+	"copilot",
+	"archive",
+	"ci",
+];
 export const OUTCOMES = [
 	"clean",
 	"fixed",
@@ -41,7 +48,10 @@ export const MAX_COPILOT_ROUNDS = 3;
 export const LABELS = {
 	internal: "ai-review:high",
 	copilot: "ai-review:copilot",
+	security: "ai-review:security",
 };
+/** The commit status a local full-tier CI run publishes (openspec pr-pipeline-guardrails, D3). */
+export const LOCAL_CI_FULL = "local-ci/full";
 
 // ---------------------------------------------------------------------------------------------
 // Ledger document
@@ -282,7 +292,7 @@ export function copilotNext(entries, { head, measure }) {
 }
 
 /** The conditions under which the pipeline (or anyone through Claude) may mark the PR ready (D9). */
-export function readiness(entries, { head, measure }) {
+export function readiness(entries, { head, measure, localCiFull = true }) {
 	const missing = [];
 	const internal = coverage(entries, "internal", {
 		effort: "high",
@@ -290,6 +300,12 @@ export function readiness(entries, { head, measure }) {
 		measure,
 	});
 	if (!internal.covered) missing.push(`internal review: ${internal.reason}`);
+	const security = coverage(entries, "security", { head, measure });
+	if (!security.covered) missing.push(`security review: ${security.reason}`);
+	if (!localCiFull)
+		missing.push(
+			`local CI: the head has no ${LOCAL_CI_FULL} status of success; run \`node scripts/ci-local.mjs --tier full\` on it and push`,
+		);
 	const copilot = copilotNext(entries, { head, measure });
 	if (copilot.action !== "done")
 		missing.push(`Copilot review (${copilot.action}): ${copilot.reason}`);
@@ -592,6 +608,28 @@ function prInfo(pr) {
 	]);
 }
 
+/** Whether a commit has a commit status `context` with state success (latest per context). */
+export function statusSucceeded(statuses, context) {
+	const latestOf = (statuses ?? [])
+		.filter((s) => s.context === context)
+		.sort(
+			(a, b) =>
+				Date.parse(b.updated_at ?? b.created_at ?? 0) -
+				Date.parse(a.updated_at ?? a.created_at ?? 0),
+		)[0];
+	return latestOf?.state === "success";
+}
+
+function hasStatus(sha, context) {
+	const pages = ghJson([
+		"api",
+		"--paginate",
+		"--slurp",
+		`repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
+	]);
+	return statusSucceeded((pages ?? []).flat(), context);
+}
+
 function measureFor(pr, ledger, cwd = process.cwd()) {
 	const info = prInfo(pr);
 	tryGit(cwd, "fetch", "-q", "origin", info.baseRefName, info.headRefName);
@@ -685,8 +723,8 @@ function main(argv) {
 		return 0;
 	}
 	if (command === "covers") {
-		if (!["internal", "copilot"].includes(stageArg)) {
-			console.error("covers needs a stage: internal or copilot");
+		if (!["internal", "security", "copilot"].includes(stageArg)) {
+			console.error("covers needs a stage: internal, security or copilot");
 			return 2;
 		}
 		const { info, measure } = measureFor(pr, ledger);
@@ -711,6 +749,7 @@ function main(argv) {
 		const result = readiness(ledger.entries, {
 			head: info.headRefOid,
 			measure,
+			localCiFull: hasStatus(info.headRefOid, LOCAL_CI_FULL),
 		});
 		console.log(
 			result.ready

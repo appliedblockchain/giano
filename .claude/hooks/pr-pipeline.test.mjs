@@ -926,6 +926,7 @@ function fakeGh(prJson, comments = []) {
 		`#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
+else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success" }]]));
 else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
 else { process.stderr.write("unexpected: " + a.join(" ")); process.exit(1); }
 `,
@@ -1183,6 +1184,7 @@ describe("pre-bash ready gate", () => {
 	it("allows with both reviews on the head", () => {
 		const { work, path } = setup((h) => [
 			entry("internal", h),
+			entry("security", h),
 			entry("copilot", h),
 		]);
 		assert.equal(
@@ -1268,6 +1270,7 @@ describe("pre-bash ready gate", () => {
 	it("denies gh pr ready after a push in the same command", () => {
 		const { work, path } = setup((h) => [
 			entry("internal", h),
+			entry("security", h),
 			entry("copilot", h),
 		]);
 		const d = decision(
@@ -1708,5 +1711,70 @@ describe("pre-bash for agents' pushes", () => {
 			),
 			null,
 		);
+	});
+});
+
+describe("pre-bash local CI and agent guards", () => {
+	// A stub runner: `verify` passes only when .stamp-ok exists in the repository.
+	function withRunner() {
+		const r = repoWithRemote();
+		mkdirSync(join(r.work, "scripts"), { recursive: true });
+		writeFileSync(
+			join(r.work, "scripts", "ci-local.mjs"),
+			'import fs from "node:fs";\nprocess.exit(fs.existsSync(".stamp-ok") ? 0 : 1);\n',
+		);
+		return r;
+	}
+	const push = (work, command, extra = {}) =>
+		decision(
+			hook("pre-bash", { cwd: work, tool_input: { command }, ...extra }),
+		);
+
+	it("denies a push without a local quick-tier pass", () => {
+		const { work } = withRunner();
+		const d = push(work, "git push");
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /node scripts\/ci-local\.mjs/);
+	});
+	it("lets a push through with a stamp, or with the skip escape", () => {
+		const { work } = withRunner();
+		assert.equal(push(work, "GIANO_LOCAL_CI=skip git push"), null);
+		writeFileSync(join(work, ".stamp-ok"), "");
+		assert.equal(push(work, "git push"), null);
+	});
+	it("skips the check in a repository without the runner", () => {
+		const { work } = repoWithRemote();
+		assert.equal(push(work, "git push"), null);
+	});
+	it("denies an agent's out-of-scope push until approved", () => {
+		const { work } = withRunner();
+		writeFileSync(join(work, ".stamp-ok"), "");
+		writeFileSync(join(work, "unrelated.ts"), "x\n");
+		git(work, "add", "unrelated.ts");
+		git(work, "commit", "-qm", "fix: something");
+		const d = push(work, "git push origin HEAD:refs/heads/feat", {
+			agent_id: "a1",
+		});
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(
+			d.permissionDecisionReason,
+			/outside the PR's scope[\s\S]*unrelated\.ts/,
+		);
+		assert.equal(
+			push(
+				work,
+				"GIANO_SCOPE_APPROVED=1 git push origin HEAD:refs/heads/feat",
+				{ agent_id: "a1" },
+			),
+			null,
+		);
+	});
+	it("does not apply the agent guards to the developer's push", () => {
+		const { work } = withRunner();
+		writeFileSync(join(work, ".stamp-ok"), "");
+		writeFileSync(join(work, "unrelated.ts"), "x\n");
+		git(work, "add", "unrelated.ts");
+		git(work, "commit", "-qm", "feat: more");
+		assert.equal(push(work, "git push"), null);
 	});
 });

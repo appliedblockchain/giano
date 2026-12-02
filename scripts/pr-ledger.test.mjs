@@ -23,6 +23,7 @@ import {
 	readiness,
 	renderLedger,
 	SUBSTANTIAL_LINES,
+	statusSucceeded,
 	sumNumstat,
 	validateEntry,
 } from "./pr-ledger.mjs";
@@ -224,7 +225,19 @@ describe("readiness", () => {
 	});
 	it("is ready with both reviews on the head and nothing pending", () =>
 		assert.deepEqual(
-			readiness([entry(), copilot], { head: A, measure: small }),
+			readiness(
+				[
+					entry(),
+					{
+						stage: "security",
+						sha: A,
+						at: "2026-12-01T10:00:00Z",
+						outcome: "clean",
+					},
+					copilot,
+				],
+				{ head: A, measure: small },
+			),
 			{ ready: true, missing: [] },
 		));
 	it("names a missing Copilot review", () => {
@@ -251,7 +264,17 @@ describe("readiness", () => {
 	});
 	it("clears a decision when a later entry of the stage is recorded", () => {
 		const r = readiness(
-			[entry({ outcome: "decisions-pending" }), entry(), copilot],
+			[
+				entry({ outcome: "decisions-pending" }),
+				entry(),
+				{
+					stage: "security",
+					sha: A,
+					at: "2026-12-01T10:00:00Z",
+					outcome: "clean",
+				},
+				copilot,
+			],
 			{ head: A, measure: small },
 		);
 		assert.equal(r.ready, true);
@@ -492,7 +515,8 @@ const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
 const a = process.argv.slice(2);
 const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
 const input = () => JSON.parse(fs.readFileSync(0, "utf8"));
-if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
+if (a[0] === "api" && a.join(" ").includes("/statuses")) { process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success", updated_at: "2026-12-02T10:00:00Z" }]])); }
+else if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
 else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); const c = s.comments.find((c) => c.id === id); c.body = input().body; c.updated_at = String(++s.clock); save(); }
 else if (a[0] === "api" && a.includes("POST")) { const c = { id: s.nextId++, body: input().body, author_association: "MEMBER", updated_at: String(++s.clock) }; s.comments.push(c); save(); process.stdout.write(JSON.stringify(c)); }
 else if (a[0] === "api" && a.includes("DELETE")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); s.comments = s.comments.filter((c) => c.id !== id); save(); }
@@ -598,6 +622,21 @@ describe("CLI", () => {
 			"7",
 			"--stage",
 			"copilot",
+			"--sha",
+			head,
+			"--outcome",
+			"clean",
+		);
+		const noSecurity = run(gh, dir, "ready", "7");
+		assert.equal(noSecurity.status, 1);
+		assert.match(noSecurity.stdout, /security review/);
+		run(
+			gh,
+			dir,
+			"record",
+			"7",
+			"--stage",
+			"security",
 			"--sha",
 			head,
 			"--outcome",
@@ -790,10 +829,23 @@ describe("Copilot rounds", () => {
 			false,
 		);
 		assert.equal(
-			readiness([internal, cop(1, "fixed"), cop(2, "clean")], {
-				head: A,
-				measure: small,
-			}).ready,
+			readiness(
+				[
+					internal,
+					{
+						stage: "security",
+						sha: A,
+						at: "2026-12-01T10:00:00Z",
+						outcome: "clean",
+					},
+					cop(1, "fixed"),
+					cop(2, "clean"),
+				],
+				{
+					head: A,
+					measure: small,
+				},
+			).ready,
 			true,
 		);
 		const r = readiness(
@@ -855,7 +907,20 @@ describe("ci entries", () => {
 			copilotNext([entry(), copilot], { head: A, measure: small }),
 		);
 		assert.deepEqual(
-			readiness([entry(), copilot, ci()], { head: A, measure: small }),
+			readiness(
+				[
+					entry(),
+					{
+						stage: "security",
+						sha: A,
+						at: "2026-12-01T10:00:00Z",
+						outcome: "clean",
+					},
+					copilot,
+					ci(),
+				],
+				{ head: A, measure: small },
+			),
 			{ ready: true, missing: [] },
 		);
 		assert.equal(readiness([ci()], { head: B, measure: small }).ready, false);
@@ -984,6 +1049,70 @@ describe("Copilot rounds per finalize", () => {
 		assert.throws(
 			() => validateEntry(entry({ outcome: "started" })),
 			/only a finalize entry/,
+		);
+	});
+});
+
+describe("security stage and local CI in readiness", () => {
+	const at = "2026-12-01T10:00:00Z";
+	const internal = entry({ sha: A });
+	const security = { stage: "security", sha: A, at, outcome: "clean" };
+	const copilot = {
+		stage: "copilot",
+		sha: A,
+		at,
+		reviewId: 1,
+		outcome: "clean",
+	};
+	it("requires a security review", () => {
+		const r = readiness([internal, copilot], { head: A, measure: small });
+		assert.equal(r.ready, false);
+		assert.match(r.missing.join(), /security review: no security review/);
+	});
+	it("requires the local-ci/full status", () => {
+		const r = readiness([internal, security, copilot], {
+			head: A,
+			measure: small,
+			localCiFull: false,
+		});
+		assert.match(r.missing.join(), /local-ci\/full/);
+	});
+	it("holds pending security decisions", () => {
+		const r = readiness(
+			[
+				internal,
+				{ ...security, outcome: "decisions-pending", notes: "auth" },
+				copilot,
+			],
+			{ head: A, measure: small },
+		);
+		assert.match(r.missing.join(), /security: decisions are pending \(auth\)/);
+	});
+	it("reads the latest status per context", () => {
+		assert.equal(
+			statusSucceeded(
+				[
+					{
+						context: "local-ci/full",
+						state: "failure",
+						updated_at: "2026-12-01T00:00:00Z",
+					},
+					{
+						context: "local-ci/full",
+						state: "success",
+						updated_at: "2026-12-02T00:00:00Z",
+					},
+				],
+				"local-ci/full",
+			),
+			true,
+		);
+		assert.equal(
+			statusSucceeded(
+				[{ context: "local-ci/quick", state: "success" }],
+				"local-ci/full",
+			),
+			false,
 		);
 	});
 });
