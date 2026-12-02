@@ -119,8 +119,9 @@ rebase and push again.
 ### D4. The ledger is one sticky PR comment, mirrored by labels
 
 GitHub is the only state that every session and teammate shares, so the ledger lives on the PR. It is one comment
-that starts with `<!-- giano-pr-ledger v1 -->`. It holds a human-readable table and a fenced JSON block, and
-`scripts/pr-ledger.mjs` rewrites it in place:
+that starts with `<!-- giano-pr-ledger v1 -->`, written by a repo owner, member or collaborator (anyone can comment
+on a public repo, so a marker comment by anyone else is ignored). It holds a human-readable table and a fenced JSON
+block, and `scripts/pr-ledger.mjs` rewrites it in place:
 
 ```json
 {
@@ -178,9 +179,10 @@ relevant to report (CI green, review clean), the pipeline stays quiet, apart fro
 
 ### D7. One pipeline per PR
 
-A lock file at `$(git rev-parse --git-common-dir)/pr-pipeline/<PR#>.lock` holds the stage, the PID or agent ID, and a
-start time. All worktrees of the clone share it. A stage that finds a live lock (younger than 90 minutes) for another
-stage on the same PR does not start, and the hook tells the model what is running. `pr-ci-fixer` and the
+A lock file at `$(git rev-parse --git-common-dir)/pr-pipeline/<PR#>.lock` holds the stage, the owner (the worktree
+that took it, since each agent has its own), the PID, and a start time. All worktrees of the clone share it. A stage
+that finds a live lock (younger than 90 minutes) held by another stage, or by another worktree of the same stage, on
+the same PR does not start, and the hook tells the model what is running. Only the owner can release it. `pr-ci-fixer` and the
 `internal`/`copilot` stages take the lock only while they change the branch, not while they wait.
 
 ### D8. Stage order and re-runs
@@ -215,7 +217,9 @@ marker exists, `ci-wait` also wakes the session on green CI.
 The `ready-gate` PreToolUse hook applies the same `covers` checks to any `gh pr ready` that Claude runs, including the
 pipeline's own, and denies it with the missing items. CI is not part of the gate, because a human may want a red PR
 seen, and the pipeline checks CI before it marks ready anyway. The opt-out lifts the gate. Marking ready from the
-GitHub UI or a plain terminal is not gated; that is the developer's explicit choice.
+GitHub UI or a plain terminal is not gated; that is the developer's explicit choice. Unlike the push guard and the
+waits, which fail open, the gate fails closed: when the check errors or does not finish in time, it denies with the
+reason.
 
 ### D10. The PR that completes an OpenSpec change archives it, before Copilot
 
