@@ -67,6 +67,32 @@ describe("tokenize and simpleCommands", () => {
 			tokenize("a\\ b").map((t) => t.word),
 			["a b"],
 		));
+	it("skips here-document bodies", () => {
+		assert.deepEqual(
+			classify(
+				"cat > usage.md <<'EOF'\ngh pr ready 7\ngit push\nEOF\ngh pr ready 8",
+			),
+			[{ kind: "ready", pr: 8, undo: false }],
+		);
+		assert.deepEqual(
+			simpleCommands(
+				'git commit -F - <<"MSG" && git push\nfix: gh pr ready 3\nMSG\necho done',
+			),
+			[
+				["git", "commit", "-F", "-"],
+				["git", "push"],
+				["echo", "done"],
+			],
+		);
+		assert.deepEqual(simpleCommands("cat <<-END\n\tgh pr ready 1\n\tEND\nls"), [
+			["cat"],
+			["ls"],
+		]);
+		assert.deepEqual(simpleCommands("cat <<<'gh pr ready 1'\nls"), [
+			["cat"],
+			["ls"],
+		]);
+	});
 	it("drops redirections with their targets", () => {
 		assert.deepEqual(simpleCommands("git push -u origin feat 2>&1"), [
 			["git", "push", "-u", "origin", "feat"],
@@ -219,6 +245,26 @@ describe("pushTarget", () => {
 });
 
 describe("GitHub state decisions", () => {
+	it("does not call CI green when a workflow was only cancelled", () => {
+		const r = ciState([
+			{ bucket: "pass", workflow: "Docker", name: "Build api" },
+			{ bucket: "cancel", workflow: "Docker", name: "Build duplicate" },
+			{ bucket: "cancel", workflow: "CI", name: "Lint", link: "l" },
+		]);
+		assert.equal(r.state, "cancelled");
+		assert.deepEqual(
+			r.cancelled.map((c) => c.name),
+			["Lint"],
+		);
+		assert.equal(
+			ciState([
+				{ bucket: "pass", workflow: "Docker" },
+				{ bucket: "cancel", workflow: "Docker" },
+			]).state,
+			"pass",
+			"a cancelled duplicate beside a passing run is ignored",
+		);
+	});
 	it("reads CI state; cancelled is not a failure", () => {
 		assert.deepEqual(ciState([]), { state: "none" });
 		assert.equal(
@@ -426,6 +472,33 @@ describe("ciWait", () => {
 		});
 		assert.equal(r.code, 0);
 		assert.ok(c.now() >= CI_DEADLINE_MS);
+	});
+	it("reports cancelled CI to a finalizing session, never as green", async () => {
+		const cancelled = () => [
+			{ bucket: "cancel", workflow: "CI", name: "Lint", link: "https://x/2" },
+		];
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...clock(),
+			view: () => pr(),
+			checks: cancelled,
+			finalizing: () => true,
+			isAncestor: () => false,
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /CI was cancelled on PR #7/);
+		assert.match(r.message, /- CI \/ Lint: https:\/\/x\/2/);
+		assert.doesNotMatch(r.message, /is green/);
+		const quiet = await ciWait({
+			number: 7,
+			sha: SHA,
+			...clock(),
+			view: () => pr(),
+			checks: cancelled,
+			isAncestor: () => false,
+		});
+		assert.deepEqual(quiet, { code: 0, message: "CI cancelled" });
 	});
 	it("wakes on green CI while the PR is being finalized", async () => {
 		const c = clock();

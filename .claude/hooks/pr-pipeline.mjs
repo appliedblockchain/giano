@@ -49,19 +49,37 @@ export const MAX_GH_ERRORS = 10;
 /**
  * Split a shell command into words and control operators, honouring quotes and escapes.
  * Redirections (`2>&1`, `> log`, `&>> log`, `< in`) are dropped together with their target, so they
- * never look like arguments.
+ * never look like arguments, and the bodies of here-documents (`<<EOF` … `EOF`) are skipped.
  */
 export function tokenize(command) {
 	const tokens = [];
 	let word = null;
 	let quote = null;
 	let dropNext = false; // the next word is the target of a redirection
+	let heredocNext = null; // ...and that redirection is a here-document: `{ strip }`
+	let heredocs = []; // here-documents whose bodies start after the next newline
 	const push = () => {
 		if (word !== null) {
-			if (dropNext) dropNext = false;
-			else tokens.push({ word });
+			if (dropNext) {
+				if (heredocNext) heredocs.push({ delim: word, ...heredocNext });
+				dropNext = false;
+				heredocNext = null;
+			} else tokens.push({ word });
 		}
 		word = null;
+	};
+	// Skip the bodies of pending here-documents, from index k; return the index after them.
+	const skipHeredocs = (k) => {
+		for (const h of heredocs)
+			while (k < command.length) {
+				let end = command.indexOf("\n", k);
+				if (end < 0) end = command.length;
+				const line = command.slice(k, end);
+				k = end + 1;
+				if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
+			}
+		heredocs = [];
+		return k;
 	};
 	// At a `<` or `>` (or the `&` of `&>`), consume the redirection operator; return the new index.
 	const redirection = (i) => {
@@ -75,6 +93,10 @@ export function tokenize(command) {
 		else if (dir === "<" && command[j] === "<") {
 			j++;
 			if (command[j] === "<") j++;
+			else {
+				heredocNext = { strip: command[j] === "-" };
+				if (heredocNext.strip) j++;
+			}
 		} else if (dir === "<" && command[j] === ">") j++;
 		if (command[j] === "&") {
 			const dup = command.slice(j + 1).match(/^(\d+|-)(?=$|[\s;&|()<>])/);
@@ -111,11 +133,14 @@ export function tokenize(command) {
 		} else if ("\n;&|()".includes(ch)) {
 			push();
 			dropNext = false;
+			heredocNext = null;
 			const two = command.slice(i, i + 2);
 			if (two === "&&" || two === "||") i++;
 			tokens.push({
 				op: ch === "\n" ? ";" : two === "&&" || two === "||" ? two : ch,
 			});
+			// A here-document's body is data, not commands.
+			if (ch === "\n" && heredocs.length) i = skipHeredocs(i + 1) - 1;
 		} else {
 			word = (word ?? "") + ch;
 		}
@@ -330,12 +355,25 @@ export function pushTarget(args) {
 // ---------------------------------------------------------------------------------------------
 // Decisions over GitHub state (pure)
 
-/** CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures. */
+/**
+ * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
+ * and a cancelled duplicate beside a run of the same workflow that passed is ignored; but a
+ * workflow whose checks were all cancelled has no result, so CI is `cancelled`, not green.
+ */
 export function ciState(checks) {
 	if (!checks.length) return { state: "none" };
 	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
 	const failed = checks.filter((c) => c.bucket === "fail");
-	return failed.length ? { state: "fail", failed } : { state: "pass" };
+	if (failed.length) return { state: "fail", failed };
+	const passed = new Set(
+		checks.filter((c) => c.bucket === "pass").map((c) => c.workflow ?? ""),
+	);
+	const cancelled = checks.filter(
+		(c) => c.bucket === "cancel" && !passed.has(c.workflow ?? ""),
+	);
+	return cancelled.length
+		? { state: "cancelled", cancelled }
+		: { state: "pass" };
 }
 
 /** Copilot's review of the PR submitted at or after `since` (ms), or undefined. */
@@ -584,6 +622,21 @@ export async function ciWait({
 		if (ci.state === "none") {
 			if (now() - started < NO_CHECKS_GRACE_MS) continue;
 			return { code: 0, message: "no CI checks reported" };
+		}
+		if (ci.state === "cancelled") {
+			const list = ci.cancelled
+				.map(
+					(c) =>
+						`- ${c.workflow ? `${c.workflow} / ` : ""}${c.name}: ${c.link}`,
+				)
+				.join("\n");
+			// No result is not green: tell a finalizing session, which waits for green CI.
+			return finalizing?.(number)
+				? {
+						code: 2,
+						message: `[pr-pipeline] CI was cancelled on PR #${number} at ${short(sha)}, so it is not green:\n${list}\nDo not mark it ready. Re-run the cancelled workflows (\`gh run rerun <run-id>\`), then run \`node .claude/hooks/pr-pipeline.mjs arm ci ${number}\`.`,
+					}
+				: { code: 0, message: "CI cancelled" };
 		}
 		if (ci.state === "fail") {
 			const list = ci.failed
