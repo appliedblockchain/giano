@@ -129,7 +129,7 @@ export type ManagementFlow =
 			 * The link the new device opens, with the claim code in its fragment (PS-2): render it as a
 			 * QR code for a phone to scan. Typing the code on the wallet origin still works.
 			 */
-			pairingUrl: string;
+			pairingUrl: string | null;
 			expiresAt: string;
 			cancel: () => void;
 	  } // show on device A
@@ -309,6 +309,11 @@ type ChainOwnerSet = {
 
 const log = (label: string, data?: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data ?? "");
+
+/** True for a flow that works without a session, so the end of one must not interrupt it. */
+function flowNeedsNoSession(flow: ManagementFlow): boolean {
+	return flow.type === "claim";
+}
 
 /** WM-26: what an added account is granted, stated plainly. Tenants may word their own. */
 const GRANT_NOTICE =
@@ -513,10 +518,16 @@ export function createManagementController({
 			if (reason !== "unauthorized") return;
 			log("session ended by wallet-api");
 			void clearAccounts();
-			flowGeneration++;
-			stopPolling();
-			activeSlot = null;
-			flow = null;
+			// A flow that needs no session survives the end of one: a new device claiming a code
+			// (opened from a pairing link on a device whose stored session had expired) keeps its
+			// code, which the link no longer carries.
+			const keep = flow !== null && flowNeedsNoSession(flow);
+			if (!keep) {
+				flowGeneration++;
+				stopPolling();
+				activeSlot = null;
+				flow = null;
+			}
 			flowDirty = false;
 			pendingEndedSession = false;
 			resetToSignedOut();
@@ -702,7 +713,11 @@ export function createManagementController({
 						step: "claim-code",
 						claimCode: slot.claimCode,
 						// This controller runs on the wallet origin, which is what the new device opens.
-						pairingUrl: pairingUrl(globalThis.location.origin, slot.claimCode),
+						// None on an opaque origin ("null"): typing the code still works.
+						pairingUrl:
+							globalThis.location.origin === "null"
+								? null
+								: pairingUrl(globalThis.location.origin, slot.claimCode),
 						expiresAt: slot.expiresAt,
 						cancel: () => void declineAdd(generation, slot.id, false),
 					});
@@ -1091,6 +1106,8 @@ export function createManagementController({
 	// ── the claim flow: the NEW device's half of a handoff (D8 phase 4, WM-19) ──────
 
 	function startClaimOnThisDevice(code?: string) {
+		// A click handler passed straight in hands over its event: that is no code.
+		if (typeof code !== "string") code = undefined;
 		if (flow) return;
 		toClaimInput(++flowGeneration, code ?? "");
 	}
@@ -1155,7 +1172,9 @@ export function createManagementController({
 				step: "error",
 				code: apiCode,
 				message: (err as Error).message,
-				retry: () => toClaimInput(generation, ""),
+				// A network failure keeps the code to try again; a refused code needs a new one.
+				retry: () =>
+					toClaimInput(generation, apiCode === "network" ? code : ""),
 			});
 		}
 	}

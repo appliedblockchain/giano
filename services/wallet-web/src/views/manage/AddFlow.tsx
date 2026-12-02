@@ -75,13 +75,18 @@ export function AddFlow({
 		const formatted = `${flow.claimCode.slice(0, 4)}-${flow.claimCode.slice(4)}`;
 		return (
 			<FlowShell title="On your other device…">
+				{flow.pairingUrl ? (
+					<>
+						<p>
+							1. Scan this code with the other device's camera. It opens{" "}
+							<b>{window.location.origin}</b> with the code filled in.
+						</p>
+						<PairingQr url={flow.pairingUrl} />
+					</>
+				) : null}
 				<p>
-					1. Scan this code with the other device's camera. It opens{" "}
-					<b>{window.location.origin}</b> with the code filled in.
-				</p>
-				<PairingQr url={flow.pairingUrl} />
-				<p>
-					Or open <b>{window.location.origin}</b> there, choose{" "}
+					{flow.pairingUrl ? "Or open " : "Open "}
+					<b>{window.location.origin}</b> there, choose{" "}
 					<b>“Add this device to an existing wallet”</b>, and enter:
 				</p>
 				<div

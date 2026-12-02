@@ -1000,6 +1000,69 @@ describe("the session ends (G5)", () => {
 		});
 	});
 
+	it("keeps a claim when an expired stored session ends: a claim needs no session", async () => {
+		const h = harness();
+		h.controller.subscribe(() => undefined);
+		// A pairing link opened on a device whose stored session had expired.
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		h.endSession("unauthorized");
+		expect(h.controller.flow).toMatchObject({
+			type: "claim",
+			step: "input",
+			code: "AB3D9KFM",
+		});
+		expect(h.controller.state.notice).toBe("session-ended");
+	});
+
+	it("keeps the code to try again after a network failure, not after a refused code", async () => {
+		const h = harness({ session: null });
+		h.depositPasskey.mockRejectedValueOnce(new Error("fetch failed"));
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({
+			step: "input",
+			code: "AB3D9KFM",
+		});
+
+		h.controller.dismissFlow();
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("expired"), { code: "pending-expired" }),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+	});
+
+	it("ignores an argument to startClaimOnThisDevice that is not a code", async () => {
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice({ type: "click" } as unknown as string);
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+	});
+
 	it("drops an open flow when the session ends", async () => {
 		const h = harness();
 		h.controller.subscribe(() => undefined);
