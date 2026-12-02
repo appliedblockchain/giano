@@ -206,6 +206,8 @@ export function patchLines(diff) {
  * Lines and paths that differ between two patches of the same PR (used after a rebase). Each
  * `+line` counts +1 and each `-line` -1 for its path, so patches add up: `extra` holds patches
  * (the pipeline's own commits) that are expected on top of `before` and are not counted.
+ * Counting ignores order, so under CONTRACTS_PREFIX, where moving a statement changes behaviour,
+ * the lines are also compared in order, and a reordering counts too.
  */
 export function interdiff(before, after, extra = []) {
 	const counts = new Map(); // path -> (line -> signed count)
@@ -222,10 +224,17 @@ export function interdiff(before, after, extra = []) {
 	add(before, 1);
 	for (const p of extra) add(p, 1);
 	add(after, -1);
+	const ordered = (patches, path) =>
+		patches.flatMap((p) => patchLines(p).get(path) ?? []);
 	let lines = 0;
 	const paths = [];
 	for (const [path, c] of counts) {
-		const delta = [...c.values()].reduce((s, n) => s + Math.abs(n), 0);
+		let delta = [...c.values()].reduce((s, n) => s + Math.abs(n), 0);
+		if (delta === 0 && path.startsWith(CONTRACTS_PREFIX)) {
+			const was = ordered([before, ...extra], path);
+			const now = ordered([after], path);
+			delta = was.filter((l, i) => l !== now[i]).length;
+		}
 		if (delta > 0) {
 			lines += delta;
 			paths.push(path);

@@ -22,8 +22,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	linkSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -160,7 +162,7 @@ function gitPush(argv) {
 	return argv[i] === "push" ? { cwd, args: argv.slice(i + 1) } : null;
 }
 
-/** The PR number argument of a `gh pr <sub>` command, if one is given as a number or URL. */
+/** The PR selector of a `gh pr <sub>` command: a number (also from a PR URL), a branch, or null. */
 function prArg(args) {
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i];
@@ -177,7 +179,7 @@ function prArg(args) {
 		const m = a.match(
 			/^(?:https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/)?(\d+)$/,
 		);
-		if (m) return Number(m[1]);
+		return m ? Number(m[1]) : a; // otherwise a branch name (or URL) that `gh pr view` resolves
 	}
 	return null;
 }
@@ -278,8 +280,14 @@ export function classify(command) {
 			["ci", "copilot"].includes(argv[script + 2])
 		) {
 			const pr = Number(argv[script + 3]);
+			const since = Number(argv[argv.indexOf("--since", script) + 1]);
 			if (Number.isInteger(pr) && pr > 0)
-				events.push({ kind: "arm", stage: argv[script + 2], pr });
+				events.push({
+					kind: "arm",
+					stage: argv[script + 2],
+					pr,
+					...(argv.includes("--since") && since > 0 ? { since } : {}),
+				});
 		}
 	}
 	return events;
@@ -331,11 +339,24 @@ export function ciState(checks) {
 }
 
 /** Copilot's review of the PR submitted at or after `since` (ms), or undefined. */
-export function copilotReview(reviews, since) {
+export function copilotReview(reviews, since, baseline = new Set()) {
 	return reviews.find(
 		(r) =>
 			r.user?.login === COPILOT_BOT &&
+			!baseline.has(r.id) &&
 			Date.parse(r.submitted_at) >= since - 60_000,
+	);
+}
+
+/** Copilot's reviews submitted before the request at `since`: never the answer to it. */
+export function copilotBaseline(reviews, since) {
+	return new Set(
+		reviews
+			.filter(
+				(r) =>
+					r.user?.login === COPILOT_BOT && Date.parse(r.submitted_at) < since,
+			)
+			.map((r) => r.id),
 	);
 }
 
@@ -599,6 +620,7 @@ export async function copilotWait({
 	since,
 	now = Date.now,
 	poll = sleep,
+	view = prViewStrict,
 	reviews,
 }) {
 	const getReviews =
@@ -613,9 +635,20 @@ export async function copilotWait({
 				],
 				cwd,
 			)?.flat() ?? []);
+	// The slack in copilotReview absorbs clock skew; the baseline keeps a review that landed
+	// just before the request from passing as its answer.
+	const baseline = copilotBaseline(getReviews(), since);
 	while (now() - since < COPILOT_DEADLINE_MS) {
 		await poll(POLL_MS);
-		const review = copilotReview(getReviews(), since);
+		let pr;
+		try {
+			pr = view(number, cwd);
+		} catch {
+			pr = undefined; // a `gh` error: keep waiting
+		}
+		if (pr === null || (pr && optedOut(pr)))
+			return { code: 0, message: "PR closed or opted out" };
+		const review = copilotReview(getReviews(), since, baseline);
 		if (review)
 			return {
 				code: 2,
@@ -652,17 +685,53 @@ function nudgeFor(cwd) {
 	};
 }
 
+/**
+ * Run independent waits together. Resolves with the first result that wakes the session (code 2),
+ * telling the session how to re-arm the waits still running, since one hook run wakes it once;
+ * or with code 0 when every wait ends silently. `jobs`: `{ arm, run }`, `arm` the re-arm command.
+ */
+export function firstWake(jobs) {
+	if (!jobs.length) return Promise.resolve({ code: 0 });
+	return new Promise((done) => {
+		const running = new Set(jobs);
+		for (const job of jobs)
+			job.run().then(
+				(r) => finish(job, r),
+				(err) =>
+					finish(job, { code: 0, message: `wait failed: ${err.message}` }),
+			);
+		function finish(job, r) {
+			if (!running.has(job)) return;
+			running.delete(job);
+			if (r.code === 2) {
+				const rest = [...running];
+				running.clear();
+				done({
+					code: 2,
+					message: rest.length
+						? `${r.message}\nThe same command also started ${rest.length === 1 ? "a wait" : "waits"} that ${rest.length === 1 ? "is" : "are"} still running; re-arm by running: ${rest.map((j) => `\`${j.arm}\``).join(", ")}`
+						: r.message,
+				});
+			} else if (running.size === 0) done({ code: 0, message: r.message });
+		}
+	});
+}
+
+const ARM = "node .claude/hooks/pr-pipeline.mjs arm";
+
 async function onWait(input) {
 	const cwd = input.cwd;
+	const jobs = [];
+	const seen = new Set();
 	for (const ev of classify(input.tool_input?.command ?? "")) {
-		const home = waitHome(ev.cwd ? resolve(cwd, ev.cwd) : cwd);
+		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
+		const home = waitHome(where);
 		if (ev.kind === "push" || (ev.kind === "arm" && ev.stage === "ci")) {
 			let pr;
-			if (ev.kind === "arm") pr = prView(ev.pr, cwd);
+			if (ev.kind === "arm") pr = prView(ev.pr, where);
 			else {
 				const target = pushTarget(ev.args);
 				if (target.skip) continue;
-				const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 				pr = prView(target.branch ?? currentBranch(where), where);
 				if (pr)
 					pr.pushed = tryRun(
@@ -671,25 +740,35 @@ async function onWait(input) {
 						where,
 					)?.trim();
 			}
-			if (!pr || optedOut(pr)) continue;
-			return ciWait({
-				number: pr.number,
-				sha: pr.pushed || pr.headRefOid,
-				cwd: home,
-				nudge: nudgeFor(home),
-				finalizing: (n) => existsSync(join(stateDir(home), `${n}.finalizing`)),
+			if (!pr || optedOut(pr) || seen.has(`ci ${pr.number}`)) continue;
+			seen.add(`ci ${pr.number}`);
+			jobs.push({
+				arm: `${ARM} ci ${pr.number}`,
+				run: () =>
+					ciWait({
+						number: pr.number,
+						sha: pr.pushed || pr.headRefOid,
+						cwd: home,
+						nudge: nudgeFor(home),
+						finalizing: (n) =>
+							existsSync(join(stateDir(home), `${n}.finalizing`)),
+					}),
 			});
-		}
-		if (
+		} else if (
 			ev.kind === "copilot" ||
 			(ev.kind === "arm" && ev.stage === "copilot")
 		) {
-			const pr = prView(ev.pr ?? currentBranch(cwd), cwd);
-			if (!pr || optedOut(pr)) continue;
-			return copilotWait({ number: pr.number, cwd: home, since: Date.now() });
+			const pr = prView(ev.pr ?? currentBranch(where), where);
+			if (!pr || optedOut(pr) || seen.has(`copilot ${pr.number}`)) continue;
+			seen.add(`copilot ${pr.number}`);
+			const since = ev.since ?? Date.now();
+			jobs.push({
+				arm: `${ARM} copilot ${pr.number} --since ${since}`,
+				run: () => copilotWait({ number: pr.number, cwd: home, since }),
+			});
 		}
 	}
-	return { code: 0 };
+	return firstWake(jobs);
 }
 
 function onPostBash(input) {
@@ -724,7 +803,9 @@ function onPreBash(input) {
 				tryRun("git", ["cherry", target.source, `origin/${branch}`], where) ??
 					"",
 			);
-			if (foreign.length) {
+			// The label opt-out lifts the guard too; look it up only when the guard would deny.
+			const pr = foreign.length ? prView(branch, where) : null;
+			if (foreign.length && !(pr && optedOut(pr))) {
 				const log = foreign
 					.map(
 						(c) =>
@@ -814,35 +895,66 @@ function lockCommand(action, pr, stage, cwd, now = Date.now()) {
 	const file = join(stateDir(cwd), `${pr}.lock`);
 	const owner =
 		tryRun("git", ["rev-parse", "--show-toplevel"], cwd)?.trim() || cwd;
-	const live = existsSync(file)
-		? lockLive(readFileSync(file, "utf8"), now)
-		: null;
-	const mine = live && live.stage === stage && (live.owner ?? owner) === owner;
+	const read = () => {
+		try {
+			return readFileSync(file, "utf8");
+		} catch {
+			return null;
+		}
+	};
+	const isMine = (live) =>
+		live && live.stage === stage && (live.owner ?? owner) === owner;
 	if (action === "unlock") {
-		if (mine) rmSync(file);
+		const live = lockLive(read() ?? "", now);
+		if (isMine(live)) rmSync(file, { force: true });
 		return {
 			code: 0,
 			out:
-				live && !mine
+				live && !isMine(live)
 					? `#${pr} is held by stage ${live.stage} in ${live.owner ?? "another session"}; left it`
 					: `unlocked #${pr} (${stage})`,
 		};
 	}
-	if (live && !mine)
-		return {
-			code: 1,
-			out: `#${pr} is locked by stage ${live.stage}${live.owner ? ` in ${live.owner}` : ""} since ${live.at}; wait or report`,
-		};
-	writeFileSync(
-		file,
-		JSON.stringify({
-			stage,
-			owner,
-			pid: process.ppid,
-			at: new Date(now).toISOString(),
-		}),
-	);
-	return { code: 0, out: `locked #${pr} for ${stage}` };
+	const body = JSON.stringify({
+		stage,
+		owner,
+		pid: process.ppid,
+		at: new Date(now).toISOString(),
+	});
+	// Take the lock with an exclusive create, so two takers cannot both succeed. A stale lock is
+	// moved aside first, and put back when another taker replaced it in the meantime.
+	for (let attempt = 0; attempt < 5; attempt++) {
+		try {
+			writeFileSync(file, body, { flag: "wx" });
+			return { code: 0, out: `locked #${pr} for ${stage}` };
+		} catch (err) {
+			if (err.code !== "EEXIST") throw err;
+		}
+		const content = read();
+		if (content === null) continue; // released meanwhile
+		const live = lockLive(content, now);
+		if (isMine(live)) {
+			writeFileSync(file, body); // the holder re-takes its own lock
+			return { code: 0, out: `locked #${pr} for ${stage}` };
+		}
+		if (live)
+			return {
+				code: 1,
+				out: `#${pr} is locked by stage ${live.stage}${live.owner ? ` in ${live.owner}` : ""} since ${live.at}; wait or report`,
+			};
+		const aside = `${file}.${process.pid}.stale`;
+		try {
+			renameSync(file, aside);
+		} catch {
+			continue; // someone else moved it
+		}
+		if (readFileSync(aside, "utf8") !== content)
+			try {
+				linkSync(aside, file); // it was a fresh lock: put it back unless a new one exists
+			} catch {}
+		rmSync(aside, { force: true });
+	}
+	return { code: 1, out: `#${pr}: could not take the lock; try again` };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -914,8 +1026,10 @@ async function main([event, ...rest]) {
 	}
 	if (event === "wait") {
 		const r = await onWait(input);
-		if (r.code === 2) process.stderr.write(r.message);
-		return r.code;
+		if (r.code === 2)
+			await new Promise((w) => process.stderr.write(r.message, w));
+		// Waits that are still running (re-armed by the message) must not keep the process alive.
+		process.exit(r.code);
 	}
 	return 0;
 }

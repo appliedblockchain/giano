@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -16,6 +22,7 @@ import {
 	copilotReview,
 	copilotVerdict,
 	copilotWait,
+	firstWake,
 	foreignCommits,
 	LOCK_TTL_MS,
 	lockLive,
@@ -116,6 +123,14 @@ describe("classify", () => {
 		assert.deepEqual(kinds("git push-something"), []);
 		assert.deepEqual(kinds("gh pr view 5"), []);
 	});
+	it("keeps a branch selector of gh pr ready and gh pr edit", () => {
+		assert.equal(classify("gh pr ready feat/foo")[0].pr, "feat/foo");
+		assert.equal(classify("gh pr ready --repo o/r feat/foo")[0].pr, "feat/foo");
+		assert.equal(
+			classify("gh pr edit feat/foo --add-reviewer @copilot")[0].pr,
+			"feat/foo",
+		);
+	});
 	it("reads gh pr ready, with number and --undo", () => {
 		assert.deepEqual(classify("gh pr ready 42"), [
 			{ kind: "ready", pr: 42, undo: false },
@@ -145,6 +160,14 @@ describe("classify", () => {
 		]);
 		assert.deepEqual(classify("gh pr edit 12 --add-reviewer alice"), []);
 		assert.deepEqual(classify("gh pr edit 12 --add-label copilot"), []);
+	});
+	it("reads the request time of a re-armed Copilot wait", () => {
+		assert.deepEqual(
+			classify(
+				"node .claude/hooks/pr-pipeline.mjs arm copilot 8 --since 1700000000000",
+			),
+			[{ kind: "arm", stage: "copilot", pr: 8, since: 1700000000000 }],
+		);
 	});
 	it("reads arm commands, by relative or absolute path", () => {
 		assert.deepEqual(classify("node .claude/hooks/pr-pipeline.mjs arm ci 7"), [
@@ -524,6 +547,7 @@ describe("copilotWait", () => {
 			number: 7,
 			since: 0,
 			...c,
+			view: () => pr(),
 			reviews: () => reviews.shift() ?? [],
 		});
 		assert.equal(r.code, 2);
@@ -536,11 +560,105 @@ describe("copilotWait", () => {
 			number: 7,
 			since: 0,
 			...c,
+			view: () => pr(),
 			reviews: () => [],
 		});
 		assert.equal(r.code, 2);
 		assert.match(r.message, /No Copilot review on PR #7 within 60 minutes/);
 		assert.ok(c.now() >= COPILOT_DEADLINE_MS);
+	});
+	const review = (id, at) => ({
+		id,
+		commit_id: SHA,
+		user: { login: COPILOT_BOT },
+		submitted_at: new Date(at).toISOString(),
+		body: "### x",
+	});
+	it("does not take a review from just before the request for its answer", async () => {
+		const since = 10 * 60_000;
+		const earlier = review(54, since - 30_000);
+		const answers = [
+			[earlier],
+			[earlier],
+			[earlier, review(55, since + 90_000)],
+		];
+		const r = await copilotWait({
+			number: 7,
+			since,
+			now: (() => {
+				let t = since;
+				return () => t++;
+			})(),
+			poll: async () => {},
+			view: () => pr(),
+			reviews: () => answers.shift() ?? [],
+		});
+		assert.match(r.message, /review 55\)/);
+	});
+	it("ends silently when the PR is closed or opted out while waiting", async () => {
+		for (const view of [
+			() => null,
+			() => pr({ labels: [{ name: "ai-pipeline:off" }] }),
+		]) {
+			const r = await copilotWait({
+				number: 7,
+				since: 0,
+				...clock(),
+				view,
+				reviews: () => [review(55, 60_000)],
+			});
+			assert.deepEqual(r, { code: 0, message: "PR closed or opted out" });
+		}
+	});
+	it("keeps waiting through a gh error on the PR lookup", async () => {
+		const views = [
+			() => {
+				throw new Error("HTTP 502");
+			},
+			() => pr(),
+		];
+		const answers = [[], [], [review(55, 60_000)]];
+		const r = await copilotWait({
+			number: 7,
+			since: 0,
+			...clock(),
+			view: () => views.shift()(),
+			reviews: () => answers.shift() ?? [],
+		});
+		assert.equal(r.code, 2);
+	});
+});
+
+describe("firstWake", () => {
+	const after = (ms, r) => () => new Promise((d) => setTimeout(() => d(r), ms));
+	it("wakes on the first actionable result and re-arms the rest", async () => {
+		const r = await firstWake([
+			{ arm: "arm ci 7", run: after(5, { code: 2, message: "CI failed" }) },
+			{ arm: "arm copilot 7 --since 1", run: () => new Promise(() => {}) },
+		]);
+		assert.equal(r.code, 2);
+		assert.match(
+			r.message,
+			/^CI failed\n.*still running.*`arm copilot 7 --since 1`/s,
+		);
+	});
+	it("is silent when every wait ends silently, and with no waits", async () => {
+		assert.equal(
+			(
+				await firstWake([
+					{ arm: "a", run: after(1, { code: 0 }) },
+					{ arm: "b", run: after(2, { code: 0 }) },
+				])
+			).code,
+			0,
+		);
+		assert.deepEqual(await firstWake([]), { code: 0 });
+	});
+	it("does not mention re-arming when the only wait wakes", async () => {
+		const r = await firstWake([
+			{ arm: "a", run: after(1, { code: 2, message: "m" }) },
+		]);
+		assert.deepEqual(r, { code: 2, message: "m" });
 	});
 });
 
@@ -713,6 +831,29 @@ describe("pre-bash push guard", () => {
 		);
 		assert.equal(d.permissionDecision, "deny");
 		assert.match(d.permissionDecisionReason, /fix: lint \(pipeline\)/);
+	});
+
+	it("lets the push through on a PR opted out by label", () => {
+		const { root, origin, work } = repoWithRemote();
+		agentPushes(root, origin);
+		const path = fakeGh({
+			number: 7,
+			state: "OPEN",
+			isDraft: true,
+			headRefOid: "x",
+			headRefName: "feat",
+			baseRefName: "main",
+			labels: [{ name: "ai-pipeline:off" }],
+			url: "u",
+		});
+		const d = decision(
+			hook(
+				"pre-bash",
+				{ cwd: work, tool_input: { command: "git push" } },
+				{ path },
+			),
+		);
+		assert.equal(d, null);
 	});
 
 	it("does not guard a subagent's own push", () => {
@@ -1002,6 +1143,44 @@ describe("lock, unlock and arm", () => {
 		git(work, "worktree", "add", "-q", "--detach", wt);
 		assert.equal(cli(work, "lock", "8", "copilot").status, 0);
 		assert.equal(cli(wt, "lock", "8", "ci").status, 1);
+	});
+	it("gives the lock to exactly one of several concurrent takers", async () => {
+		const { root, work } = repoWithRemote();
+		const trees = [1, 2, 3, 4, 5, 6].map((i) => {
+			const wt = join(root, `wt${i}`);
+			git(work, "worktree", "add", "-q", "--detach", wt);
+			return wt;
+		});
+		const codes = await Promise.all(
+			trees.map(
+				(wt) =>
+					new Promise((done) =>
+						spawn("node", [HOOK, "lock", "11", "ci"], { cwd: wt }).on(
+							"exit",
+							done,
+						),
+					),
+			),
+		);
+		assert.equal(codes.filter((c) => c === 0).length, 1, String(codes));
+	});
+	it("reclaims a stale lock", () => {
+		const { work } = repoWithRemote();
+		const dir = join(
+			git(work, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+			"pr-pipeline",
+		);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "12.lock"),
+			JSON.stringify({
+				stage: "internal",
+				owner: "/elsewhere",
+				at: new Date(Date.now() - LOCK_TTL_MS - 1000).toISOString(),
+			}),
+		);
+		assert.equal(cli(work, "lock", "12", "ci").status, 0);
+		assert.match(readFileSync(join(dir, "12.lock"), "utf8"), /"stage":"ci"/);
 	});
 	it("refuses a second agent of the same stage, and keeps its lock", () => {
 		const { root, work } = repoWithRemote();

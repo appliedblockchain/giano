@@ -263,6 +263,25 @@ describe("patch arithmetic", () => {
 			paths: [],
 		});
 	});
+	it("counts a reordering under the contracts, and only there", () => {
+		const patch = (path, ...ls) =>
+			`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${ls.map((l) => `+${l}\n`).join("")}`;
+		const sol = `${CONTRACTS_PREFIX}P.sol`;
+		const reordered = interdiff(
+			patch(sol, "check();", "pay();"),
+			patch(sol, "pay();", "check();"),
+		);
+		assert.deepEqual(reordered.paths, [sol]);
+		assert.equal(isSubstantial(reordered).substantial, true);
+		assert.deepEqual(interdiff(patch(sol, "a", "b"), patch(sol, "a", "b")), {
+			lines: 0,
+			paths: [],
+		});
+		assert.deepEqual(
+			interdiff(patch("src/x.ts", "a", "b"), patch("src/x.ts", "b", "a")),
+			{ lines: 0, paths: [] },
+		);
+	});
 	it("counts lines that differ between two patches", () => {
 		const before = "diff --git a/x b/x\n--- a/x\n+++ b/x\n+one\n";
 		const after =
