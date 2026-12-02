@@ -1,4 +1,7 @@
-import type { ConnectChoice } from "@appliedblockchain/giano-wallet-core";
+import {
+	type ConnectChoice,
+	createWalletManagementApi,
+} from "@appliedblockchain/giano-wallet-core";
 import {
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
@@ -7,6 +10,7 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import type { WalletConfig } from "./config";
 import { type ConnectionGrants, createConnectionGrants } from "./grants";
+import { inviteUrl } from "./invites";
 import { hasPasskeyOnDevice } from "./passkey-on-device";
 import {
 	type ConnectOffer,
@@ -66,6 +70,60 @@ export type CreateWalletHostOptions = {
 
 type RequestContext = { dappOrigin: string; chainId: number };
 
+/** The `data.reason` of the 4200 a wallet answers `giano_inviteMember` with when invites are off. */
+export const INVITES_NOT_ENABLED_REASON: string = "invites-not-enabled";
+
+/** What the host needs of wallet-api to answer `giano_inviteMember` (openspec member-invites). */
+export type HostInvites = {
+	/** The tenant's member-invite switch, as the session sees it; null from an older wallet-api. */
+	policy: (runtime: WalletRuntime) => Promise<{ enabled: boolean } | null>;
+	/** Opens an invite bound to the session's wallet. */
+	open: (
+		runtime: WalletRuntime,
+		label: string,
+	) => Promise<{ inviteToken: string; expiresAt: string }>;
+	/** The origin invite links point at: the wallet origin. */
+	walletOrigin: () => string;
+};
+
+/** The default {@link HostInvites}: wallet-api's management API with each runtime's session. */
+export function createHostInvites(walletApiUrl: string): HostInvites {
+	const apiFor = (runtime: WalletRuntime) =>
+		createWalletManagementApi({
+			apiUrl: walletApiUrl,
+			getSessionToken: () => runtime.injection.getSessionToken(),
+			onUnauthorized: (token) => runtime.injection.onUnauthorized(token),
+		});
+	return {
+		policy: async (runtime) =>
+			(await apiFor(runtime).me()).tenant?.memberInvites ?? null,
+		open: (runtime, label) => apiFor(runtime).openInvite(label),
+		walletOrigin: () => globalThis.location.origin,
+	};
+}
+
+/**
+ * What a label may not contain, as wallet-api refuses it: control characters (C0, DEL, C1), format
+ * characters such as the bidi overrides, and the line and paragraph separators.
+ */
+const LABEL_FORBIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+/**
+ * The label of a `giano_inviteMember` request: `[{ label }]`, 1 to 120 characters of text with none
+ * of LABEL_FORBIDDEN. Display only. Null when the params are anything else.
+ */
+function inviteLabelOf(params: unknown): string | null {
+	if (!Array.isArray(params) || params.length !== 1) return null;
+	const [first] = params as unknown[];
+	if (typeof first !== "object" || first === null) return null;
+	const { label } = first as { label?: unknown };
+	if (typeof label !== "string") return null;
+	const trimmed = label.trim();
+	if (trimmed.length < 1 || trimmed.length > 120) return null;
+	if (LABEL_FORBIDDEN.test(trimmed)) return null;
+	return trimmed;
+}
+
 /**
  * The transport-facing request handler, factored out of the host so the consent semantics are
  * testable without a live postMessage transport. Not part of the kit's public surface.
@@ -75,12 +133,15 @@ export function createHostRequestHandler({
 	requests,
 	grants,
 	sendEvent,
+	invites,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
 	grants: ConnectionGrants;
 	/** Delivers a provider event to the dApp. */
 	sendEvent?: (event: string, data: unknown) => void;
+	/** wallet-api for `giano_inviteMember`; without it, the method is unsupported. */
+	invites?: HostInvites;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
@@ -199,6 +260,84 @@ export function createHostRequestHandler({
 				runtime,
 			});
 			return null;
+		}
+
+		// openspec member-invites: the signed-in admin invites a member from the application. A
+		// request of its own, not the management interface (which still takes nothing and returns
+		// nothing, WM-39/WM-40): the application gives a display-only label and gets back the link
+		// to deliver — never owners, names or whether the invite is later approved.
+		if (method === "giano_inviteMember") {
+			requireGrant(context.dappOrigin);
+			const label = inviteLabelOf(params);
+			if (label === null) {
+				throw new TransportRpcError(
+					-32602,
+					"giano_inviteMember takes [{ label }]: 1 to 120 characters with no control or formatting characters",
+				);
+			}
+			if (!invites) {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					"this wallet does not support member invites",
+					{ reason: INVITES_NOT_ENABLED_REASON },
+				);
+			}
+			if (!runtime.injection.getSessionToken()) {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNAUTHORIZED,
+					"Sign in to the wallet before inviting a member",
+				);
+			}
+			let policy: { enabled: boolean } | null;
+			try {
+				policy = await invites.policy(runtime);
+			} catch (error) {
+				throw toRpcError(error, runtime.injection.isWalletApiUrl);
+			}
+			// Refused before any screen: a tenant without invites never asks the admin anything.
+			if (!policy?.enabled) {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					"member invites are not enabled for this wallet",
+					{ reason: INVITES_NOT_ENABLED_REASON },
+				);
+			}
+			// No link can be given from an opaque origin: refused before the admin is asked, and before
+			// an invite opens whose token would be lost.
+			const origin = invites.walletOrigin();
+			if (!origin || origin === "null") {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					"member invites need the wallet's own origin",
+					{ reason: INVITES_NOT_ENABLED_REASON },
+				);
+			}
+			await requests.requestConsent({
+				kind: "invite",
+				method,
+				params: { label },
+				dappOrigin: context.dappOrigin,
+				chainId: runtime.chainId,
+				chainName: runtime.chainName,
+				runtime,
+			});
+			requireGrant(context.dappOrigin);
+			try {
+				const opened = await invites.open(runtime, label);
+				return {
+					inviteUrl: inviteUrl(origin, opened.inviteToken),
+					expiresAt: opened.expiresAt,
+				};
+			} catch (error) {
+				if ((error as { code?: string }).code === INVITES_NOT_ENABLED_REASON) {
+					throw new TransportRpcError(
+						RPC_ERRORS.UNSUPPORTED_METHOD,
+						"member invites are not enabled for this wallet",
+						{ reason: INVITES_NOT_ENABLED_REASON },
+					);
+				}
+				throw toRpcError(error, runtime.injection.isWalletApiUrl);
+			}
 		}
 
 		const needsConsent =
@@ -374,6 +513,7 @@ function pinSender(method: string, params: unknown, account: string): unknown {
  * - eth_sendTransaction → a 'transaction' request
  * - personal_sign / eth_sign / eth_signTypedData_v4 → a 'sign' request
  * - giano_openWalletManagement → a 'manage' request (resolves when the view closes)
+ * - giano_inviteMember → an 'invite' request; approval opens a member invite and returns its link
  * - account methods from an origin with no grant → 4100; eth_accounts → [] (WK-34)
  * - giano_restoreAccount → refused; the host alone calls it (WK-34)
  * - accountsChanged → relayed only to an origin with a grant (WK-34)
@@ -399,6 +539,7 @@ export function createWalletHost({
 		requests,
 		grants: createConnectionGrants(),
 		sendEvent: (event, data) => transport.sendEvent(event, data),
+		invites: createHostInvites(config.walletApiUrl),
 	});
 
 	transport = new TransportHost({

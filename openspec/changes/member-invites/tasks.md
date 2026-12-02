@@ -34,12 +34,12 @@
 
 ## 3. SDK (wallet-core, wallet-kit, connector)
 
-- [ ] 3.1 wallet-core: client calls for creating, listing and cancelling invites, the claim and fill with a token, and the status.
-- [ ] 3.2 wallet-kit host: the `giano_inviteMember` consent request. It refuses with `4200 invites-not-enabled` before consent when the tenant has invites off, `4001` on reject, and otherwise returns `{ inviteUrl, expiresAt }`.
-- [ ] 3.3 wallet-kit management controller: a `pendingInvites` list, `createInvite`, `approveInvite` (the same `applyOwnerChange` and completion as level 0) and `cancelInvite`.
-- [ ] 3.4 wallet-kit helpers: `inviteUrl`, `inviteTokenFromUrl`, and `joinFromInvite(token)`, which claims, creates the passkey, fills, and polls the status.
-- [ ] 3.5 connector: the `giano_inviteMember` method and its types pass through the provider.
-- [ ] 3.6 Unit tests for each, and changesets (wallet-kit and connector minor, wallet-core as the fixed group requires).
+- [x] 3.1 wallet-core: client calls for creating, listing and cancelling invites, the claim and fill with a token, and the status.
+- [x] 3.2 wallet-kit host: the `giano_inviteMember` consent request. It refuses with `4200 invites-not-enabled` before consent when the tenant has invites off, `4001` on reject, and otherwise returns `{ inviteUrl, expiresAt }`.
+- [x] 3.3 wallet-kit management controller: a `pendingInvites` list, `createInvite`, `approveInvite` (the same `applyOwnerChange` and completion as level 0) and `cancelInvite`.
+- [x] 3.4 wallet-kit helpers: `inviteUrl`, `inviteTokenFromUrl`, and `joinFromInvite(token)`, which claims, creates the passkey, fills, and polls the status.
+- [x] 3.5 connector: the `giano_inviteMember` method and its types pass through the provider.
+- [x] 3.6 Unit tests for each (the connector has no unit-test suite; the e2e in 5.2 drives `inviteMember` through it), and changesets (wallet-core, wallet-kit and connector minor).
 
 ## 4. Wallet and console UI
 

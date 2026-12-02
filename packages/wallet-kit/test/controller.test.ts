@@ -1,6 +1,8 @@
 import {
 	type DepositPasskeyParameters,
 	encodeRemoveOwnerAtIndex,
+	type MemberInvite,
+	type MemberInviteState,
 	ownerFingerprint,
 	publicKeyOwnerBytes,
 	type RegistryCredential,
@@ -68,6 +70,10 @@ function harness({
 	credentials = [credentialA] as RegistryCredential[],
 	preflight = { state: "sponsored" } as SponsorshipPreflight,
 	session = "token" as string | null,
+	invitesEnabled = false,
+	invites = [] as MemberInvite[],
+	walletOrigin = "https://wallet.example",
+	inviteStates = ["open"] as MemberInviteState[],
 } = {}) {
 	/** Ordered record of everything consequential, for ordering assertions. */
 	const events: string[] = [];
@@ -197,7 +203,22 @@ function harness({
 			externalUserId: "user",
 			walletAddress: WALLET,
 			credentialId: "cred-a",
+			tenant: {
+				memberInvites: { enabled: invitesEnabled, ttlSeconds: 604800 },
+			},
 		})),
+		listInvites: vi.fn(async () => invites),
+		openInvite: vi.fn(async () => {
+			events.push("invite:open");
+			return {
+				id: "invite-1",
+				inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+				expiresAt: "2026-01-08T00:00:00Z",
+			};
+		}),
+		inviteStatus: vi.fn(async () =>
+			inviteStates.length > 1 ? inviteStates.shift() : inviteStates[0],
+		),
 		listCredentials: vi.fn(async () => credentials),
 		renameCredential: vi.fn(async () => ({ ok: true, name: "renamed" })),
 		markCredentialRemoved: vi.fn(async () => {
@@ -213,12 +234,23 @@ function harness({
 			};
 		}),
 		listUnsavedAdditions: vi.fn(async () => [] as UnsavedAddition[]),
-		getPendingAddition: vi.fn(async () => ({
-			id: "slot-1",
-			status: "open",
-			expiresAt: "2026-01-01T00:05:00Z",
-			publicKey: null,
-		})),
+		// An invite reads back as listed; any other slot as a fresh device slot.
+		getPendingAddition: vi.fn(async (id: string) => {
+			const invite = invites.find((row) => row.id === id);
+			return invite
+				? {
+						id,
+						status: invite.status,
+						expiresAt: invite.expiresAt,
+						publicKey: invite.publicKey,
+					}
+				: {
+						id: "slot-1",
+						status: "open",
+						expiresAt: "2026-01-01T00:05:00Z",
+						publicKey: null,
+					};
+		}),
 		declinePendingAddition: vi.fn(async () => {
 			events.push("slot:decline");
 			return { ok: true };
@@ -242,6 +274,7 @@ function harness({
 				publicKey: keyB,
 				fingerprint: ownerFingerprint(bytesB),
 				walletAddress: WALLET,
+				label: _parameters.inviteToken ? "Maria (maria@example.com)" : null,
 			};
 		},
 	);
@@ -250,6 +283,7 @@ function harness({
 		runtimes,
 		config: { walletApiUrl: "/api", branding: { name: "Test Wallet" } },
 		pollIntervalMs: 5,
+		walletOrigin,
 		internals: { api, depositPasskey },
 	});
 
@@ -1780,5 +1814,385 @@ describe("saving a passkey whose save failed, from the owner list", () => {
 		expect(h.controller.state.owners.every((owner) => !owner.unsaved)).toBe(
 			true,
 		);
+	});
+});
+
+describe("member invites (openspec member-invites)", () => {
+	const filledInvite: MemberInvite = {
+		id: "invite-1",
+		kind: "invite",
+		label: "Maria (maria@example.com)",
+		status: "filled",
+		createdAt: "2026-01-01T00:00:00Z",
+		expiresAt: "2026-01-08T00:00:00Z",
+		filledAt: "2026-01-02T00:00:00Z",
+		publicKey: keyB,
+		addedFrom: { device: "Mac", browser: "Firefox" },
+		provider: "iCloud Keychain",
+	};
+
+	it("lists the waiting invites with their fingerprint, only when the tenant allows invites", async () => {
+		const off = harness({ invites: [filledInvite] });
+		await off.controller.load();
+		expect(off.controller.state.pendingInvites).toEqual([]);
+		expect(off.api.listInvites).not.toHaveBeenCalled();
+
+		const on = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await on.controller.load();
+		expect(on.controller.state.memberInvites).toEqual({
+			enabled: true,
+			ttlSeconds: 604800,
+		});
+		expect(on.controller.state.pendingInvites).toEqual([
+			expect.objectContaining({
+				id: "invite-1",
+				status: "filled",
+				fingerprint: ownerFingerprint(bytesB),
+				provider: "iCloud Keychain",
+			}),
+		]);
+	});
+
+	it("returns the invite link on the wallet origin", async () => {
+		const h = harness({ invitesEnabled: true });
+		await h.controller.load();
+		const created = await h.controller.createInvite(
+			"Maria (maria@example.com)",
+		);
+		expect(h.api.openInvite).toHaveBeenCalledWith("Maria (maria@example.com)");
+		expect(created.inviteUrl).toBe(
+			"https://wallet.example/#invite=test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+		);
+	});
+
+	it("approves with the warning and the fingerprint, writing the chain before the registry binds", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		expect(confirm.fingerprint).toBe(ownerFingerprint(bytesB));
+		expect(confirm.warning).toMatch(/full control/);
+		confirm.approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events.indexOf("registry:bind")).toBeGreaterThan(
+			h.events.indexOf("receipt:31337"),
+		);
+		expect(h.api.completePendingAddition).toHaveBeenCalledWith("invite-1", {
+			chainIds: [31337],
+			name: undefined,
+		});
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		expect((h.controller.flow as { ok: boolean }).ok).toBe(true);
+	});
+
+	it("declines a waiting invite, and cancels an open one", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).decline();
+		await settle(flowIs(h, "invite", "declined"));
+		expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+			"invite-1",
+			"fingerprint-mismatch",
+		);
+		h.controller.dismissFlow();
+		expect(await h.controller.cancelInvite("invite-2")).toBe(true);
+		expect(h.api.declinePendingAddition).toHaveBeenLastCalledWith(
+			"invite-2",
+			"cancelled",
+		);
+	});
+
+	it("joins from a token with no session, waits for the admin, and marks the device once approved", async () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		// The admin approves only when the test says so, so the waiting step can be seen.
+		const states: MemberInviteState[] = ["open", "waiting"];
+		const h = harness({ session: null, inviteStates: states });
+		h.controller.joinFromInvite("test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx");
+		await settle(flowIs(h, "join", "ready"));
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "waiting"));
+		expect(h.depositPasskey.mock.calls[0][0]).toMatchObject({
+			inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+		});
+		expect(h.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+			label: "Maria (maria@example.com)",
+		});
+		states.splice(0, states.length, "approved");
+		await settle(flowIs(h, "join", "approved"));
+		expect(h.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		localStorage.removeItem("giano:passkey-on-device");
+	});
+
+	const TOKEN = "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx";
+	const clearDevice = () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		localStorage.removeItem("giano:invite-joins");
+		localStorage.removeItem("giano:passkey-joining-until");
+	};
+
+	it("tells a device that did not set up the passkey that the link was already used", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["waiting"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "error"));
+		expect(h.controller.flow).toMatchObject({
+			code: "invite-already-used",
+			message: expect.stringMatching(
+				/tell your wallet's admin not to approve it/,
+			),
+		});
+		expect(h.api.inviteStatus).toHaveBeenCalledTimes(1); // no polling
+	});
+
+	it("lets the device that set up the passkey come back to it days later, and marks it once approved", async () => {
+		clearDevice();
+		const first = harness({ session: null, inviteStates: ["open", "waiting"] });
+		first.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(first, "join", "ready"));
+		(
+			first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
+		await settle(flowIs(first, "join", "waiting"));
+		// Marked as joining at once: an approval days later still finds the device marked.
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		first.controller.dismissFlow();
+
+		// The member reopens the link: waiting, with the fingerprint of the passkey set up here.
+		const back = harness({ session: null, inviteStates: ["waiting"] });
+		back.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(back, "join", "waiting"));
+		expect(back.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+		});
+		back.controller.dismissFlow();
+
+		// Approved while away: reopening says so and marks this device.
+		localStorage.removeItem("giano:passkey-on-device");
+		const later = harness({ session: null, inviteStates: ["approved"] });
+		later.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(later, "join", "approved"));
+		expect(later.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		clearDevice();
+	});
+
+	it("never marks a device that only watched an invite be approved", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["approved"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "approved"));
+		expect(h.controller.flow).toMatchObject({ onThisDevice: false });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBeNull();
+	});
+
+	it("stops waiting when the invite is unknown, instead of polling for ever", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["open"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "ready"));
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "waiting"));
+		(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValue(
+			Object.assign(new Error("no such invite"), {
+				code: "pending-unknown",
+				status: 404,
+			}),
+		);
+		await settle(flowIs(h, "join", "error"));
+		const calls = (h.api.inviteStatus as ReturnType<typeof vi.fn>).mock.calls
+			.length;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mock.calls.length,
+		).toBe(calls);
+		clearDevice();
+	});
+
+	it("approves once however many times Approve is pressed", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		expect(h.controller.flow).toMatchObject({ step: "preparing" });
+		confirm.approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
+			1,
+		);
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
+	});
+
+	it("writes nothing on-chain when Decline or Back follow Approve", async () => {
+		for (const leave of ["decline", "back"] as const) {
+			const h = harness({
+				invitesEnabled: true,
+				invites: [filledInvite],
+				chains: { 31337: { deployed: true, owners: [bytesA] } },
+			});
+			await h.controller.load();
+			h.controller.startApproveInvite("invite-1");
+			const confirm = h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>;
+			confirm.approve();
+			confirm[leave]();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+			expect(h.api.completePendingAddition).not.toHaveBeenCalled();
+		}
+	});
+
+	it("signs nothing for an invite cancelled, declined or expired since it was listed", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		(
+			h.api.getPendingAddition as ReturnType<typeof vi.fn>
+		).mockResolvedValueOnce({
+			id: "invite-1",
+			status: "declined",
+			expiresAt: filledInvite.expiresAt,
+			publicKey: keyB,
+		});
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "invite", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/changed since it was listed/);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+	});
+
+	it("says a decline that failed did not happen, since the invite can still be approved", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		(
+			h.api.declinePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("network"));
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).decline();
+		await settle(flowIs(h, "invite", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/could not be declined/);
+	});
+
+	it("keeps the invite list shown when a refresh fails", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		expect(h.controller.state.pendingInvites).toHaveLength(1);
+		(h.api.listInvites as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("503"),
+		);
+		await h.controller.load();
+		expect(h.controller.state.pendingInvites).toHaveLength(1);
+	});
+
+	it("says a broken link is not valid, without asking wallet-api", async () => {
+		const h = harness({ session: null });
+		h.controller.joinFromInvite("too-short.");
+		expect(h.controller.flow).toMatchObject({
+			step: "error",
+			code: "invite-invalid",
+		});
+		expect(h.api.inviteStatus).not.toHaveBeenCalled();
+	});
+
+	it("names a join failure so a wallet can tell a final answer from one worth retrying", async () => {
+		const cases: [unknown, string][] = [
+			[
+				Object.assign(new Error("declined"), {
+					code: "pending-declined",
+					status: 409,
+				}),
+				"pending-declined",
+			],
+			[
+				Object.assign(new Error("slow down"), { code: "429", status: 429 }),
+				"rate-limited",
+			],
+			[
+				Object.assign(new Error("boom"), { code: "502", status: 502 }),
+				"unavailable",
+			],
+			[new TypeError("Failed to fetch"), "network"],
+		];
+		for (const [error, code] of cases) {
+			const h = harness({ session: null });
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				error,
+			);
+			h.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(h, "join", "error"));
+			expect(h.controller.flow).toMatchObject({ code });
+		}
+		// A cancelled passkey prompt.
+		const h = harness({ session: null, inviteStates: ["open"] });
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("cancelled"), { name: "NotAllowedError" }),
+		);
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "ready"));
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "error"));
+		expect(h.controller.flow).toMatchObject({ code: "cancelled" });
+	});
+
+	it("opens no invite on an opaque origin, where there is no link to give", async () => {
+		const h = harness({ invitesEnabled: true, walletOrigin: "null" });
+		await h.controller.load();
+		await expect(h.controller.createInvite("Maria")).rejects.toThrow(
+			/own origin/,
+		);
+		expect(h.api.openInvite).not.toHaveBeenCalled();
+	});
+
+	it("says an invite expired or was declined without creating a passkey", async () => {
+		for (const state of ["expired", "declined"] as const) {
+			const h = harness({ session: null, inviteStates: [state] });
+			h.controller.joinFromInvite(
+				"test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+			);
+			await settle(flowIs(h, "join", state));
+			expect(h.depositPasskey).not.toHaveBeenCalled();
+		}
 	});
 });

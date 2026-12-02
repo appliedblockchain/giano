@@ -64,17 +64,20 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 			return <RemoveFlow flow={flow} state={state} actions={actions} />;
 		if (flow.type === "claim")
 			return <ClaimFlow flow={flow} actions={actions} />;
-		// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
-		return (
-			<>
-				<RefusalNotice reason={flow.reason} message={flow.message} />
-				<div className="actions">
-					<button type="button" onClick={flow.back}>
-						Back
-					</button>
-				</div>
-			</>
-		);
+		// A sponsorship refusal met before any passkey prompt (WM-68)
+		if (flow.type === "refused")
+			return (
+				<>
+					<RefusalNotice reason={flow.reason} message={flow.message} />
+					<div className="actions">
+						<button type="button" onClick={flow.back}>
+							Back
+						</button>
+					</div>
+				</>
+			);
+		// Member invites (openspec member-invites) have screens of their own.
+		return null;
 	}
 
 	// ── Signed out (WM-57): offer sign-in rather than failing ────────────────────────

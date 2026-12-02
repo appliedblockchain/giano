@@ -166,3 +166,85 @@ describe("management API: a refused session (G5)", () => {
 		expect(onUnauthorized).not.toHaveBeenCalled();
 	});
 });
+
+describe("management API: member invites (openspec member-invites)", () => {
+	/** A wallet-api that records each request and answers with `reply`. */
+	function recording(reply: unknown) {
+		const calls: Array<{ url: string; init: RequestInit }> = [];
+		const api = createWalletManagementApi({
+			apiUrl: "https://wallet.example/api",
+			getSessionToken: () => "session-token",
+			fetch: (async (url: string, init: RequestInit) => {
+				calls.push({ url, init });
+				return new Response(JSON.stringify(reply), { status: 200 });
+			}) as unknown as typeof fetch,
+		});
+		return { api, calls };
+	}
+
+	it("opens an invite with the session and the label", async () => {
+		const { api, calls } = recording({
+			id: "i-1",
+			kind: "invite",
+			claimCode: null,
+			inviteToken: "t".repeat(43),
+			expiresAt: "2026-12-09T00:00:00.000Z",
+		});
+		const invite = await api.openInvite("Maria (maria@example.com)");
+		expect(invite.inviteToken).toBe("t".repeat(43));
+		expect(calls[0].url).toBe(
+			"https://wallet.example/api/v1/wallet/pending-additions",
+		);
+		expect(JSON.parse(calls[0].init.body as string)).toEqual({
+			kind: "invite",
+			label: "Maria (maria@example.com)",
+		});
+		expect(
+			(calls[0].init.headers as Record<string, string>).authorization,
+		).toBe("Bearer session-token");
+	});
+
+	it("lists invites and reads a status by token, the token in the body", async () => {
+		const listed = recording({ invites: [{ id: "i-1" }] });
+		expect(await listed.api.listInvites()).toEqual([{ id: "i-1" }]);
+		expect(listed.calls[0].url).toContain(
+			"/v1/wallet/pending-additions?kind=invite",
+		);
+
+		const state = recording({ status: "waiting" });
+		expect(await state.api.inviteStatus("secret-token-123456789")).toBe(
+			"waiting",
+		);
+		expect(state.calls[0].url).not.toContain("secret-token");
+		expect(JSON.parse(state.calls[0].init.body as string)).toEqual({
+			inviteToken: "secret-token-123456789",
+		});
+		// The member has no session: the status call carries none.
+		expect(
+			(state.calls[0].init.headers as Record<string, string>).authorization,
+		).toBeUndefined();
+	});
+
+	it("claims by code as before, and by invite token", async () => {
+		const byCode = recording({
+			rpId: "r",
+			challenge: "c",
+			pendingAdditionId: "p",
+		});
+		await byCode.api.claimPendingAddition("ABCD1234");
+		expect(JSON.parse(byCode.calls[0].init.body as string)).toEqual({
+			claimCode: "ABCD1234",
+		});
+		const byToken = recording({
+			rpId: "r",
+			challenge: "c",
+			pendingAdditionId: "p",
+		});
+		await byToken.api.claimPendingAddition({
+			inviteToken: "secret-token-123456789",
+		});
+		expect(JSON.parse(byToken.calls[0].init.body as string)).toEqual({
+			inviteToken: "secret-token-123456789",
+		});
+	});
+});

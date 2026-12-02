@@ -6,6 +6,8 @@ import {
 	encodeAddOwnerPublicKey,
 	encodeRemoveOwnerAtIndex,
 	isSessionEndedError,
+	type MemberInvite,
+	type MemberInviteState,
 	type OwnerSet,
 	ownerFingerprint,
 	ownerSetsDiverge,
@@ -20,8 +22,17 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
+import { inviteUrl, isInviteToken } from "../invites";
 import { pairingUrl } from "../pairing";
-import { markJoiningPasskeyOnDevice, passkeyName } from "../passkey-on-device";
+import {
+	forgetInviteJoin,
+	INVITE_JOIN_WINDOW_MS,
+	inviteJoinOnDevice,
+	markJoiningPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+	recordInviteJoin,
+} from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
 import {
 	applyOwnerChange,
@@ -80,6 +91,33 @@ export type OwnerRow = {
 	unsaved: boolean;
 };
 
+/**
+ * A member invite as the admin's wallet shows it (openspec member-invites): open, or waiting for
+ * the admin's approval once the member set up a passkey.
+ */
+export type PendingInviteRow = {
+	id: string;
+	/** What the tenant's app called the member, e.g. "Maria (maria@example.com)". Display only. */
+	label: string;
+	status: "open" | "filled";
+	createdAt: string;
+	expiresAt: string;
+	/** When the member's passkey arrived; null while open. */
+	filledAt: string | null;
+	/** The fingerprint of the member's passkey, to compare with them by another channel. */
+	fingerprint: string | null;
+	/** The member's public key; null while open. */
+	publicKey: { x: Hex; y: Hex } | null;
+	addedFrom: PasskeyAddedFrom | null;
+	provider: string | null;
+};
+
+/** What the admin is told before approving a member: it is the whole of the decision. */
+export const INVITE_APPROVAL_WARNING: string =
+	"Approving makes this passkey an owner with full control of the wallet: it can sign anything and " +
+	"remove other owners. You were not shown its fingerprint live, so confirm it with the member by " +
+	"another channel before you approve.";
+
 export type ManagementChainStatus = {
 	chainId: number;
 	chainName: string;
@@ -112,6 +150,10 @@ export type ManagementState = {
 	deployed: boolean;
 	busy: boolean;
 	error: string | null;
+	/** What the session's tenant allows for member invites; null before load or from an older wallet-api. */
+	memberInvites: { enabled: boolean; ttlSeconds: number } | null;
+	/** The admin's member invites that are open or waiting for approval, newest first. */
+	pendingInvites: PendingInviteRow[];
 	/**
 	 * Why the user is signed out, when there is something to say (G5): wallet-api ended the
 	 * session, or the user signed out of every device (confirmed, or not, by wallet-api).
@@ -254,6 +296,73 @@ export type ManagementFlow =
 			retry: () => void;
 	  } // actionable, distinct from a network error
 
+	// approving a member invite (openspec member-invites)
+	| {
+			type: "invite";
+			step: "confirm";
+			invite: PendingInviteRow;
+			fingerprint: string;
+			/** INVITE_APPROVAL_WARNING, or the tenant's own wording. */
+			warning: string;
+			approve: () => void;
+			/** Refuses the member's passkey: the invite closes and nothing is added. */
+			decline: () => void;
+			back: () => void;
+	  }
+	/** Approve or Decline was chosen: checking before anything is signed, or declining. */
+	| { type: "invite"; step: "preparing" }
+	| { type: "invite"; step: "applying"; chains: ChainProgress[] }
+	| {
+			type: "invite";
+			step: "done";
+			ok: boolean;
+			/** As the add flow's: one retry at a time, which `retrying` reports. */
+			saveFailed?: boolean;
+			retrySave?: () => void;
+			retrying?: boolean;
+			chains: ChainProgress[];
+			appliedChainIds: number[];
+			refusal?: SponsorshipRefusal;
+	  }
+	| { type: "invite"; step: "declined" }
+	| { type: "invite"; step: "error"; message: string }
+
+	// a member joining from an invite link (needs no session — the token routes)
+	| { type: "join"; step: "checking" }
+	| {
+			type: "join";
+			step: "ready";
+			/** Creates the passkey; call it from a user gesture, as WebAuthn requires. */
+			start: () => void;
+	  }
+	| { type: "join"; step: "creating" }
+	| {
+			type: "join";
+			step: "waiting";
+			/** The fingerprint of the passkey this device created; null when it was created earlier. */
+			fingerprint: string | null;
+			label: string | null;
+			walletAddress: Hex | null;
+	  }
+	| {
+			type: "join";
+			step: "approved";
+			/**
+			 * True when this device set up the approved passkey, so it can sign in here. False when it
+			 * was set up elsewhere: the member signs in on that device.
+			 */
+			onThisDevice: boolean;
+	  }
+	| { type: "join"; step: "declined" }
+	| { type: "join"; step: "expired" }
+	| {
+			type: "join";
+			step: "error";
+			code: string;
+			message: string;
+			retry: () => void;
+	  }
+
 	// a sponsorship refusal met before any passkey prompt (WM-48, WM-49, WK-13)
 	| {
 			type: "refused";
@@ -307,6 +416,24 @@ export type ManagementController = {
 	 */
 	startClaimOnThisDevice: (code?: string) => void;
 
+	// ── member invites (openspec member-invites) ──
+	/**
+	 * Opens a member invite for the signed-in wallet and returns the link to send the member.
+	 * Refused unless a platform admin turned member invites on for the tenant.
+	 */
+	createInvite: (
+		label: string,
+	) => Promise<{ inviteUrl: string; expiresAt: string }>;
+	/** Shows a waiting invite for approval, with its fingerprint and the warning. */
+	startApproveInvite: (id: string) => void;
+	/** Cancels an invite no one has used, or refuses one waiting; resolves true when wallet-api did. */
+	cancelInvite: (id: string) => Promise<boolean>;
+	/**
+	 * The member's side: joins from an invite link's token (see inviteTokenFromUrl). Checks the
+	 * invite, creates the passkey when the user starts, then waits for the admin's approval.
+	 */
+	joinFromInvite: (inviteToken: string) => void;
+
 	/** Leaves the active flow: declines an abandoned slot, reloads when the flow changed the set. */
 	dismissFlow: () => void;
 	/** Stops timers and drops listeners (idempotent — a remount may subscribe again). */
@@ -318,6 +445,8 @@ export type CreateManagementControllerOptions = {
 	config: Pick<WalletConfig, "walletApiUrl" | "branding">;
 	/** How often the authorising device polls an open handoff slot (D8 phase 5). */
 	pollIntervalMs?: number;
+	/** The origin invite links point at. Defaults to this page's origin, the wallet origin. */
+	walletOrigin?: string;
 	/** Testing seams only — never set in production code. */
 	internals?: {
 		api?: WalletManagementApi;
@@ -325,7 +454,31 @@ export type CreateManagementControllerOptions = {
 	};
 };
 
-type Me = { externalUserId: string; walletAddress: Hex; credentialId: string };
+type Me = {
+	externalUserId: string;
+	walletAddress: Hex;
+	credentialId: string;
+	tenant?: { memberInvites: { enabled: boolean; ttlSeconds: number } };
+};
+
+function inviteRow(invite: MemberInvite): PendingInviteRow {
+	return {
+		id: invite.id,
+		label: invite.label,
+		status: invite.status === "filled" ? "filled" : "open",
+		createdAt: invite.createdAt,
+		expiresAt: invite.expiresAt,
+		filledAt: invite.filledAt,
+		fingerprint: invite.publicKey
+			? ownerFingerprint(
+					publicKeyOwnerBytes(invite.publicKey.x, invite.publicKey.y),
+				)
+			: null,
+		publicKey: invite.publicKey,
+		addedFrom: invite.addedFrom ?? null,
+		provider: invite.provider,
+	};
+}
 
 type ChainOwnerSet = {
 	chainId: number;
@@ -340,7 +493,8 @@ const log = (label: string, data?: unknown) =>
 
 /** True for a flow that works without a session, so the end of one must not interrupt it. */
 function flowNeedsNoSession(flow: ManagementFlow): boolean {
-	return flow.type === "claim";
+	// A new device claiming a code, and a member joining from an invite link.
+	return flow.type === "claim" || flow.type === "join";
 }
 
 /** WM-26: what an added account is granted, stated plainly. Tenants may word their own. */
@@ -349,10 +503,29 @@ const GRANT_NOTICE =
 	"It can also act directly on-chain, outside the app's relay: those transactions are not covered by the relay's " +
 	"policy checks or its audit trail, and it pays its own gas for them.";
 
+/**
+ * The join flow's error code: wallet-api's own code when it answered with one, else what kind of
+ * failure it was, so a wallet can offer "try again" for those that may pass: "cancelled" (the passkey
+ * prompt), "rate-limited" (429), "unavailable" (5xx) and "network".
+ */
+function joinErrorCode(err: unknown): string {
+	const { code, status, name } = (err ?? {}) as {
+		code?: unknown;
+		status?: unknown;
+		name?: unknown;
+	};
+	if (name === "NotAllowedError" || name === "AbortError") return "cancelled";
+	if (status === 429) return "rate-limited";
+	if (typeof status === "number" && status >= 500) return "unavailable";
+	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
+	return "network";
+}
+
 export function createManagementController({
 	runtimes,
 	config,
 	pollIntervalMs = 2000,
+	walletOrigin,
 	internals,
 }: CreateManagementControllerOptions): ManagementController {
 	const runtime = runtimes.runtimeFor(runtimes.servedChainIds[0]);
@@ -368,6 +541,7 @@ export function createManagementController({
 
 	let me: Me | null = null;
 	let credentials: RegistryCredential[] = [];
+	let invites: PendingInviteRow[] = [];
 	let chainSets: ChainOwnerSet[] = [];
 	let signedOut = !runtime.injection.getSessionToken();
 	let loadedOnce = false;
@@ -389,7 +563,10 @@ export function createManagementController({
 	let pendingEndedSession = false;
 	/** The open pending-addition slot, declined if the flow is abandoned before it settles. */
 	let activeSlot: { id: string; settled: boolean } | null = null;
-	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let pollTimer:
+		| ReturnType<typeof setInterval>
+		| ReturnType<typeof setTimeout>
+		| null = null;
 
 	const listeners = new Set<(state: ManagementState) => void>();
 	let state = computeState();
@@ -554,12 +731,15 @@ export function createManagementController({
 			deployed: readable.some((row) => row.set.deployed),
 			busy,
 			error,
+			memberInvites: me?.tenant?.memberInvites ?? null,
+			pendingInvites: invites,
 			notice,
 		};
 	}
 
 	function stopPolling() {
 		if (pollTimer) {
+			// One timer at a time, from setInterval or setTimeout: clearInterval clears either.
 			clearInterval(pollTimer);
 			pollTimer = null;
 		}
@@ -569,6 +749,7 @@ export function createManagementController({
 		me = null;
 		signedOut = true;
 		credentials = [];
+		invites = [];
 		chainSets = [];
 		loadedOnce = false;
 	}
@@ -628,6 +809,11 @@ export function createManagementController({
 			signedOut = false;
 			notice = null;
 			credentials = await api.listCredentials();
+			// Best effort: an invite list that fails to load must not hide the owners, nor empty the
+			// list shown before.
+			invites = current.tenant?.memberInvites.enabled
+				? await refreshedInvites()
+				: [];
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -1453,6 +1639,409 @@ export function createManagementController({
 		);
 	}
 
+	// ── member invites (openspec member-invites) ─────────────────────────────────────
+
+	/** The invite list from wallet-api, or the one shown before when it cannot be read. */
+	async function refreshedInvites(): Promise<PendingInviteRow[]> {
+		try {
+			return (await api.listInvites()).map(inviteRow);
+		} catch (err) {
+			if (isSessionEndedError(err)) throw err;
+			log("invites could not be listed", (err as Error).message);
+			return invites;
+		}
+	}
+
+	async function createInvite(
+		label: string,
+	): Promise<{ inviteUrl: string; expiresAt: string }> {
+		// This controller runs on the wallet origin, which is what the member opens. Checked before
+		// the invite opens: on an opaque origin there is no link to give, and the token would be lost.
+		const origin = walletOrigin ?? globalThis.location.origin;
+		if (!origin || origin === "null") {
+			throw new Error(
+				"member invites need the wallet's own origin, and this page has none",
+			);
+		}
+		const created = await api.openInvite(label);
+		log("invite: opened", { id: created.id, expiresAt: created.expiresAt });
+		invites = await refreshedInvites();
+		notify();
+		return {
+			inviteUrl: inviteUrl(origin, created.inviteToken),
+			expiresAt: created.expiresAt,
+		};
+	}
+
+	function startApproveInvite(id: string) {
+		if (!me || flow) return;
+		const invite = invites.find((row) => row.id === id);
+		if (invite?.status !== "filled" || !invite.publicKey || !invite.fingerprint)
+			return;
+		const generation = ++flowGeneration;
+		const publicKey = invite.publicKey;
+		setFlow({
+			type: "invite",
+			step: "confirm",
+			invite,
+			fingerprint: invite.fingerprint,
+			warning: INVITE_APPROVAL_WARNING,
+			approve: () => void approveInvite(generation, invite, publicKey),
+			decline: () => {
+				// Ends any approval this screen started, and leaves no button to press twice.
+				if (generation !== flowGeneration) return;
+				const declining = ++flowGeneration;
+				setFlow({ type: "invite", step: "preparing" });
+				void declineInvite(declining, invite.id);
+			},
+			back: () => {
+				if (generation === flowGeneration) dismissFlow();
+			},
+		});
+	}
+
+	async function approveInvite(
+		generation: number,
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+	) {
+		if (!me || generation !== flowGeneration) return;
+		// One approval per screen: the first press moves past the buttons, so a second does nothing.
+		if (flow?.type !== "invite" || flow.step !== "confirm") return;
+		setFlow({ type: "invite", step: "preparing" });
+		const wallet = me.walletAddress;
+		const preflight = await preflightManagement({
+			runtime,
+			walletAddress: wallet,
+		});
+		if (generation !== flowGeneration) return;
+		if (preflight.state === "session-ended") {
+			endRefusedSession();
+			return;
+		}
+		if (preflight.state === "refused") {
+			setFlowIf(generation, refusedFlow(preflight));
+			return;
+		}
+		const stop = preflightStop(preflight);
+		if (stop) {
+			setFlowIf(generation, { type: "invite", step: "error", message: stop });
+			return;
+		}
+		// The list may be old: read the invite again, and sign only for the key on screen, still
+		// waiting. Cancelled, declined or expired since, it is never written on-chain.
+		const changed = await inviteChangedSince(invite, publicKey);
+		if (generation !== flowGeneration) return;
+		if (changed === "session-ended") {
+			endRefusedSession();
+			return;
+		}
+		if (changed) {
+			flowDirty = true;
+			setFlowIf(generation, {
+				type: "invite",
+				step: "error",
+				message: changed,
+			});
+			return;
+		}
+		setFlow({ type: "invite", step: "applying", chains: [] });
+		// The same add-owner step as a second device: the admin's passkey signs, on every chain.
+		const outcome = await applyOwnerChange({
+			runtimes,
+			walletAddress: wallet,
+			label: "add-owner",
+			buildData: async () => encodeAddOwnerPublicKey(publicKey.x, publicKey.y),
+			onProgress: (rows) => {
+				if (flow?.type === "invite" && flow.step === "applying")
+					setFlowIf(generation, { ...flow, chains: rows });
+			},
+		});
+		let saved = true;
+		if (outcome.appliedChainIds.length > 0) {
+			flowDirty = true;
+			// The label names the passkey (wallet-api's default for an invite).
+			saved = await bindAdded(invite.id, outcome.appliedChainIds, () => "");
+		}
+		let retrying = false;
+		const done = (saveFailed: boolean): ManagementFlow => ({
+			type: "invite",
+			step: "done",
+			ok: outcome.ok && !saveFailed,
+			chains: outcome.progress,
+			appliedChainIds: outcome.appliedChainIds,
+			refusal: outcome.refusal,
+			...(saveFailed
+				? {
+						saveFailed: true,
+						retrying,
+						retrySave: () => {
+							if (retrying) return;
+							retrying = true;
+							setFlowIf(generation, done(true));
+							void (async () => {
+								const retried = await bindAdded(
+									invite.id,
+									outcome.appliedChainIds,
+									() => "",
+								);
+								retrying = false;
+								setFlowIf(generation, done(!retried));
+							})();
+						},
+					}
+				: {}),
+		});
+		setFlowIf(generation, done(!saved));
+	}
+
+	/**
+	 * Why an invite can no longer be approved as listed, or null when it still waits with the same
+	 * key: read from wallet-api now, never from the list.
+	 */
+	async function inviteChangedSince(
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+	): Promise<string | "session-ended" | null> {
+		try {
+			const current = await api.getPendingAddition(invite.id);
+			const sameKey =
+				current.publicKey?.x.toLowerCase() === publicKey.x.toLowerCase() &&
+				current.publicKey?.y.toLowerCase() === publicKey.y.toLowerCase();
+			if (current.status === "filled" && sameKey) return null;
+			return "This invite changed since it was listed: it was cancelled, declined or expired. Nothing was added.";
+		} catch (err) {
+			if (isSessionEndedError(err)) return "session-ended";
+			const code = (err as { code?: unknown }).code;
+			if (code === "invites-not-enabled")
+				return "Member invites were turned off for this wallet. Nothing was added.";
+			return "The invite could not be checked, so nothing was added. Try again.";
+		}
+	}
+
+	async function declineInvite(generation: number, id: string) {
+		// The admin refuses the member's key: the alertable decline, as for a fingerprint mismatch.
+		try {
+			await api.declinePendingAddition(id, "fingerprint-mismatch");
+		} catch (err) {
+			if (isSessionEndedError(err)) {
+				endRefusedSession();
+				return;
+			}
+			log("invite: decline failed", (err as Error).message);
+			flowDirty = true;
+			setFlowIf(generation, {
+				type: "invite",
+				step: "error",
+				message:
+					"The invite could not be declined, so it can still be approved. Try again.",
+			});
+			return;
+		}
+		log("invite: declined — nothing added", { id });
+		flowDirty = true;
+		setFlowIf(generation, { type: "invite", step: "declined" });
+	}
+
+	async function cancelInvite(id: string): Promise<boolean> {
+		const ok = await api
+			.declinePendingAddition(id, "cancelled")
+			.then(() => true)
+			.catch(() => false);
+		invites = await refreshedInvites().catch(() => invites);
+		notify();
+		return ok;
+	}
+
+	function joinFromInvite(inviteToken: string) {
+		if (flow) return;
+		const generation = ++flowGeneration;
+		// A link a mail client broke (a character added or cut): nothing to ask wallet-api about.
+		if (!isInviteToken(inviteToken)) {
+			setFlow({
+				type: "join",
+				step: "error",
+				code: "invite-invalid",
+				message: "the invite link is not valid",
+				retry: () => {
+					flow = null;
+					joinFromInvite(inviteToken);
+				},
+			});
+			return;
+		}
+		setFlow({ type: "join", step: "checking" });
+		void (async () => {
+			try {
+				const state = await api.inviteStatus(inviteToken);
+				if (generation !== flowGeneration) return;
+				if (state === "open") {
+					setFlowIf(generation, {
+						type: "join",
+						step: "ready",
+						start: () => void createForInvite(generation, inviteToken),
+					});
+					return;
+				}
+				// A passkey was set up from this link earlier. Only the device that set it up waits for
+				// the approval; anywhere else, the link was used by someone else, which the member must
+				// tell the admin before it is approved (member-invites design D2). With storage blocked,
+				// nothing can be told, and the device waits as before.
+				const here = await inviteJoinOnDevice(inviteToken);
+				if (generation !== flowGeneration) return;
+				if (state === "waiting") {
+					if (here === null) {
+						setFlowIf(generation, {
+							type: "join",
+							step: "error",
+							code: "invite-already-used",
+							message:
+								"This invite link was already used to set up a passkey. If that was not you, tell your wallet's admin not to approve it.",
+							retry: () => {
+								flow = null;
+								joinFromInvite(inviteToken);
+							},
+						});
+						return;
+					}
+					setFlowIf(generation, {
+						type: "join",
+						step: "waiting",
+						fingerprint: here === "unknown" ? null : here.fingerprint,
+						label: null,
+						walletAddress: null,
+					});
+					pollInvite(generation, inviteToken);
+					return;
+				}
+				if (state === "approved") {
+					await settleApprovedJoin(inviteToken, here);
+					setFlowIf(generation, {
+						type: "join",
+						step: "approved",
+						onThisDevice: here !== null && here !== "unknown",
+					});
+					return;
+				}
+				if (here !== null && here !== "unknown")
+					await forgetInviteJoin(inviteToken);
+				setFlowIf(generation, { type: "join", step: state });
+			} catch (err) {
+				joinError(generation, inviteToken, err);
+			}
+		})();
+	}
+
+	async function createForInvite(generation: number, inviteToken: string) {
+		if (generation !== flowGeneration) return;
+		setFlow({ type: "join", step: "creating" });
+		try {
+			const userId = await runtime.injection.encodeUserId(
+				crypto.randomUUID().replace(/-/g, ""),
+				runtime.factoryAddress,
+				ChainType.EVM,
+			);
+			const deposited = await deposit({
+				api,
+				inviteToken,
+				userId,
+				userName: (walletAddress) =>
+					passkeyName(config.branding.name, walletAddress),
+			});
+			log("join: passkey created and waiting for approval", {
+				fingerprint: deposited.fingerprint,
+			});
+			// This device holds the passkey: what lets it wait, and be marked once approved, even if
+			// the member comes back days later (member-invites).
+			await recordInviteJoin(inviteToken, deposited.fingerprint);
+			markJoiningPasskeyOnDevice(Date.now(), INVITE_JOIN_WINDOW_MS);
+			setFlowIf(generation, {
+				type: "join",
+				step: "waiting",
+				fingerprint: deposited.fingerprint,
+				label: deposited.label,
+				walletAddress: deposited.walletAddress ?? null,
+			});
+			pollInvite(generation, inviteToken);
+		} catch (err) {
+			joinError(generation, inviteToken, err);
+		}
+	}
+
+	/** Marks this device once the passkey it set up was approved, and drops the invite record. */
+	async function settleApprovedJoin(
+		inviteToken: string,
+		here: { fingerprint: string } | null | "unknown",
+	) {
+		if (here === null) return; // set up elsewhere: this device holds no passkey of the wallet
+		markPasskeyOnDevice();
+		await forgetInviteJoin(inviteToken);
+	}
+
+	/**
+	 * Waits for the admin's decision on the passkey this device set up. An invite can wait days, and
+	 * the status endpoint shares the per-IP ceremony rate limit, so the interval doubles up to 15
+	 * times the first; a refusal that will not change (unknown, or invites turned off) stops it.
+	 */
+	function pollInvite(generation: number, inviteToken: string) {
+		stopPolling();
+		let delay = pollIntervalMs;
+		const next = () => {
+			pollTimer = setTimeout(() => void tick(), delay);
+			delay = Math.min(delay * 2, pollIntervalMs * 15);
+		};
+		const tick = async () => {
+			if (generation !== flowGeneration) return stopPolling();
+			let state: MemberInviteState | null = null;
+			try {
+				state = await api.inviteStatus(inviteToken);
+			} catch (err) {
+				if (generation !== flowGeneration) return stopPolling();
+				const code = (err as { code?: unknown }).code;
+				const status = (err as { status?: unknown }).status;
+				if (status === 404 || code === "invites-not-enabled") {
+					stopPolling();
+					joinError(generation, inviteToken, err);
+					return;
+				}
+				return next(); // a network failure or a 429: try again, later
+			}
+			if (generation !== flowGeneration) return stopPolling();
+			if (state === "approved") {
+				stopPolling();
+				// This device set up the passkey: its next connect signs in with it.
+				await settleApprovedJoin(inviteToken, { fingerprint: "" });
+				setFlowIf(generation, {
+					type: "join",
+					step: "approved",
+					onThisDevice: true,
+				});
+			} else if (state === "declined" || state === "expired") {
+				stopPolling();
+				await forgetInviteJoin(inviteToken);
+				setFlowIf(generation, { type: "join", step: state });
+			} else {
+				next();
+			}
+		};
+		next();
+	}
+
+	function joinError(generation: number, inviteToken: string, err: unknown) {
+		const code = joinErrorCode(err);
+		log("join: failed", { code, message: (err as Error).message });
+		setFlowIf(generation, {
+			type: "join",
+			step: "error",
+			code,
+			message: (err as Error).message,
+			retry: () => {
+				flow = null;
+				joinFromInvite(inviteToken);
+			},
+		});
+	}
+
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
 
 	/**
@@ -1616,6 +2205,10 @@ export function createManagementController({
 		startAddAddress,
 		startRemove,
 		startClaimOnThisDevice,
+		createInvite,
+		startApproveInvite,
+		cancelInvite,
+		joinFromInvite,
 		dismissFlow,
 
 		destroy() {
