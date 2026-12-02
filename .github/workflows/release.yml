@@ -89,14 +89,6 @@ jobs:
           # also accepts PNPM_CONFIG_); the npm_config_ and NPM_CONFIG_ forms are ignored and
           # `prepublishOnly` still runs.
           pnpm_config_ignore_scripts: "true"
-          #
-          # `changeset publish` asks `npm info` what is already published. The root .npmrc maps
-          # @appliedblockchain to npmjs (for the Silent Data gateway), and a scope mapping beats a
-          # plain --registry, so that lookup needs the scoped key each publishable package carries
-          # in its publishConfig ("@appliedblockchain:registry"). Without it the lookup 404s on
-          # npmjs, every published version looks new, and the publish fails with a 409. A
-          # step-level npm_config_@appliedblockchain:registry variable did not reach changesets on
-          # the runner (#380), which is why the key lives in each package.json.
 
       - name: Tag the release and build its images
         if: steps.changesets.outputs.published == 'true'
