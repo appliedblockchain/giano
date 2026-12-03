@@ -365,14 +365,30 @@ export function readiness(
 				`${stage}: decisions are pending (${e.notes ?? "see the ledger"})`,
 			);
 	}
+	// A Copilot review's decisions are answered by a later entry for the same review, never by a
+	// later review (a new finalize starts new rounds): a review left pending holds the PR.
+	const reviews = new Map();
+	for (const e of entries)
+		if (e.stage === "copilot" && e.reviewId != null) reviews.set(e.reviewId, e);
+	const last = latest(entries, "copilot");
+	for (const [id, e] of reviews)
+		if (e.outcome === "decisions-pending" && e !== last)
+			missing.push(
+				`copilot: decisions on review ${id} are pending (${e.notes ?? "see the ledger"})`,
+			);
 	return { ready: missing.length === 0, missing };
 }
 
 // ---------------------------------------------------------------------------------------------
 // Measuring the change since a commit
 
-/** Parse `git diff` output into a map of path to the list of its +/- lines. */
-export function patchLines(diff) {
+/**
+ * Parse `git diff` output into a map of path to the list of its +/- lines. With `context`, a
+ * hunk's context lines (` line`) are kept too, in order, so an edit can be told from the same
+ * edit somewhere else in the file.
+ */
+export function patchLines(diff, { context = false } = {}) {
+	const body = context ? /^[ +-]/ : /^[+-]/;
 	const files = new Map();
 	let current = null;
 	let inHunk = false; // `---`/`+++` are file headers only before a file's first `@@`
@@ -383,7 +399,7 @@ export function patchLines(diff) {
 			files.set(current, []);
 			inHunk = false;
 		} else if (line.startsWith("@@")) inHunk = true;
-		else if (current && inHunk && /^[+-]/.test(line))
+		else if (current && inHunk && body.test(line))
 			files.get(current).push(line);
 	}
 	return files;
@@ -393,8 +409,10 @@ export function patchLines(diff) {
  * Lines and paths that differ between two patches of the same PR (used after a rebase). Each
  * `+line` counts +1 and each `-line` -1 for its path, so patches add up: `extra` holds patches
  * (the pipeline's own commits) that are expected on top of `before` and are not counted.
- * Counting ignores order, so under CONTRACTS_PREFIX, where moving a statement changes behaviour,
- * the lines are also compared in order, and a reordering counts too.
+ * Counting ignores order and place, so under CONTRACTS_PREFIX, where moving a statement changes
+ * behaviour, the hunks are also compared in order with their context lines: a reordering, a move,
+ * or the same edit made in another function counts too. When the context changed (main changed
+ * lines next to the PR's edit), the patches cannot be shown equal, and that counts as well.
  */
 export function interdiff(before, after, extra = []) {
 	const counts = new Map(); // path -> (line -> signed count)
@@ -412,7 +430,7 @@ export function interdiff(before, after, extra = []) {
 	for (const p of extra) add(p, 1);
 	add(after, -1);
 	const ordered = (patches, path) =>
-		patches.flatMap((p) => patchLines(p).get(path) ?? []);
+		patches.flatMap((p) => patchLines(p, { context: true }).get(path) ?? []);
 	let lines = 0;
 	const paths = [];
 	for (const [path, c] of counts) {
@@ -420,7 +438,9 @@ export function interdiff(before, after, extra = []) {
 		if (delta === 0 && path.startsWith(CONTRACTS_PREFIX)) {
 			const was = ordered([before, ...extra], path);
 			const now = ordered([after], path);
-			delta = was.filter((l, i) => l !== now[i]).length;
+			// Over the longer of the two, so lines only one side has (a first edit) count.
+			for (let i = 0; i < Math.max(was.length, now.length); i++)
+				if (was[i] !== now[i]) delta++;
 		}
 		if (delta > 0) {
 			lines += delta;

@@ -316,6 +316,30 @@ describe("patch arithmetic", () => {
 			{ lines: 0, paths: [] },
 		);
 	});
+	it("counts a move that is the first edit to a contract", () => {
+		const sol = `${CONTRACTS_PREFIX}P.sol`;
+		const header = `diff --git a/${sol} b/${sol}\n--- a/${sol}\n+++ b/${sol}\n`;
+		const moved = `${header}@@ -1,3 +1,3 @@\n-check();\n pay();\n+check();\n`;
+		const r = interdiff("", moved);
+		assert.deepEqual(r.paths, [sol]);
+		assert.equal(isSubstantial(r).substantial, true);
+	});
+	it("counts the same contract edit made in another function", () => {
+		const sol = `${CONTRACTS_PREFIX}P.sol`;
+		const edit = (fn) =>
+			`diff --git a/${sol} b/${sol}\n--- a/${sol}\n+++ b/${sol}\n@@ -10,3 +10,3 @@\n function ${fn}() external {\n-require(msg.sender == owner);\n+require(allowed[msg.sender]);\n`;
+		const r = interdiff(edit("withdraw"), edit("recover"));
+		assert.deepEqual(r.paths, [sol]);
+		assert.equal(isSubstantial(r).substantial, true);
+		assert.deepEqual(
+			interdiff(
+				edit("withdraw"),
+				edit("withdraw").replace("@@ -10,3 +10,3 @@", "@@ -40,3 +40,3 @@"),
+			),
+			{ lines: 0, paths: [] },
+			"the same edit in the same place, after lines above it moved, is no change",
+		);
+	});
 	it("counts lines that differ between two patches", () => {
 		const before =
 			"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+one\n";
@@ -1081,6 +1105,21 @@ describe("Copilot rounds per finalize", () => {
 			copilotNext(entries, { head: A, measure: small }).action,
 			"done",
 			"a small change since the acceptance keeps it",
+		);
+	});
+	it("holds a Copilot decision left pending across a new finalize", () => {
+		const security = { stage: "security", sha: A, at, outcome: "clean" };
+		const pending = { ...cop(1, "decisions-pending"), notes: "API" };
+		const entries = [fin, internal, security, pending, fin, cop(2, "clean")];
+		assert.equal(next(entries).action, "done");
+		const r = readiness(entries, { head: A, measure: small });
+		assert.equal(r.ready, false);
+		assert.match(r.missing.join("\n"), /decisions on review 1 are pending/);
+		const answered = [...entries, { ...cop(1, "fixed"), notes: "answered" }];
+		assert.doesNotMatch(
+			readiness(answered, { head: A, measure: small }).missing.join("\n"),
+			/decisions on review 1/,
+			"a later entry for the same review answers it",
 		);
 	});
 	it("counts the whole ledger when there is no finalize entry", () => {

@@ -54,7 +54,10 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
    one-way door) into the PR description, and records a `classify` ledger entry on the head.
    Then `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> on`, and record the start of this finalize (Copilot rounds
    are counted from it, at most 3 per finalize, even when the internal review runs again):
-   `node scripts/pr-ledger.mjs record <PR#> --stage finalize --sha <head> --outcome started`. Whenever finalize stops without marking the PR ready
+   `node scripts/pr-ledger.mjs record <PR#> --stage finalize --sha <head> --outcome started`. First run
+   `node scripts/pr-ledger.mjs copilot-next <PR#>`: when it says `wait`, a Copilot round of the last finalize still has
+   decisions open, so this finalize resumes that one. Record no `finalize` entry (a new one would start the rounds
+   again and pass over the open decisions), and answer them at step 5. Whenever finalize stops without marking the PR ready
    (the developer declines, says "not yet" or abandons it, or finalize ends with the PR still a draft), run
    `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`. A marker left on makes every later green CI ask the
    session to mark the PR ready.
@@ -115,8 +118,11 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
    Never record an override on your own judgement, and never from an agent. Then run
    `node scripts/pr-ledger.mjs ready <PR#>`. If it exits 0 and CI is green, run `gh pr ready <PR#>`, then
    `node .claude/hooks/pr-pipeline.mjs finalizing <PR#> off`, and tell the developer in one line with the ledger
-   entries. Leaving draft starts Docker, E2E and CodeQL on GitHub; their failures come back through the CI watch like
-   any other. Otherwise leave it a draft and say what is missing.
+   entries. Leaving draft starts Docker, E2E and CodeQL on GitHub. No hook watches `gh pr ready`, and the draft's CI
+   wait has ended, so arm one: when `gh pr checks <PR#>` lists the Docker images, E2E and CodeQL checks as pending
+   (within a minute or two), run `node .claude/hooks/pr-pipeline.mjs arm ci <PR#>`. Armed earlier, the wait would
+   take the draft's green CI as the answer. A failure then comes back like any other. If `ready` fails or CI is not
+   green, leave the PR a draft and say what is missing.
 
 ### Hook messages
 
