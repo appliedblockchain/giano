@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Defines how a developer's machine runs Giano's CI checks before a push: which checks run, how they are chosen, how the
-environment is checked first, how a passing run is recorded, and how pushes without one are stopped.
+Defines how a developer's machine runs Giano's CI checks before a push, for fast feedback on bugs and broken builds:
+which checks run, how they are chosen, how the environment is checked first, and how a passing run is recorded. A push
+is never stopped for lack of a local run.
 
 ## Requirements
 

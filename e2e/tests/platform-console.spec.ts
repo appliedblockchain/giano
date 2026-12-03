@@ -448,11 +448,18 @@ test.describe("admin console", () => {
 			await newestOther.getByRole("button", { name: "End" }).click();
 			await expect(page.getByText("Session ended")).toBeVisible();
 
-			// the second browser's next request is refused: it is back at sign-in; this one carries on
-			await tab(second, /Admins/).click();
-			await expect(
-				second.getByRole("button", { name: /Sign in with wallet/ }),
-			).toBeVisible({ timeout: 30_000 });
+			// the second browser's next request is refused: it is back at sign-in; this one carries on.
+			// That request is either its own background refresh (every 15 s), which may already have
+			// signed it out and removed the tabs, or the tab change below.
+			const signInAgain = second.getByRole("button", {
+				name: /Sign in with wallet/,
+			});
+			if (!(await signInAgain.isVisible()))
+				await tab(second, /Admins/)
+					.click({ timeout: 10_000 })
+					// the refresh signed it out between the check and the click: the tab is gone
+					.catch(() => {});
+			await expect(signInAgain).toBeVisible({ timeout: 30_000 });
 			await page.getByRole("button", { name: "Refresh admins" }).click();
 			await expect(me).toBeVisible();
 		} finally {
