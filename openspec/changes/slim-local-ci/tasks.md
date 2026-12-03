@@ -21,8 +21,8 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Run `node scripts/ci-local.mjs` on this branch and confirm the jobs it selects, the stamp it writes, and `node scripts/ci-local.mjs verify`
-- [ ] 4.2 Push, and confirm the PR gets a `local-ci` status and that the CI watch waits for GitHub's checks
+- [x] 4.1 Run `node scripts/ci-local.mjs` on this branch and confirm the jobs it selects, the stamp it writes, and `node scripts/ci-local.mjs verify`
+- [x] 4.2 Push, and confirm the PR gets a `local-ci` status and that the CI watch waits for GitHub's checks
 
 ## Workflow follow-up
 
