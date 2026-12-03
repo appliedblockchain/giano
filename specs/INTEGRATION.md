@@ -425,7 +425,7 @@ with no session uses, and which authorise nothing):
 | `GET /v1/wallet/pending-additions/:id` | Poll the slot for the deposited public key (to display and compare its fingerprint, WM-20) |
 | `POST /v1/wallet/pending-additions/:id/complete` | Bind the deposited credential to the wallet, *after* the owner change confirmed on-chain (WM-15) |
 | `POST /v1/wallet/pending-additions/:id/decline` | Abandon the slot; a declined fingerprint is counted and alertable (WM-52) |
-| `GET /v1/wallet/pending-additions/unsaved` | The deposited keys never bound to the wallet, so a passkey added on-chain whose save failed can be saved later from the owner list |
+| `POST /v1/wallet/pending-additions/unsaved` | Of the public keys named, the ones deposited and never bound to the wallet, so a passkey added on-chain whose save failed can be saved later from the owner list |
 | `POST /v1/wallet/pending-additions/claim` (no session) | Resolve a claim code to a registration challenge for the new device |
 | `POST /v1/wallet/pending-additions/claim/fill` (no session) | Deposit the new device's credential into the slot — inert until signed for |
 | `POST /v1/wallet/owner-events` | Audit an owner change the registry has no row for (an externally-owned account) |
