@@ -39,6 +39,14 @@ export const tenants = pgTable(
 		/** Partial userop PolicyConfig overrides (bigints as decimal strings). */
 		policy: jsonb("policy").notNull().default({}),
 		branding: jsonb("branding").notNull().default({}),
+		/**
+		 * Security level 1 for adding a passkey (openspec member-invites). Set only by platform
+		 * admins; off unless one turns it on.
+		 */
+		memberInvites: jsonb("member_invites")
+			.$type<{ enabled: boolean; ttlSeconds?: number }>()
+			.notNull()
+			.default({ enabled: false }),
 		/** Only an active tenant resolves; deleted is a terminal tombstone (platform admin-tenant-lifecycle). */
 		status: text("status", { enum: ["active", "suspended", "deleted"] })
 			.notNull()
@@ -371,7 +379,16 @@ export const pendingAdditions = pgTable(
 			.notNull()
 			.references(() => users.id, { onDelete: "cascade" }),
 		walletAddress: text("wallet_address").notNull(),
-		claimCode: text("claim_code").notNull().unique(),
+		/** A level-0 slot's code. Null for an invite, which is reached by its token instead. */
+		claimCode: text("claim_code").unique(),
+		/** `device`: today's real-time addition. `invite`: a member invite (level 1). */
+		kind: text("kind", { enum: ["device", "invite"] })
+			.notNull()
+			.default("device"),
+		/** An invite's display-only label, such as the member's name; the passkey's name on approval. */
+		label: text("label"),
+		/** sha256 of an invite's token. The token itself is returned once and never stored. */
+		inviteTokenHash: text("invite_token_hash").unique(),
 		status: text("status", {
 			enum: ["open", "filled", "consumed", "declined", "expired"],
 		})

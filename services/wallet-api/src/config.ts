@@ -312,6 +312,15 @@ const envSchema = z
 			.int()
 			.positive()
 			.default(3),
+		/**
+		 * Member invites one user may hold open or waiting for approval (openspec member-invites).
+		 * Counted apart from the level-0 cap above: an invite waits days, a device slot minutes.
+		 */
+		PENDING_INVITE_MAX_OPEN_PER_USER: z.coerce
+			.number()
+			.int()
+			.positive()
+			.default(20),
 
 		/** UserOp policy caps — deployment defaults, overridable per tenant via policy jsonb. */
 		USEROP_MAX_CALL_GAS: z.coerce.bigint().positive().default(5_000_000n),

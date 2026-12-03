@@ -89,6 +89,56 @@ export const tenantPolicySchema = tenantPolicyBaseSchema
 
 export type TenantPolicy = z.infer<typeof tenantPolicySchema>;
 
+/** One hour to thirty days: long enough for an admin who is away, bounded for a link in an inbox. */
+export const MEMBER_INVITE_TTL = {
+	min: 3600,
+	max: 2_592_000,
+	default: 604_800,
+};
+
+/**
+ * Security level 1 for adding a passkey (openspec member-invites). Off unless a platform admin
+ * turns it on: it lets a wallet's admin approve a new owner without a live fingerprint check.
+ */
+export const memberInvitesSchema = z
+	.object({
+		enabled: z.boolean(),
+		ttlSeconds: z
+			.number()
+			.int()
+			.min(MEMBER_INVITE_TTL.min)
+			.max(MEMBER_INVITE_TTL.max)
+			.default(MEMBER_INVITE_TTL.default),
+	})
+	.strict();
+
+export type MemberInvites = z.infer<typeof memberInvitesSchema>;
+
+/**
+ * A PATCH of `memberInvites` names only what changes: the rest stays as stored. The full schema's
+ * `ttlSeconds` default would otherwise fill an absent field, so turning invites off and on again
+ * would reset the lifetime to 7 days.
+ */
+const memberInvitesPatchSchema = z
+	.object({
+		enabled: z.boolean(),
+		ttlSeconds: z
+			.number()
+			.int()
+			.min(MEMBER_INVITE_TTL.min)
+			.max(MEMBER_INVITE_TTL.max),
+	})
+	.partial()
+	.strict();
+
+/** A stored value read back: anything that does not parse means invites off. */
+export function memberInvitesOf(raw: unknown): MemberInvites {
+	const parsed = memberInvitesSchema.safeParse(raw);
+	return parsed.success
+		? parsed.data
+		: { enabled: false, ttlSeconds: MEMBER_INVITE_TTL.default };
+}
+
 const originList = z
 	.array(z.string().refine(isBareOrigin, "must be a bare origin"))
 	.default([]);
@@ -130,6 +180,10 @@ export const tenantFieldsSchema = z
 		openRegistration: z.boolean().default(false),
 		policy: tenantPolicySchema.default({}),
 		branding: z.record(z.string(), z.unknown()).default({}),
+		memberInvites: memberInvitesSchema.default({
+			enabled: false,
+			ttlSeconds: MEMBER_INVITE_TTL.default,
+		}),
 	})
 	.strict();
 
@@ -244,6 +298,7 @@ export const tenantPatchSchema = z
 		openRegistration: fieldShape.openRegistration.removeDefault(),
 		policy: fieldShape.policy.removeDefault(),
 		branding: fieldShape.branding.removeDefault(),
+		memberInvites: memberInvitesPatchSchema,
 	})
 	.partial()
 	.strict();
@@ -265,6 +320,15 @@ export function validateTenantUpdate(
 	const parsed = tenantFieldsSchema.safeParse({
 		...storedFields(stored),
 		...patch,
+		// Merged field by field, so a patch of `enabled` alone keeps the stored lifetime.
+		...(patch.memberInvites
+			? {
+					memberInvites: {
+						...memberInvitesOf(stored.memberInvites),
+						...patch.memberInvites,
+					},
+				}
+			: {}),
 	});
 	if (!parsed.success)
 		return {
@@ -295,6 +359,7 @@ function storedFields(row: Tenant) {
 		openRegistration: row.openRegistration,
 		policy: row.policy,
 		branding: row.branding,
+		memberInvites: memberInvitesOf(row.memberInvites),
 	};
 }
 

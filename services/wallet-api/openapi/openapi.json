@@ -2574,12 +2574,38 @@
                     },
                     "credentialId": {
                       "type": "string"
+                    },
+                    "tenant": {
+                      "type": "object",
+                      "properties": {
+                        "memberInvites": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "ttlSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "ttlSeconds"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "memberInvites"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "externalUserId",
                     "walletAddress",
-                    "credentialId"
+                    "credentialId",
+                    "tenant"
                   ],
                   "additionalProperties": false
                 }
@@ -3052,6 +3078,37 @@
         "tags": [
           "wallet-management"
         ],
+        "description": "Opens a pending addition bound to the session's tenant, user and wallet (WM-19). Without a body, or with kind \"device\", it is today's real-time slot, reached by a short claim code. With kind \"invite\" and a label, it is a member invite (security level 1, openspec member-invites): refused unless a platform admin turned member invites on for the tenant, reached by a token returned only here, and open for the tenant's memberInvites.ttlSeconds.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "default": "device",
+                        "type": "string",
+                        "enum": [
+                          "device",
+                          "invite"
+                        ]
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "session": []
@@ -3068,7 +3125,20 @@
                     "id": {
                       "type": "string"
                     },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "device",
+                        "invite"
+                      ]
+                    },
                     "claimCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inviteToken": {
                       "type": "string"
                     },
                     "expiresAt": {
@@ -3077,8 +3147,55 @@
                   },
                   "required": [
                     "id",
+                    "kind",
                     "claimCode",
                     "expiresAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
                   ],
                   "additionalProperties": false
                 }
@@ -3102,6 +3219,164 @@
                   "required": [
                     "error",
                     "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "wallet-management"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "invite"
+              ]
+            },
+            "in": "query",
+            "name": "kind",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invites": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "device",
+                              "invite"
+                            ]
+                          },
+                          "label": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "filled",
+                              "consumed",
+                              "declined",
+                              "expired"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "string"
+                          },
+                          "publicKey": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "x": {
+                                    "type": "string"
+                                  },
+                                  "y": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "x",
+                                  "y"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "addedFrom": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "device": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "browser": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "device",
+                                  "browser"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "filledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provider": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "label",
+                          "status",
+                          "expiresAt",
+                          "publicKey",
+                          "addedFrom",
+                          "createdAt",
+                          "filledAt",
+                          "provider"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "invites"
                   ],
                   "additionalProperties": false
                 }
@@ -3265,6 +3540,19 @@
                     "id": {
                       "type": "string"
                     },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "device",
+                        "invite"
+                      ]
+                    },
+                    "label": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -3333,10 +3621,35 @@
                   },
                   "required": [
                     "id",
+                    "kind",
+                    "label",
                     "status",
                     "expiresAt",
                     "publicKey",
                     "addedFrom"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
                   ],
                   "additionalProperties": false
                 }
@@ -3707,11 +4020,13 @@
                     "type": "string",
                     "minLength": 4,
                     "maxLength": 32
+                  },
+                  "inviteToken": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 100
                   }
-                },
-                "required": [
-                  "claimCode"
-                ]
+                }
               }
             }
           }
@@ -3733,6 +4048,12 @@
                     "pendingAdditionId": {
                       "type": "string"
                     },
+                    "label": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "walletAddress": {
                       "type": "string"
                     }
@@ -3741,7 +4062,31 @@
                     "rpId",
                     "challenge",
                     "pendingAdditionId",
+                    "label",
                     "walletAddress"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
                   ],
                   "additionalProperties": false
                 }
@@ -3837,6 +4182,11 @@
                     "minLength": 4,
                     "maxLength": 32
                   },
+                  "inviteToken": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 100
+                  },
                   "response": {
                     "type": "object",
                     "properties": {
@@ -3896,7 +4246,6 @@
                   }
                 },
                 "required": [
-                  "claimCode",
                   "response"
                 ]
               }
@@ -3966,6 +4315,29 @@
               }
             }
           },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "404": {
             "description": "Default Response",
             "content": {
@@ -4013,6 +4385,107 @@
             }
           },
           "410": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/wallet/pending-additions/invite/status": {
+      "post": {
+        "tags": [
+          "wallet-management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inviteToken": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "inviteToken"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "waiting",
+                        "approved",
+                        "declined",
+                        "expired"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -5667,6 +6140,22 @@
                             },
                             "additionalProperties": {}
                           },
+                          "memberInvites": {
+                            "type": "object",
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "ttlSeconds": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "enabled",
+                              "ttlSeconds"
+                            ],
+                            "additionalProperties": false
+                          },
                           "createdAt": {
                             "type": "string"
                           },
@@ -5699,6 +6188,7 @@
                           "openRegistration",
                           "policy",
                           "branding",
+                          "memberInvites",
                           "createdAt",
                           "updatedAt",
                           "statusChangedAt",
@@ -6017,6 +6507,28 @@
                     },
                     "additionalProperties": {}
                   },
+                  "memberInvites": {
+                    "default": {
+                      "enabled": false,
+                      "ttlSeconds": 604800
+                    },
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "ttlSeconds": {
+                        "default": 604800,
+                        "type": "integer",
+                        "minimum": 3600,
+                        "maximum": 2592000
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ],
+                    "additionalProperties": false
+                  },
                   "adminKeys": {
                     "default": [],
                     "type": "array",
@@ -6125,6 +6637,22 @@
                           },
                           "additionalProperties": {}
                         },
+                        "memberInvites": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "ttlSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "ttlSeconds"
+                          ],
+                          "additionalProperties": false
+                        },
                         "createdAt": {
                           "type": "string"
                         },
@@ -6152,6 +6680,7 @@
                         "openRegistration",
                         "policy",
                         "branding",
+                        "memberInvites",
                         "createdAt",
                         "updatedAt",
                         "statusChangedAt"
@@ -6452,6 +6981,22 @@
                           },
                           "additionalProperties": {}
                         },
+                        "memberInvites": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "ttlSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "ttlSeconds"
+                          ],
+                          "additionalProperties": false
+                        },
                         "createdAt": {
                           "type": "string"
                         },
@@ -6479,6 +7024,7 @@
                         "openRegistration",
                         "policy",
                         "branding",
+                        "memberInvites",
                         "createdAt",
                         "updatedAt",
                         "statusChangedAt"
@@ -6859,6 +7405,20 @@
                     },
                     "additionalProperties": {}
                   },
+                  "memberInvites": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "ttlSeconds": {
+                        "type": "integer",
+                        "minimum": 3600,
+                        "maximum": 2592000
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "slug": {},
                   "id": {},
                   "walletOrigin": {},
@@ -6957,6 +7517,22 @@
                       },
                       "additionalProperties": {}
                     },
+                    "memberInvites": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "ttlSeconds": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "ttlSeconds"
+                      ],
+                      "additionalProperties": false
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6984,6 +7560,7 @@
                     "openRegistration",
                     "policy",
                     "branding",
+                    "memberInvites",
                     "createdAt",
                     "updatedAt",
                     "statusChangedAt"
@@ -7460,6 +8037,22 @@
                       },
                       "additionalProperties": {}
                     },
+                    "memberInvites": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "ttlSeconds": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "ttlSeconds"
+                      ],
+                      "additionalProperties": false
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -7487,6 +8080,7 @@
                     "openRegistration",
                     "policy",
                     "branding",
+                    "memberInvites",
                     "createdAt",
                     "updatedAt",
                     "statusChangedAt"
@@ -7754,6 +8348,22 @@
                       },
                       "additionalProperties": {}
                     },
+                    "memberInvites": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "ttlSeconds": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "ttlSeconds"
+                      ],
+                      "additionalProperties": false
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -7781,6 +8391,7 @@
                     "openRegistration",
                     "policy",
                     "branding",
+                    "memberInvites",
                     "createdAt",
                     "updatedAt",
                     "statusChangedAt"

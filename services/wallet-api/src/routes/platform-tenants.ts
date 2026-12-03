@@ -12,6 +12,7 @@ import {
 import { actorOf, createTenantAdminService } from "../services/tenant-admin.js";
 import {
 	IMMUTABLE_TENANT_FIELDS,
+	memberInvitesOf,
 	type Tenant,
 	TenantWriteError,
 	tenantCreateSchema,
@@ -52,6 +53,8 @@ const tenantSchema = z.object({
 	policy: z.record(z.string(), z.unknown()),
 	/** Stored and editable, and read by nothing yet (O-7). */
 	branding: z.record(z.string(), z.unknown()),
+	/** Security level 1 for adding a passkey: member invites (openspec member-invites). */
+	memberInvites: z.object({ enabled: z.boolean(), ttlSeconds: z.number() }),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	statusChangedAt: z.string().nullable(),
@@ -71,6 +74,7 @@ const tenantView = (tenant: Tenant): z.infer<typeof tenantSchema> => ({
 	openRegistration: tenant.openRegistration,
 	policy: tenant.policy as Record<string, unknown>,
 	branding: tenant.branding as Record<string, unknown>,
+	memberInvites: memberInvitesOf(tenant.memberInvites),
 	createdAt: tenant.createdAt.toISOString(),
 	updatedAt: tenant.updatedAt.toISOString(),
 	statusChangedAt: tenant.statusChangedAt?.toISOString() ?? null,
