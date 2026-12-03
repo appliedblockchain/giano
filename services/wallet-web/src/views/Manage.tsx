@@ -363,6 +363,17 @@ function OwnerRowView({
 	useEffect(() => setName(row.name ?? ""), [row.name]);
 
 	const [renameFailed, setRenameFailed] = useState(false);
+	const [savingPasskey, setSavingPasskey] = useState(false);
+	const [saveFailed, setSaveFailed] = useState(false);
+	const savePasskey = async () => {
+		setSavingPasskey(true);
+		setSaveFailed(false);
+		try {
+			if (!(await actions.saveUnsaved(row))) setSaveFailed(true);
+		} finally {
+			setSavingPasskey(false);
+		}
+	};
 	const saveName = async () => {
 		if (!row.credentialId) return;
 		setSaving(true);
@@ -386,7 +397,10 @@ function OwnerRowView({
 		row.name ??
 		(row.kind === "address"
 			? "Ethereum account"
-			: (device ?? (row.credentialId ? "Passkey" : "Passkey added elsewhere")));
+			: (device ??
+				(row.credentialId || row.unsaved
+					? "Passkey"
+					: "Passkey added elsewhere")));
 	const storage = row.kind === "passkey" ? storageLabel(row) : null;
 	const added = row.createdAt
 		? `added ${new Date(row.createdAt).toLocaleDateString(undefined, {
@@ -438,11 +452,21 @@ function OwnerRowView({
 								</span>
 							))}
 					</>
+				) : row.unsaved ? (
+					// Added on-chain, but saving it failed: it cannot sign in until it is saved.
+					<span data-testid="manage-owner-unsaved">
+						Not saved yet, so it cannot sign in
+					</span>
 				) : (
 					// WM-04: an owner with no registry row is listed, never silently omitted.
 					"Added outside this app"
 				)}
 			</div>
+			{saveFailed ? (
+				<div className="error" data-testid="manage-save-unsaved-error">
+					The passkey was not saved. Try again.
+				</div>
+			) : null}
 			{renaming && row.credentialId ? (
 				<div className="owner-foot">
 					<input
@@ -494,6 +518,17 @@ function OwnerRowView({
 						{row.fingerprint}
 					</span>
 					<span className="owner-actions">
+						{row.unsaved ? (
+							<button
+								type="button"
+								className="link"
+								onClick={() => void savePasskey()}
+								disabled={savingPasskey}
+								data-testid="manage-save-unsaved"
+							>
+								{savingPasskey ? "Saving…" : "Save"}
+							</button>
+						) : null}
 						{row.credentialId ? (
 							<button
 								type="button"
