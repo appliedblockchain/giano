@@ -60,11 +60,18 @@ Evaluation and the cap filter on `expires_at IS NULL OR expires_at > $now`. A pa
 - it deletes up to 500 other expired rules of the same tenant and chain;
 - it records each removal as an `expired-removed` event with no key hash.
 
+An expired rule's `clientReference` is free as well: a create that names it deletes that rule first, under the D4 lock, so the answer never depends on which batch ran before. The deprecated `allowlist` write treats an expired rule for a contract it lists the same way.
+
 Expired rules of a tenant that never creates again stay in the table, are listed only with `includeExpired=true`, and cost nothing at evaluation. A scheduled purge would remove them too, but it needs a job and a lock in every replica. Removal at create time is enough for the case that grows: a tenant that adds rules all the time.
 
 ### D4. The cap holds under concurrency through a per-tenant lock
 
-A create, the deprecated `allowlist` write, and a `PATCH` that removes an expiry each take `pg_advisory_xact_lock` on a key derived from `(tenant_id, chain_id)`. They then count active rules and insert. Creates for different tenants do not wait on each other.
+Every write to a tenant's rules or settings on a chain takes `pg_advisory_xact_lock` on a key derived from `(tenant_id, chain_id)`, first: a rule create, change or delete, and every settings `PUT` or `PATCH`, with or without `If-Match` and with or without `allowlist`. Writes for different tenants do not wait on each other.
+
+What counts against the cap:
+- a create counts the active rules before it inserts;
+- a `PATCH` that makes a rule active again (it moves an expired rule's `expiresAt` into the future, or removes it) counts them too;
+- the deprecated `allowlist` write is refused only when it would raise the number of active rules above the cap. The legacy rules it replaces do not count twice, and a tenant already over the cap (the migration copied a long allowlist, or the cap was lowered) can still resend or shorten its list, and change its settings.
 
 Alternatives considered:
 - `SERIALIZABLE` isolation needs a retry loop around every write.
@@ -76,11 +83,11 @@ Alternatives considered:
 
 A create with a `clientReference` first looks up that reference. Because creates hold the lock from D4, a lookup followed by an insert cannot race another create for the same tenant. The unique index is the backstop.
 
-The comparison covers `contract`, the normalised `functions` (as sets) and `expiresAt`:
+The comparison covers `contract`, the normalised `functions` (as sets) and `expiresAt`, compared as a point in time, so `10:00:00Z` and `10:00:00.000Z` are the same expiry:
 - if they are equal, the response is `200` with the existing rule;
 - if not, the response is `409 client-reference-conflict`.
 
-A retry after the rule's `expiresAt` has passed is refused with `400`, because its `expiresAt` is no longer in the future. A tenant that retries that late is creating a new rule anyway.
+A retry after the rule's `expiresAt` has passed is refused with `400`, because its `expiresAt` is no longer in the future. A tenant that retries that late is creating a new rule anyway. A create that names the reference of an expired rule, with a future `expiresAt`, creates a new rule (D3).
 
 ### D6. The engine gets only the rules it needs, with their IDs
 
@@ -100,19 +107,24 @@ Reading every rule would not scale to the cap. Reading rules inside the engine w
 ### D7. Settings versions follow the tenant precedent, but `If-Match` stays optional
 
 `tenant_sponsorship.version integer NOT NULL DEFAULT 0`, and the migration sets existing rows to `1`.
-- A write with `If-Match: "n"` updates `WHERE version = n`. For `n = 0` it inserts with `ON CONFLICT DO NOTHING`.
-- When no row changes, the response is `412` with the current version.
-- A write without `If-Match` increments unconditionally.
+- Every settings write takes the D4 lock, then reads the stored row. A write with `If-Match: "n"` whose `n` is not the stored version is refused with `412` and the current version, before anything changes. `0` names a tenant with no settings row.
+- A `PATCH` merges its fields onto the settings as stored under the lock, never onto a copy read before.
+- A write without `If-Match` still waits for the lock, so it cannot slip between another write's check and its write.
+- A rules-API change to a legacy rule rewrites the mirror (D8) and increments the version too, because the mirror is part of what `GET` returns.
 
 Platform tenant writes require the header (`428`). Here, requiring it would break every existing provisioning script and tenant backend at once. So the header is optional and deprecated-when-absent for one minor release, and the README announces that it becomes required.
 
 ### D8. `allowlist` stays in the stored settings as a mirror
 
-The stored settings keep an `allowlist` array that mirrors the legacy rules: those with neither a `clientReference` nor an `expiresAt`, which is what the old field could express. A rule with an expiry is left out because the previous release would sponsor it forever after a rollback. Evaluation never reads it. Every write that changes a legacy rule rewrites the mirror in the same transaction: the deprecated `PUT`/`PATCH` field, and a rules-API create, change or delete that adds or removes a legacy rule.
+The stored settings keep an `allowlist` array that mirrors the legacy rules: those with neither a `clientReference` nor an `expiresAt`, which is what the old field could express. A rule with an expiry is never in the mirror, because the previous release would sponsor it forever after a rollback. A rule that gains an expiry leaves the mirror at that change. Evaluation never reads the mirror. Every write that changes a legacy rule rewrites the mirror in the same transaction: the deprecated `PUT`/`PATCH` field, and a rules-API create, change or delete that adds or removes a legacy rule. So the mirror always equals the legacy rules, and `GET` returns it.
+
+The deprecated `allowlist` write makes the legacy rules equal to its entries. A contract already listed keeps its rule, ID included, and has its functions updated if they differ; a contract with an active non-legacy rule is refused with `400 allowlist-conflict`. A settings write that does not name `allowlist` changes no rule: the mirror is the rules' view, never an input to a write.
 
 This does two things:
 - `GET` returns the deprecated field without a join;
 - a rollback to the previous release still sponsors every contract that was allowed before the upgrade.
+
+During a rollback, or a rolling deploy where old tasks still serve requests, the previous release changes only the mirror. The new release applies such a change to the rules: before every settings write, at boot, and on each housekeeping tick, it compares the mirror with the legacy rules and, when they differ, rebuilds the legacy rules from the mirror. An entry for a contract that now has a non-legacy rule is dropped from the mirror, and that rule is kept. A contract removed during a rollback is therefore not sponsored again when the new release returns.
 
 Rules with a `clientReference` or an `expiresAt` are not in the mirror. They stop working during a rollback, and they work again when the new release returns. A tenant with only referenced rules and sponsorship enabled fails the old release's "non-empty allowlist" check during a rollback, and the old release reads that as deny-all. That is the safe direction.
 
@@ -134,8 +146,8 @@ The mirror and the deprecated field are removed together in the next minor.
 ### D10. The test fixture is an escrow factory
 
 `GianoTestEscrowFactory`:
-- deploys `GianoTestEscrow` clones with solady's `LibClone.cloneDeterministic`, which is the standard EIP-1167 proxy;
-- `predictEscrowAddress(salt)` returns the address a clone will have;
+- deploys `GianoTestEscrow` clones with OpenZeppelin's `Clones.cloneDeterministic`, which is the standard EIP-1167 proxy;
+- `predictEscrowAddress(address payer, bytes32 salt)` returns the address a clone will have, with the salt bound to the payer;
 - `createEscrow(salt)` is permissionless and emits `EscrowCloneCreated`;
 - it keeps no record.
 
@@ -167,8 +179,8 @@ The e2e test:
 
    It leaves `config.allowlist` in place as the D8 mirror.
 2. Deploy wallet-api with the migration. It is additive, so the previous release still runs against the migrated database.
-3. The provisioning scripts (`services/wallet-api/src/provision-sponsorship.ts`, `deploy/contracts/provision-sponsorship.sh`, `e2e/devnet/provision-sponsorship.mjs` and `packages/contracts/scripts/rehearse.ts`) stay on the deprecated `allowlist` field. It replaces exactly the legacy rules they install, including removing a contract they no longer list. The rules API has no such replace, so moving them needs either additive-only provisioning or a list, compare and update step in each script. They move in the change that removes the field.
-4. Rollback: deploy the previous release and leave the database as it is. See D8 for what keeps working. Re-deploying the new release needs no data fix-up.
+3. The provisioning scripts (`services/wallet-api/src/provision-sponsorship.ts`, `deploy/contracts/provision-sponsorship.sh`, `e2e/devnet/provision-sponsorship.mjs` and `packages/contracts/scripts/rehearse.ts`) stay on the deprecated `allowlist` field. It replaces every legacy rule, those with neither a `clientReference` nor an `expiresAt`: the ones the scripts install, and also any a tenant created through `POST /rules` without either field. So a provisioning run removes such a rule when the script does not list its contract. A tenant whose backend uses the rules API should give its rules a `clientReference` or an `expiresAt`, which the field never touches. The rules API has no such replace, so moving them needs either additive-only provisioning or a list, compare and update step in each script. They move in the change that removes the field.
+4. Rollback: deploy the previous release and leave the database as it is. See D8 for what keeps working. Changes the previous release makes to the `allowlist` meanwhile are applied to the rules when the new release returns: at boot, on each housekeeping tick, and before every settings write (D8). Changes to rules with a `clientReference` or an `expiresAt` cannot be made during a rollback, because the previous release has no rules API.
 
 ## Open Questions
 

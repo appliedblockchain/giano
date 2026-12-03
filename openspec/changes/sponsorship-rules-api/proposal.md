@@ -54,9 +54,8 @@ None. `sponsorship-self-calls` still holds: wallet management needs no rule.
 - `packages/contracts`: the `GianoTestGroupFactory` fixture is replaced by `GianoTestEscrowFactory` (with `GianoTestEscrow`). It is not merged yet, so no deployed chain holds it.
 - `e2e`:
   - `tests/deployed-contracts.spec.ts`;
-  - `tests/sponsorship.spec.ts` (`withConfig` moves to the rules API);
-  - `devnet/provision-sponsorship.mjs`.
-- `deploy/contracts/provision-sponsorship.sh` and `packages/contracts/scripts/rehearse.ts` keep working through the deprecated `allowlist` field. They move to the rules API in this change.
+  - `tests/sponsorship.spec.ts`: the function-not-allowed test narrows one rule through the rules API (`withRuleFunctions`), and `withConfig` writes the settings only, never `allowlist`.
+- The provisioning scripts (`services/wallet-api/src/provision-sponsorship.ts`, `deploy/contracts/provision-sponsorship.sh`, `e2e/devnet/provision-sponsorship.mjs` and `packages/contracts/scripts/rehearse.ts`) stay on the deprecated `allowlist` field. They move to the rules API in the change that removes the field (design, Migration Plan step 3).
 - Open PRs:
   - `main` has `0014` and `0015` (PS-1), PS-3 adds `0016`, and #366 adds `0014_chain_relay_policy`. This change takes `0017`.
   - #358 and #366 touch `sponsorship-service.ts`.

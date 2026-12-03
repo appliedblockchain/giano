@@ -40,9 +40,11 @@ An expired rule for the same contract SHALL NOT block the create.
 - **THEN** the response is `409 duplicate-contract` and names the existing rule
 
 ### Requirement: A repeated client reference does not add a second rule
-When a create names a `clientReference` that an existing rule of the same tenant and chain already has, wallet-api SHALL NOT create a second rule:
+When a create names a `clientReference` that an active rule of the same tenant and chain already has, wallet-api SHALL NOT create a second rule:
 - when the `contract`, the `functions` and the `expiresAt` match, it SHALL respond `200` with the existing rule;
 - otherwise it SHALL respond `409 client-reference-conflict` with the existing rule.
+
+`expiresAt` SHALL be compared as a point in time. The reference of an expired rule SHALL be free: a create that names it SHALL remove the expired rule and create the new one.
 
 #### Scenario: A retried create
 - **WHEN** a tenant's backend sends the same create, with the same `clientReference`, twice
@@ -51,6 +53,10 @@ When a create names a `clientReference` that an existing rule of the same tenant
 #### Scenario: A reference reused for another contract
 - **WHEN** a create names an existing `clientReference` with a different `contract`
 - **THEN** the response is `409 client-reference-conflict`
+
+#### Scenario: The reference of an expired rule
+- **WHEN** a rule with `clientReference` "milestone-42" has expired, and a create names "milestone-42" with a future `expiresAt`
+- **THEN** the response is `201` with a new rule
 
 ### Requirement: The tenant reads its rules
 `GET /v1/admin/sponsorship/rules` SHALL list the tenant's rules on the selected chain, newest first, a page at a time, with a cursor for the next page. By default it SHALL list only active rules. It SHALL accept the filters `contract`, `clientReference` and `includeExpired=true`. `GET /v1/admin/sponsorship/rules/:id` SHALL return one rule. A rule of another tenant, or of another chain, SHALL be answered `404`.
@@ -75,7 +81,7 @@ When a create names a `clientReference` that an existing rule of the same tenant
 - **THEN** later calls to that contract are refused with `contract-not-allowed`
 
 ### Requirement: Active rules are capped per tenant and chain
-wallet-api SHALL refuse a create that would make a tenant's active rules on one chain exceed `SPONSORSHIP_MAX_RULES_PER_CHAIN`, with `409 rule-limit-reached`. The limit SHALL hold under concurrent creates. Expired rules SHALL NOT count toward the limit.
+wallet-api SHALL refuse a create, or a `PATCH` that makes an expired rule active again, that would make a tenant's active rules on one chain exceed `SPONSORSHIP_MAX_RULES_PER_CHAIN`, with `409 rule-limit-reached`. The limit SHALL hold under concurrent writes. Expired rules SHALL NOT count toward the limit.
 
 #### Scenario: At the limit
 - **WHEN** a tenant has as many active rules as the limit and creates another
@@ -117,7 +123,7 @@ wallet-api SHALL record every creation, change and removal of a rule, including 
 - **THEN** the events list a `deleted` record with that rule and the key's hash
 
 ### Requirement: Settings writes are versioned
-The settings (`enabled`, `maxCostPerTxWei`, `walletManagement` and `lowBalanceThresholdWei`) SHALL carry a `version`, which every settings write increments. A tenant with no settings has version `0`. `GET /v1/admin/sponsorship` SHALL return the `version` in the body and as `ETag: "<version>"`. A `PUT` or `PATCH` with `If-Match: "<version>"` that does not match the stored version SHALL be refused with `412 version-mismatch`, with the current version in the body. A write without `If-Match` SHALL be accepted and is deprecated. Enabling sponsorship SHALL require `maxCostPerTxWei`, and SHALL NOT require any rule.
+The settings (`enabled`, `maxCostPerTxWei`, `walletManagement` and `lowBalanceThresholdWei`) SHALL carry a `version`, which every settings write increments, and so does a rules-API change to a legacy rule, because it changes the `allowlist` that `GET` returns. Every settings write SHALL check `If-Match` and write under one per-tenant lock, so a write that gets `200` never overwrites a concurrent one. A tenant with no settings has version `0`. `GET /v1/admin/sponsorship` SHALL return the `version` in the body and as `ETag: "<version>"`. A `PUT` or `PATCH` with `If-Match: "<version>"` that does not match the stored version SHALL be refused with `412 version-mismatch`, with the current version in the body. A write without `If-Match` SHALL be accepted and is deprecated. Enabling sponsorship SHALL require `maxCostPerTxWei`, and SHALL NOT require any rule.
 
 #### Scenario: Two edits from the same version
 - **WHEN** two writes carry the same `If-Match` version
@@ -129,15 +135,24 @@ The settings (`enabled`, `maxCostPerTxWei`, `walletManagement` and `lowBalanceTh
 
 ### Requirement: The allowlist field keeps working for one minor release
 For compatibility, and as deprecated behaviour, the legacy rules are the rules with neither a `clientReference` nor an `expiresAt`, because the `allowlist` field cannot express either:
-- `GET /v1/admin/sponsorship` SHALL return `config.allowlist`, built from the legacy rules;
-- a `PUT` or `PATCH` whose body has `allowlist` SHALL replace the legacy rules with its entries, in the same transaction as the settings, and record each change as a rule event;
-- such a write SHALL be refused with `400` when one of its contracts already has a rule that is not a legacy rule, or when it would exceed the rule limit;
+- `GET /v1/admin/sponsorship` SHALL return `config.allowlist`, equal to the legacy rules;
+- a `PUT` or `PATCH` whose body has `allowlist` SHALL make the legacy rules equal to its entries, in the same transaction as the settings, and record each change as a rule event. A contract already listed SHALL keep its rule and its `id`. An expired rule SHALL count as absent;
+- such a write SHALL be refused with `400` when one of its contracts already has an active rule that is not a legacy rule, or when it would raise the number of active rules above the limit. A write that keeps or lowers that number SHALL be accepted;
 - a settings write without `allowlist` SHALL NOT change any rule;
-- rules that are not legacy rules SHALL NOT be changed by it.
+- rules that are not legacy rules SHALL NOT be changed by it;
+- when an earlier release changed the stored `allowlist` alone (a rollback), wallet-api SHALL apply that change to the legacy rules: before the next settings write, at boot, and periodically.
 
 #### Scenario: An existing script
 - **WHEN** a script reads the configuration, adds an entry to `allowlist` and writes it back with `PUT`
 - **THEN** the new contract has a rule, and the rules created with a `clientReference` or an `expiresAt` are unchanged
+
+#### Scenario: A settings write leaves the rules alone
+- **WHEN** a tenant sends `PATCH { enabled: false }` or `PUT { enabled: false }`
+- **THEN** no rule changes and no rule event is recorded
+
+#### Scenario: A change made during a rollback
+- **WHEN** the previous release removes a contract from `allowlist` during a rollback, and the new release is deployed again
+- **THEN** the new release no longer sponsors that contract
 
 #### Scenario: Existing allowlists survive the upgrade
 - **WHEN** wallet-api starts on a database whose settings hold an `allowlist`

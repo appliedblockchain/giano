@@ -1,7 +1,7 @@
 ## 1. Escrow fixture and the finding (branch `feat/ps4-sponsor-deployed-contracts`)
 
 - [x] 1.1 Replace `GianoTestGroupFactory.sol` with `GianoTestEscrowFactory.sol`:
-  - `GianoTestEscrowFactory`: solady `LibClone.cloneDeterministic`, permissionless `createEscrow(bytes32 salt)` with the salt bound to the caller, `predictEscrowAddress(address payer, bytes32 salt)`, `EscrowCloneCreated` event, implementation in storage;
+  - `GianoTestEscrowFactory`: OpenZeppelin `Clones.cloneDeterministic`, permissionless `createEscrow(bytes32 salt)` with the salt bound to the caller, `predictEscrowAddress(address payer, bytes32 salt)`, `EscrowCloneCreated` event, implementation in storage;
   - `GianoTestEscrow`: `initialize(payer)`, `confirm()`, `release()`.
 - [x] 1.2 Update the `FIXTURE_CONTRACTS` entry and `fixtures/README.md`, run `pnpm gen:fixtures` and `pnpm gen:abis`, and update the changeset.
 - [x] 1.3 Rewrite `e2e/tests/deployed-contracts.spec.ts` on today's API: the deployment through the allow-listed factory is sponsored, the call to the new escrow is refused with `contract-not-allowed`, and it is sponsored once the escrow's address is in the allowlist.
@@ -50,7 +50,7 @@
 ## 4. Callers and end-to-end coverage
 
 - [x] 4.1 Keep `services/wallet-api/src/provision-sponsorship.ts`, `deploy/contracts/provision-sponsorship.sh`, `e2e/devnet/provision-sponsorship.mjs` and `packages/contracts/scripts/rehearse.ts` on the deprecated `allowlist` field, which still replaces the legacy rules they install. They move to the rules API in the change that removes the field, because a move needs either additive-only provisioning or a sync step in each script (decided 2026-11-27).
-- [x] 4.2 Move `withConfig` in `e2e/tests/sponsorship.spec.ts` (and `e2e/tests/demo/operations.spec.ts` if it writes the allowlist) to the rules API.
+- [x] 4.2 `e2e/tests/sponsorship.spec.ts`: the function-not-allowed test narrows the token's rule through the rules API (`withRuleFunctions`, which checks the restore). `withConfig` writes the settings only, never `allowlist`, so the cost cap, wallet-management and sponsorship-off tests keep working when the field is removed. `e2e/tests/demo/operations.spec.ts` does not write sponsorship settings.
 - [x] 4.3 Extend `e2e/tests/deployed-contracts.spec.ts` to the escrow pattern:
   - predict the address;
   - create a rule with a `clientReference` and an `expiresAt`;
