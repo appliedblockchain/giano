@@ -224,9 +224,9 @@ test.describe("one wallet, two devices", () => {
 		});
 		const row = ownerRow(a.popup, b.fingerprint);
 		await expect(row).toHaveCount(1);
-		// The default name is the device and browser the passkey was created on (PS-1).
+		// The default name carries the date, not the device the new device reported (PS-1).
 		await expect(row.getByTestId("manage-owner-name")).toHaveText(
-			/^(Mac|Linux|Windows) · Chrome$/,
+			/^Another device · /,
 		);
 		await expect(a.popup.getByTestId("manage-stray-credential")).toHaveCount(0);
 	});
@@ -667,7 +667,7 @@ test.describe("one wallet, two devices", () => {
 		);
 	});
 
-	test("device A sees which device and browser a passkey was added from, and names it after them (PS-1)", async ({
+	test("device A sees which device and browser a passkey was reported from, and each row says where it was added (PS-1)", async ({
 		page,
 		browser,
 	}) => {
@@ -679,12 +679,13 @@ test.describe("one wallet, two devices", () => {
 		});
 		deviceB = b.context;
 
-		// Before signing, device A's consent says where the key came from, and names it after it.
+		// Before signing, device A's consent says where the new device reports the key came from.
+		// The default name stays on the date: the new device's browser chooses what it reports.
 		await expect(a.popup.getByTestId("manage-consent-added-from")).toHaveText(
 			"iPhone · Safari",
 		);
 		await expect(a.popup.getByTestId("manage-add-name")).toHaveValue(
-			"iPhone · Safari",
+			/^Another device · /,
 		);
 		await a.popup.getByTestId("manage-fingerprint-approve").click();
 		await expect(
@@ -695,7 +696,7 @@ test.describe("one wallet, two devices", () => {
 		// Each row says when, on which device and browser, and where it is stored.
 		const rowB = ownerRow(a.popup, fingerprintOnB);
 		await expect(rowB.getByTestId("manage-owner-name")).toHaveText(
-			"iPhone · Safari",
+			/^Another device · /,
 			{ timeout: 30_000 },
 		);
 		await expect(rowB).toContainText(/Passkey added .+ on iPhone · Safari/);
