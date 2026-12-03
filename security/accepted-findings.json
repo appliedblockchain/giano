@@ -176,32 +176,32 @@
 			"followUp": "Update the allowlist with the table: add an AAGUID when the table gains one, remove it when the table drops it."
 		},
 		{
-			"id": "AF-044",
+			"id": "AF-048",
 			"tool": "gitleaks",
 			"match": {
-				"fingerprint": "065ac5f732714e6f634bf0f6f74d76710bac7f6c:openspec/changes/self-hosted-tee-install/proposal.md:generic-api-key:14"
+				"fingerprint": "ec3fe0b882517ec28e3b6c290e309401ea5df7fa:openspec/changes/self-hosted-tee-install/proposal.md:generic-api-key:14"
 			},
 			"severity": "informational",
-			"location": "openspec/changes/self-hosted-tee-install/proposal.md:14, commit 065ac5f7 (PR #382).",
+			"location": "openspec/changes/self-hosted-tee-install/proposal.md:14, commit ec3fe0b8 (PR #382).",
 			"accepted": "2026-12-02",
 			"expires": "2027-03-02",
 			"owner": "Rui Sereno",
-			"reason": "False positive. The line is a bullet that starts with the service name wallet-api and a colon, then the setting GIANO_KEY_CUSTODY with its documented value tee, in backticks. Rule generic-api-key reads the service name as a key name (it contains api) and the setting with its value as the secret. Nothing secret is in the file. PRs merge with a merge commit and force-push is not allowed, so the commit stays in the PR's scan range and a new commit cannot remove the finding.",
+			"reason": "False positive. The line is a bullet that starts with the service name wallet-api and a colon, then the setting GIANO_KEY_CUSTODY with its documented value tee, in backticks. Rule generic-api-key reads the service name as a key name (it contains api) and the setting with its value as the secret. Nothing secret is in the file. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
 			"followUp": "Only PR #382 scans this commit. Remove the entry once #382 is merged."
 		},
 		{
-			"id": "AF-045",
+			"id": "AF-049",
 			"tool": "gitleaks",
 			"match": {
-				"fingerprint": "5037ce0cc9bcf9a4607b0506ea7f3aed81ddb6f3:security/accepted-findings.json:generic-api-key:177"
+				"fingerprint": "df360c4eaa669aa0231fe47d959334358e688ef6:security/accepted-findings.json:generic-api-key:189"
 			},
 			"severity": "informational",
-			"location": "security/accepted-findings.json:177, commit 5037ce0c (PR #382): the first reason text of AF-044.",
+			"location": "security/accepted-findings.json:189, commit df360c4e (PR #382): the first reason text of AF-048.",
 			"accepted": "2026-12-02",
 			"expires": "2027-03-02",
 			"owner": "Rui Sereno",
-			"reason": "False positive, the same one as AF-044. The first reason text of AF-044 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range for the same reason as AF-044.",
-			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-044, once #382 is merged."
+			"reason": "False positive, the same one as AF-048. The first reason text of AF-048 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range, and needs a new fingerprint after each rebase, for the same reason as AF-048.",
+			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-048, once #382 is merged."
 		}
 	]
 }
