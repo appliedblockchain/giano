@@ -300,9 +300,10 @@ interface ManagementController {
   subscribe(listener: (state: ManagementState) => void): () => void
   load(): Promise<void>
 
-  // ── sign-in (WK offers both, WM-57) ──
-  signIn(): Promise<void>                       // create-or-use a passkey on this device
-  signInWithExistingPasskey(): Promise<void>    // discoverable: a device handed a credential via handoff
+  // ── sign-in (WM-57) ──
+  signIn(): Promise<void>                       // discoverable: a passkey this device already holds
+  createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
+  signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
 
   // ── the set ──
@@ -313,7 +314,7 @@ interface ManagementController {
   startAddSecondDevice(): void                  // WM-18…WM-23
   startAddAddress(): void                       // WM-24…WM-26
   startRemove(owner: OwnerRow): void            // WM-27…WM-32
-  startClaimOnThisDevice(): void                // the NEW device's side of a handoff
+  startClaimOnThisDevice(code?): void           // the NEW device's side of a handoff
 
   // ── act within the active flow ──
   readonly flow: ManagementFlow | null
@@ -402,7 +403,7 @@ function renderManagement(pending: PendingRequest) {
   void mgmt.load()
 
   function render(state: ManagementState) {
-    if (state.view === 'signed-out') return renderSignIn(mgmt)     // buttons → mgmt.signIn() / signInWithExistingPasskey()
+    if (state.view === 'signed-out') return renderSignIn(mgmt)     // mgmt.signIn(), and mgmt.createWallet() for a new user
     if (state.view === 'unreadable') return renderUnreadable(mgmt) // WM-05: say the chain could not be read
     if (mgmt.flow)                   return renderFlow(mgmt.flow)   // the step machine above
     return renderOwnerList(state, mgmt)                            // the set, with rename / add / remove buttons

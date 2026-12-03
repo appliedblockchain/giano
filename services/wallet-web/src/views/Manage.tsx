@@ -3,13 +3,14 @@ import type {
 	ManagementNotice,
 	OwnerRow,
 } from "@appliedblockchain/giano-wallet-kit";
+import { claimCodeFromUrl } from "@appliedblockchain/giano-wallet-kit";
 import { useManagement } from "@appliedblockchain/giano-wallet-kit/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddFlow, type AddVariant } from "./manage/AddFlow";
 import { AddressFlow } from "./manage/AddressFlow";
 import { ClaimFlow } from "./manage/ClaimFlow";
 import { RemoveFlow } from "./manage/RemoveFlow";
-import { RefusalNotice } from "./manage/shared";
+import { addedFromLabel, RefusalNotice } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
 
 /**
@@ -27,6 +28,24 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 	const { state, flow, actions } = useManagement();
 	// Which entry point started the add flow is a copy decision, so it lives in the view.
 	const [addVariant, setAddVariant] = useState<AddVariant>("this-device");
+
+	// PS-2: a pairing link (a scanned QR code) opens the wallet origin with the claim code in its
+	// fragment. Start the claim with it filled in; the user still continues before a passkey is made.
+	// Only on the wallet origin's own page, never in an application's popup.
+	const claimedFromLink = useRef(false);
+	useEffect(() => {
+		if (claimedFromLink.current || onClose) return;
+		const code = claimCodeFromUrl(window.location.href);
+		if (!code) return;
+		claimedFromLink.current = true;
+		// The code has done its job: keep it out of the address bar and the history.
+		window.history.replaceState(
+			null,
+			"",
+			window.location.pathname + window.location.search,
+		);
+		actions.startClaimOnThisDevice(code);
+	}, [actions, onClose]);
 
 	// ── Active flow ──────────────────────────────────────────────────────────────────
 	if (flow) {
@@ -92,19 +111,20 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					</button>
 					<button
 						type="button"
-						onClick={() => void actions.signInWithExistingPasskey()}
-						disabled={state.busy}
-						data-testid="manage-sign-in-existing"
-					>
-						Use a passkey created on another device
-					</button>
-					<button
-						type="button"
 						onClick={() => actions.startClaimOnThisDevice()}
 						disabled={state.busy}
 						data-testid="manage-claim-entry"
 					>
 						Add this device to an existing wallet
+					</button>
+					{/* Sign-in uses a passkey the device holds; a new user creates their wallet here. */}
+					<button
+						type="button"
+						onClick={() => void actions.createWallet()}
+						disabled={state.busy}
+						data-testid="manage-create-wallet"
+					>
+						Create a new wallet
 					</button>
 					{onClose ? (
 						<button type="button" onClick={onClose}>
@@ -123,9 +143,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				<h2>Wallet</h2>
 				{state.walletAddress ? (
 					<>
-						<div className="kv">
+						{/* The address on a line of its own, so it breaks only where it must. */}
+						<div className="wallet-address">
 							<span className="k">Address</span>
-							<span className="v" data-testid="settings-address">
+							<span className="address" data-testid="settings-address">
 								{state.walletAddress}
 							</span>
 						</div>
@@ -136,15 +157,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 								data-testid={`settings-chain-${row.chainId}`}
 							>
 								<span className="k">
-									{row.chainName} ({row.chainId})
+									{row.chainName}{" "}
+									<span className="chain-id">{row.chainId}</span>
 								</span>
-								<span className="v">
-									{row.deployed === null
-										? "unreachable"
-										: row.deployed
-											? `deployed · ${row.owners} owner(s)`
-											: "deploys with your first transaction"}
-								</span>
+								<span className="v plain">{chainStatus(row)}</span>
 							</div>
 						))}
 					</>
@@ -189,22 +205,23 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 
 			{state.walletAddress && state.view === "set" && (
 				<div className="card">
-					<h2>Who can act on this wallet</h2>
+					<h2>Who can use this wallet</h2>
+					{/* WM-06: the list is the one read from this network. */}
 					{state.chains.length > 1 && state.referenceChainName ? (
-						<p>
-							As recorded on {state.referenceChainName} — an owner change
-							applies per network.
-						</p>
+						<p className="owner-meta">Read from {state.referenceChainName}.</p>
 					) : null}
-					{state.owners.map((row) => (
-						<OwnerRowView
-							key={row.ownerBytes}
-							row={row}
-							actions={actions}
-							canRemove={state.owners.length > 1}
-							onRemove={() => actions.startRemove(row)}
-						/>
-					))}
+					{/* Wrapped, so the last owner row is the last child whatever follows the list. */}
+					<div className="owner-list">
+						{state.owners.map((row) => (
+							<OwnerRowView
+								key={row.ownerBytes}
+								row={row}
+								actions={actions}
+								canRemove={state.owners.length > 1}
+								onRemove={() => actions.startRemove(row)}
+							/>
+						))}
+					</div>
 					{state.owners.length === 1 ? (
 						<p data-testid="manage-last-owner-note">
 							This is the only credential that can act on the wallet, so it
@@ -219,7 +236,9 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							data-testid="manage-stray-credential"
 						>
 							<span className="k">
+								{/* A passkey has no stored name until the user gives one: show its device first. */}
 								{stray.name ??
+									addedFromLabel(stray) ??
 									`${(stray.credentialId ?? stray.fingerprint).slice(0, 12)}…`}
 							</span>
 							<span className="v">
@@ -354,127 +373,141 @@ function OwnerRowView({
 		}
 	};
 
-	// WM-03/WM-09: identifiable without a name — kind, fingerprint, creation date, transports.
+	// WM-03/WM-09: identifiable without a name — the device it was added on, where it is stored,
+	// when it was added, and a fingerprint derived from its key.
+	const device = addedFromLabel(row);
 	const title =
-		row.name ?? (row.kind === "address" ? "Ethereum account" : "Passkey");
-	const subtitle =
-		row.kind === "address"
-			? row.address
-			: row.credentialId
-				? `passkey · added ${row.createdAt ? new Date(row.createdAt).toLocaleDateString() : "unknown"}${row.transports?.length ? ` · ${row.transports.join("/")}` : ""}`
-				: "passkey · added outside this deployment"; // WM-04: never silently omitted
+		row.name ??
+		(row.kind === "address"
+			? "Ethereum account"
+			: (device ?? (row.credentialId ? "Passkey" : "Passkey added elsewhere")));
 	const storage = row.kind === "passkey" ? storageLabel(row) : null;
+	const added = row.createdAt
+		? `added ${new Date(row.createdAt).toLocaleDateString(undefined, {
+				day: "numeric",
+				month: "short",
+				year: "numeric",
+			})}`
+		: null;
 
 	return (
 		<div
-			style={{ borderBottom: "1px dashed var(--border)", padding: "8px 0" }}
+			className="owner-row"
 			data-testid="manage-owner-row"
 			data-fingerprint={row.fingerprint}
 		>
-			<div
-				style={{
-					display: "flex",
-					justifyContent: "space-between",
-					gap: 8,
-					alignItems: "baseline",
-				}}
-			>
-				<div>
-					<b data-testid="manage-owner-name">{title}</b>{" "}
-					{row.isCurrent ? (
-						<span
-							style={{
-								background: "var(--pill)",
-								borderRadius: 6,
-								padding: "1px 6px",
-								fontSize: 11,
-							}}
-							data-testid="manage-owner-current"
-						>
-							this session
-						</span>
-					) : null}
-					<div
-						style={{
-							color: "var(--muted)",
-							fontSize: 12,
-							wordBreak: "break-all",
-						}}
-					>
-						{subtitle}
-					</div>
-					{storage ? (
-						<div
-							style={{ color: "var(--muted)", fontSize: 12 }}
-							data-testid="manage-owner-storage"
-						>
-							{storage}
-						</div>
-					) : null}
-				</div>
-				<span
-					className="v"
-					style={{ fontFamily: "ui-monospace, monospace", fontSize: 13 }}
-					data-testid="manage-owner-fingerprint"
-				>
-					{row.fingerprint}
+			<div className="owner-head">
+				<span className="owner-name" data-testid="manage-owner-name">
+					{title}
 				</span>
+				{row.isCurrent ? (
+					<span className="owner-badge" data-testid="manage-owner-current">
+						Current
+					</span>
+				) : null}
 			</div>
-			<div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-				{row.credentialId ? (
-					renaming ? (
-						<>
-							<input
-								value={name}
-								onChange={(event) => setName(event.target.value)}
-								placeholder="Name this credential"
-								style={{
-									flex: 1,
-									borderRadius: 8,
-									border: "1px solid var(--border)",
-									padding: "6px 8px",
-									background: "var(--bg)",
-									color: "var(--fg)",
-								}}
-								data-testid="manage-rename-input"
-							/>
+			<div className="owner-meta" data-testid="manage-owner-meta">
+				{row.kind === "address" ? (
+					<span style={{ fontFamily: "ui-monospace, monospace" }}>
+						{row.address}
+					</span>
+				) : row.credentialId ? (
+					<>
+						{/* A user-given name hides the device from the title, so it moves here. Only the
+						    parts that exist are shown, with a separator between them and none at the end. */}
+						{[
+							row.name && device && row.name !== device ? device : null,
+							storage ? (
+								<span key="storage" data-testid="manage-owner-storage">
+									{storage}
+								</span>
+							) : null,
+							added,
+						]
+							.filter(Boolean)
+							.map((part, index) => (
+								<span key={typeof part === "string" ? part : `part-${index}`}>
+									{index > 0 ? " · " : null}
+									{part}
+								</span>
+							))}
+					</>
+				) : (
+					// WM-04: an owner with no registry row is listed, never silently omitted.
+					"Added outside this app"
+				)}
+			</div>
+			{renaming && row.credentialId ? (
+				<div className="owner-foot">
+					<input
+						value={name}
+						onChange={(event) => setName(event.target.value)}
+						placeholder={device ?? "Name this passkey"}
+						style={{
+							flex: 1,
+							borderRadius: 8,
+							border: "1px solid var(--border)",
+							padding: "6px 8px",
+							background: "var(--bg)",
+							color: "var(--fg)",
+						}}
+						data-testid="manage-rename-input"
+					/>
+					<button
+						type="button"
+						className="link"
+						onClick={() => {
+							setRenaming(false);
+							setName(row.name ?? "");
+						}}
+						disabled={saving}
+						data-testid="manage-rename-cancel"
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						className="link"
+						onClick={() => void saveName()}
+						disabled={saving}
+						data-testid="manage-rename-save"
+					>
+						Save
+					</button>
+				</div>
+			) : (
+				<div className="owner-foot">
+					<span className="owner-fp" data-testid="manage-owner-fingerprint">
+						{row.fingerprint}
+					</span>
+					<span className="owner-actions">
+						{row.credentialId ? (
 							<button
 								type="button"
-								style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-								onClick={() => void saveName()}
-								disabled={saving}
-								data-testid="manage-rename-save"
+								className="link"
+								onClick={() => setRenaming(true)}
+								data-testid="manage-rename"
 							>
-								Save
+								Rename
 							</button>
-						</>
-					) : (
+						) : null}
 						<button
 							type="button"
-							style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-							onClick={() => setRenaming(true)}
-							data-testid="manage-rename"
+							className="link danger"
+							onClick={onRemove}
+							disabled={!canRemove}
+							title={
+								canRemove
+									? undefined
+									: "The last remaining credential cannot be removed"
+							}
+							data-testid="manage-remove"
 						>
-							Rename
+							Remove
 						</button>
-					)
-				) : null}
-				<button
-					type="button"
-					style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-					className="danger"
-					onClick={onRemove}
-					disabled={!canRemove}
-					title={
-						canRemove
-							? undefined
-							: "The last remaining credential cannot be removed"
-					}
-					data-testid="manage-remove"
-				>
-					Remove
-				</button>
-			</div>
+					</span>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -483,9 +516,10 @@ function OwnerRowView({
 const ROAMING_TRANSPORTS = new Set(["usb", "nfc", "ble"]);
 
 /**
- * Where a passkey is stored, in a few words (PS-1): the provider when its authenticator named one, a
- * security key when it is a roaming single-device key, and whether it is synced. Null for a row with
- * no registry entry. Display only: never an input to any decision.
+ * Where a passkey is stored, in a few words (PS-1): "Apple Passwords · synced", "Security key · this
+ * device only", "This device only". The provider when its authenticator named one, a security key when
+ * it is a roaming single-device key, and whether it is synced. Null for a row with no registry entry.
+ * Display only: never an input to any decision.
  */
 function storageLabel(row: OwnerRow): string | null {
 	if (!row.storage) return null;
@@ -497,11 +531,7 @@ function storageLabel(row: OwnerRow): string | null {
 		provider === null &&
 		deviceType === "singleDevice" &&
 		!!row.transports?.some((transport) => ROAMING_TRANSPORTS.has(transport));
-	const where = provider
-		? `Stored in ${provider}`
-		: securityKey
-			? "On a security key"
-			: null;
+	const where = provider ?? (securityKey ? "Security key" : null);
 	const sync = synced
 		? "synced"
 		: deviceType === "singleDevice"
@@ -513,4 +543,15 @@ function storageLabel(row: OwnerRow): string | null {
 		.filter((part): part is string => part !== null)
 		.join(" · ");
 	return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** One network's line in the wallet card: whether the wallet exists there, and its owners. */
+function chainStatus(row: {
+	deployed: boolean | null;
+	owners: number | null;
+}): string {
+	if (row.deployed === null) return "Unreachable";
+	if (!row.deployed) return "Not deployed yet";
+	const owners = row.owners ?? 0;
+	return `Deployed · ${owners} ${owners === 1 ? "owner" : "owners"}`;
 }

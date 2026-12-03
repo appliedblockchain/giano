@@ -1,7 +1,9 @@
+import path from "node:path";
 import {
 	type Browser,
 	type BrowserContext,
 	expect,
+	type Locator,
 	type Page,
 	test,
 } from "@playwright/test";
@@ -39,14 +41,6 @@ const tenant = TENANTS.stock;
 const KNOWN_BUG = {
 	/** ClaimFlow maps `pending-declined` to the "connection problem" copy (WM-23). */
 	declinedCopy: "a declined claim code reads as a network failure",
-	/**
-	 * A device that never signed in on the wallet origin holds its own random external user id, so
-	 * its first dApp connect finds no credentials and registers a NEW passkey and wallet, instead of
-	 * signing in with the passkey it holds. Hits a joined device B, and any returning user on a fresh
-	 * browser or after clearing site data.
-	 */
-	connectCreatesWallet:
-		"connect on a fresh browser registers a new wallet instead of signing in",
 };
 
 /** Anvil account #1, a checksummed address used as an owner (no transaction is sent from it). */
@@ -79,8 +73,11 @@ async function startDeviceA(page: Page): Promise<DeviceA> {
 }
 
 /** Device B: a separate browser on the wallet origin, signed out, with an empty authenticator. */
-async function startDeviceB(browser: Browser) {
-	const context = await browser.newContext();
+async function startDeviceB(
+	browser: Browser,
+	{ userAgent }: { userAgent?: string } = {},
+) {
+	const context = await browser.newContext(userAgent ? { userAgent } : {});
 	const wallet = await context.newPage();
 	await wallet.goto(tenant.walletUrl);
 	// Device B keeps its passkey in a synced password manager; device A's stays on the device. The
@@ -108,7 +105,11 @@ async function startDeviceB(browser: Browser) {
  * Device A opens a pending addition; device B enters the claim code and creates its passkey.
  * Returns the fingerprint each device shows. Nothing has been signed yet.
  */
-async function offerDeviceB(a: DeviceA, browser: Browser) {
+async function offerDeviceB(
+	a: DeviceA,
+	browser: Browser,
+	deviceB: { userAgent?: string } = {},
+) {
 	await a.popup.getByTestId("manage-add-device").click();
 	const code = (
 		await a.popup.getByTestId("manage-claim-code").textContent({
@@ -117,7 +118,7 @@ async function offerDeviceB(a: DeviceA, browser: Browser) {
 	)?.trim();
 	expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
 
-	const b = await startDeviceB(browser);
+	const b = await startDeviceB(browser, deviceB);
 	await b.wallet.getByTestId("manage-claim-entry").click();
 	await b.wallet.getByTestId("manage-claim-input").fill(code as string);
 	await b.wallet.getByTestId("manage-claim-continue").click();
@@ -158,7 +159,48 @@ async function pairDeviceB(a: DeviceA, browser: Browser): Promise<DeviceB> {
 /** Device B, on the wallet origin: back to the signed-out view, then a discoverable sign-in. */
 async function signInDeviceB(b: DeviceB) {
 	await b.wallet.getByTestId("manage-flow-done").click();
-	await b.wallet.getByTestId("manage-sign-in-existing").click();
+	await b.wallet.getByTestId("manage-sign-in").click();
+}
+
+/**
+ * Reads a QR code the way a phone camera would: from the rendered pixels, not from the markup. The
+ * element's screenshot is decoded by jsQR inside a blank page of the same browser.
+ */
+async function scanQr(qr: Locator, browser: Browser): Promise<string> {
+	const png = (await qr.screenshot()).toString("base64");
+	const context = await browser.newContext();
+	try {
+		const scanner = await context.newPage();
+		await scanner.addScriptTag({
+			path: path.resolve("node_modules/jsqr/dist/jsQR.js"),
+		});
+		const decoded = await scanner.evaluate(async (data) => {
+			const image = new Image();
+			image.src = `data:image/png;base64,${data}`;
+			await image.decode();
+			const canvas = document.createElement("canvas");
+			canvas.width = image.width;
+			canvas.height = image.height;
+			const context2d = canvas.getContext("2d");
+			if (!context2d) return null;
+			context2d.drawImage(image, 0, 0);
+			const pixels = context2d.getImageData(0, 0, canvas.width, canvas.height);
+			const jsQR = (
+				window as unknown as {
+					jsQR: (
+						data: Uint8ClampedArray,
+						width: number,
+						height: number,
+					) => { data: string } | null;
+				}
+			).jsQR;
+			return jsQR(pixels.data, pixels.width, pixels.height)?.data ?? null;
+		}, png);
+		expect(decoded, "the QR code decodes").not.toBeNull();
+		return decoded as string;
+	} finally {
+		await context.close();
+	}
 }
 
 /** A CDP credential id (base64) as wallet-api writes it (base64url, no padding). */
@@ -225,8 +267,9 @@ test.describe("one wallet, two devices", () => {
 		});
 		const row = ownerRow(a.popup, b.fingerprint);
 		await expect(row).toHaveCount(1);
-		await expect(row.getByTestId("manage-owner-name")).toContainText(
-			"Another device",
+		// No name is stored: the row is titled by the device and browser it was added from (PS-1).
+		await expect(row.getByTestId("manage-owner-name")).toHaveText(
+			/^(Mac|Linux|Windows) · Chrome$/,
 		);
 		await expect(a.popup.getByTestId("manage-stray-credential")).toHaveCount(0);
 	});
@@ -498,7 +541,7 @@ test.describe("one wallet, two devices", () => {
 		await b.wallet
 			.getByRole("button", { name: "Log out (revoke session)" })
 			.click();
-		await b.wallet.getByTestId("manage-sign-in-existing").click();
+		await b.wallet.getByTestId("manage-sign-in").click();
 		await expect(b.wallet.getByTestId("settings-address")).toHaveText(
 			a.address,
 			{ timeout: 30_000 },
@@ -514,7 +557,6 @@ test.describe("one wallet, two devices", () => {
 		page,
 		browser,
 	}) => {
-		test.fail(true, KNOWN_BUG.connectCreatesWallet);
 		const a = await startDeviceA(page);
 		const b = await pairDeviceB(a, browser);
 		deviceB = b.context;
@@ -588,5 +630,208 @@ test.describe("one wallet, two devices", () => {
 			),
 		).toHaveCount(0);
 		expect((await readOnChainOwners(a.address)).owners).toHaveLength(2);
+	});
+
+	test("a device that last used another wallet connects with the passkey it now holds, to the wallet it joined (WM-33)", async ({
+		page,
+		browser,
+	}) => {
+		const a = await startDeviceA(page);
+		// Device B had a wallet of its own first, so its browser stores that wallet's user.
+		const context = await browser.newContext();
+		deviceB = context;
+		const before = await context.newPage();
+		const own = await connectWallet(before, tenant);
+		expect(own.address.toLowerCase()).not.toBe(a.address.toLowerCase());
+		await before.close();
+
+		// Then it joins device A's wallet.
+		await a.popup.getByTestId("manage-add-device").click();
+		const code = (
+			await a.popup.getByTestId("manage-claim-code").textContent({
+				timeout: 30_000,
+			})
+		)?.trim() as string;
+		const wallet = await context.newPage();
+		await wallet.goto(tenant.walletUrl);
+		const { cdp } = await addVirtualAuthenticator(wallet);
+		const joined = trackResidentCredentials(cdp);
+		await wallet
+			.getByRole("button", { name: "Log out (revoke session)" })
+			.click();
+		await wallet.getByTestId("manage-claim-entry").click();
+		await wallet.getByTestId("manage-claim-input").fill(code);
+		await wallet.getByTestId("manage-claim-continue").click();
+		await expect(wallet.getByTestId("manage-claim-fingerprint")).toHaveText(
+			FINGERPRINT,
+			{ timeout: 30_000 },
+		);
+		// It shows which wallet it is joining.
+		await expect(wallet.getByTestId("manage-claim-wallet")).toHaveText(
+			a.address,
+		);
+		await a.popup.getByTestId("manage-fingerprint-approve").click();
+		await expect(
+			a.popup.getByText("Passkey added", { exact: true }),
+		).toBeVisible({ timeout: 120_000 });
+
+		// The dApp connect asks the browser for the passkey the device holds, not for the passkeys
+		// of the user it last knew. The user picks the joined one.
+		const dapp = await context.newPage();
+		await dapp.goto(tenant.dappUrl);
+		const connect = await openWalletPopup(dapp, "#connect");
+		const auth = await addVirtualAuthenticator(connect);
+		await seedCredentials(auth.cdp, auth.authenticatorId, joined);
+		await expect(connect.getByTestId("connect-new-wallet")).toBeVisible();
+		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		const out = dapp.getByTestId("out");
+		await expect(out).toContainText(/accounts: \[|connect:error/, {
+			timeout: 90_000,
+		});
+		await expect(out).toContainText(`accounts: ["${a.address}"`);
+		expect((await sessionOf(wallet)).credentialId).toBe(
+			apiCredentialId(joined[0]),
+		);
+	});
+
+	test("each passkey is named for the picker: the wallet it joins, or the day a first wallet was made", async ({
+		page,
+		browser,
+	}) => {
+		const a = await startDeviceA(page);
+		const b = await pairDeviceB(a, browser);
+		deviceB = b.context;
+		// Device B's passkey names device A's wallet, so the picker tells it from other wallets'.
+		const short = `${a.address.slice(0, 6)}…${a.address.slice(-4)}`;
+		expect(b.credentials[0].userName).toBe(`Giano E2E · ${short}`);
+		// Device A's passkey made the wallet, before its address was known: it carries the day.
+		expect(a.credentials[0].userName).toMatch(
+			/^Giano E2E · \d{4}-\d{2}-\d{2}$/,
+		);
+	});
+
+	test("device A sees which device and browser a passkey was reported from, and each row says where it was added (PS-1)", async ({
+		page,
+		browser,
+	}) => {
+		const IPHONE_SAFARI =
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+		const a = await startDeviceA(page);
+		const { b, fingerprintOnB } = await offerDeviceB(a, browser, {
+			userAgent: IPHONE_SAFARI,
+		});
+		deviceB = b.context;
+
+		// Before signing, device A's consent says where the new device reports the key came from.
+		await expect(a.popup.getByTestId("manage-consent-added-from")).toHaveText(
+			"iPhone · Safari",
+		);
+		// No name is stored unless the user types one: the device shows as the placeholder.
+		await expect(a.popup.getByTestId("manage-add-name")).toHaveValue("");
+		await expect(a.popup.getByTestId("manage-add-name")).toHaveAttribute(
+			"placeholder",
+			"iPhone · Safari",
+		);
+		await a.popup.getByTestId("manage-fingerprint-approve").click();
+		await expect(
+			a.popup.getByText("Passkey added", { exact: true }),
+		).toBeVisible({ timeout: 120_000 });
+		await a.popup.getByTestId("manage-flow-done").click();
+
+		// Every passkey is named the same way: its device and browser, until the user renames it.
+		const rowB = ownerRow(a.popup, fingerprintOnB);
+		await expect(rowB.getByTestId("manage-owner-name")).toHaveText(
+			"iPhone · Safari",
+			{ timeout: 30_000 },
+		);
+		const rowA = a.popup.locator("[data-testid=manage-owner-row]", {
+			has: a.popup.getByTestId("manage-owner-current"),
+		});
+		// Device A's passkey made the wallet: it is not named after the picker name (brand · day).
+		await expect(rowA.getByTestId("manage-owner-name")).toHaveText(
+			/^(Mac|Linux|Windows) · Chrome$/,
+		);
+		await expect(rowA.getByTestId("manage-owner-current")).toHaveText(
+			"Current",
+		);
+		// One details line: where it is stored and when it was added, with no raw transports.
+		await expect(rowB.getByTestId("manage-owner-meta")).toContainText(
+			/^Synced · added /,
+		);
+		await expect(rowA).not.toContainText("internal");
+	});
+
+	test("device B joins by scanning device A's QR code: the link opens the claim with the code filled in (PS-2)", async ({
+		page,
+		browser,
+	}) => {
+		const a = await startDeviceA(page);
+		await a.popup.getByTestId("manage-add-device").click();
+		const shown = (
+			await a.popup.getByTestId("manage-claim-code").textContent({
+				timeout: 30_000,
+			})
+		)
+			?.trim()
+			.replace("-", "") as string;
+
+		// The QR code carries the wallet origin with the same claim code, in the fragment.
+		const link = await scanQr(a.popup.getByTestId("manage-claim-qr"), browser);
+		expect(link).toBe(`${tenant.walletUrl}/#claim=${shown}`);
+
+		// Device B "scans" it: opening the link lands on the claim with the code filled in.
+		const context = await browser.newContext();
+		deviceB = context;
+		const wallet = await context.newPage();
+		await wallet.goto(link);
+		const { cdp } = await addVirtualAuthenticator(wallet, { synced: true });
+		const credentials = trackResidentCredentials(cdp);
+		await expect(wallet.getByTestId("manage-claim-input")).toHaveValue(shown, {
+			timeout: 30_000,
+		});
+		// The code has left the address bar.
+		expect(new URL(wallet.url()).hash).toBe("");
+		// No passkey before the user continues.
+		expect(credentials).toHaveLength(0);
+
+		await wallet.getByTestId("manage-claim-continue").click();
+		const onB = wallet.getByTestId("manage-claim-fingerprint");
+		await expect(onB).toHaveText(FINGERPRINT, { timeout: 30_000 });
+		await expect(a.popup.getByTestId("manage-consent-fingerprint")).toHaveText(
+			(await onB.textContent()) as string,
+			{ timeout: 30_000 },
+		);
+		await a.popup.getByTestId("manage-fingerprint-approve").click();
+		await expect(
+			a.popup.getByText("Passkey added", { exact: true }),
+		).toBeVisible({ timeout: 120_000 });
+		expect((await readOnChainOwners(a.address)).owners).toHaveLength(2);
+	});
+
+	test("an expired or used pairing link is refused with a reason, like a typed code (PS-2, WM-23)", async ({
+		page,
+		browser,
+	}) => {
+		const a = await startDeviceA(page);
+		const { b, code } = await offerDeviceB(a, browser);
+		deviceB = b.context;
+		await a.popup.getByTestId("manage-fingerprint-approve").click();
+		await expect(
+			a.popup.getByText("Passkey added", { exact: true }),
+		).toBeVisible({ timeout: 120_000 });
+
+		// The same link opened again, on a fresh device: the slot is consumed.
+		const other = await browser.newContext();
+		try {
+			const wallet = await other.newPage();
+			await wallet.goto(`${tenant.walletUrl}/#claim=${code.replace("-", "")}`);
+			await addVirtualAuthenticator(wallet);
+			await wallet.getByTestId("manage-claim-continue").click();
+			const error = wallet.getByTestId("manage-claim-error");
+			await expect(error).toBeVisible({ timeout: 30_000 });
+			await expect(error).toHaveAttribute("data-code", "pending-consumed");
+		} finally {
+			await other.close();
+		}
 	});
 });

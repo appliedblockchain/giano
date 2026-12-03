@@ -1,3 +1,4 @@
+import type { ConnectChoice } from "@appliedblockchain/giano-wallet-core";
 import {
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
@@ -6,7 +7,14 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import type { WalletConfig } from "./config";
 import { type ConnectionGrants, createConnectionGrants } from "./grants";
-import { createRequestStore, type RequestStore, toRpcError } from "./requests";
+import { hasPasskeyOnDevice } from "./passkey-on-device";
+import {
+	type ConnectOffer,
+	type ConsentDecision,
+	createRequestStore,
+	type RequestStore,
+	toRpcError,
+} from "./requests";
 import type { WalletRuntime, WalletRuntimes } from "./runtimes";
 import { checkSelfCall, OPERATION_METHODS } from "./self-calls";
 
@@ -27,9 +35,12 @@ const ACCOUNT_METHODS = new Set([
 /**
  * Provider methods the host calls for itself and never accepts from an application (WK-34):
  * `giano_restoreAccount` rebuilds the account with no prompt, so a dApp that could call it would
- * learn the address without connecting.
+ * learn the address without connecting; `giano_clearAccount` is the wallet's own bookkeeping.
  */
-const INTERNAL_METHODS = new Set(["giano_restoreAccount"]);
+const INTERNAL_METHODS = new Set([
+	"giano_restoreAccount",
+	"giano_clearAccount",
+]);
 /** Provider events relayed to the dApp. */
 const RELAYED_EVENTS = [
 	"accountsChanged",
@@ -214,8 +225,12 @@ export function createHostRequestHandler({
 		// the account can change while the user decides.
 		const checked = assertNoSelfCall(runtime, method, params);
 		if (checked) pinSender(method, params, checked);
+		// How a connect signs in, decided before the screen so it can label its buttons.
+		const connect =
+			method === "eth_requestAccounts" ? connectOfferFor(runtime) : undefined;
+		let decision: ConsentDecision = "primary";
 		if (needsConsent) {
-			await requests.requestConsent({
+			decision = await requests.requestConsent({
 				kind:
 					method === "eth_requestAccounts"
 						? "connect"
@@ -230,6 +245,7 @@ export function createHostRequestHandler({
 				chainId: runtime.chainId,
 				chainName: runtime.chainName,
 				runtime,
+				...(connect ? { connect } : {}),
 			});
 		}
 		let forwarded = params;
@@ -240,6 +256,15 @@ export function createHostRequestHandler({
 			if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
 			const account = assertNoSelfCall(runtime, method, params);
 			if (account) forwarded = pinSender(method, params, account);
+		}
+		// The user's choice travels with this connect alone, as its params: no other request on the
+		// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
+		// application's own params for eth_requestAccounts are replaced, never passed on, so an
+		// application cannot choose for the user.
+		if (method === "eth_requestAccounts") {
+			forwarded = [
+				{ connectChoice: connect ? connectChoiceFor(connect, decision) : null },
+			];
 		}
 		let result: unknown;
 		try {
@@ -393,4 +418,32 @@ export function createWalletHost({
 			return transport.dappOrigin;
 		},
 	};
+}
+
+/**
+ * What a connect offers (see {@link ConnectOffer}): continue a session, sign in with a passkey this
+ * device is known to hold, or the default for a device that has never signed in here.
+ */
+function connectOfferFor(runtime: WalletRuntime): ConnectOffer {
+	if (runtime.injection.getSessionToken()) return { primary: "session" };
+	if (hasPasskeyOnDevice()) {
+		return { primary: "held-passkey", alternative: "new-wallet" };
+	}
+	return { primary: "default", alternative: "held-passkey" };
+}
+
+/** The injection's connect choice for the button the user pressed. */
+function connectChoiceFor(
+	offer: ConnectOffer,
+	decision: ConsentDecision,
+): ConnectChoice | null {
+	// A session decides on its own when it is valid, before the choice is read. A stored token
+	// wallet-api no longer accepts falls back to the choice: then a device known to hold a passkey
+	// signs in with it, rather than with the stored user's credentials.
+	if (offer.primary === "session")
+		return hasPasskeyOnDevice() ? "existing" : null;
+	if (offer.primary === "held-passkey") {
+		return decision === "primary" ? "existing" : "new";
+	}
+	return decision === "primary" ? null : "existing";
 }

@@ -1,4 +1,5 @@
 import {
+	type DepositPasskeyParameters,
 	encodeRemoveOwnerAtIndex,
 	ownerFingerprint,
 	publicKeyOwnerBytes,
@@ -8,6 +9,7 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { getAddress, type Hex, pad } from "viem";
 import { describe, expect, it, vi } from "vitest";
+import { ensureAccount } from "../src/management/apply-owner-change";
 import {
 	createManagementController,
 	type ManagementFlow,
@@ -82,7 +84,10 @@ function harness({
 		const cached = runtimeCache.get(chainId);
 		if (cached) return cached;
 		const chain = chains[chainId];
-		let smartAccount: object | null = chain.addedOwner ? null : {};
+		// The account the provider holds is the wallet's own: ensureAccount checks the address.
+		let smartAccount: { address: string } | null = chain.addedOwner
+			? null
+			: { address: WALLET };
 		const runtime = {
 			chainId,
 			chainName: `Chain ${chainId}`,
@@ -126,8 +131,13 @@ function harness({
 								throw new Error(
 									"A passkey added as an owner can connect only to a deployed account.",
 								);
-							smartAccount = {};
+							smartAccount = { address: WALLET };
 							return [WALLET];
+						}
+						if (method === "giano_clearAccount") {
+							events.push(`clear:${chainId}`);
+							smartAccount = null;
+							return null;
 						}
 						if (method === "eth_sendTransaction") {
 							events.push(
@@ -222,10 +232,16 @@ function harness({
 		}),
 	} as unknown as WalletManagementApi;
 
-	const depositPasskey = vi.fn(async () => {
-		events.push("ceremony:create-passkey");
-		return { publicKey: keyB, fingerprint: ownerFingerprint(bytesB) };
-	});
+	const depositPasskey = vi.fn(
+		async (_parameters: DepositPasskeyParameters) => {
+			events.push("ceremony:create-passkey");
+			return {
+				publicKey: keyB,
+				fingerprint: ownerFingerprint(bytesB),
+				walletAddress: WALLET,
+			};
+		},
+	);
 
 	const controller = createManagementController({
 		runtimes,
@@ -296,9 +312,14 @@ describe("loading the set (WK-17, WM-01…WM-06)", () => {
 			deviceType: "multiDevice" as const,
 			aaguid: "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4",
 		};
-		const h = harness({ credentials: [{ ...credentialA, storage }] });
+		const addedFrom = { device: "Mac", browser: "Chrome" };
+		const h = harness({
+			credentials: [{ ...credentialA, storage, addedFrom }],
+		});
 		await h.controller.load();
 		expect(h.controller.state.owners[0].storage).toEqual(storage);
+		expect(h.controller.state.owners[0].addedFrom).toEqual(addedFrom);
+		expect(h.controller.state.owners[1].addedFrom).toBeNull();
 		// the on-chain owner with no registry row has nothing to say about storage
 		expect(h.controller.state.owners[1].storage).toBeNull();
 	});
@@ -501,6 +522,50 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 			ownerFingerprint(publicKeyOwnerBytes(keyB.x, keyB.y)),
 		);
 		expect(confirm.fingerprint).not.toBe("FAK-EEE");
+	});
+
+	it("shows device A which device and browser the new passkey came from (PS-1)", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+			addedFrom: { device: "iPhone", browser: "Safari" },
+		});
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ step: "confirm-fingerprint" }
+				>
+			).addedFrom,
+		).toEqual({ device: "iPhone", browser: "Safari" });
+	});
+
+	it("reads the device a same-device passkey was created on from its slot", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+			addedFrom: { device: "Mac", browser: "Chrome" },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ step: "confirm-fingerprint" }
+				>
+			).addedFrom,
+		).toEqual({ device: "Mac", browser: "Chrome" });
 	});
 
 	it("declines a mismatch: the slot is declined, counted, and nothing is added (WM-21, WM-52)", async () => {
@@ -771,6 +836,48 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		).toBe(ownerFingerprint(bytesB));
 	});
 
+	it("names the new passkey after the wallet it joins, shows that wallet, and marks the device as holding a passkey", async () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice();
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "claim"; step: "input" }
+		>;
+		input.setCode("AB3D9KFM");
+		(h.controller.flow as typeof input).submit();
+		await settle(flowIs(h, "claim", "deposited"));
+
+		const { userName } = h.depositPasskey.mock.calls[0][0];
+		expect(typeof userName).toBe("function");
+		expect((userName as (wallet: Hex | undefined) => string)(WALLET)).toBe(
+			`Test Wallet · ${WALLET.slice(0, 6)}…${WALLET.slice(-4)}`,
+		);
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "claim"; step: "deposited" }
+				>
+			).walletAddress,
+		).toBe(WALLET);
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		localStorage.removeItem("giano:passkey-on-device");
+	});
+
+	it("fills in the code a pairing link carried, and waits for the user to continue (PS-2)", () => {
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "claim"; step: "input" }
+		>;
+		expect(input.step).toBe("input");
+		expect(input.code).toBe("AB3D9KFM");
+		// No passkey is created until the user continues.
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
 	it("keys the error on the machine-readable code, distinct from a network failure", async () => {
 		const h = harness({ session: null });
 		h.depositPasskey.mockRejectedValue(
@@ -833,6 +940,21 @@ describe("renaming and lifecycle", () => {
 		);
 	});
 
+	it("gives device A the pairing link for the new device, on the wallet origin (PS-2)", async () => {
+		const h = harness();
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "claim-code"));
+		const step = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "claim-code" }
+		>;
+		expect(step.pairingUrl).toBe(
+			`${globalThis.location.origin}/#claim=${step.claimCode}`,
+		);
+		h.controller.dismissFlow();
+	});
+
 	it("declines an abandoned pending addition on dismiss (WM-52)", async () => {
 		const h = harness();
 		await h.controller.load();
@@ -876,6 +998,69 @@ describe("the session ends (G5)", () => {
 			notice: "session-ended",
 			error: null,
 		});
+	});
+
+	it("keeps a claim when an expired stored session ends: a claim needs no session", async () => {
+		const h = harness();
+		h.controller.subscribe(() => undefined);
+		// A pairing link opened on a device whose stored session had expired.
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		h.endSession("unauthorized");
+		expect(h.controller.flow).toMatchObject({
+			type: "claim",
+			step: "input",
+			code: "AB3D9KFM",
+		});
+		expect(h.controller.state.notice).toBe("session-ended");
+	});
+
+	it("keeps the code to try again after a network failure, not after a refused code", async () => {
+		const h = harness({ session: null });
+		h.depositPasskey.mockRejectedValueOnce(new Error("fetch failed"));
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({
+			step: "input",
+			code: "AB3D9KFM",
+		});
+
+		h.controller.dismissFlow();
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("expired"), { code: "pending-expired" }),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+	});
+
+	it("ignores an argument to startClaimOnThisDevice that is not a code", async () => {
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice({ type: "click" } as unknown as string);
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
 	});
 
 	it("drops an open flow when the session ends", async () => {
@@ -944,11 +1129,102 @@ describe("the session ends (G5)", () => {
 		expect(h.controller.state.notice).toBeNull();
 	});
 
+	it("signs in with whichever passkey the device holds, never the stored user's list", async () => {
+		const h = harness({ session: null });
+		const runtime = h.runtimeFor(31337);
+		h.issueSession();
+		await h.controller.signIn();
+		expect(runtime.injection.signInWithExistingPasskey).toHaveBeenCalledOnce();
+		expect(
+			(runtime.provider.request as ReturnType<typeof vi.fn>).mock.calls.some(
+				([request]) =>
+					(request as { method: string }).method === "eth_requestAccounts",
+			),
+		).toBe(false);
+		// The deprecated name does the same.
+		await h.controller.signInWithExistingPasskey();
+		expect(runtime.injection.signInWithExistingPasskey).toHaveBeenCalledTimes(
+			2,
+		);
+	});
+
 	it("destroy stops watching the session", () => {
 		const h = harness();
 		h.controller.subscribe(() => undefined);
 		expect(h.watchers()).toBe(1);
 		h.controller.destroy();
 		expect(h.watchers()).toBe(0);
+	});
+});
+
+describe("the account the provider holds (Rui's #351 review)", () => {
+	/** A runtime whose provider holds `held`, and restores `restores` from the session. */
+	function fakeRuntime(held: string | null, restores: string | null) {
+		let account: { address: string } | null = held ? { address: held } : null;
+		const calls: string[] = [];
+		const runtime = {
+			provider: {
+				getSmartAccount: () => account,
+				request: vi.fn(async ({ method }: { method: string }) => {
+					calls.push(method);
+					if (method === "giano_clearAccount") account = null;
+					if (method === "giano_restoreAccount")
+						account = restores ? { address: restores } : null;
+					return null;
+				}),
+			},
+		} as unknown as WalletRuntime;
+		return { runtime, calls };
+	}
+
+	it("keeps a cached account of the same wallet", async () => {
+		const { runtime, calls } = fakeRuntime(WALLET, WALLET);
+		expect(await ensureAccount(runtime, WALLET)).toBe(true);
+		expect(calls).toEqual([]);
+	});
+
+	it("drops a cached account of another wallet and restores the session's", async () => {
+		const other = "0x00000000000000000000000000000000000000bb";
+		const { runtime, calls } = fakeRuntime(other, WALLET);
+		expect(await ensureAccount(runtime, WALLET)).toBe(true);
+		expect(calls).toEqual(["giano_clearAccount", "giano_restoreAccount"]);
+	});
+
+	it("refuses when the session restores another wallet than the one asked for", async () => {
+		const other = "0x00000000000000000000000000000000000000bb";
+		const { runtime } = fakeRuntime(null, other);
+		expect(await ensureAccount(runtime, WALLET)).toBe(false);
+	});
+
+	it("clears every runtime's account on logout and after a sign-in", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		await h.controller.load();
+		await h.controller.logout();
+		expect(h.events).toEqual(
+			expect.arrayContaining(["logout", "clear:31337", "clear:31338"]),
+		);
+		h.events.length = 0;
+		h.issueSession();
+		await h.controller.signIn();
+		expect(h.events).toEqual(
+			expect.arrayContaining(["clear:31337", "clear:31338"]),
+		);
+	});
+
+	it("creates a new wallet through a connect that asks for one", async () => {
+		const h = harness({ session: null });
+		const runtime = h.runtimeFor(31337) as unknown as {
+			provider: { request: ReturnType<typeof vi.fn> };
+		};
+		await h.controller.createWallet();
+		expect(runtime.provider.request).toHaveBeenCalledWith({
+			method: "eth_requestAccounts",
+			params: [{ connectChoice: "new" }],
+		});
 	});
 });

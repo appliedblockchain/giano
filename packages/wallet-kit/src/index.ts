@@ -21,7 +21,10 @@ export type {
 } from "@appliedblockchain/giano-tx-describe";
 // ── the wallet-management controller (WK-16…WK-21) ──
 /** Where a passkey is stored (PS-1), as wallet-api reports it on each owner row. */
-export type { PasskeyStorage } from "@appliedblockchain/giano-wallet-core";
+export type {
+	PasskeyAddedFrom,
+	PasskeyStorage,
+} from "@appliedblockchain/giano-wallet-core";
 // ── the error shapes and reason codes a client keys behaviour off (spec §9, WK-15), and the
 // exact bytes a personal_sign / eth_sign request signs, for the consent screen ──
 export {
@@ -70,11 +73,22 @@ export {
 	type OwnerRow,
 	type SponsorshipRefusal,
 } from "./management/controller";
+// ── the link a second device opens to join a wallet (PS-2) ──
+export { claimCodeFromUrl, pairingUrl } from "./pairing";
+export {
+	forgetPasskeyOnDevice,
+	hasPasskeyOnDevice,
+	markJoiningPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+} from "./passkey-on-device";
 // ── how a consent screen shows a personal_sign / eth_sign message ──
 export {
 	describePersonalMessage,
 	type PersonalMessageDisplay,
 } from "./personal-message";
+// ── how a connect signs in, and what the device remembers about its passkeys ──
+export type { ConnectOffer, ConsentDecision } from "./requests";
 export { type PendingRequest, type RequestStore, toRpcError } from "./requests";
 // ── runtimes (WK-01…WK-05) ──
 export {

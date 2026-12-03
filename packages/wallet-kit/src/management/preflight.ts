@@ -24,7 +24,7 @@ export async function preflightManagement({
 	runtime: WalletRuntime;
 	walletAddress: `0x${string}`;
 }): Promise<SponsorshipPreflight> {
-	if (!(await ensureAccount(runtime))) {
+	if (!(await ensureAccount(runtime, walletAddress))) {
 		return { state: "unavailable", message: "the wallet is not connected yet" };
 	}
 	const zero = pad("0x00", { size: 32 });

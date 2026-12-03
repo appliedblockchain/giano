@@ -2057,6 +2057,10 @@
                       "registration",
                       "authentication"
                     ]
+                  },
+                  "discoverable": {
+                    "default": false,
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -2103,6 +2107,29 @@
                     "rpId",
                     "userExists",
                     "credentialIds"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
                   ],
                   "additionalProperties": false
                 }
@@ -2668,6 +2695,28 @@
                               "aaguid"
                             ],
                             "additionalProperties": false
+                          },
+                          "addedFrom": {
+                            "type": "object",
+                            "properties": {
+                              "device": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "browser": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "device",
+                              "browser"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -2679,7 +2728,8 @@
                           "transports",
                           "createdAt",
                           "removedAt",
-                          "storage"
+                          "storage",
+                          "addedFrom"
                         ],
                         "additionalProperties": false
                       }
@@ -3129,13 +3179,43 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "addedFrom": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "device": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "browser": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "device",
+                            "browser"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "id",
                     "status",
                     "expiresAt",
-                    "publicKey"
+                    "publicKey",
+                    "addedFrom"
                   ],
                   "additionalProperties": false
                 }
@@ -3504,12 +3584,16 @@
                     },
                     "pendingAdditionId": {
                       "type": "string"
+                    },
+                    "walletAddress": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "rpId",
                     "challenge",
-                    "pendingAdditionId"
+                    "pendingAdditionId",
+                    "walletAddress"
                   ],
                   "additionalProperties": false
                 }

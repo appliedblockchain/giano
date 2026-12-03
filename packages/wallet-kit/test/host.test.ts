@@ -5,7 +5,7 @@ import {
 	RPC_ERRORS,
 } from "@appliedblockchain/giano-wallet-transport";
 import { type Address, encodeFunctionData, type Hex } from "viem";
-import { describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { createConnectionGrants } from "../src/grants";
 import { createHostRequestHandler } from "../src/host";
 import { createRequestStore } from "../src/requests";
@@ -44,6 +44,8 @@ type FakeOptions = {
 	account?: boolean;
 	restore?: boolean;
 	connectResult?: unknown;
+	/** The wallet-api session this device holds; none by default. */
+	session?: string | null;
 };
 
 /** A user operation's calls that only call a dApp contract, as eth_prepareUserOperation takes them. */
@@ -55,10 +57,13 @@ function fakeRuntime(
 		account = true,
 		restore = true,
 		connectResult = ["0xabc"],
+		session = null,
 	}: FakeOptions = {},
 ) {
 	let accountAddress: Address | null = account ? ACCOUNT : null;
 	const calls: { method: string; params?: unknown }[] = [];
+	/** Every connect choice the host set on the injection, in order. */
+	const connectChoices: (string | null)[] = [];
 	const listeners = new Map<string, ((data: unknown) => void)[]>();
 	/** Fires a provider event, as the real provider does on connect or sign-in. */
 	const emit = (event: string, data: unknown) => {
@@ -67,6 +72,13 @@ function fakeRuntime(
 	const runtime = {
 		chainId,
 		chainName: `Chain ${chainId}`,
+		injection: {
+			getSessionToken: () => session,
+			setConnectChoice: (choice: string | null) => {
+				connectChoices.push(choice);
+			},
+			isWalletApiUrl: () => false,
+		},
 		provider: {
 			getSmartAccount: () =>
 				accountAddress ? { address: accountAddress } : null,
@@ -96,7 +108,7 @@ function fakeRuntime(
 	const setAccount = (address: Address | null) => {
 		accountAddress = address;
 	};
-	return { runtime, calls, setAccount, emit };
+	return { runtime, calls, setAccount, emit, connectChoices };
 }
 
 const DAPP = "https://app.test";
@@ -109,7 +121,7 @@ function harness(
 	} = {},
 ) {
 	const { connected = true, ...runtimeOptions } = options;
-	const { runtime, calls, setAccount, emit } = fakeRuntime(
+	const { runtime, calls, setAccount, emit, connectChoices } = fakeRuntime(
 		chainId,
 		runtimeOptions,
 	);
@@ -136,6 +148,7 @@ function harness(
 		handler,
 		requests,
 		calls,
+		connectChoices,
 		context,
 		runtime,
 		setAccount,
@@ -176,6 +189,110 @@ describe("the host request handler (WK-08…WK-12)", () => {
 		});
 		pendingOf(requests).approve();
 		await expect(call).resolves.toEqual(["0xabc"]);
+	});
+
+	describe("how a connect signs in", () => {
+		const FLAG = "giano:passkey-on-device";
+		afterEach(() => localStorage.removeItem(FLAG));
+
+		/** The connect choice each eth_requestAccounts call carried to the provider. */
+		const choicesSent = (calls: { method: string; params?: unknown }[]) =>
+			calls
+				.filter((call) => call.method === "eth_requestAccounts")
+				.map(
+					(call) =>
+						(call.params as [{ connectChoice: string | null }])[0]
+							.connectChoice,
+				);
+
+		it("continues a session with no alternative, and sends no choice", async () => {
+			const { handler, requests, context, calls } = harness(31337, {
+				session: "tok",
+			});
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.connect).toEqual({ primary: "session" });
+			expect(requests.current?.approveAlternative).toBeUndefined();
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual([null]);
+		});
+
+		it("under a session, a device holding a passkey sends existing, for when the stored token is no longer valid", async () => {
+			localStorage.setItem(FLAG, "1");
+			const { handler, requests, context, calls } = harness(31337, {
+				session: "tok",
+			});
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.connect).toEqual({ primary: "session" });
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual(["existing"]);
+		});
+
+		it("on a device known to hold a passkey, signs in with whichever one the browser offers", async () => {
+			localStorage.setItem(FLAG, "1");
+			const { handler, requests, context, calls } = harness();
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.connect).toEqual({
+				primary: "held-passkey",
+				alternative: "new-wallet",
+			});
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual(["existing"]);
+		});
+
+		it("on such a device, the alternative creates a new wallet", async () => {
+			localStorage.setItem(FLAG, "1");
+			const { handler, requests, context, calls } = harness();
+			const call = handler("eth_requestAccounts", [], context);
+			pendingOf(requests).approveAlternative?.();
+			await call;
+			expect(choicesSent(calls)).toEqual(["new"]);
+		});
+
+		it("on a device that never signed in here, keeps the default and offers a held passkey as the alternative", async () => {
+			const { handler, requests, context, calls } = harness();
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.connect).toEqual({
+				primary: "default",
+				alternative: "held-passkey",
+			});
+			pendingOf(requests).approveAlternative?.();
+			await call;
+			expect(choicesSent(calls)).toEqual(["existing"]);
+		});
+
+		it("sends the choice with the connect alone, never as state other requests could read", async () => {
+			localStorage.setItem(FLAG, "1");
+			const { handler, requests, context, connectChoices } = harness();
+			const call = handler("eth_requestAccounts", [], context);
+			pendingOf(requests).approve();
+			await call;
+			expect(connectChoices).toEqual([]);
+		});
+
+		it("never lets the application choose: its own params are replaced", async () => {
+			const { handler, requests, context, calls } = harness();
+			const call = handler(
+				"eth_requestAccounts",
+				[{ connectChoice: "new" }],
+				context,
+			);
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual([null]);
+		});
+
+		it("offers no connect choice on other consent screens", async () => {
+			const { handler, requests, context, calls } = harness();
+			const call = handler("personal_sign", ["0x68690a", "0xabc"], context);
+			await Promise.resolve();
+			expect(requests.current?.connect).toBeUndefined();
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual([]);
+		});
 	});
 
 	it("answers 4001 on rejection without touching the provider (WK-09)", async () => {

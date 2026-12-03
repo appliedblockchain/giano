@@ -7,6 +7,16 @@ import type { GianoEntryPointVersion } from "../giano-entry-point";
 import type { ChainType } from "../provider";
 import type { CredentialInfo, DecodedUserId, XYVector } from "./types";
 
+/**
+ * What a connect asks of `getCredentialInfo`. `connectChoice` is the user's choice on the connect
+ * screen for this one call: `existing` signs in with a passkey the device holds, `new` creates a new
+ * wallet, and null or absent is the default. It travels with the call, so no other request can read
+ * or change it while the connect runs.
+ */
+export type CredentialInfoOptions = {
+	connectChoice?: "existing" | "new" | null;
+};
+
 export type GianoProviderInjection<
 	EPVersion extends EntryPointVersion = GianoEntryPointVersion,
 > = {
@@ -32,7 +42,7 @@ export type GianoProviderInjection<
 	 *    - `'user-pick'` to show a list of credentials to choose from, instead of enforcing one from storage
 	 *  - challenge: Cryptographically secure random challenge for the WebAuthn operation
 	 */
-	getCredentialInfo(): Promise<CredentialInfo>;
+	getCredentialInfo(options?: CredentialInfoOptions): Promise<CredentialInfo>;
 	/**
 	 * @param credentialName - The name of the credential
 	 * @param challenge - The challenge used to create the credential

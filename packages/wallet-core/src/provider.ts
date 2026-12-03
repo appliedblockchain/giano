@@ -157,6 +157,17 @@ type GianoProviderCustomMethods = [
 		ReturnType: Address[];
 	},
 	{
+		/**
+		 * Drops the in-memory smart account, with no event: the wallet calls it when the account the
+		 * provider holds may no longer be the signed-in one (a logout, a sign-in that may name another
+		 * wallet), so the next operation restores the account of the session in force rather than
+		 * signing from a stale one. Never available to an application (the wallet host refuses it).
+		 */
+		Method: "giano_clearAccount";
+		Parameters: [];
+		ReturnType: null;
+	},
+	{
 		Method: "signed_eth_call";
 		Parameters: readonly [call: ExactPartial<RpcTransactionRequest>];
 		ReturnType: Hex;
@@ -485,6 +496,12 @@ export const createGianoProvider = (
 		eth_accounts: async () => {
 			return smartAccount ? [await smartAccount.getAddress()] : [];
 		},
+		giano_clearAccount: async () => {
+			smartAccount = null;
+			// The cached authenticated-read signature belongs to the dropped account.
+			clearStaticSignatures();
+			return null;
+		},
 		giano_restoreAccount: async () => {
 			if (smartAccount) {
 				return [await smartAccount.getAddress()];
@@ -751,12 +768,16 @@ export const createGianoProvider = (
 			selectChain(parseInt(chainIdHex, 16));
 			return null;
 		},
-		eth_requestAccounts: async () => {
+		eth_requestAccounts: async (params?: unknown) => {
 			if (smartAccount) {
 				return [await smartAccount.getAddress()];
 			}
 
-			const credentialInfo = await injection.getCredentialInfo();
+			// The wallet host passes the user's connect choice with this one call (see
+			// connectChoiceOf); a request with none gets the default.
+			const credentialInfo = await injection.getCredentialInfo({
+				connectChoice: connectChoiceOf(params),
+			});
 
 			if (credentialInfo.credentialId !== null) {
 				const signedIn = await signInWithWebAuthn(
@@ -1066,3 +1087,18 @@ export const createGianoProvider = (
 		gianoProvider: provider,
 	};
 };
+
+/**
+ * The connect choice an `eth_requestAccounts` call carries: params `[{ connectChoice }]`, which the
+ * wallet host sets from the user's button on the connect screen and never takes from an
+ * application. Anything else is no choice.
+ */
+function connectChoiceOf(params: unknown): "existing" | "new" | null {
+	if (!Array.isArray(params)) return null;
+	const [first] = params as unknown[];
+	if (typeof first !== "object" || first === null) return null;
+	const { connectChoice } = first as { connectChoice?: unknown };
+	return connectChoice === "existing" || connectChoice === "new"
+		? connectChoice
+		: null;
+}

@@ -9,6 +9,7 @@ import {
 	type OwnerSet,
 	ownerFingerprint,
 	ownerSetsDiverge,
+	type PasskeyAddedFrom,
 	type PasskeyStorage,
 	publicKeyOwnerBytes,
 	type RegistryCredential,
@@ -18,8 +19,14 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
+import { pairingUrl } from "../pairing";
+import { markJoiningPasskeyOnDevice, passkeyName } from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
-import { applyOwnerChange, type ChainProgress } from "./apply-owner-change";
+import {
+	applyOwnerChange,
+	type ChainProgress,
+	clearAccount,
+} from "./apply-owner-change";
 import { preflightManagement } from "./preflight";
 
 /**
@@ -60,6 +67,8 @@ export type OwnerRow = {
 	transports: string[] | null;
 	/** Where the passkey is stored, from its registry row (PS-1). Null without a row. */
 	storage: PasskeyStorage | null;
+	/** The device and browser it was added from, from its registry row (PS-1). Null without a row. */
+	addedFrom: PasskeyAddedFrom | null;
 	/** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
 	removedAt: string | null;
 };
@@ -116,6 +125,11 @@ export type ManagementFlow =
 			type: "add";
 			step: "claim-code";
 			claimCode: string;
+			/**
+			 * The link the new device opens, with the claim code in its fragment (PS-2): render it as a
+			 * QR code for a phone to scan. Typing the code on the wallet origin still works.
+			 */
+			pairingUrl: string | null;
 			expiresAt: string;
 			cancel: () => void;
 	  } // show on device A
@@ -123,6 +137,8 @@ export type ManagementFlow =
 			type: "add";
 			step: "confirm-fingerprint"; // compare on both screens
 			fingerprint: string;
+			/** The device and browser the new passkey was created on, when wallet-api reports it. */
+			addedFrom: PasskeyAddedFrom | null;
 			name: string;
 			setName: (name: string) => void;
 			approve: () => void;
@@ -202,7 +218,13 @@ export type ManagementFlow =
 			submit: () => void;
 	  }
 	| { type: "claim"; step: "depositing" }
-	| { type: "claim"; step: "deposited"; fingerprint: string } // now compare on device A
+	| {
+			type: "claim";
+			step: "deposited";
+			fingerprint: string;
+			/** The wallet being joined, when wallet-api reports it. */
+			walletAddress: Hex | null;
+	  } // now compare on device A
 	| {
 			type: "claim";
 			step: "error";
@@ -226,8 +248,19 @@ export type ManagementController = {
 	load: () => Promise<void>;
 
 	// ── sign-in (WM-57) ──
-	signIn: () => Promise<void>; // create-or-use a passkey on this device
-	signInWithExistingPasskey: () => Promise<void>; // discoverable: a device handed a credential via handoff
+	/**
+	 * Signs in with whichever passkey this device holds for the wallet origin (discoverable): one
+	 * that made its wallet or one added to a wallet from another device alike. Every passkey the
+	 * kit creates is discoverable (WK-20), so the browser can always list it.
+	 */
+	signIn: () => Promise<void>;
+	/** @deprecated The same as {@link signIn}, which is now discoverable. Kept for existing callers. */
+	signInWithExistingPasskey: () => Promise<void>;
+	/**
+	 * Creates a passkey and a new wallet on this device. `signIn` only signs in with a passkey the
+	 * device already holds, so a user with no wallet yet needs this.
+	 */
+	createWallet: () => Promise<void>;
 	logout: () => Promise<void>;
 	/** Signs out of every device holding a session for this user (G5 R2). */
 	logoutAll: () => Promise<void>;
@@ -240,7 +273,11 @@ export type ManagementController = {
 	startAddSecondDevice: () => void; // WM-18…WM-23
 	startAddAddress: () => void; // WM-24…WM-26
 	startRemove: (owner: OwnerRow) => void; // WM-27…WM-32
-	startClaimOnThisDevice: () => void; // the NEW device's side of a handoff
+	/**
+	 * The NEW device's side of a handoff. `code` fills the claim code in, as when the device opened a
+	 * pairing link (PS-2, see claimCodeFromUrl); the user still confirms before the passkey is created.
+	 */
+	startClaimOnThisDevice: (code?: string) => void;
 
 	/** Leaves the active flow: declines an abandoned slot, reloads when the flow changed the set. */
 	dismissFlow: () => void;
@@ -272,6 +309,11 @@ type ChainOwnerSet = {
 
 const log = (label: string, data?: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data ?? "");
+
+/** True for a flow that works without a session, so the end of one must not interrupt it. */
+function flowNeedsNoSession(flow: ManagementFlow): boolean {
+	return flow.type === "claim";
+}
 
 /** WM-26: what an added account is granted, stated plainly. Tenants may word their own. */
 const GRANT_NOTICE =
@@ -375,6 +417,7 @@ export function createManagementController({
 				createdAt: credential?.createdAt ?? null,
 				transports: credential?.transports ?? null,
 				storage: credential?.storage ?? null,
+				addedFrom: credential?.addedFrom ?? null,
 				removedAt: credential?.removedAt ?? null,
 			};
 		});
@@ -411,6 +454,7 @@ export function createManagementController({
 							createdAt: credential.createdAt,
 							transports: credential.transports,
 							storage: credential.storage ?? null,
+							addedFrom: credential.addedFrom ?? null,
 							removedAt: credential.removedAt,
 						};
 					})
@@ -473,10 +517,17 @@ export function createManagementController({
 		unwatchSession = runtime.injection.onSessionEnded((reason) => {
 			if (reason !== "unauthorized") return;
 			log("session ended by wallet-api");
-			flowGeneration++;
-			stopPolling();
-			activeSlot = null;
-			flow = null;
+			void clearAccounts();
+			// A flow that needs no session survives the end of one: a new device claiming a code
+			// (opened from a pairing link on a device whose stored session had expired) keeps its
+			// code, which the link no longer carries.
+			const keep = flow !== null && flowNeedsNoSession(flow);
+			if (!keep) {
+				flowGeneration++;
+				stopPolling();
+				activeSlot = null;
+				flow = null;
+			}
 			flowDirty = false;
 			pendingEndedSession = false;
 			resetToSignedOut();
@@ -632,17 +683,25 @@ export function createManagementController({
 						api,
 						claimCode: slot.claimCode,
 						userId,
-						userName: config.branding.name,
+						// Named after the wallet it joins, so the picker tells it from the others.
+						userName: passkeyName(config.branding.name, wallet),
 					});
 					log("add(this-device): credential created and deposited", {
 						fingerprint: deposited.fingerprint,
 					});
+					// The device it was created on, as wallet-api recorded it at the deposit: the
+					// default name. Best effort; the flow goes on without it.
+					const addedFrom = await api
+						.getPendingAddition(slot.id)
+						.then((pending) => pending.addedFrom ?? null)
+						.catch(() => null);
 					toConfirmFingerprint(
 						generation,
 						slot.id,
 						deposited.publicKey,
 						deposited.fingerprint,
 						mode,
+						addedFrom,
 					);
 				} else {
 					log("add(second-device): pending addition opened", {
@@ -653,6 +712,12 @@ export function createManagementController({
 						type: "add",
 						step: "claim-code",
 						claimCode: slot.claimCode,
+						// This controller runs on the wallet origin, which is what the new device opens.
+						// None on an opaque origin ("null"): typing the code still works.
+						pairingUrl:
+							globalThis.location.origin === "null"
+								? null
+								: pairingUrl(globalThis.location.origin, slot.claimCode),
 						expiresAt: slot.expiresAt,
 						cancel: () => void declineAdd(generation, slot.id, false),
 					});
@@ -691,6 +756,7 @@ export function createManagementController({
 							slot.publicKey,
 							fingerprint,
 							"second-device",
+							slot.addedFrom ?? null,
 						);
 					} else if (slot.status === "expired") {
 						stopPolling();
@@ -714,6 +780,7 @@ export function createManagementController({
 		publicKey: { x: Hex; y: Hex },
 		fingerprint: string,
 		mode: "this-device" | "second-device",
+		addedFrom: PasskeyAddedFrom | null,
 	) {
 		let name = "";
 		const emit = () =>
@@ -721,6 +788,7 @@ export function createManagementController({
 				type: "add",
 				step: "confirm-fingerprint",
 				fingerprint,
+				addedFrom,
 				name,
 				setName: (value: string) => {
 					name = value;
@@ -1037,9 +1105,11 @@ export function createManagementController({
 
 	// ── the claim flow: the NEW device's half of a handoff (D8 phase 4, WM-19) ──────
 
-	function startClaimOnThisDevice() {
+	function startClaimOnThisDevice(code?: string) {
+		// A click handler passed straight in hands over its event: that is no code.
+		if (typeof code !== "string") code = undefined;
 		if (flow) return;
-		toClaimInput(++flowGeneration, "");
+		toClaimInput(++flowGeneration, code ?? "");
 	}
 
 	function toClaimInput(generation: number, code: string) {
@@ -1071,10 +1141,18 @@ export function createManagementController({
 				api,
 				claimCode: code,
 				userId,
-				userName: config.branding.name,
+				// Named after the wallet it joins, so the picker tells it from the others.
+				userName: (walletAddress) =>
+					passkeyName(config.branding.name, walletAddress),
 			});
+			// This device now holds a passkey: once the other device approves it, the next connect
+			// signs in with it, even straight from the app (WM-33). If the other device declines it or
+			// the claim expires, that sign-in fails with unknown-credential and the mark is removed
+			// (runtimes: onUnknownCredential), so it misleads one connect at most.
+			markJoiningPasskeyOnDevice();
 			log("claim: passkey created and deposited", {
 				fingerprint: deposited.fingerprint,
+				walletAddress: deposited.walletAddress,
 			});
 			// The fingerprint this device displays is computed from the key IT created (WM-20);
 			// the user compares it on the authorising device's screen.
@@ -1082,6 +1160,7 @@ export function createManagementController({
 				type: "claim",
 				step: "deposited",
 				fingerprint: deposited.fingerprint,
+				walletAddress: deposited.walletAddress ?? null,
 			});
 		} catch (err) {
 			const apiCode = (err as { code?: string }).code ?? "network";
@@ -1093,9 +1172,53 @@ export function createManagementController({
 				step: "error",
 				code: apiCode,
 				message: (err as Error).message,
-				retry: () => toClaimInput(generation, ""),
+				// A network failure keeps the code to try again; a refused code needs a new one.
+				retry: () =>
+					toClaimInput(generation, apiCode === "network" ? code : ""),
 			});
 		}
+	}
+
+	/**
+	 * The one sign-in on the wallet origin: discoverable, so the browser lists every passkey this
+	 * device holds, and the one the user picks names its own user and wallet. Asking only for the
+	 * passkeys of the user this device last knew would hide a passkey added from another device.
+	 */
+	function signInWithHeldPasskey() {
+		return withBusy(async () => {
+			const result = await runtime.injection.signInWithExistingPasskey();
+			log("signed in", { walletAddress: result.walletAddress });
+			// The passkey may belong to another wallet than the account a provider still holds.
+			await clearAccounts();
+			await load();
+		});
+	}
+
+	/**
+	 * Creates a passkey and a new wallet: the connect a device with no wallet makes. The sign-in is
+	 * for a passkey the device holds, so a new user needs this path.
+	 */
+	function createWallet() {
+		return withBusy(async () => {
+			await clearAccounts();
+			await runtime.provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "new" }],
+			} as never);
+			await load();
+		});
+	}
+
+	/**
+	 * Drops every runtime's in-memory account, so the next owner change restores the account of the
+	 * session in force (ensureAccount) instead of signing from one left over from another wallet.
+	 */
+	async function clearAccounts() {
+		await Promise.all(
+			runtimes.servedChainIds.map((chainId) =>
+				clearAccount(runtimes.runtimeFor(chainId)),
+			),
+		);
 	}
 
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
@@ -1137,26 +1260,14 @@ export function createManagementController({
 		},
 		load,
 
-		signIn: () =>
-			withBusy(async () => {
-				await runtime.provider.request({ method: "eth_requestAccounts" });
-				await load();
-			}),
-
-		signInWithExistingPasskey: () =>
-			withBusy(async () => {
-				// Discoverable sign-in: how a device uses a passkey it gained through a handoff —
-				// possible because every credential the kit creates is discoverable (WK-20).
-				const result = await runtime.injection.signInWithExistingPasskey();
-				log("signed in with existing passkey", {
-					walletAddress: result.walletAddress,
-				});
-				await load();
-			}),
+		signIn: () => signInWithHeldPasskey(),
+		signInWithExistingPasskey: () => signInWithHeldPasskey(),
+		createWallet,
 
 		logout: () =>
 			withBusy(async () => {
 				await runtime.injection.logout();
+				await clearAccounts();
 				resetToSignedOut();
 				notice = null;
 			}),
@@ -1165,6 +1276,7 @@ export function createManagementController({
 			withBusy(async () => {
 				notice = null;
 				const confirmed = await runtime.injection.logoutAll();
+				await clearAccounts();
 				resetToSignedOut();
 				// A session wallet-api had already ended was refused, not unreachable: "Your session
 				// ended" stays, rather than "try again once you're back online".

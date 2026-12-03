@@ -144,6 +144,7 @@ const listCredentials = async (token: string) => {
 					deviceType: "singleDevice" | "multiDevice" | null;
 					aaguid: string | null;
 				};
+				addedFrom: { device: string | null; browser: string | null };
 			}[];
 		}
 	).credentials;
@@ -317,6 +318,177 @@ describe("where a passkey is stored (PS-1)", () => {
 			deviceType: "multiDevice",
 			aaguid: GOOGLE,
 		});
+	});
+});
+
+describe("which device and browser a passkey was added from (PS-1)", () => {
+	const MAC_CHROME =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	const IPHONE_SAFARI =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+	it("records it at registration, and at the deposit from another device, and shows the second device to the first", async () => {
+		const deviceA = createAuthenticator();
+		const options = await getOptions("added-from-user", "registration");
+		const registered = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: ORIGIN, "user-agent": MAC_CHROME },
+			payload: {
+				externalUserId: "added-from-user",
+				response: makeRegistrationResponse(deviceA, {
+					challenge: options.challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(registered.statusCode).toBe(200);
+		const a = registered.json() as Registered;
+		expect((await listCredentials(a.session.token))[0].addedFrom).toEqual({
+			device: "Mac",
+			browser: "Chrome",
+		});
+
+		// Device B deposits from an iPhone.
+		const deviceB = createAuthenticator();
+		const slot = await openSlot(a.session.token);
+		const claimed = await claim(slot.claimCode);
+		const { challenge } = claimed.json() as { challenge: string };
+		const filled = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/wallet/pending-additions/claim/fill",
+			headers: { origin: ORIGIN, "user-agent": IPHONE_SAFARI },
+			payload: {
+				claimCode: slot.claimCode,
+				response: makeRegistrationResponse(deviceB, {
+					challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(filled.statusCode).toBe(200);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+
+		// Device A's poll names the device the key came from, before it signs for it.
+		const polled = await ctx.app.inject({
+			method: "GET",
+			url: `/v1/wallet/pending-additions/${slot.id}`,
+			headers: authed(a.session.token),
+		});
+		expect((polled.json() as { addedFrom: unknown }).addedFrom).toEqual({
+			device: "iPhone",
+			browser: "Safari",
+		});
+
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: { ...authed(a.session.token), "user-agent": MAC_CHROME },
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		const { credentialId } = completed.json() as { credentialId: string };
+		// The bound row keeps the iPhone, not device A's browser that completed the binding.
+		const added = (await listCredentials(a.session.token)).find(
+			(credential) => credential.credentialId === credentialId,
+		);
+		expect(added?.addedFrom).toEqual({ device: "iPhone", browser: "Safari" });
+	});
+});
+
+describe("signing in with whichever passkey the device holds", () => {
+	const signInWith = async (
+		auth: TestAuthenticator,
+		storedExternalUserId: string,
+		discoverable: boolean,
+	) => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: ORIGIN },
+			payload: {
+				externalUserId: storedExternalUserId,
+				kind: "authentication",
+				discoverable,
+			},
+		});
+		expect(res.statusCode).toBe(200);
+		const options = res.json() as {
+			challenge: string;
+			credentialIds: string[];
+			userExists: boolean;
+		};
+		const verified = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/authentication/verify",
+			headers: { origin: ORIGIN },
+			payload: {
+				response: makeAuthenticationResponse(auth, {
+					challenge: options.challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		return { options, verified };
+	};
+
+	it("lets a device whose stored user is someone else sign in with the passkey it holds, to that passkey's wallet", async () => {
+		// The device last knew user 'stale-user'; the passkey it holds now belongs to 'joined-user'.
+		await register("stale-user", createAuthenticator());
+		const held = createAuthenticator();
+		const joined = await register("joined-user", held);
+
+		// A challenge bound to the stored user refuses the other user's passkey (C3)...
+		const bound = await signInWith(held, "stale-user", false);
+		expect(bound.verified.statusCode).toBe(400);
+		expect((bound.verified.json() as { error: string }).error).toBe(
+			"challenge-user-mismatch",
+		);
+
+		// ...a discoverable one lets the passkey name its own user and wallet.
+		const { options, verified } = await signInWith(held, "stale-user", true);
+		expect(options.credentialIds).toEqual([]);
+		expect(options.userExists).toBe(false);
+		expect(verified.statusCode).toBe(200);
+		expect(verified.json()).toMatchObject({
+			externalUserId: "joined-user",
+			walletAddress: joined.walletAddress,
+			credentialId: joined.credentialId,
+		});
+	});
+
+	it("refuses a discoverable challenge for anything but sign-in", async () => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: ORIGIN },
+			payload: {
+				externalUserId: "anyone",
+				kind: "registration",
+				discoverable: true,
+			},
+		});
+		expect(res.statusCode).toBe(400);
+		expect((res.json() as { error: string }).error).toBe(
+			"discoverable-needs-authentication",
+		);
+	});
+
+	it("tells the claiming device which wallet it is joining", async () => {
+		const a = await register("claim-wallet-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const claimed = await claim(slot.claimCode);
+		expect(claimed.statusCode).toBe(200);
+		expect((claimed.json() as { walletAddress: string }).walletAddress).toBe(
+			a.walletAddress,
+		);
 	});
 });
 
