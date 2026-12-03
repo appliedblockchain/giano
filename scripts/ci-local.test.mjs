@@ -263,6 +263,12 @@ test("version matching is by whole version", () => {
 	assert.ok(versionMatches("Version: v0.76.1", "0.76.1"));
 	assert.ok(!versionMatches("anvil Version: 1.7.10", "1.7.1"));
 	assert.ok(!versionMatches("11.7.1", "1.7.1"));
+	// Regex metacharacters in a version are literal.
+	assert.ok(versionMatches("tool 1.0.0+build", "1.0.0+build"));
+	assert.ok(!versionMatches("tool 1.0.00build", "1.0.0+build"));
+	assert.ok(!versionMatches("tool 1x2x3", "1.2.3"));
+	assert.ok(versionMatches("tool 1.2\\d", "1.2\\d"));
+	assert.ok(!versionMatches("tool 1.23", "1.2\\d"));
 });
 
 test("preflight: Docker down fails with how to start OrbStack or set DOCKER_HOST", () => {

@@ -199,7 +199,7 @@ export function collectNeeds(jobs) {
 
 /** True when `output` names `version` as a whole version (1.7.1 is not 1.7.10 or 11.7.1). */
 export function versionMatches(output, version) {
-	const v = version.replace(/^v/, "").replace(/\./g, "\\.");
+	const v = version.replace(/^v/, "").replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 	return new RegExp(`(^|[^0-9.])v?${v}(?![0-9])`).test(output);
 }
 
