@@ -125,8 +125,13 @@ export type WalletManagementApi = {
 		expiresAt: string;
 	}>;
 	getPendingAddition: (id: string) => Promise<PendingAddition>;
-	/** The keys deposited for this wallet and never bound, newest first. */
-	listUnsavedAdditions: () => Promise<UnsavedAddition[]>;
+	/**
+	 * Of the keys named (at most 50), the ones deposited for this wallet and never bound: one entry
+	 * per key, its newest slot.
+	 */
+	listUnsavedAdditions: (
+		publicKeys: { x: Hex; y: Hex }[],
+	) => Promise<UnsavedAddition[]>;
 	/**
 	 * Declines a pending addition. "fingerprint-mismatch" (the default) is the alertable WM-52 event;
 	 * "cancelled" is the user leaving the flow, recorded apart.
@@ -264,11 +269,15 @@ export function createWalletManagementApi(
 				auth: true,
 			}),
 
-		listUnsavedAdditions: async () =>
+		listUnsavedAdditions: async (publicKeys: { x: Hex; y: Hex }[]) =>
 			(
 				await api<{ additions: UnsavedAddition[] }>(
 					"/v1/wallet/pending-additions/unsaved",
-					{ auth: true },
+					{
+						method: "POST",
+						auth: true,
+						body: JSON.stringify({ publicKeys }),
+					},
 				)
 			).additions,
 

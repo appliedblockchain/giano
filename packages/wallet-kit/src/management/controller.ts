@@ -74,7 +74,8 @@ export type OwnerRow = {
 	removedAt: string | null;
 	/**
 	 * True for an owner on-chain whose save failed: this wallet holds its deposited key but never
-	 * bound it, so it cannot sign in yet. `saveUnsaved(row)` saves it.
+	 * bound it, so it cannot sign in yet. `saveUnsaved(row, name)` saves it. Its `name` is the one
+	 * typed before the save failed, when this controller still knows it.
 	 */
 	unsaved: boolean;
 };
@@ -98,6 +99,11 @@ export type ManagementState = {
 	strays: OwnerRow[];
 	/** True when served chains disagree on the owner set — a problem, not a list (WM-06). */
 	divergent: boolean;
+	/**
+	 * True when wallet-api could not say which owners are passkeys whose save failed: an owner with
+	 * no registry row may then be one, with no Save offered. A client says so.
+	 */
+	unsavedUnknown: boolean;
 	/** Per-chain deployment/readability, so the client can say "unreachable" vs "one credential". */
 	chains: ManagementChainStatus[];
 	/** The chain the rendered set was read from — named when more than one chain is served. */
@@ -285,9 +291,10 @@ export type ManagementController = {
 	rename: (credentialId: string, name: string | null) => Promise<boolean>;
 	/**
 	 * Saves a passkey added on-chain whose save failed (`OwnerRow.unsaved`), on the chains that list
-	 * it, then reloads. Resolves whether it was saved.
+	 * it, under `name` (the name typed before, when omitted; none for null), then reloads. Resolves
+	 * whether it was saved. It sets no `error`: the row that offered it says so.
 	 */
-	saveUnsaved: (row: OwnerRow) => Promise<boolean>;
+	saveUnsaved: (row: OwnerRow, name?: string | null) => Promise<boolean>;
 
 	// ── start a flow (each drives its own sub-state through `flow`) ──
 	startAddThisDevice: () => void; // WM-14
@@ -367,6 +374,9 @@ export function createManagementController({
 	let loading = false;
 	/** The keys this wallet deposited and never bound, which owner rows are matched to. */
 	let unsaved: UnsavedAddition[] = [];
+	let unsavedUnknown = false;
+	/** The name typed for a passkey whose save failed, by slot id, for a later save from the list. */
+	const unsavedNames = new Map<string, string>();
 	/** Counts loads, so only the latest one clears `loading` when it ends. */
 	let loadGeneration = 0;
 	let busy = false;
@@ -464,6 +474,7 @@ export function createManagementController({
 				addedFrom: credential?.addedFrom ?? pending?.addedFrom ?? null,
 				removedAt: credential?.removedAt ?? null,
 				unsaved: !!pending,
+				...(pending ? { name: unsavedNames.get(pending.id) ?? null } : {}),
 			};
 		});
 
@@ -531,6 +542,7 @@ export function createManagementController({
 			owners: shownOwners,
 			strays,
 			divergent,
+			unsavedUnknown,
 			chains: chainSets.map((row) => ({
 				chainId: row.chainId,
 				chainName: row.chainName,
@@ -616,11 +628,6 @@ export function createManagementController({
 			signedOut = false;
 			notice = null;
 			credentials = await api.listCredentials();
-			// Only what the owner list offers to save: without it, the list still renders.
-			unsaved = await api.listUnsavedAdditions().catch((err: unknown) => {
-				log("unsaved passkeys could not be listed", (err as Error).message);
-				return [];
-			});
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -643,6 +650,7 @@ export function createManagementController({
 					}
 				}),
 			);
+			await loadUnsaved();
 			loadedOnce = true;
 			log(
 				"owner sets loaded",
@@ -952,6 +960,9 @@ export function createManagementController({
 			flowDirty = true;
 			activeSlot = { id: slotId, settled: true };
 			saved = await bindAdded(slotId, outcome.appliedChainIds, nameOf);
+			// Kept for a save from the owner list, should the user leave this screen unsaved.
+			const typed = nameOf().trim();
+			if (!saved && typed) unsavedNames.set(slotId, typed);
 		}
 		// One retry at a time: a second click while one runs is ignored, so a slow failure can
 		// never replace the success screen of a retry that finished first.
@@ -1444,7 +1455,48 @@ export function createManagementController({
 
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
 
-	async function saveUnsaved(row: OwnerRow): Promise<boolean> {
+	/**
+	 * Asks wallet-api which on-chain passkey owners with no registry row are passkeys whose save
+	 * failed. Only what the owner list offers to save: when it fails, the list still renders, and
+	 * says it could not check.
+	 */
+	async function loadUnsaved() {
+		const registered = new Set(
+			credentials.map((credential) =>
+				publicKeyOwnerBytes(
+					credential.publicKeyX,
+					credential.publicKeyY,
+				).toLowerCase(),
+			),
+		);
+		const keys = new Map<string, { x: Hex; y: Hex }>();
+		for (const chain of chainSets)
+			for (const owner of chain.set?.owners ?? [])
+				if (
+					owner.kind === "passkey" &&
+					owner.publicKey &&
+					!registered.has(owner.ownerBytes.toLowerCase())
+				)
+					keys.set(owner.ownerBytes.toLowerCase(), owner.publicKey);
+		unsavedUnknown = false;
+		if (keys.size === 0) {
+			unsaved = [];
+			return;
+		}
+		try {
+			unsaved = await api.listUnsavedAdditions([...keys.values()].slice(0, 50));
+		} catch (err) {
+			if (isSessionEndedError(err)) throw err;
+			log("unsaved passkeys could not be listed", (err as Error).message);
+			unsaved = [];
+			unsavedUnknown = true;
+		}
+	}
+
+	async function saveUnsaved(
+		row: OwnerRow,
+		name?: string | null,
+	): Promise<boolean> {
 		const addition = unsaved.find(
 			(candidate) =>
 				publicKeyOwnerBytes(
@@ -1463,13 +1515,26 @@ export function createManagementController({
 			)
 			.map((chain) => chain.chainId);
 		if (chainIds.length === 0) return false;
-		let saved = false;
-		await attempt(async () => {
-			saved = await bindAdded(addition.id, chainIds, () => "");
-			if (!saved) throw new Error("the passkey was not saved — try again");
-		});
-		if (saved) await load();
-		return saved;
+		const chosen = (
+			name === undefined ? (unsavedNames.get(addition.id) ?? "") : (name ?? "")
+		).trim();
+		try {
+			await api.completePendingAddition(addition.id, {
+				chainIds,
+				name: chosen || undefined,
+			});
+		} catch (err) {
+			// Only this session binds its own slot: "already used" means an earlier attempt saved it.
+			if ((err as { code?: unknown }).code !== "pending-consumed") {
+				// A refused session already moved the user to sign-in with its own notice.
+				if (!isSessionEndedError(err))
+					log("saving an unsaved passkey failed", (err as Error).message);
+				return false;
+			}
+		}
+		unsavedNames.delete(addition.id);
+		await load();
+		return true;
 	}
 
 	function dismissFlow() {
