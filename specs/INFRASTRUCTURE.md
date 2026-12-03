@@ -3695,6 +3695,11 @@ and reads `e2e/devnet/addresses.json`, which is right for a stack whose addresse
 
 ### 16.4 A Host-resolved tenant-config endpoint
 
+> **Implemented** (openspec `tenant-config-endpoint`): `GET /v1/tenant-config` in
+> `services/wallet-api/src/routes/well-known.ts`, read by the stock wallet as
+> `/api/v1/tenant-config` through `loadWalletConfig({ tenantConfig: true })`. The text below is
+> the original analysis. The server-side check it proposes at the end is still open.
+
 **This is what makes D18 safe.** Everything else in the CNAME model already works; this does not.
 
 Two settings the wallet UI needs are per *tenant* but reach it per *container*. wallet-web fetches

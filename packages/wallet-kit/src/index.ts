@@ -43,6 +43,7 @@ export {
 	type RawWalletConfig,
 	type ResolveWalletConfigOptions,
 	resolveWalletConfig,
+	type TenantWalletConfig,
 	type WalletChainConfig,
 	type WalletConfig,
 } from "./config";
