@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
+	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
 } from "../src/passkey-on-device";
@@ -9,6 +10,26 @@ import {
 describe("what the device remembers about its passkeys", () => {
 	afterEach(() => {
 		localStorage.removeItem("giano:passkey-on-device");
+		localStorage.removeItem("giano:passkey-joining-until");
+	});
+
+	it("keeps a joining passkey's mark while its addition may still be approved", () => {
+		const t0 = Date.parse("2026-12-03T10:00:00Z");
+		markJoiningPasskeyOnDevice(t0);
+		// Signed in before the other device approved: wallet-api does not know it yet.
+		forgetPasskeyOnDevice(t0 + 5 * 60_000);
+		expect(hasPasskeyOnDevice()).toBe(true);
+		// Past the longest a pending addition can live, the refusal is final.
+		forgetPasskeyOnDevice(t0 + 31 * 60_000);
+		expect(hasPasskeyOnDevice()).toBe(false);
+	});
+
+	it("a sign-in ends the joining window, so a later refusal forgets at once", () => {
+		const t0 = Date.parse("2026-12-03T10:00:00Z");
+		markJoiningPasskeyOnDevice(t0);
+		markPasskeyOnDevice();
+		forgetPasskeyOnDevice(t0 + 60_000);
+		expect(hasPasskeyOnDevice()).toBe(false);
 	});
 
 	it("knows of no passkey until one is marked, and forgets it when told", () => {

@@ -20,7 +20,7 @@ import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
 import {
 	hasPasskeyOnDevice,
-	markPasskeyOnDevice,
+	markJoiningPasskeyOnDevice,
 	passkeyName,
 } from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
@@ -1091,7 +1091,7 @@ export function createManagementController({
 			// signs in with it, even straight from the app (WM-33). If the other device declines it or
 			// the claim expires, that sign-in fails with unknown-credential and the mark is removed
 			// (runtimes: onUnknownCredential), so it misleads one connect at most.
-			markPasskeyOnDevice();
+			markJoiningPasskeyOnDevice();
 			log("claim: passkey created and deposited", {
 				fingerprint: deposited.fingerprint,
 				walletAddress: deposited.walletAddress,

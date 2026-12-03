@@ -10,13 +10,37 @@
  */
 
 const KEY = "giano:passkey-on-device";
+/** Until when a passkey this device deposited into a pending addition may still be approved. */
+const JOINING_UNTIL_KEY = "giano:passkey-joining-until";
+/**
+ * How long a deposited passkey may wait for the other device's approval: the longest a pending
+ * addition can live (PENDING_ADDITION_TTL_SECONDS is at most 1800).
+ */
+const JOINING_WINDOW_MS = 30 * 60 * 1000;
 
-/** Records that this device holds a passkey for the wallet origin: after a sign-in, a registration or a claim. */
+/** Records that this device holds a passkey for the wallet origin: after a sign-in or a registration. */
 export function markPasskeyOnDevice(): void {
 	try {
 		localStorage.setItem(KEY, "1");
+		// A passkey that signed in or registered is known to wallet-api: nothing is pending any more.
+		localStorage.removeItem(JOINING_UNTIL_KEY);
 	} catch {
 		// Storage blocked: the connect screen then offers the held-passkey sign-in as the alternative.
+	}
+}
+
+/**
+ * Records that this device holds a passkey it deposited into a pending addition (a claim). Until the
+ * other device can no longer approve it, a sign-in wallet-api refuses as `unknown-credential` does not
+ * remove the mark: the approval may simply not have happened yet, and nothing would mark the device
+ * again once it does.
+ */
+export function markJoiningPasskeyOnDevice(now: number = Date.now()): void {
+	try {
+		localStorage.setItem(KEY, "1");
+		localStorage.setItem(JOINING_UNTIL_KEY, String(now + JOINING_WINDOW_MS));
+	} catch {
+		// Storage blocked: see markPasskeyOnDevice.
 	}
 }
 
@@ -34,9 +58,12 @@ export function hasPasskeyOnDevice(): boolean {
  * joining passkey whose addition was declined or expired). The next connect goes back to the
  * default instead of offering a sign-in that cannot work.
  */
-export function forgetPasskeyOnDevice(): void {
+export function forgetPasskeyOnDevice(now: number = Date.now()): void {
 	try {
+		// A joining passkey may still be approved: keep the mark until it no longer can be.
+		if (Number(localStorage.getItem(JOINING_UNTIL_KEY) ?? 0) > now) return;
 		localStorage.removeItem(KEY);
+		localStorage.removeItem(JOINING_UNTIL_KEY);
 	} catch {
 		// Storage unavailable: nothing was remembered either.
 	}

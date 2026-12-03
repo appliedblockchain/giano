@@ -71,7 +71,9 @@ export {
 	type SponsorshipRefusal,
 } from "./management/controller";
 export {
+	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
+	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
 } from "./passkey-on-device";

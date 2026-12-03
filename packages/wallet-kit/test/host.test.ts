@@ -217,6 +217,18 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			expect(choicesSent(calls)).toEqual([null]);
 		});
 
+		it("under a session, a device holding a passkey sends existing, for when the stored token is no longer valid", async () => {
+			localStorage.setItem(FLAG, "1");
+			const { handler, requests, context, calls } = harness(31337, {
+				session: "tok",
+			});
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.connect).toEqual({ primary: "session" });
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual(["existing"]);
+		});
+
 		it("on a device known to hold a passkey, signs in with whichever one the browser offers", async () => {
 			localStorage.setItem(FLAG, "1");
 			const { handler, requests, context, calls } = harness();

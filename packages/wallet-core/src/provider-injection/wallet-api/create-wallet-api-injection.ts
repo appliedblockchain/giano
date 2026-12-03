@@ -25,7 +25,6 @@ export type CreateWalletApiInjectionOptions = {
 	apiUrl: string;
 	/** The client project's user id — the R6a binding point between app auth and credentials. */
 	externalUserId: string;
-	/** Display name for newly created passkeys. */
 	/**
 	 * The name a new passkey shows in the picker. A function is called for each new passkey, so a
 	 * name that carries the day is the day the passkey is made.
@@ -327,11 +326,15 @@ export function createWalletApiInjection(
 
 	let connectChoice: ConnectChoice | null = null;
 	/**
-	 * The fresh external user id a "new wallet" connect registers under. It is adopted only once the
-	 * passkey is registered (onCredentialCreated): a cancelled prompt must not leave the device with an
-	 * id that has no wallet, which the next restore or sign-in would then look up.
+	 * The fresh external user id each "new wallet" connect registers under, keyed by the challenge it
+	 * was issued with. It is adopted only once that passkey is registered (onCredentialCreated): a
+	 * cancelled prompt must not leave the device with an id that has no wallet. Keyed by challenge,
+	 * not one shared value, so another request meanwhile (a silent restore on another chain) cannot
+	 * lose or change it.
 	 */
-	let pendingExternalUserId: string | null = null;
+	const pendingUserIds = new Map<string, string>();
+	/** Enough for every prompt a user can have open; older entries belong to abandoned connects. */
+	const MAX_PENDING_USER_IDS = 8;
 
 	type Options = {
 		kind: string;
@@ -449,7 +452,6 @@ export function createWalletApiInjection(
 				options?.connectChoice !== undefined
 					? options.connectChoice
 					: connectChoice;
-			pendingExternalUserId = null;
 			// A user can hold several credentials, one per device (WM-35), and this device holds only
 			// some of them. With a session, the session names the credential this device signed in
 			// with and the wallet it acts for, whatever external user id this device stores: falling
@@ -491,7 +493,11 @@ export function createWalletApiInjection(
 					kind: "registration",
 					externalUserId: fresh,
 				});
-				pendingExternalUserId = fresh;
+				pendingUserIds.set(result.challenge, fresh);
+				if (pendingUserIds.size > MAX_PENDING_USER_IDS) {
+					const [oldest] = pendingUserIds.keys();
+					pendingUserIds.delete(oldest);
+				}
 			}
 			const challenge = fromBase64Url(result.challenge);
 			if (choice === "new") return { credentialId: null, challenge };
@@ -510,8 +516,10 @@ export function createWalletApiInjection(
 			};
 		},
 
-		onCredentialCreated: async (name, _challenge, credential) => {
-			const registeringAs = pendingExternalUserId ?? externalUserId;
+		onCredentialCreated: async (name, challenge, credential) => {
+			// The user this passkey's own challenge was issued for, whatever ran in between.
+			const challengeKey = toBase64Url(challenge as ArrayBuffer);
+			const registeringAs = pendingUserIds.get(challengeKey) ?? externalUserId;
 			const result = await api<{
 				walletAddress: Hex;
 				session: { token: string };
@@ -525,7 +533,7 @@ export function createWalletApiInjection(
 			});
 			// Registered: the new wallet's user is now this device's user.
 			adoptExternalUserId(registeringAs);
-			pendingExternalUserId = null;
+			pendingUserIds.delete(challengeKey);
 			setSession(result.session.token);
 			// Phase 2: no server-side wallet deployment — returning null lets the provider
 			// keep the counterfactual first-userop factory/factoryData deployment path.

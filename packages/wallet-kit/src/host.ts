@@ -434,7 +434,11 @@ function connectChoiceFor(
 	offer: ConnectOffer,
 	decision: ConsentDecision,
 ): ConnectChoice | null {
-	if (offer.primary === "session") return null;
+	// A session decides on its own when it is valid, before the choice is read. A stored token
+	// wallet-api no longer accepts falls back to the choice: then a device known to hold a passkey
+	// signs in with it, rather than with the stored user's credentials.
+	if (offer.primary === "session")
+		return hasPasskeyOnDevice() ? "existing" : null;
 	if (offer.primary === "held-passkey") {
 		return decision === "primary" ? "existing" : "new";
 	}
