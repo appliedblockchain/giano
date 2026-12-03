@@ -16,7 +16,6 @@ const step = { name: "s", cmd: ["true"] };
 const local = (id, ci, over = {}) => ({
 	id,
 	ci,
-	tier: "quick",
 	always: true,
 	run: [step],
 	...over,
@@ -101,7 +100,7 @@ test("malformed entries fail", () => {
 		local("a", ["ci.yml#a"]),
 		local("a", ["ci.yml#b"]),
 		local("no-ci", []),
-		local("bad-tier", ["ci.yml#c"], { tier: "slow" }),
+		local("has-tier", ["ci.yml#c"], { tier: "quick" }),
 		local("never", ["ci.yml#d"], { always: false }),
 		local("no-steps", ["ci.yml#e"], { run: [] }),
 		local("bad-step", ["ci.yml#f"], { run: [{ name: "x", cmd: "make" }] }),
@@ -111,7 +110,7 @@ test("malformed entries fail", () => {
 	const text = errors.join("\n");
 	assert.match(text, /entry a is a duplicate id/);
 	assert.match(text, /no-ci needs `ci`/);
-	assert.match(text, /bad-tier: tier must be/);
+	assert.match(text, /has-tier: tier is gone/);
 	assert.match(text, /never is neither `always` nor has `paths`/);
 	assert.match(text, /no-steps has no run steps/);
 	assert.match(text, /bad-step has a step without a name/);

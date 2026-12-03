@@ -121,7 +121,6 @@ const node = (script) => ["node", "-e", script];
 const job = (id, over = {}) => ({
 	id,
 	ci: [`ci.yml#${id}`],
-	tier: "quick",
 	always: true,
 	run: [{ name: id, cmd: node("") }],
 	...over,
@@ -136,35 +135,32 @@ test("a path ending in / matches what is under it; any other path matches only i
 	assert.ok(!matchesPath("pnpm-lock.yaml.bak", "pnpm-lock.yaml"));
 });
 
-test("selection: always jobs, path matches, quick before full, GitHub-only never", () => {
+test("selection: always jobs, path matches, jobs without Docker first, GitHub-only never", () => {
 	const jobs = [
-		job("full-a", { tier: "full", always: false, paths: ["a/"] }),
+		job("image-a", { always: false, paths: ["a/"], needs: { docker: true } }),
 		job("lint"),
-		job("quick-b", { always: false, paths: ["b/"] }),
+		job("test-a", { always: false, paths: ["a/"] }),
+		job("test-b", { always: false, paths: ["b/"] }),
 		{ id: "gh", ci: ["x.yml#gh"], githubOnly: "reason" },
 	];
 	const files = ["a/x.ts", "c/y.ts"];
-	const quick = selectJobs(jobs, { tier: "quick", files });
 	assert.deepEqual(
-		quick.map((s) => s.job.id),
-		["lint"],
-	);
-	const full = selectJobs(jobs, { tier: "full", files });
-	assert.deepEqual(
-		full.map((s) => [s.job.id, s.reason, s.matched]),
+		selectJobs(jobs, { files }).map((s) => [s.job.id, s.reason, s.matched]),
 		[
 			["lint", "always", undefined],
-			["full-a", "changed", ["a/x.ts"]],
+			["test-a", "changed", ["a/x.ts"]],
+			["image-a", "changed", ["a/x.ts"]],
 		],
 	);
 });
 
-test("the real manifest: a bundler-only change runs the always jobs and bundler, not wallet-api, contracts or E2E", () => {
+test("the real manifest: a bundler-only change runs the always jobs, bundler and its image, not wallet-api, contracts or E2E", () => {
 	const files = ["services/bundler/src/rpc.ts"];
-	const ids = selectJobs(JOBS, { tier: "full", files }).map((s) => s.job.id);
+	const ids = selectJobs(JOBS, { files }).map((s) => s.job.id);
 	for (const always of JOBS.filter((j) => j.always))
 		assert.ok(ids.includes(always.id), always.id);
 	assert.ok(ids.includes("bundler"));
+	assert.ok(ids.includes("docker-bundler"));
 	for (const not of [
 		"wallet-api",
 		"forge",
@@ -174,15 +170,33 @@ test("the real manifest: a bundler-only change runs the always jobs and bundler,
 		"custom-example",
 	])
 		assert.ok(!ids.includes(not), not);
-	const quick = selectJobs(JOBS, { tier: "quick", files }).map((s) => s.job.id);
-	assert.ok(!quick.includes("bundler"));
 });
 
-test("the real manifest: every always job is quick, and the quick tier holds no Docker job", () => {
+test("the real manifest: policy, security-scan and release-integrity jobs are GitHub-only, and no job has a tier", () => {
+	for (const id of [
+		"dockerfile-policy",
+		"release-age-policy",
+		"pinned-versions",
+		"accepted-findings",
+		"ci-gate",
+		"dependency-audit",
+		"secret-scan",
+		"solidity-analysis",
+		"determinism",
+		"storage-layout",
+		"terraform",
+	])
+		assert.ok(JOBS.find((j) => j.id === id)?.githubOnly, id);
+	for (const j of JOBS) assert.equal(j.tier, undefined, j.id);
 	for (const j of JOBS.filter((j) => j.always))
-		assert.equal(j.tier, "quick", j.id);
-	for (const j of JOBS.filter((j) => j.tier === "quick"))
-		assert.ok(!j.needs?.docker, `${j.id} needs Docker but is quick`);
+		assert.ok(!j.needs?.docker, `${j.id} needs Docker but always runs`);
+	const steps = JOBS.flatMap((j) => j.run ?? []).map((s) => s.name);
+	for (const name of [
+		"Verify the DHI base signatures",
+		"Scan the image (Trivy)",
+		"Vulnerabilities are fixed or accepted",
+	])
+		assert.ok(!steps.includes(name), name);
 });
 
 // --- preflight -----------------------------------------------------------------------------------
@@ -511,25 +525,24 @@ test("a passing run stamps the tree; verify accepts it, also after an amended me
 	);
 	const tree = git(repo, "rev-parse", "HEAD^{tree}");
 	const stamp = readStamp(common, tree);
-	assert.equal(stamp.tier, "quick");
+	assert.equal(stamp.tier, undefined);
 	assert.equal(stamp.head, git(repo, "rev-parse", "HEAD"));
 	assert.equal(stamp.base, "origin/main");
-	assert.equal(stamp.version, 1);
+	assert.equal(stamp.version, 2);
 	assert.deepEqual(stamp.jobs, [{ id: "lint", status: "pass" }]);
 	assert.ok(
 		existsSync(
 			join(common, "pr-pipeline", "ci-local", "logs", tree, "lint.log"),
 		),
 	);
-	assert.equal(verify(repo, { tier: "quick" }).ok, true);
-	assert.equal(verify(repo, { tier: "full" }).ok, false);
+	assert.equal(verify(repo).ok, true);
 
 	git(repo, "commit", "-q", "--amend", "-m", "a better message");
-	assert.equal(verify(repo, { tier: "quick" }).ok, true);
+	assert.equal(verify(repo).ok, true);
 
 	commitFile(repo, "a.txt", "b\n");
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
-	assert.equal(verify(repo, { tier: "quick", rev: "HEAD~1" }).ok, true);
+	assert.equal(verify(repo).ok, false);
+	assert.equal(verify(repo, { rev: "HEAD~1" }).ok, true);
 });
 
 test("verify on the CLI: exit codes and --json", async () => {
@@ -537,25 +550,25 @@ test("verify on the CLI: exit codes and --json", async () => {
 	const missing = await runMain(repo, ["verify", "--json"]);
 	assert.equal(missing.code, 1);
 	const m = JSON.parse(missing.out);
-	assert.equal(m.missing.tier, "quick");
 	assert.equal(m.missing.tree, git(repo, "rev-parse", "HEAD^{tree}"));
 	const text = await runMain(repo, ["verify"]);
-	assert.match(
-		text.err,
-		/no passing quick-tier run.*Run: node scripts\/ci-local\.mjs --tier quick/,
-	);
+	assert.match(text.err, /no passing run.*Run: node scripts\/ci-local\.mjs$/);
 
-	await runMain(repo, ["--tier", "full"], {
-		jobs: [job("lint"), job("heavy", { tier: "full" })],
+	await runMain(repo, [], {
+		jobs: [job("lint"), job("heavy", { needs: { docker: true } })],
+		probes: okProbes(),
 	});
-	const ok = await runMain(repo, ["verify", "--tier", "quick", "--json"]);
+	const ok = await runMain(repo, ["verify", "--json"]);
 	assert.equal(ok.code, 0);
-	assert.equal(JSON.parse(ok.out).tier, "full");
+	assert.deepEqual(
+		JSON.parse(ok.out).jobs.map((j) => j.id),
+		["lint", "heavy"],
+	);
 	const bad = await runMain(repo, ["verify", "--rev", "no-such-rev"]);
 	assert.equal(bad.code, 2);
 });
 
-test("a full stamp satisfies quick, and a later quick run does not downgrade it", () => {
+test("a stamp from the tiered runner, or with a failed job, does not count", () => {
 	const common = mkdtempSync(join(tmpdir(), "ci-local-stamp-"));
 	const base = {
 		tree: "t1",
@@ -563,22 +576,15 @@ test("a full stamp satisfies quick, and a later quick run does not downgrade it"
 		base: "origin/main",
 		jobs: [{ id: "a", status: "pass" }],
 		at: "now",
-		version: 1,
+		version: 2,
 	};
-	writeStamp(common, { ...base, tier: "full" });
-	assert.ok(stampSatisfies(readStamp(common, "t1"), "quick", "t1"));
-	writeStamp(common, { ...base, tier: "quick" });
-	assert.equal(readStamp(common, "t1").tier, "full");
+	writeStamp(common, base);
+	assert.ok(stampSatisfies(readStamp(common, "t1"), "t1"));
+	assert.ok(!stampSatisfies(readStamp(common, "t1"), "t2"));
 	assert.ok(
-		!stampSatisfies(
-			{ ...base, tier: "quick", jobs: [{ id: "a", status: "fail" }] },
-			"quick",
-			"t1",
-		),
+		!stampSatisfies({ ...base, jobs: [{ id: "a", status: "fail" }] }, "t1"),
 	);
-	assert.ok(
-		!stampSatisfies({ ...base, tier: "quick", version: 2 }, "quick", "t1"),
-	);
+	assert.ok(!stampSatisfies({ ...base, tier: "full", version: 1 }, "t1"));
 	assert.ok(existsSync(stampPath(common, "t1")));
 });
 
@@ -588,7 +594,7 @@ test("a dirty tracked tree runs but is not stamped", async () => {
 	const r = await runMain(repo, [], { jobs: [job("lint")] });
 	assert.equal(r.code, 4);
 	assert.match(r.err, /will NOT be stamped/);
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+	assert.equal(verify(repo).ok, false);
 });
 
 test("a run that started dirty is not stamped, even when the tree is clean at the end", async () => {
@@ -609,7 +615,7 @@ test("a run that started dirty is not stamped, even when the tree is clean at th
 	const r = await runMain(repo, [], { jobs });
 	assert.equal(r.code, 4);
 	assert.match(r.err, /tracked tree was dirty/);
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+	assert.equal(verify(repo).ok, false);
 });
 
 test("a renamed file selects the jobs of its old path too", async () => {
@@ -626,7 +632,7 @@ test("a renamed file selects the jobs of its old path too", async () => {
 		jobs: [job("a", { always: false, paths: ["a/"] })],
 	});
 	assert.equal(r.code, 0);
-	assert.match(r.out, /quick\s+a\s+a\/x\.ts/);
+	assert.match(r.out, /\n\s+a\s+a\/x\.ts/);
 });
 
 test("an interrupt runs the current job's cleanup steps, stops the run and writes no stamp", async () => {
@@ -667,7 +673,7 @@ test("an interrupt runs the current job's cleanup steps, stops the run and write
 	assert.match(r.err, /interrupted\. No stamp written/);
 	assert.equal(existsSync(cleaned), true, "the after step ran");
 	assert.equal(existsSync(second), false, "the next job did not start");
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+	assert.equal(verify(repo).ok, false);
 });
 
 test("untracked files under the selected paths are warned about, and the run is still stamped", async () => {
@@ -706,7 +712,7 @@ test("a failing job names itself and its log, stops the run and writes no stamp"
 	assert.match(r.out, /lint error in a\.ts/);
 	assert.match(r.err, /lint failed\. No stamp written/);
 	assert.equal(existsSync(marker), false);
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+	assert.equal(verify(repo).ok, false);
 
 	const kept = await runMain(repo, ["--keep-going"], { jobs });
 	assert.equal(kept.code, 1);
@@ -736,11 +742,11 @@ test("a failed preflight runs nothing, writes no stamp and exits 3", async () =>
 	assert.match(r.out, /port 8545\s+in use by PID 99 \(anvil\)/);
 	assert.match(r.err, /Nothing ran, no stamp written/);
 	assert.equal(existsSync(marker), false);
-	assert.equal(verify(repo, { tier: "quick" }).ok, false);
+	assert.equal(verify(repo).ok, false);
 	assert.equal((await runMain(repo, ["--preflight"], { jobs })).code, 0);
 });
 
-test("--jobs N runs quick jobs in parallel", async () => {
+test("--jobs N runs the jobs without Docker in parallel", async () => {
 	const { dir, repo } = tempRepo();
 	// Each job marks that it started, then waits for all three marks: it passes only when the
 	// three run at the same time, so a serial run fails the first job (no timing assumptions).
@@ -778,7 +784,7 @@ test("a background process a step leaves behind is ended with the step", async (
 test("--list shows the selection and why", async () => {
 	const { repo } = tempRepo();
 	commitFile(repo, "b/x.ts", "x\n");
-	const r = await runMain(repo, ["--list", "--tier", "full"], {
+	const r = await runMain(repo, ["--list"], {
 		jobs: [
 			job("lint"),
 			job("b", { always: false, paths: ["b/"] }),
@@ -787,27 +793,24 @@ test("--list shows the selection and why", async () => {
 		],
 	});
 	assert.equal(r.code, 0);
-	assert.match(r.out, /quick\s+lint\s+always/);
-	assert.match(r.out, /quick\s+b\s+b\/x\.ts/);
+	assert.match(r.out, /\n\s+lint\s+always/);
+	assert.match(r.out, /\n\s+b\s+b\/x\.ts/);
 	assert.match(r.out, /Not selected.*: c/);
 	assert.match(r.out, /gh\s+why/);
 });
 
 test("arguments", () => {
-	assert.deepEqual(
-		parseArgs(["verify", "--tier", "full", "--rev", "abc", "--json"]),
-		{
-			command: "verify",
-			tier: "full",
-			base: null,
-			rev: "abc",
-			parallel: 1,
-			keepGoing: false,
-			verbose: false,
-			json: true,
-		},
-	);
-	assert.throws(() => parseArgs(["--tier", "medium"]), /quick or full/);
+	assert.deepEqual(parseArgs(["verify", "--rev", "abc", "--json"]), {
+		command: "verify",
+		base: null,
+		rev: "abc",
+		parallel: 1,
+		keepGoing: false,
+		verbose: false,
+		json: true,
+	});
+	assert.throws(() => parseArgs(["--tier", "full"]), /--tier is gone/);
+	assert.throws(() => parseArgs(["--tier=quick"]), /--tier is gone/);
 	assert.throws(() => parseArgs(["--jobs", "0"]), /positive/);
 	assert.throws(() => parseArgs(["--json"]), /verify/);
 });

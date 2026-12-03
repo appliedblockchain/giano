@@ -1,35 +1,36 @@
 #!/usr/bin/env node
 // Local CI runner (openspec: local-ci, pr-pipeline-guardrails design D1–D3).
 //
-//   node scripts/ci-local.mjs [--tier quick|full] [--base <branch>] [--jobs N] [--keep-going] [--verbose]
-//   node scripts/ci-local.mjs --list [--tier quick|full] [--base <branch>]
-//   node scripts/ci-local.mjs --preflight [--tier quick|full] [--base <branch>]
-//   node scripts/ci-local.mjs verify [--tier quick|full] [--rev <rev>] [--json]
+//   node scripts/ci-local.mjs [--base <branch>] [--jobs N] [--keep-going] [--verbose]
+//   node scripts/ci-local.mjs --list [--base <branch>]
+//   node scripts/ci-local.mjs --preflight [--base <branch>]
+//   node scripts/ci-local.mjs verify [--rev <rev>] [--json]
 //
 // Runs, before a push, the GitHub CI jobs that the branch's changes touch, with the commands the CI
 // jobs run (scripts/ci-local.jobs.mjs). A job is selected when it is `always`, or when a file
 // changed since the merge base with origin/<base> matches one of its paths. <base> is --base, else
-// the open PR's base branch (`gh pr view`), else main. The quick tier (the default) runs the
-// selected quick jobs; the full tier runs the selected quick and full jobs.
+// the open PR's base branch (`gh pr view`), else main. There are no tiers: local CI runs only the
+// checks that catch bugs and broken builds (lint, types, builds, tests, images, E2E); policy,
+// security-scan and release-integrity checks run on GitHub (openspec slim-local-ci).
 //
 // Before any job runs, the preflight checks what the selected jobs need (tools and their pinned
 // versions, a reachable Docker, registry logins, free ports, node_modules matching the lockfile,
 // submodules, declared variables) and lists every problem with its fix. Jobs run one after another
-// (quick first; --jobs N runs quick jobs N at a time), each step with a minimal environment, and the
+// (jobs without Docker first, --jobs N at a time, then the Docker jobs one by one), each step with a minimal environment, and the
 // first failure stops the run unless --keep-going. Logs go to
 // <git-common-dir>/pr-pipeline/ci-local/logs/<tree>/<job>.log.
 //
 // A passing run on a clean tracked tree writes the stamp
 // <git-common-dir>/pr-pipeline/ci-local/<tree>.json, keyed by HEAD's tree, so amending a message
-// keeps it. `verify` exits 0 when the revision's tree has a passing stamp of the tier (a full stamp
-// also counts as quick), and 1 otherwise. `/pr-pipeline status` and `publish-local-ci` use it.
+// keeps it. `verify` exits 0 when the revision's tree has a passing stamp, and 1 otherwise; a stamp
+// from the earlier tiered runner (version 1) does not count. `/pr-pipeline status` and `publish-local-ci` use it.
 //
 // Exit codes: 0 passed (and stamped), 1 a job failed (or verify found no stamp), 2 usage or git
 // error, 3 the preflight failed (nothing ran), 4 the jobs passed but no stamp was written because
 // the tracked tree was dirty or HEAD moved during the run, 130 interrupted (after the current
 // job's cleanup steps ran).
 //
-// Dependency-free, so a git hook can run it before `pnpm install`.
+// Dependency-free, so it runs before `pnpm install`.
 
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -48,9 +49,7 @@ import { arch, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const STAMP_VERSION = 1;
-export const TIERS = ["quick", "full"];
-const TIER_RANK = { quick: 1, full: 2 };
+export const STAMP_VERSION = 2;
 /** The variables a job gets from the developer's shell, whatever it declares. */
 export const BASE_ENV = ["PATH", "HOME", "TMPDIR", "LANG", "TERM"];
 export const ORBSTACK_SOCKET = join(".orbstack", "run", "docker.sock");
@@ -138,16 +137,19 @@ export const matchesPath = (file, path) =>
 
 export const isRunnable = (job) => !job.githubOnly;
 
+/** Whether a job needs Docker: such jobs run last, one at a time. */
+export const usesDocker = (job) => !!job.needs?.docker;
+
 /**
- * The jobs of a tier that the changed files select, quick jobs first, in manifest order, each with
- * why it was selected: "always", or the changed files that match its paths.
+ * The jobs that the changed files select, jobs without Docker first, each group in manifest order,
+ * each with why it was selected: "always", or the changed files that match its paths.
  */
-export function selectJobs(jobs, { tier = "quick", files = [] } = {}) {
-	if (!TIERS.includes(tier)) throw new Error(`unknown tier ${tier}`);
-	const inTier = (j) => isRunnable(j) && TIER_RANK[j.tier] <= TIER_RANK[tier];
+export function selectJobs(jobs, { files = [] } = {}) {
 	const selected = [];
-	for (const t of TIERS)
-		for (const job of jobs.filter((j) => inTier(j) && j.tier === t)) {
+	for (const docker of [false, true])
+		for (const job of jobs.filter(
+			(j) => isRunnable(j) && usesDocker(j) === docker,
+		)) {
 			if (job.always) {
 				selected.push({ job, reason: "always" });
 				continue;
@@ -530,29 +532,19 @@ export function readStamp(common, tree) {
 	}
 }
 
-/** True when the stamp is a passing run of `tier` or a higher tier for `tree`. */
-export function stampSatisfies(stamp, tier, tree) {
+/** True when the stamp is a passing run for `tree`, written by this runner (not a tiered one). */
+export function stampSatisfies(stamp, tree) {
 	return (
 		stamp != null &&
 		stamp.version === STAMP_VERSION &&
 		(tree === undefined || stamp.tree === tree) &&
-		TIER_RANK[stamp.tier] >= TIER_RANK[tier] &&
 		Array.isArray(stamp.jobs) &&
 		stamp.jobs.every((j) => j.status === "pass")
 	);
 }
 
-/**
- * Writes the stamp, unless the tree already has a passing stamp of a higher tier (a quick run after
- * a full one keeps the full stamp). Returns the stamp that is on disk afterwards.
- */
+/** Writes the stamp, replacing any earlier one for the tree. Returns it. */
 export function writeStamp(common, stamp) {
-	const existing = readStamp(common, stamp.tree);
-	if (
-		stampSatisfies(existing, stamp.tier, stamp.tree) &&
-		TIER_RANK[existing.tier] > TIER_RANK[stamp.tier]
-	)
-		return existing;
 	const file = stampPath(common, stamp.tree);
 	mkdirSync(dirname(file), { recursive: true });
 	const tmp = `${file}.${process.pid}.tmp`;
@@ -562,20 +554,20 @@ export function writeStamp(common, stamp) {
 }
 
 /**
- * Whether `rev`'s tree has a passing stamp of `tier`. Returns `{ ok, tier, rev, tree, stamp }`, or
+ * Whether `rev`'s tree has a passing stamp. Returns `{ ok, rev, tree, stamp }`, or
  * `{ ok: false, error }` when the revision does not resolve.
  */
-export function verify(cwd, { tier = "quick", rev = "HEAD" } = {}) {
+export function verify(cwd, { rev = "HEAD" } = {}) {
 	let tree;
 	let common;
 	try {
 		tree = treeOf(cwd, rev);
 		common = commonDir(cwd);
 	} catch (err) {
-		return { ok: false, tier, rev, error: err.message };
+		return { ok: false, rev, error: err.message };
 	}
 	const stamp = readStamp(common, tree);
-	return { ok: stampSatisfies(stamp, tier, tree), tier, rev, tree, stamp };
+	return { ok: stampSatisfies(stamp, tree), rev, tree, stamp };
 }
 
 // --- Running -------------------------------------------------------------------------------------
@@ -699,7 +691,7 @@ function tail(file, n = 30) {
 }
 
 /**
- * Runs the selected jobs: quick jobs `parallel` at a time, then full jobs one by one. Stops at the
+ * Runs the selected jobs: jobs without Docker `parallel` at a time, then Docker jobs one by one. Stops at the
  * first failure unless `keepGoing`. Resolves to the results in run order.
  */
 export async function runJobs(jobs, ctx) {
@@ -718,8 +710,8 @@ export async function runJobs(jobs, ctx) {
 		if (r.status === "fail" && !ctx.verbose) ctx.print(indent(tail(r.log)));
 	};
 	const runCtx = { ...ctx, cancelled };
-	const quick = jobs.filter((j) => j.tier === "quick");
-	const rest = jobs.filter((j) => j.tier !== "quick");
+	const quick = jobs.filter((j) => !usesDocker(j));
+	const rest = jobs.filter((j) => usesDocker(j));
 	const width = Math.max(1, ctx.parallel ?? 1);
 	let next = 0;
 	const worker = async () => {
@@ -755,7 +747,6 @@ const indent = (s) =>
 export function parseArgs(argv) {
 	const opts = {
 		command: "run",
-		tier: "quick",
 		base: null,
 		rev: "HEAD",
 		parallel: 1,
@@ -776,8 +767,10 @@ export function parseArgs(argv) {
 	};
 	while (args.length > 0) {
 		const a = args.shift();
-		if (a === "--tier") opts.tier = value(a);
-		else if (a.startsWith("--tier=")) opts.tier = a.slice(7);
+		if (a === "--tier" || a.startsWith("--tier="))
+			throw new Error(
+				"--tier is gone: local CI is one run of the jobs your changes touch (openspec slim-local-ci). Run it without --tier",
+			);
 		else if (a === "--base") opts.base = value(a);
 		else if (a === "--rev") opts.rev = value(a);
 		else if (a === "--jobs" || a === "-j") opts.parallel = Number(value(a));
@@ -789,8 +782,6 @@ export function parseArgs(argv) {
 		else if (a === "--help" || a === "-h") opts.command = "help";
 		else throw new Error(`unknown argument ${a}`);
 	}
-	if (!TIERS.includes(opts.tier))
-		throw new Error(`--tier must be quick or full, not ${opts.tier}`);
 	if (!Number.isInteger(opts.parallel) || opts.parallel < 1)
 		throw new Error("--jobs must be a positive integer");
 	if (opts.command !== "verify" && opts.json)
@@ -800,32 +791,22 @@ export function parseArgs(argv) {
 	return opts;
 }
 
-function formatList(selection, jobs, tier, print) {
+function formatList(selection, jobs, print) {
 	const selected = new Map(selection.map((s) => [s.job.id, s]));
-	print(`Selected for the ${tier} tier:`);
+	print("Selected:");
 	if (selection.length === 0) print("  (none)");
 	for (const { job, reason, matched } of selection) {
 		const why =
 			reason === "always"
 				? "always"
 				: `${matched[0]}${matched.length > 1 ? ` (+${matched.length - 1} more)` : ""}`;
-		print(`  ${job.tier.padEnd(5)}  ${job.id.padEnd(26)}  ${why}`);
+		print(`  ${job.id.padEnd(26)}  ${why}`);
 	}
-	const idle = jobs.filter(
-		(j) =>
-			isRunnable(j) &&
-			!selected.has(j.id) &&
-			TIER_RANK[j.tier] <= TIER_RANK[tier],
-	);
+	const idle = jobs.filter((j) => isRunnable(j) && !selected.has(j.id));
 	if (idle.length > 0)
 		print(
 			`Not selected (no changed file under their paths): ${idle.map((j) => j.id).join(", ")}`,
 		);
-	const later = jobs.filter(
-		(j) => isRunnable(j) && TIER_RANK[j.tier] > TIER_RANK[tier],
-	);
-	if (later.length > 0)
-		print(`Full tier only: ${later.map((j) => j.id).join(", ")}`);
 	const gh = jobs.filter((j) => !isRunnable(j));
 	if (gh.length > 0) {
 		print("GitHub only:");
@@ -834,9 +815,9 @@ function formatList(selection, jobs, tier, print) {
 }
 
 const HELP = `Usage:
-  ${SCRIPT} [--tier quick|full] [--base <branch>] [--jobs N] [--keep-going] [--verbose]
-  ${SCRIPT} --list | --preflight [--tier quick|full] [--base <branch>]
-  ${SCRIPT} verify [--tier quick|full] [--rev <rev>] [--json]`;
+  ${SCRIPT} [--base <branch>] [--jobs N] [--keep-going] [--verbose]
+  ${SCRIPT} --list | --preflight [--base <branch>]
+  ${SCRIPT} verify [--rev <rev>] [--json]`;
 
 /**
  * The CLI. `deps` replaces the manifest, the shell environment, the probes, the PR lookup and the
@@ -868,7 +849,6 @@ export async function main(argv, deps = {}) {
 						? r.stamp
 						: {
 								missing: {
-									tier: r.tier,
 									rev: r.rev,
 									tree: r.tree ?? null,
 									error: r.error,
@@ -879,12 +859,12 @@ export async function main(argv, deps = {}) {
 		else if (r.error) printErr(`local CI: ${r.error}`);
 		else if (r.ok)
 			print(
-				`local CI: ${r.rev} (tree ${r.tree.slice(0, 12)}) passed the ${r.stamp.tier} tier at ${r.stamp.at}.`,
+				`local CI: ${r.rev} (tree ${r.tree.slice(0, 12)}) passed at ${r.stamp.at}.`,
 			);
 		else
 			printErr(
-				`local CI: no passing ${r.tier}-tier run for ${r.rev} (tree ${r.tree.slice(0, 12)})` +
-					`${r.stamp ? `; its stamp is ${r.stamp.tier}-tier` : ""}. Run: ${SCRIPT} --tier ${r.tier}`,
+				`local CI: no passing run for ${r.rev} (tree ${r.tree.slice(0, 12)})` +
+					`${r.stamp && r.stamp.version !== STAMP_VERSION ? "; its stamp is from the earlier tiered runner" : ""}. Run: ${SCRIPT}`,
 			);
 		return r.ok ? 0 : r.error ? 2 : 1;
 	}
@@ -905,13 +885,13 @@ export async function main(argv, deps = {}) {
 		printErr(`local CI: ${err.message}`);
 		return 2;
 	}
-	const selection = selectJobs(jobs, { tier: opts.tier, files: change.files });
+	const selection = selectJobs(jobs, { files: change.files });
 	print(
-		`local CI, ${opts.tier} tier: ${change.files.length} files changed since ${change.ref} (${change.mergeBase.slice(0, 12)}), ${selection.length} jobs selected.`,
+		`local CI: ${change.files.length} files changed since ${change.ref} (${change.mergeBase.slice(0, 12)}), ${selection.length} jobs selected.`,
 	);
 
 	if (opts.command === "list") {
-		formatList(selection, jobs, opts.tier, print);
+		formatList(selection, jobs, print);
 		return 0;
 	}
 
@@ -1022,17 +1002,16 @@ export async function main(argv, deps = {}) {
 		);
 		return 4;
 	}
-	const stamp = writeStamp(common, {
+	writeStamp(common, {
 		tree,
 		head,
 		base: change.ref,
-		tier: opts.tier,
 		jobs: results.map((r) => ({ id: r.id, status: r.status })),
 		at: new Date().toISOString(),
 		version: STAMP_VERSION,
 	});
 	print(
-		`\nlocal CI: passed. Stamped tree ${tree.slice(0, 12)} as ${stamp.tier} tier: ${stampPath(common, tree)}`,
+		`\nlocal CI: passed. Stamped tree ${tree.slice(0, 12)}: ${stampPath(common, tree)}`,
 	);
 	return 0;
 }

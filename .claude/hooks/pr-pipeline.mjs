@@ -3,7 +3,7 @@
 //
 // Claude Code runs this script from .claude/settings.json:
 //   post-bash  PostToolUse, sync         `gh pr create` without --draft: tell the model to open a draft;
-//                                        a push: post the local-ci/<tier> commit status from the stamp
+//                                        a push: post the local-ci commit status from the stamp
 //   wait       PostToolUse, asyncRewake  `git push` / `arm ci`: wait for CI on the pushed commit
 //                                        `gh pr edit --add-reviewer @copilot` / `arm copilot`: wait for Copilot
 //                                        exit 0 = nothing to do (silent), exit 2 = wake the session (stderr)
@@ -17,7 +17,7 @@
 //   lock <PR> <stage> | unlock <PR> <stage>
 //   declined <PR>                        the developer said the PR is not done: stop suggesting finalize
 //   finalizing <PR> on|off               while on, green CI also wakes the session (to mark ready)
-//   publish-local-ci [rev]               post local-ci/<tier> for a pushed commit whose tree has a stamp
+//   publish-local-ci [rev]               post local-ci for a pushed commit whose tree has a stamp
 //
 // Hook input from a subagent (it carries agent_id) is ignored: its output would go to the subagent.
 // GIANO_PR_PIPELINE=off or the PR label ai-pipeline:off turns everything off. No dependencies.
@@ -628,12 +628,13 @@ export function pushTargets(args) {
 /**
  * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
  * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
- * without a result, so it is `cancelled`, not green. The `local-ci/*` statuses that a push posts
- * itself are not GitHub CI and never count: right after a push they may be the only checks.
+ * without a result, so it is `cancelled`, not green. The `local-ci` status that a push posts itself
+ * (and the `local-ci/quick` and `local-ci/full` of the earlier tiered runner) is not GitHub CI and
+ * never counts: right after a push it may be the only check.
  */
 export function ciState(all) {
 	const checks = all.filter(
-		(c) => !(!c.workflow && /^local-ci\//.test(c.name ?? "")),
+		(c) => !(!c.workflow && /^local-ci(\/|$)/.test(c.name ?? "")),
 	);
 	if (!checks.length) return { state: "none" };
 	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
@@ -1278,31 +1279,29 @@ function onPreBash(
 }
 
 /**
- * After a push, publish each pushed commit's local CI result as a commit status (D3):
- * `local-ci/quick`, and `local-ci/full` too when the tree has a full stamp.
+ * After a push, publish each pushed commit's local CI result as one informational `local-ci`
+ * commit status (openspec slim-local-ci D4). Only a stamp of the current runner (version 2) counts.
  */
 export function statusesFor(stamp) {
-	if (!stamp || !["quick", "full"].includes(stamp.tier)) return [];
+	if (stamp?.version !== 2) return [];
 	const jobs = (stamp.jobs ?? []).map((j) => j.id);
-	const description =
-		`Local ${stamp.tier} run passed: ${jobs.length} job(s)`.slice(0, 140);
-	return (stamp.tier === "full" ? ["quick", "full"] : ["quick"]).map(
-		(tier) => ({
-			context: `local-ci/${tier}`,
+	return [
+		{
+			context: "local-ci",
 			state: "success",
-			description,
-		}),
-	);
+			description: `Local run passed: ${jobs.length} job(s)`.slice(0, 140),
+		},
+	];
 }
 
 /** Time the post-bash hook may spend posting statuses, below its 30 s timeout in .claude/settings.json. */
 export const POST_BASH_BUDGET_MS = 20_000;
 
 /**
- * Post the local CI statuses of every commit a push in the command updated a branch to. Each step
- * stops at `deadline`, so the hook ends before Claude Code kills it; `local-ci/full`, which the ready
- * gate needs, is posted first. Returns one `{ sha, stamp, posted, failed }` per commit it looked at
- * (`stamp`: the tier found, or null; `failed`: `{ context, error }`), for `publish-local-ci`.
+ * Post the local CI status of every commit a push in the command updated a branch to. Each step
+ * stops at `deadline`, so the hook ends before Claude Code kills it. Returns one
+ * `{ sha, stamp, posted, failed }` per commit it looked at (`stamp`: whether a stamp was found;
+ * `failed`: `{ context, error }`), for `publish-local-ci`.
  */
 function postLocalCiStatus(
 	input,
@@ -1327,22 +1326,18 @@ function postLocalCiStatus(
 			const result = { sha, stamp: null, posted: [], failed: [] };
 			results.push(result);
 			let stamp = null;
-			for (const tier of ["full", "quick"]) {
-				if (left() < 1000) return results;
-				const r = spawnSync(
-					process.execPath,
-					[runner, "verify", "--tier", tier, "--rev", sha, "--json"],
-					{ cwd: where, encoding: "utf8", timeout: left() },
-				);
-				if (r.status === 0) {
-					try {
-						stamp = JSON.parse(r.stdout);
-					} catch {}
-					break;
-				}
-			}
-			result.stamp = stamp?.tier ?? null;
-			for (const st of statusesFor(stamp).reverse()) {
+			if (left() < 1000) return results;
+			const r = spawnSync(
+				process.execPath,
+				[runner, "verify", "--rev", sha, "--json"],
+				{ cwd: where, encoding: "utf8", timeout: left() },
+			);
+			if (r.status === 0)
+				try {
+					stamp = JSON.parse(r.stdout);
+				} catch {}
+			result.stamp = !!stamp;
+			for (const st of statusesFor(stamp)) {
 				if (left() < 1000) return results;
 				try {
 					run(
@@ -1550,8 +1545,8 @@ async function main([event, ...rest]) {
 	) {
 		const cwd = process.cwd();
 		if (event === "publish-local-ci") {
-			// Post local-ci/<tier> for a pushed commit whose tree has a stamp (default HEAD), e.g.
-			// after a full-tier run on a head an agent already pushed.
+			// Post local-ci for a pushed commit whose tree has a stamp (default HEAD), e.g. after a
+			// local run on a head an agent already pushed.
 			const rev = rest[0] ?? "HEAD";
 			const results = postLocalCiStatus(
 				{ cwd, tool_input: { command: `git push origin ${rev}:refs/heads/x` } },
@@ -1564,7 +1559,7 @@ async function main([event, ...rest]) {
 				);
 				return 1;
 			}
-			// The ready gate reads the PR's head: a status on any other commit does not count.
+			// The status is informational; on a commit that is not the PR's head it shows nowhere useful.
 			const pr = prView(null, cwd, 15_000);
 			if (pr && pr.headRefOid !== r.sha)
 				console.error(
@@ -1576,8 +1571,7 @@ async function main([event, ...rest]) {
 				);
 				return 1;
 			}
-			for (const c of r.posted)
-				console.log(`posted ${c} on ${short(r.sha)} (${r.stamp} stamp)`);
+			for (const c of r.posted) console.log(`posted ${c} on ${short(r.sha)}`);
 			for (const f of r.failed)
 				console.error(
 					`publish-local-ci: could not post ${f.context} on ${short(r.sha)}: ${f.error}`,

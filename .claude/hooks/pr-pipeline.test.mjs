@@ -460,6 +460,7 @@ describe("GitHub state decisions", () => {
 	});
 	it("does not count the local-ci statuses as GitHub CI", () => {
 		const local = [
+			{ bucket: "pass", name: "local-ci", workflow: "" },
 			{ bucket: "pass", name: "local-ci/quick", workflow: "" },
 			{ bucket: "pass", name: "local-ci/full", workflow: "" },
 		];
@@ -1045,7 +1046,7 @@ function fakeGh(prJson, comments = []) {
 const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
 else if (a[0] === "repo" && a[1] === "view") process.stdout.write("o/r\\n");
-else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success" }]]));
+else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write("{}");
 else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
 else if (a[0] === "api" && /\\/pulls\\/\\d+\\/files/.test(a.join(" "))) process.stdout.write(JSON.stringify([[{ filename: "a.txt" }]]));
 else { process.stderr.write("unexpected: " + a.join(" ")); process.exit(1); }
@@ -1482,15 +1483,15 @@ describe("pre-bash Copilot request marker", () => {
 });
 
 describe("publish-local-ci", () => {
-	/** A clone whose scripts/ci-local.mjs reports a `tier` stamp (null: none). */
-	function setup(tier) {
+	/** A clone whose scripts/ci-local.mjs reports a stamp of `version` (null: none). */
+	function setup(version) {
 		const { work } = repoWithRemote();
 		mkdirSync(join(work, "scripts"));
 		writeFileSync(
 			join(work, "scripts", "ci-local.mjs"),
-			`const t = process.argv[process.argv.indexOf("--tier") + 1];
-if (${JSON.stringify(tier)} === "full" || t === ${JSON.stringify(tier)}) {
-	process.stdout.write(JSON.stringify({ tier: ${JSON.stringify(tier)}, jobs: [] }));
+			`if (process.argv.includes("--tier")) process.exit(2);
+if (${JSON.stringify(version)} !== null) {
+	process.stdout.write(JSON.stringify({ version: ${JSON.stringify(version)}, jobs: [{ id: "lint", status: "pass" }] }));
 } else process.exit(1);
 `,
 		);
@@ -1510,13 +1511,20 @@ if (${JSON.stringify(tier)} === "full" || t === ${JSON.stringify(tier)}) {
 		labels: [],
 	});
 
-	it("says what it posted", () => {
-		const { work, head } = setup("full");
+	it("says what it posted: one local-ci status", () => {
+		const { work, head } = setup(2);
 		const r = publish(work, fakeGh(prOn(head)));
 		assert.equal(r.status, 0, r.stderr);
-		assert.match(r.stdout, /posted local-ci\/full/);
-		assert.match(r.stdout, /posted local-ci\/quick/);
+		assert.match(r.stdout, /^posted local-ci on /m);
+		assert.doesNotMatch(r.stdout, /local-ci\//);
 		assert.equal(r.stderr, "");
+	});
+
+	it("posts nothing for a stamp of the earlier tiered runner", () => {
+		const { work, head } = setup(1);
+		const r = publish(work, fakeGh(prOn(head)));
+		assert.equal(r.status, 1);
+		assert.equal(r.stdout, "");
 	});
 
 	it("fails when the commit has no stamp, and warns off the PR head", () => {
@@ -1528,7 +1536,7 @@ if (${JSON.stringify(tier)} === "full" || t === ${JSON.stringify(tier)}) {
 	});
 
 	it("fails when GitHub refuses the status", () => {
-		const { work, head } = setup("quick");
+		const { work, head } = setup(2);
 		const dir = mkdtempSync(join(tmpdir(), "refusing-gh-"));
 		writeFileSync(
 			join(dir, "gh"),
@@ -1541,7 +1549,7 @@ else { process.stderr.write("HTTP 422: No commit found for SHA"); process.exit(1
 		chmodSync(join(dir, "gh"), 0o755);
 		const r = publish(work, dir);
 		assert.equal(r.status, 1);
-		assert.match(r.stderr, /could not post local-ci\/quick .*HTTP 422/);
+		assert.match(r.stderr, /could not post local-ci .*HTTP 422/);
 	});
 });
 

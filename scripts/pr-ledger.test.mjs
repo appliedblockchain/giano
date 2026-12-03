@@ -26,7 +26,6 @@ import {
 	readiness,
 	renderLedger,
 	SUBSTANTIAL_LINES,
-	statusSucceeded,
 	sumNumstat,
 	validateEntry,
 } from "./pr-ledger.mjs";
@@ -542,8 +541,7 @@ const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
 const a = process.argv.slice(2);
 const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(s));
 const input = () => JSON.parse(fs.readFileSync(0, "utf8"));
-if (a[0] === "api" && a.join(" ").includes("/statuses")) { process.stdout.write(JSON.stringify([[{ context: "local-ci/full", state: "success", updated_at: "2026-12-02T10:00:00Z" }]])); }
-else if (a[0] === "api" && a.join(" ").includes("/pulls/7/files")) { process.stdout.write(JSON.stringify([[{ filename: "README.md" }]])); }
+if (a[0] === "api" && a.join(" ").includes("/pulls/7/files")) { process.stdout.write(JSON.stringify([[{ filename: "README.md" }]])); }
 else if (a[0] === "api" && a.includes("--paginate")) { process.stdout.write(JSON.stringify([s.comments])); }
 else if (a[0] === "api" && a.includes("PATCH")) { const id = Number(a.find((x) => x.includes("/comments/")).split("/").pop()); const c = s.comments.find((c) => c.id === id); c.body = input().body; c.updated_at = String(++s.clock); save(); }
 else if (a[0] === "api" && a.includes("POST")) { const c = { id: s.nextId++, body: input().body, author_association: "MEMBER", updated_at: String(++s.clock) }; s.comments.push(c); save(); process.stdout.write(JSON.stringify(c)); }
@@ -1162,14 +1160,23 @@ describe("security stage and local CI in readiness", () => {
 		assert.equal(r.ready, false);
 		assert.match(r.missing.join(), /security review: no security review/);
 	});
-	it("requires the local-ci/full status", () => {
-		const r = readiness([internal, security, copilot], {
-			head: A,
-			measure: small,
-			localCiFull: false,
-		});
-		assert.match(r.missing.join(), /local-ci\/full/);
-	});
+	it("does not need a local CI status (openspec slim-local-ci)", () =>
+		assert.equal(
+			readiness(
+				[
+					internal,
+					security,
+					copilot,
+					{ stage: "classify", sha: A, at, outcome: "two-way" },
+				],
+				{
+					head: A,
+					measure: small,
+					door: { door: "two-way", reasons: [] },
+				},
+			).ready,
+			true,
+		));
 	it("holds pending security decisions", () => {
 		const r = readiness(
 			[
@@ -1180,33 +1187,6 @@ describe("security stage and local CI in readiness", () => {
 			{ head: A, measure: small },
 		);
 		assert.match(r.missing.join(), /security: decisions are pending \(auth\)/);
-	});
-	it("reads the latest status per context", () => {
-		assert.equal(
-			statusSucceeded(
-				[
-					{
-						context: "local-ci/full",
-						state: "failure",
-						updated_at: "2026-12-01T00:00:00Z",
-					},
-					{
-						context: "local-ci/full",
-						state: "success",
-						updated_at: "2026-12-02T00:00:00Z",
-					},
-				],
-				"local-ci/full",
-			),
-			true,
-		);
-		assert.equal(
-			statusSucceeded(
-				[{ context: "local-ci/quick", state: "success" }],
-				"local-ci/full",
-			),
-			false,
-		);
 	});
 });
 

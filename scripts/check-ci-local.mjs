@@ -6,7 +6,7 @@
 // Every job of every workflow that runs on pull_request must be referenced by an entry of the local
 // CI manifest, either one that runs it locally or one marked `githubOnly` with a reason. Fails when a
 // job is neither, when an entry names a workflow or job that does not exist, and when an entry is
-// malformed (no `ci`, an unknown tier, no steps, a duplicate id).
+// malformed (no `ci`, a leftover tier, no steps, a duplicate id).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -83,8 +83,10 @@ export function checkManifestShape(jobs) {
 			if (job.run) errors.push(`${at} is githubOnly, so it has no run steps`);
 			continue;
 		}
-		if (job.tier !== "quick" && job.tier !== "full")
-			errors.push(`${at}: tier must be "quick" or "full"`);
+		if (job.tier !== undefined)
+			errors.push(
+				`${at}: tier is gone, local CI is one run (openspec slim-local-ci)`,
+			);
 		if (!job.always && (!Array.isArray(job.paths) || job.paths.length === 0))
 			errors.push(
 				`${at} is neither \`always\` nor has \`paths\`, so it never runs`,

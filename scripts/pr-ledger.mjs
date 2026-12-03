@@ -54,8 +54,6 @@ export const LABELS = {
 	copilot: "ai-review:copilot",
 	security: "ai-review:security",
 };
-/** The commit status a local full-tier CI run publishes (openspec pr-pipeline-guardrails, D3). */
-export const LOCAL_CI_FULL = "local-ci/full";
 
 // ---------------------------------------------------------------------------------------------
 // Ledger document
@@ -325,7 +323,6 @@ export function readiness(
 	{
 		head,
 		measure,
-		localCiFull = true,
 		door = { door: "two-way", reasons: [] },
 		humanReviewer = false,
 	},
@@ -339,10 +336,6 @@ export function readiness(
 	if (!internal.covered) missing.push(`internal review: ${internal.reason}`);
 	const security = coverage(entries, "security", { head, measure });
 	if (!security.covered) missing.push(`security review: ${security.reason}`);
-	if (!localCiFull)
-		missing.push(
-			`local CI: the head has no ${LOCAL_CI_FULL} status of success; run \`node scripts/ci-local.mjs --tier full\` on it and push`,
-		);
 	if (!door)
 		missing.push(
 			"merge danger: the head is not classified; run the merge-danger skill on it",
@@ -717,28 +710,6 @@ export function hasHumanReviewer({
 	);
 }
 
-/** Whether a commit has a commit status `context` with state success (latest per context). */
-export function statusSucceeded(statuses, context) {
-	const latestOf = (statuses ?? [])
-		.filter((s) => s.context === context)
-		.sort(
-			(a, b) =>
-				Date.parse(b.updated_at ?? b.created_at ?? 0) -
-				Date.parse(a.updated_at ?? a.created_at ?? 0),
-		)[0];
-	return latestOf?.state === "success";
-}
-
-function hasStatus(sha, context) {
-	const pages = ghJson([
-		"api",
-		"--paginate",
-		"--slurp",
-		`repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
-	]);
-	return statusSucceeded((pages ?? []).flat(), context);
-}
-
 function measureFor(pr, ledger, cwd = process.cwd()) {
 	const info = prInfo(pr);
 	tryGit(cwd, "fetch", "-q", "origin", info.baseRefName, info.headRefName);
@@ -860,7 +831,6 @@ function main(argv) {
 		const result = readiness(ledger.entries, {
 			head: info.headRefOid,
 			measure,
-			localCiFull: hasStatus(info.headRefOid, LOCAL_CI_FULL),
 			door: doorClassification(ledger.entries, info.headRefOid),
 			humanReviewer: hasHumanReviewer(
 				ghJson([

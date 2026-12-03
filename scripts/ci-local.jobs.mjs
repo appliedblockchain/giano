@@ -11,7 +11,6 @@
 // An entry:
 //   id          the local job's name (logs, stamps, --list)
 //   ci          the GitHub jobs it stands for, as "<workflow file>#<job id>"
-//   tier        "quick" (before every push) or "full" (before the PR leaves draft)
 //   always      selected whatever the branch changes
 //   paths       selected when a changed file equals one of these, or is under one ending in "/"
 //   needs       checked by the preflight before any job runs:
@@ -72,52 +71,13 @@ const anvil = (strict) => ({
 	strict,
 	hint: FOUNDRY_HINT,
 });
-const cast = {
-	name: "cast",
-	version: FOUNDRY,
-	strict: false,
-	hint: FOUNDRY_HINT,
-};
 const pnpm = {
 	name: "pnpm",
 	hint: "corepack enable (the version is package.json's packageManager)",
 };
 const bash = { name: "bash", hint: "install bash" };
-const gitleaks = {
-	name: "gitleaks",
-	version: "8.30.1",
-	versionArgs: ["version"],
-	strict: false,
-	hint: "download the v8.30.1 release binary of gitleaks/gitleaks from GitHub (check its sha256 against the release checksums file) and put it on PATH; brew install gitleaks also works, at its own version",
-};
-const trivy = {
-	name: "trivy",
-	version: "0.76.1",
-	strict: false,
-	hint: "download the v0.76.1 release binary of aquasecurity/trivy from GitHub and put it on PATH (docker.yml pins its sha256 values); brew install trivy also works, at its own version",
-};
-const cosign = {
-	name: "cosign",
-	version: "3.1.3",
-	versionArgs: ["version"],
-	strict: false,
-	hint: "download the v3.1.3 release binary of sigstore/cosign from GitHub and put it on PATH; brew install cosign also works, at its own version",
-};
-const slither = {
-	name: "slither",
-	version: "0.11.6",
-	strict: true,
-	hint: 'python3.12 -m venv "$HOME/.venvs/slither" && "$HOME/.venvs/slither/bin/pip" install --require-hashes -r packages/contracts/requirements-ci.txt, then add "$HOME/.venvs/slither/bin" to PATH',
-};
-const terraform = {
-	name: "terraform",
-	version: "1.11.4",
-	strict: false,
-	hint: "install Terraform 1.11.4 (tfenv install 1.11.4)",
-};
 const docker = { name: "docker", hint: "install OrbStack (or Docker Desktop)" };
 const curl = { name: "curl", hint: "install curl" };
-const jq = { name: "jq", hint: "install jq" };
 
 const ROOT_WS = ".";
 const EXAMPLE_WS = "services/custom-example";
@@ -131,32 +91,8 @@ const ROOT_INPUTS = [
 	".nvmrc",
 ];
 
-// Inputs of every image build: the build context's filter, the scan and the signature check.
-const IMAGE_INPUTS = [
-	".dockerignore",
-	".github/workflows/docker.yml",
-	"scripts/verify-dhi-bases.mjs",
-	"scripts/check-accepted-findings.mjs",
-	"security/accepted-findings.json",
-];
-
-// The contracts paths determinism.yml runs on (its `pull_request.paths`, as prefixes).
-const DETERMINISM_PATHS = [
-	"packages/contracts/src/",
-	"packages/contracts/foundry.toml",
-	"packages/contracts/remappings.txt",
-	"packages/contracts/package.json",
-	"packages/contracts/releases/",
-	"packages/contracts/deploy/",
-	"packages/contracts/vendor/",
-	"packages/contracts/fixtures/",
-	"packages/contracts/scripts/check-determinism.ts",
-	"packages/contracts/scripts/release.ts",
-	"packages/contracts/scripts/generate-releases.ts",
-	"packages/contracts/release-fingerprints.ts",
-	"packages/contracts/release-code.ts",
-	".github/workflows/determinism.yml",
-];
+// Inputs of every image build: the build context's filter and the workflow that builds it.
+const IMAGE_INPUTS = [".dockerignore", ".github/workflows/docker.yml"];
 
 // The ports deploy/docker-compose.e2e.yml publishes (with the `portless` profile's port-80
 // relay), and the ones Playwright's fixtures listen on (e2e/origins.mjs).
@@ -175,10 +111,8 @@ const E2E_COMPOSE = [
 ];
 
 /**
- * One docker.yml `build` leg, for the host's own architecture: verify the DHI bases, build the
- * image, scan it with Trivy and check the findings against the register. CI builds to a tar with
- * build-push-action; locally the image is loaded and saved to the same tar, which works with any
- * buildx driver.
+ * The build of one docker.yml `build` leg, for the host's own architecture (openspec slim-local-ci
+ * D1). The DHI signature check, the Trivy scan and the findings check run on GitHub only.
  */
 function image({ name, dockerfile, paths, secret }) {
 	const tag = `giano-local/${name}:ci-local`;
@@ -187,10 +121,9 @@ function image({ name, dockerfile, paths, secret }) {
 	return {
 		id: `docker-${name.replace(/^giano-/, "")}`,
 		ci: ["docker.yml#build"],
-		tier: "full",
 		paths: [...paths, ...IMAGE_INPUTS],
 		needs: {
-			tools: [docker, cosign, trivy, bash],
+			tools: [docker, bash],
 			docker: true,
 			logins: ["dhi.io"],
 			...(secret
@@ -204,37 +137,10 @@ function image({ name, dockerfile, paths, secret }) {
 					}
 				: {}),
 		},
-		env: { IMAGE: name },
 		run: [
-			step("Verify the DHI base signatures", [
-				"node",
-				"scripts/verify-dhi-bases.mjs",
-				dockerfile,
-			]),
 			sh(
-				"Build the image for the scan",
-				`docker buildx build --platform "linux/$NATIVE_ARCH" -f ${dockerfile} --provenance=false --sbom=false ${secretArgs} --load -t ${tag} .
-docker save -o "$RUNNER_TEMP/image.tar" ${tag}`,
-			),
-			sh(
-				"Scan the image (Trivy)",
-				`mkdir -p "$RUNNER_TEMP/trivy-run" && cd "$RUNNER_TEMP/trivy-run"
-if env | grep -q '^TRIVY_'; then
-  echo "::error::a TRIVY_ environment variable is set; it would change the scan"
-  exit 1
-fi
-trivy image --input "$RUNNER_TEMP/image.tar" \\
-  --config "" --ignorefile "" \\
-  --scanners vuln --pkg-types os,library \\
-  --db-repository mirror.gcr.io/aquasec/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2 \\
-  --java-db-repository mirror.gcr.io/aquasec/trivy-java-db:1,public.ecr.aws/aquasecurity/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1 \\
-  --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-version-check --no-progress \\
-  --format json --output "$RUNNER_TEMP/trivy-$IMAGE-$NATIVE_ARCH.json"`,
-			),
-			sh(
-				"Vulnerabilities are fixed or accepted",
-				`node scripts/check-accepted-findings.mjs --tool trivy --image "$IMAGE" \\
-  --report "$RUNNER_TEMP/trivy-$IMAGE-$NATIVE_ARCH.json"`,
+				"Build the image",
+				`docker buildx build --platform "linux/$NATIVE_ARCH" -f ${dockerfile} --provenance=false --sbom=false ${secretArgs} --load -t ${tag} .`,
 			),
 		],
 		after: [
@@ -247,11 +153,10 @@ trivy image --input "$RUNNER_TEMP/image.tar" \\
 
 /** @type {Array<Record<string, any>>} */
 export const JOBS = [
-	// ---- ci.yml: quick tier -----------------------------------------------------------------------
+	// ---- ci.yml: lint, builds, unit tests -----------------------------------------------------------------------
 	{
 		id: "lint",
 		ci: ["ci.yml#packages"],
-		tier: "quick",
 		always: true,
 		needs: { tools: [pnpm], workspaces: [ROOT_WS] },
 		run: [
@@ -267,7 +172,6 @@ export const JOBS = [
 	{
 		id: "packages",
 		ci: ["ci.yml#packages"],
-		tier: "quick",
 		paths: [
 			...ROOT_INPUTS,
 			"packages/",
@@ -340,83 +244,35 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	{
 		id: "dockerfile-policy",
 		ci: ["ci.yml#dockerfile-policy"],
-		tier: "quick",
-		always: true,
-		run: [
-			step("Policy check unit tests", [
-				"node",
-				"--test",
-				"scripts/check-dockerfiles.test.mjs",
-			]),
-			step("Check every published Dockerfile", [
-				"node",
-				"scripts/check-dockerfiles.mjs",
-			]),
-		],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "release-age-policy",
 		ci: ["ci.yml#release-age-policy"],
-		tier: "quick",
-		always: true,
-		needs: { workspaces: [ROOT_WS] },
-		run: [
-			step("Policy check unit tests", [
-				"node",
-				"--test",
-				"scripts/check-release-age.test.mjs",
-			]),
-			step("Check both workspaces, every workflow and Dockerfile", [
-				"node",
-				"scripts/check-release-age.mjs",
-				"--registry",
-			]),
-		],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "pinned-versions",
 		ci: ["ci.yml#pinned-versions"],
-		tier: "quick",
-		always: true,
-		run: [
-			step("Pin check unit tests", [
-				"node",
-				"--test",
-				"scripts/check-pinned-versions.test.mjs",
-			]),
-			step("Stale-pins report unit tests", [
-				"node",
-				"--test",
-				"scripts/check-stale-pins.test.mjs",
-			]),
-			step("Check every manifest and override", [
-				"node",
-				"scripts/check-pinned-versions.mjs",
-			]),
-		],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "accepted-findings",
 		ci: ["ci.yml#accepted-findings"],
-		tier: "quick",
-		always: true,
-		run: [
-			step("Register check unit tests", [
-				"node",
-				"--test",
-				"scripts/check-accepted-findings.test.mjs",
-			]),
-			step("Check the register, the tool configs and the contract sources", [
-				"node",
-				"scripts/check-accepted-findings.mjs",
-			]),
-		],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "pr-pipeline",
 		ci: ["ci.yml#pr-pipeline"],
-		tier: "quick",
-		always: true,
+		paths: [
+			".claude/hooks/",
+			"scripts/pr-ledger.mjs",
+			"scripts/pr-ledger.test.mjs",
+		],
 		run: [
 			step("Ledger unit tests", [
 				"node",
@@ -433,8 +289,14 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	{
 		id: "ci-local-manifest",
 		ci: ["ci.yml#ci-local"],
-		tier: "quick",
-		always: true,
+		// The unit tests only: the check that every pull_request job is mapped runs on GitHub.
+		paths: [
+			"scripts/ci-local.mjs",
+			"scripts/ci-local.jobs.mjs",
+			"scripts/ci-local.test.mjs",
+			"scripts/check-ci-local.mjs",
+			"scripts/check-ci-local.test.mjs",
+		],
 		needs: { workspaces: [ROOT_WS] },
 		run: [
 			step("Local CI unit tests", [
@@ -443,104 +305,31 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 				"scripts/ci-local.test.mjs",
 				"scripts/check-ci-local.test.mjs",
 			]),
-			step("Every pull_request job is mapped or GitHub-only", [
-				"node",
-				"scripts/check-ci-local.mjs",
-			]),
 		],
 	},
 	{
 		id: "ci-gate",
-		// The gate's own checks. Its last step, which reads the other jobs' results, is GitHub's.
 		ci: ["ci.yml#ci-passed"],
-		tier: "quick",
-		always: true,
-		needs: { workspaces: [ROOT_WS] },
-		run: [
-			step("CI gate check unit tests", [
-				"node",
-				"--test",
-				"scripts/check-ci-gate.test.mjs",
-			]),
-			step("Every other job in ci.yml is in needs", [
-				"node",
-				"scripts/check-ci-gate.mjs",
-			]),
-		],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "dependency-audit",
 		ci: ["ci.yml#dependency-audit"],
-		tier: "quick",
-		always: true,
-		needs: { tools: [pnpm, bash] },
-		run: [
-			sh(
-				"Audit the root workspace",
-				`mkdir -p "$RUNNER_TEMP/reports"
-pnpm audit --json --registry https://registry.npmjs.org/ --config.https-proxy= --config.proxy= --ignore-pnpmfile > "$RUNNER_TEMP/reports/audit-root.json" || true`,
-			),
-			sh(
-				"Audit services/custom-example",
-				`pnpm audit --json --registry https://registry.npmjs.org/ --config.https-proxy= --config.proxy= --ignore-pnpmfile > "$RUNNER_TEMP/reports/audit-custom-example.json" || true`,
-				EXAMPLE_WS,
-			),
-			sh(
-				"Root workspace advisories are fixed or accepted",
-				`node scripts/check-accepted-findings.mjs --tool pnpm-audit --workspace . --report "$RUNNER_TEMP/reports/audit-root.json"`,
-			),
-			sh(
-				"services/custom-example advisories are fixed or accepted",
-				`node scripts/check-accepted-findings.mjs --tool pnpm-audit --workspace services/custom-example --report "$RUNNER_TEMP/reports/audit-custom-example.json"`,
-			),
-		],
+		githubOnly:
+			"security scan: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "secret-scan",
 		ci: ["ci.yml#secret-scan"],
-		tier: "quick",
-		always: true,
-		needs: { tools: [gitleaks, bash] },
-		run: [
-			sh(
-				"Scan the commits of this pull request",
-				`set -o pipefail
-mkdir -p "$RUNNER_TEMP/reports"
-git rev-list --count "$BASE_SHA..$HEAD_SHA" > /dev/null
-LOG_OPTS="--text --no-textconv --diff-merges=remerge $BASE_SHA..$HEAD_SHA"
-# shellcheck disable=SC2086
-adding=$(git log $LOG_OPTS --format='commit %H' --numstat |
-  awk '$1 == "commit" { c = $2; next } $1 ~ /^[0-9]+$/ && $1 > 0 && !(c in seen) { seen[c] = 1; n++ } END { print n + 0 }')
-if ! gitleaks git . --config .gitleaks.toml --log-opts="$LOG_OPTS" \\
-    --redact --ignore-gitleaks-allow --no-banner --no-color \\
-    --report-format json --report-path "$RUNNER_TEMP/reports/gitleaks.json" \\
-    --exit-code 0 2> "$RUNNER_TEMP/gitleaks.log"; then
-  cat "$RUNNER_TEMP/gitleaks.log"
-  exit 1
-fi
-cat "$RUNNER_TEMP/gitleaks.log"
-scanned=$(grep -oE '[0-9]+ commits scanned' "$RUNNER_TEMP/gitleaks.log" | cut -d' ' -f1 || true)
-if grep -qE '^[^ ]+ (ERR|FTL) ' "$RUNNER_TEMP/gitleaks.log"; then
-  echo "::error::gitleaks logged an error, so it may not have scanned every commit"
-  exit 1
-fi
-if [ -z "$scanned" ] || [ "$scanned" -lt "$adding" ]; then
-  echo "::error::gitleaks scanned \${scanned:-no} commits, but $adding commits of the pull request add lines"
-  exit 1
-fi`,
-			),
-			sh(
-				"Secrets are fixed or accepted",
-				`node scripts/check-accepted-findings.mjs --tool gitleaks --report "$RUNNER_TEMP/reports/gitleaks.json"`,
-			),
-		],
+		githubOnly:
+			"security scan: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 
-	// ---- ci.yml: full tier ------------------------------------------------------------------------
+	// ---- ci.yml: services and contracts ------------------------------------------------------------------------
 	{
 		id: "wallet-api",
 		ci: ["ci.yml#wallet-api"],
-		tier: "full",
 		paths: [
 			...ROOT_INPUTS,
 			"services/wallet-api/",
@@ -560,7 +349,6 @@ fi`,
 	{
 		id: "bundler",
 		ci: ["ci.yml#bundler"],
-		tier: "full",
 		paths: [
 			...ROOT_INPUTS,
 			"services/bundler/",
@@ -584,7 +372,6 @@ fi`,
 	{
 		id: "custom-example",
 		ci: ["ci.yml#custom-example"],
-		tier: "full",
 		paths: ["services/custom-example/"],
 		// CI installs it with a GitHub Packages token first; locally the preflight checks that
 		// services/custom-example is installed from its own lockfile.
@@ -594,7 +381,6 @@ fi`,
 	{
 		id: "generated-drift",
 		ci: ["ci.yml#generated-drift"],
-		tier: "full",
 		paths: [...ROOT_INPUTS, "packages/contracts/"],
 		needs: {
 			tools: [pnpm, forge],
@@ -628,7 +414,6 @@ fi`,
 	{
 		id: "forge",
 		ci: ["ci.yml#forge"],
-		tier: "full",
 		paths: [...ROOT_INPUTS, "packages/contracts/"],
 		needs: { tools: [forge], workspaces: [ROOT_WS], submodules: true },
 		run: [step("forge test", ["forge", "test", "-vvv"], "packages/contracts")],
@@ -642,151 +427,30 @@ fi`,
 	{
 		id: "solidity-analysis",
 		ci: ["ci.yml#solidity-analysis"],
-		tier: "full",
-		paths: [
-			"packages/contracts/src/",
-			"packages/contracts/foundry.toml",
-			"packages/contracts/remappings.txt",
-			"packages/contracts/slither.config.json",
-			"packages/contracts/requirements-ci.txt",
-			"security/accepted-findings.json",
-		],
-		needs: {
-			tools: [forge, slither, bash],
-			workspaces: [ROOT_WS],
-			submodules: true,
-		},
-		run: [
-			sh(
-				"Slither",
-				`mkdir -p "$RUNNER_TEMP/reports"
-rm -f "$RUNNER_TEMP/reports/slither.json" "$RUNNER_TEMP/reports/slither.sarif"
-slither . --config-file slither.config.json --json "$RUNNER_TEMP/reports/slither.json" --sarif "$RUNNER_TEMP/reports/slither.sarif" || true`,
-				"packages/contracts",
-			),
-			sh(
-				"Slither High findings are fixed or accepted",
-				`node scripts/check-accepted-findings.mjs --tool slither --report "$RUNNER_TEMP/reports/slither.json"`,
-			),
-		],
+		githubOnly:
+			"security scan: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 
-	// ---- determinism.yml (full tier, its own paths) -----------------------------------------------
+	// ---- determinism.yml (GitHub only) -----------------------------------------------
 	{
 		id: "determinism",
 		ci: ["determinism.yml#canonical"],
-		tier: "full",
-		paths: DETERMINISM_PATHS,
-		needs: {
-			tools: [pnpm, forge, anvil(true), cast, bash],
-			workspaces: [ROOT_WS],
-			submodules: true,
-			ports: [8545],
-		},
-		run: [
-			pnpmFilter("contracts", "test:deploy:integration"),
-			step(
-				"Unreleased contract changes (informational)",
-				["pnpm", "release:status"],
-				"packages/contracts",
-			),
-			step(
-				"Every release reproduces from its standard-JSON input with plain solc",
-				["pnpm", "release:verify"],
-				"packages/contracts",
-			),
-			step(
-				"Release compilation reports every immutable",
-				["pnpm", "test:releases"],
-				"packages/contracts",
-			),
-			sh(
-				"release-fingerprints.ts matches the releases",
-				`pnpm gen:releases
-git diff --exit-code release-fingerprints.ts`,
-				"packages/contracts",
-			),
-			step(
-				"Every configured class deployer lands on its CREATE3 addresses",
-				["pnpm", "check:determinism"],
-				"packages/contracts",
-			),
-			// The background anvil is in the step's process group, which the runner kills when the
-			// step ends.
-			sh(
-				"The deploy CLI deploys every core contract and fixture, then re-runs as a no-op",
-				`anvil --host 127.0.0.1 --chain-id 31337 > "$RUNNER_TEMP/anvil.log" 2>&1 &
-for i in $(seq 1 50); do cast chain-id --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1 && break; sleep 0.2; done
-pnpm local:deploy
-pnpm local:deploy | tee "$RUNNER_TEMP/second-run.log"
-if grep -E '^\\s+\\+ ' "$RUNNER_TEMP/second-run.log"; then
-  echo "the second run deployed something; the deploy CLI is not idempotent"
-  exit 1
-fi
-node --input-type=module -e "
-  import fs from 'node:fs';
-  const devnet = JSON.parse(fs.readFileSync('../../e2e/devnet/addresses.json', 'utf8'));
-  const { contracts } = JSON.parse(fs.readFileSync('deployments/31337.json', 'utf8'));
-  const pairs = [['factory', 'factory'], ['walletImplementation', 'implementation'], ['paymasterProxy', 'sponsorshipPaymaster'], ['paymasterImplementation', 'sponsorshipPaymasterImplementation'], ['testErc20', 'testErc20'], ['testPaymaster', 'testPaymaster']];
-  for (const [key, field] of pairs) {
-    const c = contracts[key];
-    if (c.address.toLowerCase() !== devnet[field].toLowerCase()) { console.error('DETERMINISM FAILURE:', key, c.address, 'is not the devnet', field, devnet[field]); process.exit(1); }
-    if (!c.deterministic || !c.fingerprint) { console.error('DETERMINISM FAILURE:', key, 'is not recorded as deterministic release code'); process.exit(1); }
-    console.log('OK', key, c.address, c.release, c.fingerprint);
-  }
-  const fixture = contracts.privateTestErc20;
-  const artifact = JSON.parse(fs.readFileSync('fixtures/private-test-erc20.json', 'utf8'));
-  if (!fixture?.deterministic || fixture.release !== 'fixture' || fixture.fingerprint !== artifact.fingerprint) { console.error('DETERMINISM FAILURE: privateTestErc20 is not recorded as the deterministic fixture artifact', fixture); process.exit(1); }
-  console.log('OK privateTestErc20', fixture.address, fixture.release, fixture.fingerprint);
-"`,
-				"packages/contracts",
-			),
-		],
+		githubOnly:
+			"release-integrity check: GitHub runs it on every push that touches its paths; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
 		id: "storage-layout",
 		ci: ["determinism.yml#storage-layout"],
-		tier: "full",
-		paths: DETERMINISM_PATHS,
-		needs: { tools: [pnpm, forge], workspaces: [ROOT_WS], submodules: true },
-		run: [
-			step(
-				"Storage layout matches the committed snapshot",
-				["pnpm", "storage:check"],
-				"packages/contracts",
-			),
-		],
+		githubOnly:
+			"release-integrity check: GitHub runs it on every push that touches its paths; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 
 	// ---- terraform-check.yml ----------------------------------------------------------------------
 	{
 		id: "terraform",
 		ci: ["terraform-check.yml#check"],
-		tier: "full",
-		paths: ["infra/", ".github/workflows/terraform-check.yml"],
-		needs: { tools: [terraform, jq, bash] },
-		run: [
-			step(
-				"terraform init",
-				["terraform", "init", "-backend=false", "-input=false"],
-				"infra/iac",
-			),
-			step(
-				"terraform fmt",
-				["terraform", "fmt", "-check", "-recursive", "-diff"],
-				"infra/iac",
-			),
-			step("terraform validate", ["terraform", "validate"], "infra/iac"),
-			sh(
-				"Validate infra/versions.json",
-				`jq -e 'has("dev") and has("stg") and has("prd")' infra/versions.json > /dev/null
-tag=$(jq -er '.dev' infra/versions.json)
-[[ "$tag" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "::error::infra/versions.json .dev must be a 40-character commit SHA, got '$tag'"
-  exit 1
-}`,
-			),
-		],
+		githubOnly:
+			"infrastructure check: GitHub runs it on every push that touches infra/; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 
 	// ---- e2e.yml ----------------------------------------------------------------------------------
@@ -796,7 +460,6 @@ tag=$(jq -er '.dev' infra/versions.json)
 		// so it does not need a fresh chain.
 		id: "e2e",
 		ci: ["e2e.yml#playwright"],
-		tier: "full",
 		// The stack also builds the bundler image, but a bundler-only change is covered by the
 		// bundler job's anvil integration suite and its image build (spec: "Change to one
 		// service"); GitHub runs E2E when the PR leaves draft.
@@ -813,22 +476,13 @@ tag=$(jq -er '.dev' infra/versions.json)
 			".github/workflows/e2e.yml",
 		],
 		needs: {
-			tools: [pnpm, docker, cosign, curl, bash],
+			tools: [pnpm, docker, curl, bash],
 			docker: true,
 			logins: ["dhi.io"],
 			ports: E2E_PORTS,
 			workspaces: [ROOT_WS, EXAMPLE_WS],
 		},
 		run: [
-			step("Verify the DHI base signatures", [
-				"node",
-				"scripts/verify-dhi-bases.mjs",
-				"services/wallet-api/Dockerfile",
-				"services/wallet-web/Dockerfile",
-				"services/paymaster-admin/Dockerfile",
-				"services/bundler/Dockerfile",
-				"services/silent-data-gateway/Dockerfile",
-			]),
 			// CI adds deploy/docker-compose.e2e.ci.yml, whose GitHub Actions cache only works on
 			// GitHub, and runs the proxy on port 80 under sudo; locally the `portless` profile's
 			// relay holds port 80 instead (e2e/README.md).
@@ -897,7 +551,7 @@ curl -fsS http://api.localhost/readyz`,
 			"a gate that reads the Playwright legs' results on GitHub; the local e2e job runs every leg",
 	},
 
-	// ---- docker.yml (full tier, native architecture only) -----------------------------------------
+	// ---- docker.yml (build only, native architecture) -----------------------------------------
 	{
 		id: "docker-setup",
 		ci: ["docker.yml#setup"],
