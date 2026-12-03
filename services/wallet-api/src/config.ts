@@ -11,7 +11,11 @@ import {
 	walletApiChainSchema,
 } from "@appliedblockchain/giano-contracts";
 import { z } from "zod";
-import { ENVIRONMENT_NAMES, resolveEnvironment } from "./environments.js";
+import {
+	ENVIRONMENT_NAMES,
+	type ReferenceConsole,
+	resolveEnvironment,
+} from "./environments.js";
 
 const addressSchema = z
 	.string()
@@ -127,6 +131,13 @@ const envSchema = z
 		 * init step, its bootstrap platform admins. The one piece of identity the image cannot know itself.
 		 */
 		GIANO_ENVIRONMENT: z.enum(ENVIRONMENT_NAMES),
+		/**
+		 * `reference` only: the console's hostname, and the platform admins the init step writes into an
+		 * empty table (comma-separated addresses). See `ReferenceConsole` in src/environments.ts.
+		 * Any other environment refuses to start if either is set.
+		 */
+		GIANO_CONSOLE_DOMAIN: z.string().optional(),
+		GIANO_BOOTSTRAP_ADMINS: z.string().optional(),
 		HOST: z.string().default("0.0.0.0"),
 		PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 		LOG_LEVEL: z
@@ -343,11 +354,27 @@ const envSchema = z
 		SPONSORSHIP_PAYMASTER_ADDRESS: addressSchema.optional(),
 		/**
 		 * Where the signing key lives. `hsm` asks a hardware-backed key service for each signature and
-		 * never sees the key; `local` holds it in this process and is refused outright for a production
+		 * never sees the key; `local` holds it in this process and is refused for a production
 		 * deployment, because this key authorises spending against customer funds and an environment
-		 * variable is the worst blast radius of the available options.
+		 * variable is the worst blast radius of the available options. The one exception is a
+		 * self-hosted install in a TEE (GIANO_KEY_CUSTODY below).
 		 */
 		SPONSORSHIP_SIGNER_KIND: z.enum(["hsm", "local"]).default("local"),
+		/**
+		 * Where this process itself runs, when that changes what a `local` key means. `tee`: wallet-api
+		 * runs inside a measured trusted execution environment (a TDX confidential VM, for example), and
+		 * the operator creates the key inside that VM and passes it to wallet-api there. The production
+		 * refusal of a `local` key then does not apply. Unset (or empty): no such claim, and the refusal
+		 * stands. Only GIANO_ENVIRONMENT=reference (a self-hosted install) accepts it: Giano's own
+		 * environments keep the refusal.
+		 *
+		 * wallet-api does not create the key, and cannot check the claim. Only the operator of the TEE
+		 * can make it true. Setting it on an ordinary host gives the key no protection at all.
+		 */
+		GIANO_KEY_CUSTODY: z
+			.enum(["tee", ""])
+			.optional()
+			.transform((v) => (v ? v : undefined)),
 		/** The HSM key resource name, or — for `local` only — a 32-byte hex private key. */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
@@ -548,6 +575,16 @@ const envSchema = z
 			});
 		}
 
+		try {
+			resolveEnvironment(env.GIANO_ENVIRONMENT, referenceConsole(env));
+		} catch (error) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["GIANO_ENVIRONMENT"],
+				message: (error as Error).message,
+			});
+		}
+
 		// GET /metrics exposes tenant slugs, signer key ids and refusal counters. Without a token it
 		// is open to anyone who can reach the port, so only a development deployment may omit it.
 		// Gated on the deployment class, like the signer-kind check below, not on NODE_ENV.
@@ -699,6 +736,20 @@ const envSchema = z
 			});
 		}
 
+		// GIANO_KEY_CUSTODY=tee is for a self-hosted install only: the operator creates the key inside
+		// a measured TEE and passes it to this process there. Refused elsewhere even with sponsorship
+		// off, so the value cannot sit unnoticed in one of Giano's own environments.
+		if (
+			env.GIANO_KEY_CUSTODY === "tee" &&
+			env.GIANO_ENVIRONMENT !== "reference"
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["GIANO_KEY_CUSTODY"],
+				message:
+					"applies only to GIANO_ENVIRONMENT=reference (a self-hosted install); Giano's own environments keep the production rule",
+			});
+		}
 		if (env.SPONSORSHIP_ENABLED) {
 			const anyPaymaster = env.GIANO_CHAINS
 				? env.GIANO_CHAINS.some(
@@ -732,16 +783,21 @@ const envSchema = z
 			// Gated on the deployment's class rather than on NODE_ENV: development and testnet may hold
 			// the key locally (on testnet the balances are worthless, and it is what lets the demo stack
 			// provision itself without a credential), and both of those can run as a production build.
+			//
+			// GIANO_KEY_CUSTODY=tee is the one exception, for a self-hosted install only (checked above,
+			// whether or not sponsorship is on).
 			if (
 				env.SPONSORSHIP_SIGNER_KIND === "local" &&
-				env.GIANO_DEPLOYMENT_CLASS === "production"
+				env.GIANO_DEPLOYMENT_CLASS === "production" &&
+				env.GIANO_KEY_CUSTODY !== "tee"
 			) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
 					path: ["SPONSORSHIP_SIGNER_KIND"],
 					message:
 						'must be "hsm" when GIANO_DEPLOYMENT_CLASS=production — a local key authorising spend against ' +
-						"customer funds has the worst blast radius of the available options",
+						"customer funds has the worst blast radius of the available options " +
+						"(a self-hosted install in a TEE may set GIANO_KEY_CUSTODY=tee)",
 				});
 			}
 			if (
@@ -881,9 +937,23 @@ const envSchema = z
 		return {
 			...env,
 			CHAINS,
-			ENVIRONMENT: resolveEnvironment(env.GIANO_ENVIRONMENT),
+			ENVIRONMENT: resolveEnvironment(
+				env.GIANO_ENVIRONMENT,
+				referenceConsole(env),
+			),
 		};
 	});
+
+/** The `reference` console values, in the shape `resolveEnvironment` takes. */
+function referenceConsole(env: {
+	GIANO_CONSOLE_DOMAIN?: string;
+	GIANO_BOOTSTRAP_ADMINS?: string;
+}): ReferenceConsole {
+	return {
+		consoleDomain: env.GIANO_CONSOLE_DOMAIN,
+		bootstrapAdmins: env.GIANO_BOOTSTRAP_ADMINS,
+	};
+}
 
 /**
  * The registry's deployment block for its sponsorship paymaster, when the chain uses that paymaster:

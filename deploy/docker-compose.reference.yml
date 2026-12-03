@@ -34,6 +34,10 @@ services:
     environment:
       DATABASE_URL: postgres://giano:${POSTGRES_PASSWORD}@postgres:5432/giano
       GIANO_ENVIRONMENT: reference
+      # Optional, the same values as wallet-api's below: the bootstrap platform admins are written
+      # only into an empty platform admins table.
+      GIANO_CONSOLE_DOMAIN: ${GIANO_CONSOLE_DOMAIN:-}
+      GIANO_BOOTSTRAP_ADMINS: ${GIANO_BOOTSTRAP_ADMINS:-}
 
   wallet-api:
     image: ghcr.io/appliedblockchain/giano-wallet-api:${GIANO_VERSION:-latest}
@@ -50,12 +54,21 @@ services:
       # the init service ran them
       RUN_MIGRATIONS: "false"
       # Which environment this is (services/wallet-api/src/environments.ts). `reference` has no
-      # platform console of Giano's, so no platform route is registered.
+      # platform console of Giano's, so no platform route is registered, unless you run your own:
       GIANO_ENVIRONMENT: reference
+      # Your own paymaster console: its hostname (no scheme, port or path), which becomes the
+      # platform admin sign-in (SIWE) domain, and the addresses of its first platform admins
+      # (comma-separated). Set both here and on `init`. Unset: no console, as above.
+      GIANO_CONSOLE_DOMAIN: ${GIANO_CONSOLE_DOMAIN:-}
+      GIANO_BOOTSTRAP_ADMINS: ${GIANO_BOOTSTRAP_ADMINS:-}
       # What this deployment IS, as distinct from how the image was built. Required, with no
       # default: it is what refuses an environment-variable sponsorship signing key, and a default
       # that happened to be permissive is exactly how such a key reaches production.
       GIANO_DEPLOYMENT_CLASS: ${GIANO_DEPLOYMENT_CLASS:-production}
+      # `tee` only when wallet-api runs inside a measured trusted execution environment, and you create
+      # the sponsorship key inside it: it lets a production deployment use SPONSORSHIP_SIGNER_KIND=local.
+      # wallet-api does not create the key. Never set it on an ordinary host.
+      GIANO_KEY_CUSTODY: ${GIANO_KEY_CUSTODY:-}
       # The peers allowed to set X-Forwarded-For: IPs, CIDRs, loopback, linklocal or uniquelocal,
       # never `true`. Name your TLS proxy and this project's Docker network (wallet-web's nginx
       # forwards /api from it). Unset, request.ip is the proxy's address, so every per-IP rate

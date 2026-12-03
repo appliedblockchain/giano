@@ -117,6 +117,7 @@ describe("loadConfig", () => {
 				chainType: "auto",
 				maxBlockRange: 2000n,
 				stateOverride: true,
+				lookupRpcUrl: undefined,
 			},
 		]);
 	});
@@ -160,6 +161,27 @@ describe("loadConfig", () => {
 			chainType: "op-stack",
 			maxBlockRange: 500n,
 		});
+	});
+
+	it("reads the lookups' own RPC when the section names one", () => {
+		const [resolved] = loadConfig(
+			env([
+				chain({
+					rpcUrl: "https://public-rpc:3002",
+					bundler: {
+						rpcUrl: "http://submission:8545",
+						lookupRpcUrl: "https://public-rpc:3002",
+					},
+				}),
+			]),
+		).chains;
+		expect(resolved).toMatchObject({
+			rpcUrl: "http://submission:8545",
+			lookupRpcUrl: "https://public-rpc:3002",
+		});
+		expect(() =>
+			loadConfig(env([chain({ bundler: { lookupRpcUrl: "not a url" } })])),
+		).toThrow(/GIANO_CHAINS: 0\.bundler\.lookupRpcUrl/);
 	});
 
 	it("skips chains whose bundler section disables it, and refuses a document that leaves it nothing", () => {

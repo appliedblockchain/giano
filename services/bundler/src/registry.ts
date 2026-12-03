@@ -41,6 +41,38 @@ export type ChainEntry = {
 
 export type ChainRegistry = ReturnType<typeof createChainRegistry>;
 
+/** The lookups' own client (bundler.lookupRpcUrl), or the submission client when there is none. */
+function lookupClient(config: ChainConfig, client: PublicClient): PublicClient {
+	if (
+		config.lookupRpcUrl === undefined ||
+		config.lookupRpcUrl === config.rpcUrl
+	)
+		return client;
+	return createPublicClient({
+		transport: http(config.lookupRpcUrl, { retryCount: 2, timeout: 30_000 }),
+	}) as PublicClient;
+}
+
+/**
+ * Why the lookups cannot read their own RPC, or undefined when they can. A lookup RPC on another
+ * chain would answer null for every user operation, so the chain waits instead of going ready.
+ */
+async function lookupRpcProblem(
+	lookup: PublicClient,
+	client: PublicClient,
+	chainId: number,
+): Promise<string | undefined> {
+	if (lookup === client) return undefined;
+	try {
+		const reported = await lookup.getChainId();
+		return reported === chainId
+			? undefined
+			: `the lookup RPC reports chain ${reported}`;
+	} catch {
+		return "the lookup RPC is unreachable";
+	}
+}
+
 export function createChainRegistry(options: {
 	chains: ChainConfig[];
 	executors: PrivateKeyAccount[];
@@ -81,12 +113,22 @@ export function createChainRegistry(options: {
 					);
 			} else {
 				const code = await client.getCode({ address: config.entryPoint });
-				if (
+				const canonical =
 					isEntryPointAddress(config.entryPoint) &&
-					isCanonicalEntryPointCode(code, config.chainId)
-				) {
+					isCanonicalEntryPointCode(code, config.chainId);
+				const lookup = lookupClient(config, client);
+				const lookupProblem = canonical
+					? await lookupRpcProblem(lookup, client, config.chainId)
+					: undefined;
+				if (canonical && !lookupProblem) {
 					const chainType = await resolveChainType(client, config.chainType);
-					entry.services = await build(config, client, chainType, chainLog);
+					entry.services = await build(
+						config,
+						client,
+						lookup,
+						chainType,
+						chainLog,
+					);
 					entry.status = "ready";
 					entry.waitingFor = undefined;
 					metrics.chainReady.set({ chain: String(config.chainId) }, 1);
@@ -96,13 +138,23 @@ export function createChainRegistry(options: {
 					);
 					return;
 				}
-				// A fresh devnet gets its contracts after `up`, so this is waited for rather than fatal.
-				entry.waitingFor = `canonical EntryPoint v0.9 missing or code mismatch at ${config.entryPoint}`;
-				if (attempt % 10 === 1)
-					chainLog.error(
-						{ entryPoint: config.entryPoint },
-						"canonical EntryPoint v0.9 unavailable; waiting",
-					);
+				if (lookupProblem) {
+					// The lookups would answer null or fail for every user operation: not ready.
+					entry.waitingFor = lookupProblem;
+					if (attempt % 10 === 1)
+						chainLog.error(
+							{ problem: lookupProblem },
+							"bundler.lookupRpcUrl is unusable; waiting",
+						);
+				} else {
+					// A fresh devnet gets its contracts after `up`, so this is waited for rather than fatal.
+					entry.waitingFor = `canonical EntryPoint v0.9 missing or code mismatch at ${config.entryPoint}`;
+					if (attempt % 10 === 1)
+						chainLog.error(
+							{ entryPoint: config.entryPoint },
+							"canonical EntryPoint v0.9 unavailable; waiting",
+						);
+				}
 			}
 		} catch (error) {
 			entry.waitingFor = "the RPC is unreachable";
@@ -123,6 +175,7 @@ export function createChainRegistry(options: {
 	const build = async (
 		config: ChainConfig,
 		client: PublicClient,
+		lookup: PublicClient,
 		chainType: ChainType,
 		chainLog: Logger,
 	): Promise<ChainServices> => {
@@ -170,7 +223,8 @@ export function createChainRegistry(options: {
 				stateOverride: config.stateOverride,
 			}),
 			lookup: createLookup({
-				client,
+				// The lookups answer users, so they read where users may read (bundler.lookupRpcUrl).
+				client: lookup,
 				chainId: config.chainId,
 				entryPoint: config.entryPoint,
 				maxBlockRange: config.maxBlockRange,

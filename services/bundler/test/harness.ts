@@ -165,6 +165,8 @@ export async function startBundler(
 		resubmitTimeoutMs?: number;
 		maxReplacements?: number;
 		extraChains?: ChainConfig[];
+		/** `bundler.lookupRpcUrl` for every devnet chain. Absent: the lookups read the devnet itself. */
+		lookupRpcUrl?: string;
 	} = {},
 ): Promise<Bundler> {
 	const list = Array.isArray(devnets) ? devnets : [devnets];
@@ -179,6 +181,7 @@ export async function startBundler(
 				entryPoint: devnet.entryPoint,
 				chainType: "default" as const,
 				maxBlockRange: 2000n,
+				lookupRpcUrl: options.lookupRpcUrl,
 			})),
 			...(options.extraChains ?? []),
 		],

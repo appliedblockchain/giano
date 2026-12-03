@@ -197,6 +197,62 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 		).toThrow(/must be "hsm" when GIANO_DEPLOYMENT_CLASS=production/);
 	});
 
+	it("accepts an in-process key in a self-hosted production install that runs in a TEE", () => {
+		const config = loadConfig(
+			env({
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_DEPLOYMENT_CLASS: "production",
+				GIANO_KEY_CUSTODY: "tee",
+			}),
+		);
+		expect(config.SPONSORSHIP_SIGNER_KIND).toBe("local");
+		expect(config.GIANO_KEY_CUSTODY).toBe("tee");
+	});
+
+	it("refuses GIANO_KEY_CUSTODY=tee on any environment but reference", () => {
+		for (const GIANO_ENVIRONMENT of ["test", "prd"])
+			expect(() =>
+				loadConfig(
+					env({
+						GIANO_ENVIRONMENT,
+						GIANO_DEPLOYMENT_CLASS: "production",
+						GIANO_KEY_CUSTODY: "tee",
+					}),
+				),
+			).toThrow(
+				/GIANO_KEY_CUSTODY: applies only to GIANO_ENVIRONMENT=reference/,
+			);
+	});
+
+	it("refuses GIANO_KEY_CUSTODY=tee outside reference with sponsorship off", () => {
+		expect(() =>
+			loadConfig(
+				env({
+					GIANO_ENVIRONMENT: "prd",
+					GIANO_DEPLOYMENT_CLASS: "production",
+					GIANO_KEY_CUSTODY: "tee",
+					SPONSORSHIP_ENABLED: "false",
+				}),
+			),
+		).toThrow(/GIANO_KEY_CUSTODY: applies only to GIANO_ENVIRONMENT=reference/);
+	});
+
+	it("treats an empty GIANO_KEY_CUSTODY as unset and still refuses the key", () => {
+		expect(() =>
+			loadConfig(
+				env({ GIANO_DEPLOYMENT_CLASS: "production", GIANO_KEY_CUSTODY: "" }),
+			),
+		).toThrow(/must be "hsm" when GIANO_DEPLOYMENT_CLASS=production/);
+	});
+
+	it("refuses an unknown GIANO_KEY_CUSTODY", () => {
+		expect(() =>
+			loadConfig(
+				env({ GIANO_DEPLOYMENT_CLASS: "production", GIANO_KEY_CUSTODY: "vm" }),
+			),
+		).toThrow(/GIANO_KEY_CUSTODY/);
+	});
+
 	it("accepts an in-process key on a testnet deployment", () => {
 		expect(
 			loadConfig(env({ GIANO_DEPLOYMENT_CLASS: "testnet" }))

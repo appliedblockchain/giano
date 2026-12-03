@@ -5,7 +5,7 @@
  *   pnpm deploy:cli core     --rpc <url> --role-admin <0x…> [--release vN] [paymaster options]
  *                            [--chain <profile> | --chain-config <file> | --network mainnet|testnet]
  *                            [--signed-rpc]   (sign every request with DEPLOYER_PRIVATE_KEY)
- *                            [--accept-unverified-implementation]
+ *                            [--accept-unverified-implementation] [--self-hosted]
  *   pnpm deploy:cli testing  --rpc <url> --holder <0x…> --owner <0x…> [--fund-eth <n>]
  *   pnpm deploy:cli test-token --rpc <url> [--holder <0x…>]      (--holder required to deploy)
  *       The test ERC-20 alone, for the reference dApp: allowed on the served testnets, never on a
@@ -46,7 +46,12 @@
  * mainnet `core` always refuses a deviation (an override, another key, a contract recorded
  * elsewhere): this command has no prompt, and nothing skips the typed confirmation, so a deviating
  * mainnet deployment goes through the guided wizard (deploy/guided.ts), which shows the deviations
- * and asks for it. On a non-local chain `--role-admin` must not be a deployer key. Without a key,
+ * and asks for it. `--self-hosted` is for an operator who deploys their own Giano for the one chain
+ * their install serves: DEPLOYER_PRIVATE_KEY becomes this chain's canonical deployer for the run
+ * (deploy/config.ts activateSelfHosted), so its own addresses are expected and no wizard is needed,
+ * on a mainnet too. Overrides and contracts recorded elsewhere are still deviations. `timelock` and
+ * `handoff` need no flag: they read the contracts from the record. On a non-local chain
+ * `--role-admin` must not be a deployer key. Without a key,
  * `core` and `testing` only verify: every contract must already be in place with a release's code,
  * and nothing is sent. An existing paymaster proxy must already be configured as `core` would
  * deploy it (implementation, ROLE_ADMIN, EntryPoint, no deployer holding ROLE_ADMIN); fees that
@@ -114,6 +119,7 @@ import {
 } from "../timelock";
 import {
 	activateRehearsal,
+	activateSelfHosted,
 	assertNetworkClass,
 	classDeployer,
 	DEPLOYERS,
@@ -164,6 +170,7 @@ import {
 	isContractAccount,
 	privateTestTokenProblem,
 	scanStartProblem,
+	selfHostedProblem,
 	testingProblem,
 	testTokenProblem,
 	timelockMismatch,
@@ -218,6 +225,8 @@ const { positionals, values } = parseArgs({
 		"penalty-bps": { type: "string" },
 		/** Accept a paymaster implementation read from Upgraded logs (header; deploy/plan.ts). */
 		"accept-unverified-implementation": { type: "boolean", default: false },
+		/** The signing key is this chain's own deployer: a single-chain, self-hosted install (deploy/config.ts activateSelfHosted). */
+		"self-hosted": { type: "boolean", default: false },
 		// testing
 		holder: { type: "string" },
 		owner: { type: "string" },
@@ -541,7 +550,6 @@ async function deployerContext({
 	const target = resolveNetwork(chainId, local);
 	// Before anything else: a record of another class means this run resolved the class wrongly.
 	const record = chainRecord(chainId, target);
-	const canonical = classDeployer(target.network);
 	let walletClient: WalletClient<Transport, Chain, Account> | undefined;
 	if (values.impersonate) {
 		localOnly(local, "--impersonate");
@@ -567,6 +575,19 @@ async function deployerContext({
 				`set DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
 			);
 	}
+	if (values["self-hosted"]) {
+		const problem = selfHostedProblem({
+			command,
+			local,
+			signer: walletClient?.account.address,
+		});
+		if (problem) throw new Error(problem);
+		activateSelfHosted(walletClient?.account.address as Address);
+		log(
+			`self-hosted: ${walletClient?.account.address} is this chain's own deployer; its CREATE3 addresses are the expected ones`,
+		);
+	}
+	const canonical = classDeployer(target.network);
 	// Without a key, the class's canonical deployer is who the addresses are derived from.
 	const deployer = walletClient?.account.address ?? canonical;
 	log(
@@ -679,6 +700,13 @@ function save(ctx: DeployContext): void {
 }
 
 async function main(): Promise<void> {
+	// Every command parses every option: refuse the flag here, or a command that never reaches
+	// deployerContext would ignore it without a word.
+	if (values["self-hosted"] && command !== "core")
+		throw new Error(
+			selfHostedProblem({ command, local: false }) ??
+				"--self-hosted is for `core` only",
+		);
 	switch (command) {
 		case "addresses": {
 			for (const network of ["mainnet", "testnet", "local"] as const) {
