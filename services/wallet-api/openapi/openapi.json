@@ -3111,6 +3111,91 @@
         }
       }
     },
+    "/v1/wallet/pending-additions/unsaved": {
+      "get": {
+        "tags": [
+          "wallet-management"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "additions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "publicKey": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "string"
+                              },
+                              "y": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "addedFrom": {
+                            "type": "object",
+                            "properties": {
+                              "device": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "browser": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "device",
+                              "browser"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "publicKey",
+                          "addedFrom"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "additions"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/wallet/pending-additions/{id}": {
       "get": {
         "tags": [

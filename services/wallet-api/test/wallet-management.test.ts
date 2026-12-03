@@ -811,6 +811,72 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 		);
 	});
 
+	it("lists a deposited key that was never bound, so it can be saved later, and drops it once bound", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("unsaved-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const unsaved = async (token: string) =>
+			(
+				(
+					await ctx.app.inject({
+						method: "GET",
+						url: "/v1/wallet/pending-additions/unsaved",
+						headers: authed(token),
+					})
+				).json() as {
+					additions: { id: string; publicKey: { x: string; y: string } }[];
+				}
+			).additions;
+		// An open slot holds no key yet.
+		expect(await unsaved(a.session.token)).toEqual([]);
+
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		// Saving failed and the slot expired since: it is still listed, and still bindable.
+		await ctx.db
+			.update(pendingAdditions)
+			.set({ expiresAt: sql`now() - interval '1 minute'` })
+			.where(eq(pendingAdditions.id, slot.id));
+		expect(await unsaved(a.session.token)).toEqual([
+			expect.objectContaining({ id: slot.id, publicKey }),
+		]);
+		// Another user never sees it.
+		const other = await register("unsaved-other", createAuthenticator());
+		expect(await unsaved(other.session.token)).toEqual([]);
+
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		expect(await unsaved(a.session.token)).toEqual([]);
+	});
+
+	it("does not list a declined slot as unsaved", async () => {
+		const a = await register("unsaved-declined-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		await fill(slot.claimCode, createAuthenticator());
+		await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/decline`,
+			headers: authed(a.session.token),
+			payload: { reason: "fingerprint-mismatch" },
+		});
+		const listed = await ctx.app.inject({
+			method: "GET",
+			url: "/v1/wallet/pending-additions/unsaved",
+			headers: authed(a.session.token),
+		});
+		expect(listed.statusCode).toBe(200);
+		expect((listed.json() as { additions: unknown[] }).additions).toEqual([]);
+	});
+
 	it("still refuses to bind an expired slot whose key the chain does not list", async () => {
 		const a = await register("late-unsigned-user", createAuthenticator());
 		const slot = await openSlot(a.session.token);

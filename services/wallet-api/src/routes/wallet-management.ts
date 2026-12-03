@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
-import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -299,6 +299,68 @@ export default async function walletManagementRoutes(
 				id: slot.id,
 				claimCode: slot.claimCode,
 				expiresAt: expiresAt.toISOString(),
+			};
+		},
+	);
+
+	/**
+	 * The passkeys this session's wallet holds a deposited key for but never bound: the owner
+	 * change may have reached the chain while saving it failed, and the user left the screen that
+	 * offered the retry. The owner list matches them to on-chain owners with no registry row and
+	 * offers to save them; `/complete` binds them, an expired slot included, once the chain
+	 * confirms the key. A key the chain does not list is never bound, so listing one grants nothing.
+	 */
+	app.get(
+		"/v1/wallet/pending-additions/unsaved",
+		{
+			preHandler: app.requireSession,
+			schema: {
+				tags: ["wallet-management"],
+				security: [{ session: [] }],
+				response: {
+					200: z.object({
+						additions: z.array(
+							z.object({
+								id: z.string(),
+								publicKey: z.object({ x: z.string(), y: z.string() }),
+								addedFrom: z.object({
+									device: z.string().nullable(),
+									browser: z.string().nullable(),
+								}),
+							}),
+						),
+					}),
+				},
+			},
+		},
+		async (request) => {
+			const session = requireSessionOf(request);
+			const rows = await db.query.pendingAdditions.findMany({
+				where: and(
+					eq(pendingAdditions.tenantId, session.tenantId),
+					eq(pendingAdditions.userId, session.userId),
+					eq(pendingAdditions.walletAddress, session.walletAddress),
+					inArray(pendingAdditions.status, ["filled", "expired"]),
+					isNotNull(pendingAdditions.credentialId),
+				),
+				orderBy: (table, { desc }) => [desc(table.createdAt)],
+				limit: 50,
+			});
+			return {
+				additions: rows.flatMap((row) =>
+					row.publicKeyX && row.publicKeyY
+						? [
+								{
+									id: row.id,
+									publicKey: { x: row.publicKeyX, y: row.publicKeyY },
+									addedFrom: {
+										device: row.addedDevice,
+										browser: row.addedBrowser,
+									},
+								},
+							]
+						: [],
+				),
 			};
 		},
 	);
