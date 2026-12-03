@@ -12,8 +12,9 @@
 //   pre-bash   PreToolUse, sync          `gh pr ready`: deny until the reviews cover the head (ledger);
 //                                        this gate fails closed. Pushes are never gated.
 // Agents and the pipeline skill call it directly:
-//   arm <ci|copilot> <PR>                a no-op the `wait` hook recognises; how a subagent's push or
-//                                        Copilot request gets a wait in the main session (D1)
+//   arm <ci|copilot> <PR> [--sha <SHA>]  a no-op the `wait` hook recognises; how a subagent's push or
+//                                        Copilot request gets a wait in the main session (D1).
+//                                        --sha: the full SHA pushed (else GitHub's head at arm time)
 //   lock <PR> <stage> | unlock <PR> <stage>
 //   declined <PR>                        the developer said the PR is not done: stop suggesting finalize
 //   finalizing <PR> on|off               while on, green CI also wakes the session (to mark ready)
@@ -56,7 +57,8 @@ export const MAX_GH_ERRORS = 10;
  * A command substitution the line does not split on, `` `…` `` (outside single quotes) or `"$(…)"`,
  * also gives a `{ sub }` token with its text, before the word that holds it; the word itself is
  * unchanged. The text is best effort (a backtick inside one ends it), so it is classified for
- * `gh pr ready` and nothing else.
+ * `gh pr ready` and nothing else. Each here-document body gives a `{ heredoc }` token with its
+ * text, after the newline that ends its command line; it is data, unless a shell reads it.
  */
 export function tokenize(command) {
 	const tokens = [];
@@ -100,14 +102,18 @@ export function tokenize(command) {
 	};
 	// Skip the bodies of pending here-documents, from index k; return the index after them.
 	const skipHeredocs = (k) => {
-		for (const h of heredocs)
+		for (const h of heredocs) {
+			const body = [];
 			while (k < command.length) {
 				let end = command.indexOf("\n", k);
 				if (end < 0) end = command.length;
 				const line = command.slice(k, end);
 				k = end + 1;
 				if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
+				body.push(line);
 			}
+			tokens.push({ heredoc: body.join("\n") });
+		}
 		heredocs = [];
 		return k;
 	};
@@ -201,6 +207,7 @@ export function commands(command) {
 		current = { argv: [], subs: [] };
 	};
 	for (const t of tokenize(command)) {
+		if (t.heredoc !== undefined) continue;
 		if (t.op) flush();
 		else if (t.sub !== undefined) current.subs.push(t.sub);
 		else current.argv.push(t.word);
@@ -449,12 +456,19 @@ const KEYWORDS = new Set([
  * `git` named by their basename (`/opt/homebrew/bin/gh`).
  */
 export function unwrap(argv) {
+	return unwrapWith(argv).argv;
+}
+
+/** Like unwrap, also giving the names of the wrappers it removed, in `via`. */
+function unwrapWith(argv) {
 	let a = argv;
+	const via = new Set();
 	for (;;) {
 		const name = basename(a[0] ?? "");
 		let i = 1;
 		const w = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
 		if (w) {
+			via.add(name);
 			while (i < a.length) {
 				const word = a[i];
 				if (word === "--") {
@@ -470,18 +484,25 @@ export function unwrap(argv) {
 		a = a.slice(i);
 	}
 	const name = basename(a[0] ?? "");
-	return ["gh", "git", ...SHELLS].includes(name) ? [name, ...a.slice(1)] : a;
+	return {
+		argv: ["gh", "git", ...SHELLS].includes(name) ? [name, ...a.slice(1)] : a,
+		via,
+	};
 }
 
 /**
  * Classify a Bash command line into the pipeline events it contains, in order.
  * Each is `{ kind, ... }` with kind push | ready | create | copilot | arm. A `cd <dir>` earlier in
  * the line moves the directory of later commands: push events carry it in `cwd` (null: the
- * session's cwd), ready and copilot events only when it is set.
+ * session's cwd), ready, create and copilot events only when it is set. A `gh pr ready` that
+ * `xargs` runs takes its PR from stdin, so its event has `stdin: true` and the gate denies it.
+ * Here-document bodies are data, except on a line where a shell reads stdin (`cat <<EOF | bash`):
+ * then their `gh pr ready` commands are events too.
  */
 export function classify(command, startDir = null) {
 	const events = [];
 	let dir = startDir;
+	let stdinShell = false; // a shell on the line reads its commands from stdin
 	for (const { argv: raw, subs, words } of commands(command)) {
 		// A substitution runs before its command. Its text is best effort (see tokenize), so it
 		// gives only what the ready gate must see, never a push or a wait.
@@ -490,12 +511,13 @@ export function classify(command, startDir = null) {
 				...classify(sub, dir).filter((e) => e.kind === "ready" && !e.undo),
 			);
 		if (!words) continue;
-		const argv = unwrap(raw);
+		const { argv, via } = unwrapWith(raw);
 		if (SHELLS.has(argv[0])) {
 			// `bash -c "<command>"` runs a command line of its own, in a subshell.
 			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
 			if (c > 0 && argv[c + 1] !== undefined)
 				events.push(...classify(argv[c + 1], dir));
+			else stdinShell = true;
 			continue;
 		}
 		if (argv[0] === "eval") {
@@ -535,15 +557,19 @@ export function classify(command, startDir = null) {
 					kind: "ready",
 					pr: prArg(args),
 					undo: args.includes("--undo"),
+					...(via.has("xargs") ? { stdin: true } : {}),
 					...repoOf(args),
 					...at,
 				});
-			else if (argv[2] === "create")
+			else if (argv[2] === "create") {
+				const head = flagValues(args, "--head")[0] ?? flagValues(args, "-H")[0];
 				events.push({
 					kind: "create",
 					draft: args.includes("--draft") || args.includes("-d"),
+					...(head ? { head } : {}),
+					...at,
 				});
-			else if (
+			} else if (
 				argv[2] === "edit" &&
 				flagValues(args, "--add-reviewer").some((r) => /^@?copilot$/i.test(r))
 			)
@@ -558,15 +584,31 @@ export function classify(command, startDir = null) {
 		) {
 			const pr = Number(argv[script + 3]);
 			const since = Number(argv[argv.indexOf("--since", script) + 1]);
+			// `arm ci <PR> --sha <full SHA>`: the commit an agent pushed, which GitHub may not show yet.
+			const sha = argv.includes("--sha")
+				? argv[argv.indexOf("--sha", script) + 1]?.toLowerCase()
+				: undefined;
 			if (Number.isInteger(pr) && pr > 0)
 				events.push({
 					kind: "arm",
 					stage: argv[script + 2],
 					pr,
 					...(argv.includes("--since") && since > 0 ? { since } : {}),
+					...(argv[script + 2] === "ci" && /^[0-9a-f]{40}$/.test(sha ?? "")
+						? { sha }
+						: {}),
 				});
 		}
 	}
+	// A here-document a shell reads runs as commands: the ready gate must see them.
+	if (stdinShell)
+		for (const t of tokenize(command))
+			if (t.heredoc !== undefined)
+				events.push(
+					...classify(t.heredoc, dir).filter(
+						(e) => e.kind === "ready" && !e.undo,
+					),
+				);
 	// A substitution may also show up as a command of its own (`"$(a "$(gh pr ready 7)")"`): one
 	// ready event per PR is enough for the gate.
 	const seenReady = new Set();
@@ -630,11 +672,15 @@ export function pushTargets(args) {
  * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
  * without a result, so it is `cancelled`, not green. The `local-ci` status that a push posts itself
  * (and the `local-ci/quick` and `local-ci/full` of the earlier tiered runner) is not GitHub CI and
- * never counts: right after a push it may be the only check.
+ * never counts: right after a push it may be the only check. A skipped check is no result either: on
+ * a draft, Docker, E2E and CodeQL report as skipped at once, before `ci.yml` may be queued, so a
+ * list of skipped checks only is `none`.
  */
 export function ciState(all) {
 	const checks = all.filter(
-		(c) => !(!c.workflow && /^local-ci(\/|$)/.test(c.name ?? "")),
+		(c) =>
+			!(!c.workflow && /^local-ci(\/|$)/.test(c.name ?? "")) &&
+			c.bucket !== "skipping",
 	);
 	if (!checks.length) return { state: "none" };
 	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
@@ -1082,30 +1128,47 @@ async function onWait(input) {
 	for (const ev of classify(input.tool_input?.command ?? "")) {
 		const where = ev.cwd ? resolve(cwd, ev.cwd) : cwd;
 		const home = waitHome(where);
-		if (ev.kind === "push" || (ev.kind === "arm" && ev.stage === "ci")) {
-			// One wait per PR: every branch a push updates may have one.
+		if (
+			ev.kind === "push" ||
+			ev.kind === "create" ||
+			(ev.kind === "arm" && ev.stage === "ci")
+		) {
+			// One wait per PR: every branch a push updates may have one. A new PR's first CI starts
+			// with `gh pr create`, often a command after the push, which found no PR yet.
+			const armed = (pr) => {
+				if (pr && ev.sha) pr.pushed = ev.sha; // `arm ci --sha`: the commit an agent pushed
+				return pr;
+			};
 			const prs =
 				ev.kind === "arm"
-					? [prView(ev.pr, where)]
-					: pushTargets(ev.args).map((target) => {
-							const pr = prView(target.branch ?? currentBranch(where), where);
-							if (pr)
-								pr.pushed = tryRun(
-									"git",
-									["rev-parse", "--verify", "-q", `${target.source}^{commit}`],
-									where,
-								)?.trim();
-							return pr;
-						});
+					? [armed(prView(ev.pr, where))]
+					: ev.kind === "create"
+						? [prView(ev.head ?? currentBranch(where), where)]
+						: pushTargets(ev.args).map((target) => {
+								const pr = prView(target.branch ?? currentBranch(where), where);
+								if (pr)
+									pr.pushed = tryRun(
+										"git",
+										[
+											"rev-parse",
+											"--verify",
+											"-q",
+											`${target.source}^{commit}`,
+										],
+										where,
+									)?.trim();
+								return pr;
+							});
 			for (const pr of prs) {
 				if (!pr || optedOut(pr) || seen.has(`ci ${pr.number}`)) continue;
 				seen.add(`ci ${pr.number}`);
+				const sha = pr.pushed || pr.headRefOid;
 				jobs.push({
-					arm: `${ARM} ci ${pr.number}`,
+					arm: `${ARM} ci ${pr.number} --sha ${sha}`,
 					run: () =>
 						ciWait({
 							number: pr.number,
-							sha: pr.pushed || pr.headRefOid,
+							sha,
 							cwd: home,
 							nudge: nudgeFor(home),
 							finalizing: (n) =>
@@ -1200,7 +1263,7 @@ function onPostBashFailure(
 				const pr = prView(branch, where, left());
 				if (pr && !optedOut(pr))
 					lines.push(
-						`- the push of ${short(pushed)} to ${branch} landed: run \`${ARM} ci ${pr.number}\``,
+						`- the push of ${short(pushed)} to ${branch} landed: run \`${ARM} ci ${pr.number} --sha ${pushed}\``,
 					);
 			}
 		} else if (ev.kind === "copilot") {
@@ -1263,6 +1326,10 @@ function onPreBash(
 			if (ev.api)
 				return {
 					deny: "[pr-pipeline] Mark a PR ready with `gh pr ready <PR number>` as a command of its own, so the ready gate can check it, not through `gh api`.",
+				};
+			if (ev.stdin)
+				return {
+					deny: "[pr-pipeline] Cannot tell which PR `gh pr ready` marks ready when `xargs` gives its arguments. Run it with the PR number, as a command of its own.",
 				};
 			// Unlike the waits, the gate fails closed: a check that errors or
 			// cannot finish in time denies `gh pr ready` with the reason.

@@ -256,6 +256,56 @@ describe("classify", () => {
 		assert.deepEqual(classify("gh pr edit 12 --add-reviewer alice"), []);
 		assert.deepEqual(classify("gh pr edit 12 --add-label copilot"), []);
 	});
+	it("reads the branch of gh pr create, so its first CI gets a wait", () => {
+		assert.deepEqual(classify("gh pr create --draft --head feat/x -t t"), [
+			{ kind: "create", draft: true, head: "feat/x" },
+		]);
+		assert.deepEqual(classify("cd ../wt && gh pr create -d"), [
+			{ kind: "create", draft: true, cwd: "../wt" },
+		]);
+	});
+	it("reads the commit an arm ci line names", () => {
+		const sha = "0123456789abcdef0123456789abcdef01234567";
+		assert.deepEqual(
+			classify(`node .claude/hooks/pr-pipeline.mjs arm ci 7 --sha ${sha}`),
+			[{ kind: "arm", stage: "ci", pr: 7, sha }],
+		);
+		assert.deepEqual(
+			classify("node .claude/hooks/pr-pipeline.mjs arm ci 7 --sha abc123"),
+			[{ kind: "arm", stage: "ci", pr: 7 }],
+			"only a full SHA",
+		);
+	});
+	it("marks a gh pr ready that xargs runs: its PR comes from stdin", () => {
+		for (const command of [
+			"echo 7 | xargs gh pr ready",
+			"echo 7 | xargs -I{} gh pr ready {}",
+			"echo 7 | env xargs -n 1 gh pr ready 8",
+		])
+			assert.equal(
+				classify(command).find((e) => e.kind === "ready")?.stdin,
+				true,
+				command,
+			);
+		assert.equal(classify("gh pr ready 7")[0].stdin, undefined);
+	});
+	it("sees gh pr ready in a here-document a shell reads", () => {
+		for (const command of [
+			"cat <<EOF | bash\ngh pr ready 7\nEOF",
+			"bash <<'EOF'\necho x && gh pr ready 7\nEOF",
+			"sh -s <<-EOF\n\tgh pr ready 7\n\tEOF",
+		])
+			assert.deepEqual(
+				classify(command).filter((e) => e.kind === "ready"),
+				[{ kind: "ready", pr: 7, undo: false }],
+				command,
+			);
+		assert.deepEqual(
+			classify("cat <<EOF | bash -c 'cat > x'\ngh pr ready 7\nEOF"),
+			[],
+			"bash -c runs its own command; the body is its data",
+		);
+	});
 	it("reads the request time of a re-armed Copilot wait", () => {
 		assert.deepEqual(
 			classify(
@@ -457,6 +507,24 @@ describe("GitHub state decisions", () => {
 			state: "fail",
 			failed: [{ bucket: "fail", name: "lint" }],
 		});
+	});
+	it("does not take skipped checks for a result", () => {
+		// A draft's Docker, E2E and CodeQL skip at once, before ci.yml may be queued.
+		const skipped = [
+			{ bucket: "skipping", name: "Enumerate images", workflow: "Docker" },
+			{ bucket: "skipping", name: "CodeQL analysis", workflow: "CodeQL" },
+		];
+		assert.deepEqual(ciState(skipped), { state: "none" });
+		assert.equal(
+			ciState([...skipped, { bucket: "pending", name: "lint", workflow: "CI" }])
+				.state,
+			"pending",
+		);
+		assert.equal(
+			ciState([...skipped, { bucket: "pass", name: "lint", workflow: "CI" }])
+				.state,
+			"pass",
+		);
 	});
 	it("does not count the local-ci statuses as GitHub CI", () => {
 		const local = [
@@ -1431,6 +1499,37 @@ describe("pre-bash ready gate", () => {
 		assert.match(d.permissionDecisionReason, /not through `gh api`/);
 	});
 
+	it("denies gh pr ready under xargs, and checks one in a here-document a shell reads", () => {
+		const { work, path } = setup((h) => [
+			entry("internal", h),
+			entry("security", h),
+			entry("copilot", h),
+			entry("classify", h, { outcome: "two-way" }),
+		]);
+		const ready = (command) =>
+			decision(
+				hook("pre-bash", { cwd: work, tool_input: { command } }, { path }),
+			);
+		const d = ready("echo 7 | xargs gh pr ready");
+		assert.equal(d?.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /xargs/);
+		assert.equal(ready("cat <<EOF | bash\ngh pr ready 7\nEOF"), null);
+		const missing = setup(() => []);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{
+						cwd: missing.work,
+						tool_input: { command: "cat <<EOF | bash\ngh pr ready 7\nEOF" },
+					},
+					{ path: missing.path },
+				),
+			)?.permissionDecision,
+			"deny",
+		);
+	});
+
 	it("checks only this repository's PRs", () => {
 		const { work, path } = setup((h) => [
 			entry("internal", h),
@@ -1583,13 +1682,16 @@ describe("post-bash-failure", () => {
 	it("asks for the arm line when the push landed", () => {
 		const work = committed();
 		git(work, "push", "-q");
+		const head = git(work, "rev-parse", "HEAD");
 		const r = failed(work, "git push && npm test");
 		assert.equal(r.status, 0);
 		const c = context(r);
 		assert.equal(c.hookEventName, "PostToolUseFailure");
-		assert.match(
+		assert.ok(
+			c.additionalContext.includes(
+				`landed: run \`node .claude/hooks/pr-pipeline.mjs arm ci 7 --sha ${head}\``,
+			),
 			c.additionalContext,
-			/landed: run `node \.claude\/hooks\/pr-pipeline\.mjs arm ci 7`/,
 		);
 	});
 	it("says nothing when the push did not land", () => {
@@ -1735,6 +1837,23 @@ describe("lock, unlock and arm", () => {
 		);
 		assert.equal(cli(work, "lock", "12", "ci").status, 0);
 		assert.match(readFileSync(join(dir, "12.lock"), "utf8"), /"stage":"ci"/);
+	});
+	it("refreshes the holder's lock when it takes it again, before a push", () => {
+		const { work } = repoWithRemote();
+		const file = join(
+			git(work, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+			"pr-pipeline",
+			"13.lock",
+		);
+		assert.equal(cli(work, "lock", "13", "ci").status, 0);
+		const old = new Date(Date.now() - LOCK_TTL_MS + 60_000).toISOString();
+		writeFileSync(
+			file,
+			readFileSync(file, "utf8").replace(/"at":"[^"]+"/, `"at":"${old}"`),
+		);
+		assert.equal(cli(work, "lock", "13", "ci").status, 0);
+		const at = Date.parse(JSON.parse(readFileSync(file, "utf8")).at);
+		assert.ok(Date.now() - at < 60_000, "the lock's time is now again");
 	});
 	it("refuses a second agent of the same stage, and keeps its lock", () => {
 		const { root, work } = repoWithRemote();

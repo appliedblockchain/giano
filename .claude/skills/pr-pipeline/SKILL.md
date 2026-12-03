@@ -24,9 +24,10 @@ finalize (developer confirms) ── merge-danger: door label + PR description
 and E2E jobs that the change touches, with GitHub CI's commands, so a failure shows up before the push instead of after a
 CI wait. Policy, security-scan and release-integrity checks run on GitHub only. Push when it passes; if it fails, fix it
 first. Nothing blocks a push, and no gate needs a local run: this is for speed. If the runner stops at
-its preflight (exit 3), fix what it lists (tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts run only `ci.yml` on GitHub; label a
-draft `ci:full` (takes effect at its next push, or `gh workflow run <workflow> --ref <branch>`) to run Docker, E2E and
-CodeQL earlier.
+its preflight (exit 3), fix what it lists (tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts
+skip Docker, E2E and CodeQL on GitHub (`ci.yml` and the path-filtered determinism and Terraform checks still run);
+label a draft `ci:full` to run all three at its next push. To run Docker or E2E sooner, without a push, use
+`gh workflow run docker.yml --ref <branch>` or `gh workflow run e2e.yml --ref <branch>`; CodeQL has no manual trigger.
 
 Rules: `openspec/specs/pr-automation/spec.md` and `openspec/specs/local-ci/spec.md`. Design:
 `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
@@ -174,13 +175,18 @@ node .claude/hooks/pr-pipeline.mjs lock <PR#> <ci|internal|security|copilot>    
 node .claude/hooks/pr-pipeline.mjs unlock <PR#> <ci|internal|security|copilot>
 ```
 
+A lock is stale after 90 minutes, and another stage may then take it. Run the `lock` command again right before
+each push: it refreshes your lock. If it exits 1, another stage took the PR meanwhile: do not push; report and stop.
+
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
 `Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before
 pushing, run `node scripts/ci-local.mjs` in your worktree, so CI failures show up locally; push as soon
 as it passes. Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
 `git fetch` and `git rebase origin/<branch>`, run the local CI again and retry once. If it is rejected again, report and stop. After a
-push, and after a CI re-run (no hook sees either), end your report with the line
-`node .claude/hooks/pr-pipeline.mjs arm ci <PR#>` for the main session.
+push (no hook sees it), end your report with the line
+`node .claude/hooks/pr-pipeline.mjs arm ci <PR#> --sha <full SHA you pushed>` for the main session, so the wait is
+for your commit even when GitHub does not show it yet. After a CI re-run without a push, end it with
+`node .claude/hooks/pr-pipeline.mjs arm ci <PR#>`.
 
 ### Fix or ask
 
