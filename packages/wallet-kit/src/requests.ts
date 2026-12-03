@@ -7,8 +7,12 @@ import type { WalletRuntime } from "./runtimes";
 
 /** A dApp request awaiting user consent in the popup UI. */
 export type PendingRequest = {
-	/** 'manage' opens the wallet-management view (WM-54); it resolves when the user closes it. */
-	kind: "connect" | "transaction" | "sign" | "manage";
+	/**
+	 * 'manage' opens the wallet-management view (WM-54); it resolves when the user closes it.
+	 * 'invite' asks the signed-in admin to invite a member (giano_inviteMember, openspec
+	 * member-invites); its params are `{ label }`, display text from the application.
+	 */
+	kind: "connect" | "transaction" | "sign" | "manage" | "invite";
 	method: string;
 	params: unknown;
 	dappOrigin: string;

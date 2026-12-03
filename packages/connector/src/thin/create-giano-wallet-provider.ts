@@ -45,6 +45,21 @@ export type GianoWalletProvider = {
 	 */
 	openWalletManagement: () => Promise<void>;
 	/**
+	 * Asks the wallet's signed-in admin to invite a member (openspec member-invites). Call from a
+	 * user gesture. `label` is display text the admin and, later, the wallet show, such as
+	 * "Maria (maria@example.com)". Resolves with the link to send the member: the token in it is
+	 * the only thing that identifies the invite, so send it to the member only and never log it.
+	 * Resolves with nothing else: not the owners, and not whether the invite is later approved.
+	 *
+	 * Rejects with 4200 (`data.reason: "invites-not-enabled"`) when the wallet's tenant does not
+	 * allow member invites, 4001 when the admin declines, 4100 when the application is not
+	 * connected or the wallet is signed out, and -32602 when `label` is not 1 to 120 characters of
+	 * text without control or formatting characters.
+	 */
+	inviteMember: (params: {
+		label: string;
+	}) => Promise<{ inviteUrl: string; expiresAt: string }>;
+	/**
 	 * The chain this provider is bound to, fixed for its life (MC-01). Once connected, this
 	 * is also the chain the wallet origin GRANTED — the SDK asserts the two are equal and
 	 * fails loudly on any disagreement (MC-06).
@@ -68,6 +83,8 @@ const WALLET_METHODS = new Set([
 	// Opens the management view on the wallet origin (WM-54). Follows the giano_ namespace
 	// convention (WM-55): no standard EIP-1193 method changes shape.
 	"giano_openWalletManagement",
+	// The signed-in admin invites a member (openspec member-invites): a label in, the link out.
+	"giano_inviteMember",
 ]);
 
 /** Pre-namespacing cache key — migrated to the per-wallet key on first read. */
@@ -228,6 +245,17 @@ export function createGianoWalletProvider(
 			try {
 				// Deliberately parameterless (WM-39) and result-discarding (WM-40).
 				await requestViaWallet<void>("giano_openWalletManagement", undefined);
+			} finally {
+				transportClient.dismissPopup();
+			}
+		},
+
+		inviteMember: async ({ label }) => {
+			try {
+				return await requestViaWallet<{ inviteUrl: string; expiresAt: string }>(
+					"giano_inviteMember",
+					[{ label }],
+				);
 			} finally {
 				transportClient.dismissPopup();
 			}

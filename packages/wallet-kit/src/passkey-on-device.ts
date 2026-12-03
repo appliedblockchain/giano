@@ -35,12 +35,111 @@ export function markPasskeyOnDevice(): void {
  * remove the mark: the approval may simply not have happened yet, and nothing would mark the device
  * again once it does.
  */
-export function markJoiningPasskeyOnDevice(now: number = Date.now()): void {
+export function markJoiningPasskeyOnDevice(
+	now: number = Date.now(),
+	/** How long the approval may take: a claim's 30 minutes unless given, an invite's days. */
+	windowMs: number = JOINING_WINDOW_MS,
+): void {
 	try {
 		localStorage.setItem(KEY, "1");
-		localStorage.setItem(JOINING_UNTIL_KEY, String(now + JOINING_WINDOW_MS));
+		// Never shortened: a passkey joining through an invite may still be waiting.
+		const until = Math.max(
+			now + windowMs,
+			Number(localStorage.getItem(JOINING_UNTIL_KEY) ?? 0),
+		);
+		localStorage.setItem(JOINING_UNTIL_KEY, String(until));
 	} catch {
 		// Storage blocked: see markPasskeyOnDevice.
+	}
+}
+
+/** The invites this device set up a passkey for, by the token's hash: never the token itself. */
+const INVITE_JOINS_KEY = "giano:invite-joins";
+/** How long an invite's passkey may wait for approval: the longest invite lifetime, 30 days, and a day. */
+export const INVITE_JOIN_WINDOW_MS: number = 31 * 24 * 60 * 60 * 1000;
+
+type InviteJoins = Record<string, { fingerprint: string; until: number }>;
+
+async function inviteKey(inviteToken: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(inviteToken),
+	);
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+/** The stored records still in their window; throws when storage is unavailable. */
+function readInviteJoins(now: number): InviteJoins {
+	const raw = localStorage.getItem(INVITE_JOINS_KEY);
+	let parsed: unknown = {};
+	try {
+		parsed = raw ? JSON.parse(raw) : {};
+	} catch {
+		parsed = {};
+	}
+	const joins: InviteJoins = {};
+	for (const [key, value] of Object.entries(
+		typeof parsed === "object" && parsed !== null ? parsed : {},
+	)) {
+		const entry = value as { fingerprint?: unknown; until?: unknown };
+		if (
+			typeof entry?.fingerprint === "string" &&
+			typeof entry.until === "number" &&
+			entry.until > now
+		)
+			joins[key] = { fingerprint: entry.fingerprint, until: entry.until };
+	}
+	return joins;
+}
+
+/**
+ * Records that this device set up the passkey with `fingerprint` for an invite (openspec
+ * member-invites). The join screen waits for approval, and marks the device once approved, only
+ * where this record exists: anywhere else, a used link is someone else's passkey.
+ */
+export async function recordInviteJoin(
+	inviteToken: string,
+	fingerprint: string,
+	now: number = Date.now(),
+): Promise<void> {
+	const key = await inviteKey(inviteToken);
+	try {
+		const joins = readInviteJoins(now);
+		joins[key] = { fingerprint, until: now + INVITE_JOIN_WINDOW_MS };
+		localStorage.setItem(INVITE_JOINS_KEY, JSON.stringify(joins));
+	} catch {
+		// Storage blocked: inviteJoinOnDevice then reports "unknown".
+	}
+}
+
+/**
+ * Whether this device set up a passkey for the invite: its fingerprint when it did, null when it did
+ * not, and "unknown" when storage cannot be read, where nothing can be told either way.
+ */
+export async function inviteJoinOnDevice(
+	inviteToken: string,
+	now: number = Date.now(),
+): Promise<{ fingerprint: string } | null | "unknown"> {
+	const key = await inviteKey(inviteToken);
+	try {
+		const entry = readInviteJoins(now)[key];
+		return entry ? { fingerprint: entry.fingerprint } : null;
+	} catch {
+		return "unknown";
+	}
+}
+
+/** Drops the record of an invite once it was approved, declined or expired. */
+export async function forgetInviteJoin(inviteToken: string): Promise<void> {
+	const key = await inviteKey(inviteToken);
+	try {
+		const joins = readInviteJoins(Date.now());
+		delete joins[key];
+		localStorage.setItem(INVITE_JOINS_KEY, JSON.stringify(joins));
+	} catch {
+		// Storage unavailable: nothing was recorded either.
 	}
 }
 

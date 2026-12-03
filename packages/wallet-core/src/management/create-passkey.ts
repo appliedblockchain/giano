@@ -19,7 +19,10 @@ export class PendingAdditionKeyMismatchError extends GianoError {}
 
 export type DepositPasskeyParameters = {
 	api: WalletManagementApi;
-	claimCode: string;
+	/** The level-0 slot's claim code, or a member invite's token. */
+	claimCode?: string;
+	/** A member invite's token (openspec member-invites), in place of a claim code. */
+	inviteToken?: string;
 	/** The WebAuthn user handle for the new credential (the caller packs it — see encodeUserId). */
 	userId: BufferSource;
 	/**
@@ -40,6 +43,8 @@ export type DepositedPasskey = {
 	fingerprint: string;
 	/** The wallet being joined, as wallet-api reported it at claim. */
 	walletAddress: Hex | undefined;
+	/** A member invite's label, as wallet-api reported it at claim; null for a device slot. */
+	label: string | null;
 };
 
 /**
@@ -53,8 +58,14 @@ export type DepositedPasskey = {
 export async function depositPasskeyIntoPendingAddition(
 	parameters: DepositPasskeyParameters,
 ): Promise<DepositedPasskey> {
-	const { api, claimCode, userId, userName } = parameters;
-	const claimed = await api.claimPendingAddition(claimCode);
+	const { api, claimCode, inviteToken, userId, userName } = parameters;
+	if ((claimCode === undefined) === (inviteToken === undefined))
+		throw new GianoError("give exactly one of claimCode and inviteToken");
+	const route =
+		inviteToken !== undefined
+			? { inviteToken }
+			: { claimCode: claimCode ?? "" };
+	const claimed = await api.claimPendingAddition(route);
 	const name =
 		typeof userName === "function" ? userName(claimed.walletAddress) : userName;
 	const credential = await createWebAuthnCredential({
@@ -71,7 +82,7 @@ export async function depositPasskeyIntoPendingAddition(
 	});
 	// Parse the key before it is deposited: a malformed key fails here and never reaches the slot.
 	const local = parseP256PublicKey(credential.publicKey);
-	const filled = await api.fillPendingAddition(claimCode, credential.raw);
+	const filled = await api.fillPendingAddition(route, credential.raw);
 	// The same-device flow (WM-14) signs the add-owner call with the key returned here, and its
 	// screen shows the fingerprint returned here. Both come from the key this device created, so
 	// the user approves the key that is added. wallet-api's copy must be the same key: if it is
@@ -88,5 +99,6 @@ export async function depositPasskeyIntoPendingAddition(
 		publicKey: local,
 		fingerprint: ownerFingerprint(publicKeyOwnerBytes(local.x, local.y)),
 		walletAddress: claimed.walletAddress,
+		label: claimed.label ?? null,
 	};
 }

@@ -25,13 +25,53 @@ export type PasskeyAddedFrom = {
 	browser: string | null;
 };
 
+/**
+ * How a new device names its slot: a level-0 claim code (a bare string, as before), or a member
+ * invite's token (openspec member-invites).
+ */
+export type PendingAdditionRoute =
+	| string
+	| { claimCode: string }
+	| { inviteToken: string };
+
+const routeBody = (route: PendingAdditionRoute) =>
+	typeof route === "string" ? { claimCode: route } : route;
+
 export type PendingAddition = {
 	id: string;
+	/** `invite` for a member invite (level 1). Absent from a wallet-api that predates invites. */
+	kind?: "device" | "invite";
+	/** A member invite's label. */
+	label?: string | null;
 	status: PendingAdditionStatus;
 	expiresAt: string;
 	publicKey: { x: Hex; y: Hex } | null;
 	/** Where the deposited key came from, once deposited. Absent from an older wallet-api. */
 	addedFrom?: PasskeyAddedFrom | null;
+};
+
+/** A member invite as the admin's wallet lists it: open, or waiting for the admin's approval. */
+export type MemberInvite = PendingAddition & {
+	kind: "invite";
+	label: string;
+	createdAt: string;
+	/** When the member's passkey arrived; null while the invite is open. */
+	filledAt: string | null;
+	/** The member's passkey provider, from its AAGUID; null when unknown or not yet set up. */
+	provider: string | null;
+};
+
+/** Where a member's invite stands, as their join screen sees it. */
+export type MemberInviteState =
+	| "open"
+	| "waiting"
+	| "approved"
+	| "declined"
+	| "expired";
+
+/** What the session's tenant allows (openspec member-invites). */
+export type TenantCapabilities = {
+	memberInvites: { enabled: boolean; ttlSeconds: number };
 };
 
 /**
@@ -109,6 +149,8 @@ export type WalletManagementApi = {
 		externalUserId: string;
 		walletAddress: Hex;
 		credentialId: string;
+		/** What the session's tenant allows. Absent from a wallet-api that predates it. */
+		tenant?: TenantCapabilities;
 	}>;
 	listCredentials: () => Promise<RegistryCredential[]>;
 	renameCredential: (
@@ -144,17 +186,33 @@ export type WalletManagementApi = {
 		id: string,
 		body: { chainIds: number[]; name?: string },
 	) => Promise<{ ok: true; credentialId: string }>;
-	claimPendingAddition: (claimCode: string) => Promise<{
+	claimPendingAddition: (route: PendingAdditionRoute) => Promise<{
 		rpId: string;
 		challenge: string;
 		pendingAdditionId: string;
 		/** The wallet being joined. Absent from a wallet-api that predates it. */
 		walletAddress?: Hex;
+		/** A member invite's label; null for a device slot. */
+		label?: string | null;
 	}>;
 	fillPendingAddition: (
-		claimCode: string,
+		route: PendingAdditionRoute,
 		credential: Omit<PublicKeyCredential, "toJSON">,
 	) => Promise<{ ok: true; publicKey: { x: Hex; y: Hex } }>;
+
+	// ── member invites (openspec member-invites) ──
+	/**
+	 * Opens a member invite bound to the session's wallet. The token is returned only here; put it
+	 * in the link with `inviteUrl`. Refused with `invites-not-enabled` unless a platform admin
+	 * turned member invites on for the tenant.
+	 */
+	openInvite: (
+		label: string,
+	) => Promise<{ id: string; inviteToken: string; expiresAt: string }>;
+	/** The session user's invites that are open or waiting for approval, newest first. */
+	listInvites: () => Promise<MemberInvite[]>;
+	/** Where an invite stands, for the member's join screen. Needs no session: the token is enough. */
+	inviteStatus: (inviteToken: string) => Promise<MemberInviteState>;
 	recordOwnerEvent: (body: {
 		action: "owner-added" | "owner-removed" | "owner-change-refused";
 		ownerKind: "address" | "passkey";
@@ -224,10 +282,12 @@ export function createWalletManagementApi(
 
 	return {
 		me: () =>
-			api<{ externalUserId: string; walletAddress: Hex; credentialId: string }>(
-				"/v1/me",
-				{ auth: true },
-			),
+			api<{
+				externalUserId: string;
+				walletAddress: Hex;
+				credentialId: string;
+				tenant?: TenantCapabilities;
+			}>("/v1/me", { auth: true }),
 
 		listCredentials: async () =>
 			(
@@ -306,19 +366,20 @@ export function createWalletManagementApi(
 
 		// ── Pending additions — the new device's side (the claim code only routes) ──
 
-		claimPendingAddition: (claimCode: string) =>
+		claimPendingAddition: (route: PendingAdditionRoute) =>
 			api<{
 				rpId: string;
 				challenge: string;
 				pendingAdditionId: string;
 				walletAddress?: Hex;
+				label?: string | null;
 			}>("/v1/wallet/pending-additions/claim", {
 				method: "POST",
-				body: JSON.stringify({ claimCode }),
+				body: JSON.stringify(routeBody(route)),
 			}),
 
 		fillPendingAddition: (
-			claimCode: string,
+			route: PendingAdditionRoute,
 			credential: Omit<PublicKeyCredential, "toJSON">,
 		) =>
 			api<{ ok: true; publicKey: { x: Hex; y: Hex } }>(
@@ -326,11 +387,39 @@ export function createWalletManagementApi(
 				{
 					method: "POST",
 					body: JSON.stringify({
-						claimCode,
+						...routeBody(route),
 						response: serializeRegistrationCredential(credential),
 					}),
 				},
 			),
+
+		// ── Member invites (openspec member-invites) ──
+
+		openInvite: (label: string) =>
+			api<{ id: string; inviteToken: string; expiresAt: string }>(
+				"/v1/wallet/pending-additions",
+				{
+					method: "POST",
+					auth: true,
+					body: JSON.stringify({ kind: "invite", label }),
+				},
+			),
+
+		listInvites: async () =>
+			(
+				await api<{ invites: MemberInvite[] }>(
+					"/v1/wallet/pending-additions?kind=invite",
+					{ auth: true },
+				)
+			).invites,
+
+		inviteStatus: async (inviteToken: string) =>
+			(
+				await api<{ status: MemberInviteState }>(
+					"/v1/wallet/pending-additions/invite/status",
+					{ method: "POST", body: JSON.stringify({ inviteToken }) },
+				)
+			).status,
 
 		// ── Audit for owner changes the registry has no row for (WM-50) ──
 

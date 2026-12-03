@@ -145,4 +145,40 @@ describe("depositPasskeyIntoPendingAddition", () => {
 		);
 		expect(fillPendingAddition).not.toHaveBeenCalled();
 	});
+
+	it("joins a member invite by its token, and returns the invite's label", async () => {
+		const { api, fillPendingAddition } = buildApi((key) => key);
+		vi.mocked(api.claimPendingAddition).mockResolvedValueOnce({
+			rpId: "localhost",
+			challenge: toBase64Url(new Uint8Array(32).fill(7)),
+			pendingAdditionId: "invite-1",
+			label: "Maria (maria@example.com)",
+		});
+		const deposited = await depositPasskeyIntoPendingAddition({
+			api,
+			inviteToken: "secret-token-123456789",
+			userId: new Uint8Array(32).fill(1),
+			userName: "Giano",
+		});
+		expect(api.claimPendingAddition).toHaveBeenCalledWith({
+			inviteToken: "secret-token-123456789",
+		});
+		expect((fillPendingAddition.mock.calls[0] as unknown[])[0]).toEqual({
+			inviteToken: "secret-token-123456789",
+		});
+		expect(deposited.label).toBe("Maria (maria@example.com)");
+	});
+
+	it("refuses both a claim code and a token, or neither", async () => {
+		const { api } = buildApi((key) => key);
+		await expect(
+			depositPasskeyIntoPendingAddition({
+				api,
+				claimCode: "CLAIM-CODE",
+				inviteToken: "secret-token-123456789",
+				userId: new Uint8Array(32).fill(1),
+				userName: "Giano",
+			}),
+		).rejects.toThrow(/exactly one/);
+	});
 });

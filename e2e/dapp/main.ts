@@ -305,6 +305,23 @@ byId("manage").addEventListener("click", async () => {
 	}
 });
 
+/** The label the tests invite with; a real app would name its own member. */
+const INVITE_LABEL = "Maria (maria@example.com)";
+
+byId("invite-member").addEventListener("click", async () => {
+	try {
+		const invite = await provider.inviteMember({ label: INVITE_LABEL });
+		log("invite", invite);
+	} catch (error) {
+		log(
+			"invite:error",
+			error instanceof TransportRpcError
+				? `rpc:${error.code}:${(error.data as { reason?: string } | undefined)?.reason ?? ""}`
+				: (error as Error).message,
+		);
+	}
+});
+
 byId("disconnect").addEventListener("click", () => {
 	provider.disconnect();
 	log("disconnected", "");

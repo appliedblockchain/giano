@@ -55,8 +55,11 @@ export {
 export {
 	type CreateWalletHostOptions,
 	createWalletHost,
+	INVITES_NOT_ENABLED_REASON,
 	type WalletHost,
 } from "./host";
+// ── the link a member opens to join a wallet they were invited to (openspec member-invites) ──
+export { inviteTokenFromUrl, inviteUrl } from "./invites";
 export type {
 	ChainProgress,
 	ChainStepState,
@@ -65,12 +68,14 @@ export {
 	type AddressInputError,
 	type CreateManagementControllerOptions,
 	createManagementController,
+	INVITE_APPROVAL_WARNING,
 	type ManagementChainStatus,
 	type ManagementController,
 	type ManagementFlow,
 	type ManagementNotice,
 	type ManagementState,
 	type OwnerRow,
+	type PendingInviteRow,
 	type SponsorshipRefusal,
 } from "./management/controller";
 // ── the link a second device opens to join a wallet (PS-2) ──
