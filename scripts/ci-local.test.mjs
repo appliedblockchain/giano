@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { trackedFiles } from "./biome-tracked.mjs";
 import { JOBS } from "./ci-local.jobs.mjs";
 import {
 	buildEnv,
@@ -764,6 +765,56 @@ test("--jobs N runs the jobs without Docker in parallel", async () => {
 	);
 	const r = await runMain(repo, ["--jobs", "3"], { jobs });
 	assert.equal(r.code, 0, r.err);
+});
+
+test("--jobs N runs an exclusive job alone, after the parallel ones", async () => {
+	const { dir, repo } = tempRepo();
+	// Each job records how many jobs are running while it runs; an exclusive one must see only itself.
+	const runningDir = join(dir, "running");
+	mkdirSync(runningDir);
+	const record = node(`
+		const fs = require("fs"), path = require("path");
+		const me = path.join(process.env.D, process.env.ID);
+		fs.writeFileSync(me, "");
+		setTimeout(() => {
+			fs.appendFileSync(process.env.OUT, process.env.ID + " " + fs.readdirSync(process.env.D).length + "\\n");
+			fs.rmSync(me);
+		}, 300);`);
+	const out = join(dir, "out.txt");
+	const jobs = [
+		job("a", {
+			env: { D: runningDir, ID: "a", OUT: out },
+			run: [{ name: "a", cmd: record }],
+		}),
+		job("x", {
+			exclusive: true,
+			env: { D: runningDir, ID: "x", OUT: out },
+			run: [{ name: "x", cmd: record }],
+		}),
+		job("b", {
+			env: { D: runningDir, ID: "b", OUT: out },
+			run: [{ name: "b", cmd: record }],
+		}),
+	];
+	const r = await runMain(repo, ["--jobs", "3"], { jobs });
+	assert.equal(r.code, 0, r.err);
+	const lines = readFileSync(out, "utf8").trim().split("\n");
+	assert.equal(lines.at(-1), "x 1", lines.join("; "));
+});
+
+test("biome-tracked lints only tracked files that exist, without submodules", () => {
+	const ls = [
+		"100644 aaa 0\ta.ts",
+		"160000 bbb 0\tvendor/sub",
+		"100644 ccc 0\tdeleted.ts",
+		"100644 ddd 1\tconflict.ts",
+		"100644 eee 2\tconflict.ts",
+		"",
+	].join("\0");
+	assert.deepEqual(
+		trackedFiles(ls, (f) => f !== "deleted.ts"),
+		["a.ts", "conflict.ts"],
+	);
 });
 
 test("a background process a step leaves behind is ended with the step", async () => {

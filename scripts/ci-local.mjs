@@ -16,7 +16,8 @@
 // Before any job runs, the preflight checks what the selected jobs need (tools and their pinned
 // versions, a reachable Docker, registry logins, free ports, node_modules matching the lockfile,
 // submodules, declared variables) and lists every problem with its fix. Jobs run one after another
-// (jobs without Docker first, --jobs N at a time, then the Docker jobs one by one), each step with a minimal environment, and the
+// (jobs without Docker first, --jobs N at a time, then the `exclusive` ones and the Docker jobs one
+// by one), each step with a minimal environment, and the
 // first failure stops the run unless --keep-going. Logs go to
 // <git-common-dir>/pr-pipeline/ci-local/logs/<tree>/<job>.log.
 //
@@ -691,7 +692,8 @@ function tail(file, n = 30) {
 }
 
 /**
- * Runs the selected jobs: jobs without Docker `parallel` at a time, then Docker jobs one by one. Stops at the
+ * Runs the selected jobs: jobs without Docker `parallel` at a time, then (with `parallel` above 1) the
+ * `exclusive` ones, then Docker jobs, one by one. Stops at the
  * first failure unless `keepGoing`. Resolves to the results in run order.
  */
 export async function runJobs(jobs, ctx) {
@@ -710,9 +712,15 @@ export async function runJobs(jobs, ctx) {
 		if (r.status === "fail" && !ctx.verbose) ctx.print(indent(tail(r.log)));
 	};
 	const runCtx = { ...ctx, cancelled };
-	const quick = jobs.filter((j) => !usesDocker(j));
-	const rest = jobs.filter((j) => usesDocker(j));
 	const width = Math.max(1, ctx.parallel ?? 1);
+	// With --jobs, an `exclusive` job (it writes build outputs another job writes too) runs after
+	// the parallel ones, one at a time, before the Docker jobs.
+	const alone = (j) => usesDocker(j) || (width > 1 && !!j.exclusive);
+	const quick = jobs.filter((j) => !alone(j));
+	const rest = [
+		...jobs.filter((j) => alone(j) && !usesDocker(j)),
+		...jobs.filter((j) => usesDocker(j)),
+	];
 	let next = 0;
 	const worker = async () => {
 		while (next < quick.length && !cancelled()) {

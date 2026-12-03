@@ -27,6 +27,8 @@
 //   run         steps: { name, cmd: [file, ...args], cwd? }, run in order, stopping at the first
 //               failure
 //   after       steps that run after `run`, pass or fail (tear down what the job started)
+//   exclusive   writes build outputs that another job also writes (the contracts' dist/, forge's
+//               out/ and cache/): with --jobs N it does not run beside other jobs
 //   githubOnly  why the job cannot run locally; such an entry has no `run`
 //
 // Every step runs with only PATH, HOME, TMPDIR, LANG, TERM, the detected DOCKER_HOST, CI=true, the
@@ -171,6 +173,7 @@ export const JOBS = [
 	},
 	{
 		id: "packages",
+		exclusive: true,
 		ci: ["ci.yml#packages"],
 		paths: [
 			...ROOT_INPUTS,
@@ -348,6 +351,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	},
 	{
 		id: "bundler",
+		exclusive: true,
 		ci: ["ci.yml#bundler"],
 		paths: [
 			...ROOT_INPUTS,
@@ -380,6 +384,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	},
 	{
 		id: "generated-drift",
+		exclusive: true,
 		ci: ["ci.yml#generated-drift"],
 		paths: [...ROOT_INPUTS, "packages/contracts/"],
 		needs: {
@@ -413,6 +418,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	},
 	{
 		id: "forge",
+		exclusive: true,
 		ci: ["ci.yml#forge"],
 		paths: [...ROOT_INPUTS, "packages/contracts/"],
 		needs: { tools: [forge], workspaces: [ROOT_WS], submodules: true },
