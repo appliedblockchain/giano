@@ -470,6 +470,60 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
 	});
 
+	test("a passkey whose save failed can be saved later from the passkey list", async ({
+		page,
+	}) => {
+		const { address, popup } = await openManagement(page);
+		let failSave = true;
+		await popup.route(
+			"**/v1/wallet/pending-additions/*/complete",
+			async (route) => {
+				if (failSave) {
+					await route.fulfill({
+						status: 503,
+						contentType: "application/json",
+						body: JSON.stringify({
+							error: "unavailable",
+							message: "unavailable",
+						}),
+					});
+				} else {
+					await route.continue();
+				}
+			},
+		);
+		await popup.getByTestId("manage-add-passkey").click();
+		await expect(popup.getByTestId("manage-consent-fingerprint")).toBeVisible({
+			timeout: 30_000,
+		});
+		await popup.getByTestId("manage-add-approve").click();
+		await expect(popup.getByTestId("manage-save-failed")).toBeVisible({
+			timeout: 90_000,
+		});
+		expect((await readOnChainOwners(address)).owners).toHaveLength(2);
+
+		// Leaving keeps the way to save it: the list offers it on the passkey's row.
+		await popup.getByTestId("manage-save-later").click();
+		await expect(popup.getByTestId("manage-owner-unsaved")).toBeVisible({
+			timeout: 30_000,
+		});
+		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
+
+		// Still failing: the row says so and keeps the action.
+		await popup.getByTestId("manage-save-unsaved").click();
+		await expect(popup.getByTestId("manage-save-unsaved-error")).toBeVisible({
+			timeout: 30_000,
+		});
+
+		failSave = false;
+		await popup.getByTestId("manage-save-unsaved").click();
+		await expect(popup.getByTestId("manage-owner-unsaved")).toHaveCount(0, {
+			timeout: 30_000,
+		});
+		await expect(popup.getByTestId("manage-owner-row")).toHaveCount(2);
+		await expect(popup.getByTestId("manage-rename")).toHaveCount(2);
+	});
+
 	test("a rename that fails keeps the box open with the name typed, and says it was not saved", async ({
 		page,
 	}) => {
