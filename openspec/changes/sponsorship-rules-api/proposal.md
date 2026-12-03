@@ -58,6 +58,6 @@ None. `sponsorship-self-calls` still holds: wallet management needs no rule.
   - `devnet/provision-sponsorship.mjs`.
 - `deploy/contracts/provision-sponsorship.sh` and `packages/contracts/scripts/rehearse.ts` keep working through the deprecated `allowlist` field. They move to the rules API in this change.
 - Open PRs:
-  - #366 (migration `0014_chain_relay_policy`) and the PS-1 stack (#348 `0014`, #351 `0015`) also add migrations. This change takes the next free number when it merges.
+  - `main` has `0014` and `0015` (PS-1), PS-3 adds `0016`, and #366 adds `0014_chain_relay_policy`. This change takes `0017`.
   - #358 and #366 touch `sponsorship-service.ts`.
 - Specs: `specs/PAYMASTER-SPECS.md` and `specs/INTEGRATION.md` describe the allowlist as an array in the settings. They are updated.

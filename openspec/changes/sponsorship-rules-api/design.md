@@ -154,7 +154,7 @@ The e2e test:
 - **[Two paths write legacy rules during the deprecation window]** → Both run in one transaction under the D4 lock and rewrite the mirror there. Unit tests cover each path against the mirror.
 - **[A tenant backend creates the rule but the deployment fails]** → The rule names an empty address, and it allows nothing until code exists there. An `expiresAt` removes it. The same salt can be retried.
 - **[A rule names an address before anyone deploys there]** → When the factory is permissionless and the salt is not bound to the caller, someone else can deploy first at the predicted address, with their own initial state, and the tenant's rule then sponsors calls to that contract. The fixture binds the salt to the caller, and the README tells tenants to do the same or to check the deployed contract before relying on the rule. Short expiries limit the window.
-- **[Migration number collides with open PRs]** (#366 and the PS-1 stack add `0014`/`0015`) → Renumber to the next free number just before merge. The runner tracks files by name, so the number only needs to be unique and ordered.
+- **[Migration number collides with open PRs]** (`main` has `0014`/`0015`, PS-3 adds `0016`, #366 adds its own `0014`) → This change takes `0017_sponsorship_rules`. The runner applies every file it has not recorded, in name order, so the stacks can merge in either order; a PR that collides renumbers before merge.
 - **[Evaluation gains a query]** → One indexed `IN` query plus an `EXISTS`, replacing the JSON parse of the whole allowlist. Both queries run with the balance read.
 - **[`sponsorship-service.ts` conflicts with #358 and #366]** → The change to the service is limited to `getConfig` and the evaluation input. Rebase after they merge.
 
