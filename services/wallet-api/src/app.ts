@@ -11,6 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/index.js";
+import { logSerializers } from "./log-serializers.js";
 import authPlugin from "./plugins/auth.js";
 import chainPlugin from "./plugins/chain.js";
 import errorHandler from "./plugins/error-handler.js";
@@ -90,6 +91,8 @@ export async function buildApp({
 		trustProxy: config.TRUST_PROXY,
 		logger: {
 			level: config.LOG_LEVEL,
+			// viem's errors carry calldata and the node's URL: log only their short message.
+			serializers: logSerializers,
 			...(config.NODE_ENV === "development"
 				? { transport: { target: "pino-pretty" } }
 				: {}),

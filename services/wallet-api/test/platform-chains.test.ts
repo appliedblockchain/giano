@@ -8,12 +8,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { paymasterState } from "../src/db/schema.js";
 import { BundlerRpcError } from "../src/services/bundler.js";
+import { probeChain, recordVerification } from "../src/services/chain-probe.js";
 import {
-	probeChain,
+	type ChainVerification,
 	probeFailureCategory,
-	recordVerification,
-} from "../src/services/chain-probe.js";
-import type { ChainVerification } from "../src/services/chain-verify.js";
+	verifyChain,
+} from "../src/services/chain-verify.js";
 import {
 	ADMIN,
 	PLATFORM_ENV,
@@ -264,12 +264,7 @@ describe("two chains, one of them down", () => {
 		const failed: ChainVerification = {
 			chainId: 31338,
 			reachable: false,
-			failures: [
-				{
-					kind: "unreachable",
-					detail: "HTTP request failed. URL: http://node.internal/v2/sk-key",
-				},
-			],
+			failures: [{ kind: "unreachable", detail: "http 503" }],
 		};
 		await probeChain(chain, {
 			log: ctx.app.log,
@@ -277,11 +272,11 @@ describe("two chains, one of them down", () => {
 			verify: async () => failed,
 		});
 		expect(chain.status).toBe("unavailable");
-		// the failure is kept by kind, never with the message, which names the node's URL
+		// the failure keeps its category
 		expect(chain.verification?.failures).toEqual([
-			{ kind: "unreachable", detail: "unreachable" },
+			{ kind: "unreachable", detail: "http 503" },
 		]);
-		expect(chain.lastProbe).toMatchObject({ ok: false, detail: "unreachable" });
+		expect(chain.lastProbe).toMatchObject({ ok: false, detail: "http 503" });
 
 		await probeChain(chain, {
 			log: ctx.app.log,
@@ -360,17 +355,18 @@ describe("what a failed read leaves on a chain", () => {
 		expect(chain.status).toBe("unavailable");
 		expect(chain.lastProbe).toMatchObject({ ok: false, detail: "http 429" });
 
-		// and a boot verification that failed the same way
-		recordVerification(chain, {
-			chainId: 31337,
-			reachable: false,
-			failures: [
-				{
-					kind: "unreachable",
-					detail: `HTTP request failed. URL: ${limited.url}`,
-				},
-			],
-		});
+		// and a full verification that failed the same way: a category, and the error kept apart
+		const verification = await verifyChain(
+			chain.descriptor,
+			chain.publicClient,
+		);
+		expect(verification.failures).toEqual([
+			{ kind: "unreachable", detail: "http 429" },
+		]);
+		expect(verification.unreachableError).toBeInstanceOf(HttpRequestError);
+		recordVerification(chain, verification);
+		expect(JSON.stringify(chain.verification)).not.toContain(limited.url);
+		expect(chain.lastProbe).toMatchObject({ ok: false, detail: "http 429" });
 
 		const token = await platformSignIn(ctx.app, ADMIN);
 		const response = await get(ctx, token);

@@ -36,7 +36,7 @@ import type { ResolvedChain } from "../config.js";
  */
 
 export type ChainVerificationFailure =
-	| { kind: "unreachable"; detail: string } // NOT fatal
+	| { kind: "unreachable"; detail: ProbeFailureCategory } // NOT fatal
 	| {
 			/**
 			 * NOT fatal. The RPC refuses `eth_getStorageAt`, and the search through the paymaster
@@ -120,6 +120,11 @@ export type ChainVerification = {
 	/** The address the chain's own factory derives for the probe owner (MC-22). */
 	probeAddress?: `0x${string}`;
 	failures: ChainVerificationFailure[];
+	/**
+	 * The error behind the `unreachable` failure. Log it under `err` only: the log serializer
+	 * reaches `err` and `error`, and a viem error carries the node's URL and the request body.
+	 */
+	unreachableError?: unknown;
 };
 
 /**
@@ -214,8 +219,9 @@ export async function verifyChain(
 	} catch (error) {
 		result.failures.push({
 			kind: "unreachable",
-			detail: (error as Error).message,
+			detail: probeFailureCategory(error),
 		});
+		result.unreachableError = error;
 		return result;
 	}
 	result.reachable = true;
@@ -382,11 +388,13 @@ export async function verifyChain(
 				kind: "paymaster-implementation-unresolved",
 				paymaster: descriptor.sponsorshipPaymaster,
 			});
-		else
+		else {
 			result.failures.push({
 				kind: "unreachable",
-				detail: (error as Error).message,
+				detail: probeFailureCategory(error),
 			});
+			result.unreachableError = error;
+		}
 	}
 
 	return result;
@@ -477,4 +485,44 @@ export function recoveryDivergence(
 	if (previous !== undefined && previous !== probe)
 		return `address-identity violation: chain ${chainId} now derives ${probe} for the probe owner, but it was admitted deriving ${previous}; its existing wallets keep the old addresses (MC-16, MC-22)`;
 	return probeDivergence(new Map([...served, [chainId, probe]]));
+}
+
+/**
+ * What kind of failure an error is, in words that can be shown to anyone. Never the error's
+ * message, which for viem's `HttpRequestError` and `TimeoutError` includes `URL: <the node's URL>`
+ * (keys in the path stay).
+ */
+export type ProbeFailureCategory =
+	| "timeout"
+	| `http ${number}`
+	| "connection refused"
+	| "name not resolved"
+	| `rpc error ${number}`
+	| "unreachable";
+
+/** The {@link ProbeFailureCategory} of `error`. */
+export function probeFailureCategory(error: unknown): ProbeFailureCategory {
+	for (
+		let current: unknown = error, depth = 0;
+		current && typeof current === "object" && depth < 5;
+		current = (current as { cause?: unknown }).cause, depth++
+	) {
+		const { name, status, code } = current as {
+			name?: unknown;
+			status?: unknown;
+			code?: unknown;
+		};
+		if (
+			name === "TimeoutError" ||
+			code === "ETIMEDOUT" ||
+			code === "UND_ERR_CONNECT_TIMEOUT"
+		)
+			return "timeout";
+		if (typeof status === "number") return `http ${status}`;
+		if (code === "ECONNREFUSED") return "connection refused";
+		if (code === "ENOTFOUND" || code === "EAI_AGAIN")
+			return "name not resolved";
+		if (typeof code === "number") return `rpc error ${code}`;
+	}
+	return "unreachable";
 }

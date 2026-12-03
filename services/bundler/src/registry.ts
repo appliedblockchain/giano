@@ -159,10 +159,7 @@ export function createChainRegistry(options: {
 		} catch (error) {
 			entry.waitingFor = "the RPC is unreachable";
 			if (attempt % 10 === 1)
-				chainLog.warn(
-					{ attempt, err: (error as Error).message },
-					"waiting for the chain RPC",
-				);
+				chainLog.warn({ attempt, err: error }, "waiting for the chain RPC");
 		}
 		if (stopped) return;
 		const timer = setTimeout(() => {

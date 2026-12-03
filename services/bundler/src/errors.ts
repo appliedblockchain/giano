@@ -1,4 +1,10 @@
-import { BaseError, decodeErrorResult, type Hex, isHex } from "viem";
+import {
+	BaseError,
+	decodeErrorResult,
+	type Hex,
+	isHex,
+	RpcRequestError,
+} from "viem";
 import { entryPoint09Abi } from "viem/account-abstraction";
 
 /**
@@ -85,6 +91,21 @@ export function decodeEntryPointRevert(error: unknown): EntryPointRevert {
 				? error.shortMessage
 				: ((error as Error)?.message ?? String(error)),
 	};
+}
+
+/**
+ * What a failed node request says, in words that can go to a log or a client: viem's
+ * `shortMessage`, and the node's own JSON-RPC error message when it sent one. Never viem's
+ * `message`, which adds the node's URL (a provider key in its path) and the request body (a signed
+ * transaction), and never another error's `details`, which can be a fetch error naming the URL.
+ */
+export function nodeErrorText(error: unknown): string {
+	if (!(error instanceof BaseError))
+		return (error as Error)?.message ?? String(error);
+	const rpc = error.walk((cause) => cause instanceof RpcRequestError);
+	return rpc instanceof RpcRequestError && rpc.details
+		? `${error.shortMessage} Details: ${rpc.details}`
+		: error.shortMessage;
 }
 
 /** The 4337 error for an operation the EntryPoint refused while validating it. */
