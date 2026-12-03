@@ -28,6 +28,7 @@ import {
 	type PaymasterWatcher,
 } from "./services/paymaster-watcher.js";
 import { createLedgerService } from "./services/sponsorship-ledger.js";
+import { reconcileAllLegacyRules } from "./services/sponsorship-rule-store.js";
 
 const config = loadConfig();
 
@@ -54,6 +55,29 @@ if (tenantCount === 0) {
 
 const app = await buildApp({ config, db });
 const registry = app.chains;
+
+/**
+ * Sponsorship rules (openspec sponsorship-rules-api, design D8): an earlier release writes only the
+ * settings' `allowlist`, during a rollback or a rolling deploy. Applied to the rules at boot and on
+ * each housekeeping tick, so a contract removed meanwhile is not sponsored again.
+ */
+const reconcileSponsorshipRules = () =>
+	reconcileAllLegacyRules(db, {
+		now: new Date(),
+		maxRules: config.SPONSORSHIP_MAX_RULES_PER_CHAIN,
+	}).then((changed) => {
+		if (changed > 0)
+			app.log.warn(
+				{ tenantChains: changed },
+				"sponsorship rules rebuilt from an allowlist an earlier release wrote",
+			);
+	});
+await reconcileSponsorshipRules().catch((error: Error) =>
+	app.log.warn(
+		{ error: error.message },
+		"sponsorship rule reconciliation failed at boot",
+	),
+);
 
 // ── Chain verification at boot (§3.5, §4.2) ──────────────────────────────────────
 //
@@ -165,6 +189,12 @@ prober.unref();
 const housekeeping = setInterval(() => {
 	pruneExpiredChallenges(db).catch((error: Error) =>
 		app.log.warn({ error: error.message }, "challenge housekeeping failed"),
+	);
+	reconcileSponsorshipRules().catch((error: Error) =>
+		app.log.warn(
+			{ error: error.message },
+			"sponsorship rule reconciliation failed",
+		),
 	);
 }, HOUSEKEEPING_INTERVAL_MS);
 housekeeping.unref();
