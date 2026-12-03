@@ -127,6 +127,16 @@ export type SponsorshipService = {
 	health: () => Promise<"ok" | "unavailable">;
 };
 
+/**
+ * The rule refusals that are about this chain's ledger, not the tenant: the `paymaster-tenant`
+ * refusal takes their place for a tenant the chain's paymaster cannot sponsor. Every other reason is
+ * about the tenant's own settings for this chain, which the app's team can fix, and wins over it.
+ */
+const CHAIN_SCOPED_REASONS: ReadonlySet<SponsorshipRefusalReason> = new Set([
+	"insufficient-balance",
+	"tenant-in-deficit",
+]);
+
 export function createSponsorshipService(
 	options: SponsorshipServiceOptions,
 ): SponsorshipService {
@@ -279,33 +289,6 @@ export function createSponsorshipService(
 			}
 
 			const { config, unparseable } = await getConfig(session.tenantId);
-
-			// A tenant that has switched sponsorship on, and that the paymaster would refuse, is told so
-			// here (D2, D3). Signing would only buy an on-chain revert (UnknownTenant or TenantDisabled)
-			// and hold a reservation until it expired; and an unregistered tenant would otherwise read as
-			// out of credit. A tenant whose own switch is off keeps that reason: it is the first to fix.
-			if (
-				!unparseable &&
-				config.enabled &&
-				!(tenantOnChain.registered && tenantOnChain.enabled)
-			) {
-				const detail = tenantOnChain.registered
-					? "disabled on the paymaster"
-					: "not registered on the paymaster";
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason: "sponsorship-disabled",
-					message: `sponsorship is unavailable: this tenant is ${detail}`,
-					ruleResults: [
-						{ rule: "sponsorship-enabled", passed: true },
-						{ rule: "paymaster-tenant", passed: false, detail },
-					],
-					feeWei,
-				});
-			}
-
 			const balance = await ledger.getBalanceView(session.tenantId, chainId);
 
 			const decision = evaluateSponsorship({
@@ -318,6 +301,34 @@ export function createSponsorshipService(
 				sessionWalletAddress: session.walletAddress as Address,
 				configUnparseable: unparseable,
 			});
+
+			// A tenant the paymaster would refuse is told so here (D2, D3). Signing would only buy an
+			// on-chain revert (UnknownTenant or TenantDisabled) and hold a reservation until it expired.
+			// The rules ran first: a refusal they give for a tenant-wide reason (the tenant's switch, its
+			// config, its allowlist, the platform rules) holds on every chain, so it is the reason the
+			// wallet and an owner change are told, not "not set up on this network". Only a balance
+			// refusal gives way: this chain's balance of an unregistered tenant says nothing useful, and
+			// "out of credit" would send its team to fund a tenant the paymaster cannot sponsor.
+			if (
+				!(tenantOnChain.registered && tenantOnChain.enabled) &&
+				(decision.allowed || CHAIN_SCOPED_REASONS.has(decision.reason))
+			) {
+				const detail = tenantOnChain.registered
+					? "disabled on the paymaster"
+					: "not registered on the paymaster";
+				return refuse({
+					session,
+					method,
+					sender: candidate.sender,
+					reason: "sponsorship-disabled",
+					message: `sponsorship is unavailable: this tenant is ${detail}`,
+					ruleResults: [
+						{ rule: "paymaster-tenant", passed: false, detail },
+						...decision.results,
+					],
+					feeWei,
+				});
+			}
 
 			if (!decision.allowed) {
 				return refuse({

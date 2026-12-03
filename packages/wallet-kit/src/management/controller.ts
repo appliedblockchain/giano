@@ -20,7 +20,7 @@ import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
 import { applyOwnerChange, type ChainProgress } from "./apply-owner-change";
-import { preflightManagement } from "./preflight";
+import { preflightManagementOnAnyChain } from "./preflight";
 
 /**
  * The headless wallet-management controller (WK-16): drives the whole of
@@ -216,6 +216,8 @@ export type ManagementFlow =
 			type: "refused";
 			reason: SponsorshipRefusalReason;
 			message: string;
+			/** The rules wallet-api evaluated; a failed `paymaster-tenant` narrows the copy. */
+			ruleResults: SponsorshipRefusal["ruleResults"];
 			back: () => void;
 	  };
 
@@ -589,6 +591,7 @@ export function createManagementController({
 		type: "refused",
 		reason: refusal.reason,
 		message: refusal.message,
+		ruleResults: refusal.ruleResults,
 		back: () => dismissFlow(),
 	});
 
@@ -601,9 +604,10 @@ export function createManagementController({
 		setFlow({ type: "add", step: "preparing" });
 		void (async () => {
 			try {
-				// Refusal BEFORE any passkey ceremony (WM-68, WK-13).
-				const preflight = await preflightManagement({
-					runtime,
+				// Refusal BEFORE any passkey ceremony (WM-68, WK-13). Refused only when every chain
+				// refuses: one chain's refusal says nothing of the others.
+				const preflight = await preflightManagementOnAnyChain({
+					runtimes,
 					walletAddress: wallet,
 				});
 				if (generation !== flowGeneration) return; // the flow was dismissed while checking
@@ -806,8 +810,9 @@ export function createManagementController({
 		const generation = ++flowGeneration;
 		setFlow({ type: "address", step: "preparing" });
 		void (async () => {
-			const preflight = await preflightManagement({
-				runtime,
+			// Refused only when every chain refuses: one chain's refusal says nothing of the others.
+			const preflight = await preflightManagementOnAnyChain({
+				runtimes,
 				walletAddress: wallet,
 			});
 			if (generation !== flowGeneration) return;
