@@ -5,6 +5,7 @@ import {
 	publicKeyOwnerBytes,
 	type RegistryCredential,
 	SessionEndedError,
+	type UnsavedAddition,
 	type WalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
 import { getAddress, type Hex, pad } from "viem";
@@ -13,6 +14,7 @@ import { ensureAccount } from "../src/management/apply-owner-change";
 import {
 	createManagementController,
 	type ManagementFlow,
+	type OwnerRow,
 } from "../src/management/controller";
 import type {
 	SponsorshipPreflight,
@@ -210,6 +212,7 @@ function harness({
 				expiresAt: "2026-01-01T00:05:00Z",
 			};
 		}),
+		listUnsavedAdditions: vi.fn(async () => [] as UnsavedAddition[]),
 		getPendingAddition: vi.fn(async () => ({
 			id: "slot-1",
 			status: "open",
@@ -1591,5 +1594,102 @@ describe("the second review of the leftovers", () => {
 		expect(message).toMatch(/sign in again/);
 		expect(message).not.toMatch(/could not be checked/);
 		expect(h.runtimeFor(31337).checkSponsorship).not.toHaveBeenCalled();
+	});
+});
+
+describe("saving a passkey whose save failed, from the owner list", () => {
+	const unsavedB: UnsavedAddition = {
+		id: "slot-b",
+		publicKey: keyB,
+		addedFrom: { device: "iPhone", browser: "Safari" },
+	};
+
+	it("marks an on-chain owner the wallet holds an unsaved key for, and saves it on the chains that list it", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		const list = h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>;
+		list.mockResolvedValueOnce([unsavedB]);
+		await h.controller.load();
+		const row = h.controller.state.owners.find(
+			(owner) => owner.ownerBytes.toLowerCase() === bytesB.toLowerCase(),
+		);
+		expect(row).toMatchObject({
+			unsaved: true,
+			credentialId: null,
+			addedFrom: { device: "iPhone", browser: "Safari" },
+		});
+		expect(
+			h.controller.state.owners.find(
+				(owner) => owner.ownerBytes.toLowerCase() === bytesA.toLowerCase(),
+			)?.unsaved,
+		).toBe(false);
+
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(true);
+		expect(h.api.completePendingAddition).toHaveBeenCalledWith("slot-b", {
+			chainIds: [31337],
+			name: undefined,
+		});
+		// Reloaded: the list is asked again.
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts a save refused as already used as saved", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(
+			Object.assign(new Error("already used"), { code: "pending-consumed" }),
+		);
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(true);
+	});
+
+	it("says so when the save fails, and keeps offering it", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("503"));
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(false);
+		expect(h.controller.state.error).toMatch(/not saved/);
+		expect(
+			h.controller.state.owners.find((owner) => owner.unsaved),
+		).toBeDefined();
+	});
+
+	it("still lists the owners when the unsaved passkeys cannot be read", async () => {
+		const h = harness();
+		(
+			h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("404"));
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("set");
+		expect(h.controller.state.error).toBeNull();
+		expect(h.controller.state.owners.every((owner) => !owner.unsaved)).toBe(
+			true,
+		);
+	});
+
+	it("marks nothing unsaved for a key the registry already holds", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ ...unsavedB, publicKey: keyA },
+		]);
+		await h.controller.load();
+		expect(h.controller.state.owners.every((owner) => !owner.unsaved)).toBe(
+			true,
+		);
 	});
 });

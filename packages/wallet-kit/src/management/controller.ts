@@ -15,6 +15,7 @@ import {
 	type RegistryCredential,
 	readOwnerSet,
 	type SponsorshipRefusalReason,
+	type UnsavedAddition,
 	type WalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
@@ -71,6 +72,11 @@ export type OwnerRow = {
 	addedFrom: PasskeyAddedFrom | null;
 	/** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
 	removedAt: string | null;
+	/**
+	 * True for an owner on-chain whose save failed: this wallet holds its deposited key but never
+	 * bound it, so it cannot sign in yet. `saveUnsaved(row)` saves it.
+	 */
+	unsaved: boolean;
 };
 
 export type ManagementChainStatus = {
@@ -277,6 +283,11 @@ export type ManagementController = {
 	// ── the set ──
 	/** Renames a passkey; resolves true when wallet-api saved it, false when it failed. */
 	rename: (credentialId: string, name: string | null) => Promise<boolean>;
+	/**
+	 * Saves a passkey added on-chain whose save failed (`OwnerRow.unsaved`), on the chains that list
+	 * it, then reloads. Resolves whether it was saved.
+	 */
+	saveUnsaved: (row: OwnerRow) => Promise<boolean>;
 
 	// ── start a flow (each drives its own sub-state through `flow`) ──
 	startAddThisDevice: () => void; // WM-14
@@ -354,6 +365,8 @@ export function createManagementController({
 	let signedOut = !runtime.injection.getSessionToken();
 	let loadedOnce = false;
 	let loading = false;
+	/** The keys this wallet deposited and never bound, which owner rows are matched to. */
+	let unsaved: UnsavedAddition[] = [];
 	/** Counts loads, so only the latest one clears `loading` when it ends. */
 	let loadGeneration = 0;
 	let busy = false;
@@ -421,8 +434,20 @@ export function createManagementController({
 				credential,
 			]),
 		);
+		const unsavedByOwnerBytes = new Map(
+			unsaved.map((addition) => [
+				publicKeyOwnerBytes(
+					addition.publicKey.x,
+					addition.publicKey.y,
+				).toLowerCase(),
+				addition,
+			]),
+		);
 		const owners: OwnerRow[] = (referenceSet?.set.owners ?? []).map((owner) => {
 			const credential = byOwnerBytes.get(owner.ownerBytes.toLowerCase());
+			const pending = credential
+				? undefined
+				: unsavedByOwnerBytes.get(owner.ownerBytes.toLowerCase());
 			return {
 				kind: owner.kind,
 				fingerprint: owner.fingerprint,
@@ -436,8 +461,9 @@ export function createManagementController({
 				createdAt: credential?.createdAt ?? null,
 				transports: credential?.transports ?? null,
 				storage: credential?.storage ?? null,
-				addedFrom: credential?.addedFrom ?? null,
+				addedFrom: credential?.addedFrom ?? pending?.addedFrom ?? null,
 				removedAt: credential?.removedAt ?? null,
+				unsaved: !!pending,
 			};
 		});
 
@@ -475,6 +501,7 @@ export function createManagementController({
 							storage: credential.storage ?? null,
 							addedFrom: credential.addedFrom ?? null,
 							removedAt: credential.removedAt,
+							unsaved: false,
 						};
 					})
 			: [];
@@ -589,6 +616,11 @@ export function createManagementController({
 			signedOut = false;
 			notice = null;
 			credentials = await api.listCredentials();
+			// Only what the owner list offers to save: without it, the list still renders.
+			unsaved = await api.listUnsavedAdditions().catch((err: unknown) => {
+				log("unsaved passkeys could not be listed", (err as Error).message);
+				return [];
+			});
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -1133,18 +1165,18 @@ export function createManagementController({
 
 	async function approveAddress(generation: number, address: Address) {
 		if (!me || generation !== flowGeneration) return;
+		// The wallet the change is for, fixed now: the owner set read below is this wallet's, never
+		// the address being added.
+		const wallet = me.walletAddress;
 		setFlow({ type: "address", step: "applying", chains: [] });
 		const outcome = await applyOwnerChange({
 			runtimes,
-			walletAddress: me.walletAddress,
+			walletAddress: wallet,
 			label: "add-address",
 			buildData: async (chainRuntime) => {
 				// Read from THIS chain, now: a chain that already lists the address is skipped, so a
 				// repair of the other chains does not revert with AlreadyOwner here.
-				const set = await readOwnerSet(
-					chainRuntime.publicClient,
-					me?.walletAddress ?? address,
-				);
+				const set = await readOwnerSet(chainRuntime.publicClient, wallet);
 				const listed = set.owners.some(
 					(owner) =>
 						owner.kind === "address" &&
@@ -1412,6 +1444,34 @@ export function createManagementController({
 
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
 
+	async function saveUnsaved(row: OwnerRow): Promise<boolean> {
+		const addition = unsaved.find(
+			(candidate) =>
+				publicKeyOwnerBytes(
+					candidate.publicKey.x,
+					candidate.publicKey.y,
+				).toLowerCase() === row.ownerBytes.toLowerCase(),
+		);
+		if (!me || !addition) return false;
+		// The chains that list it now: wallet-api binds only what a named chain confirms.
+		const chainIds = chainSets
+			.filter((chain) =>
+				chain.set?.owners.some(
+					(owner) =>
+						owner.ownerBytes.toLowerCase() === row.ownerBytes.toLowerCase(),
+				),
+			)
+			.map((chain) => chain.chainId);
+		if (chainIds.length === 0) return false;
+		let saved = false;
+		await attempt(async () => {
+			saved = await bindAdded(addition.id, chainIds, () => "");
+			if (!saved) throw new Error("the passkey was not saved — try again");
+		});
+		if (saved) await load();
+		return saved;
+	}
+
 	function dismissFlow() {
 		flowGeneration++; // invalidate any in-flight continuation of the dismissed flow
 		stopPolling();
@@ -1478,6 +1538,7 @@ export function createManagementController({
 						: "signed-out-everywhere-unconfirmed";
 			}),
 
+		saveUnsaved,
 		rename: (credentialId, name) =>
 			attempt(async () => {
 				await api.renameCredential(credentialId, name);

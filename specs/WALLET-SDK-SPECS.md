@@ -309,6 +309,7 @@ interface ManagementController {
 
   // ── the set ──
   rename(credentialId: string, name: string | null): Promise<void>
+  saveUnsaved(owner: OwnerRow): Promise<boolean> // an owner added on-chain whose save failed
 
   // ── start a flow (each drives its own sub-state, below) ──
   startAddThisDevice(): void                    // WM-14
@@ -349,6 +350,11 @@ interface OwnerRow {
   transports: string[] | null
   /** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
   removedAt: string | null
+  /**
+   * An owner on-chain whose save failed: the wallet holds its deposited key but never bound it,
+   * so it cannot sign in yet. saveUnsaved(owner) binds it on the chains that list it.
+   */
+  unsaved: boolean
 }
 ```
 

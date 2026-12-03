@@ -35,6 +35,16 @@ export type PendingAddition = {
 };
 
 /**
+ * A deposited key the wallet never bound: the owner change may have reached the chain while saving
+ * it failed. `completePendingAddition` saves it once the chain lists the key.
+ */
+export type UnsavedAddition = {
+	id: string;
+	publicKey: { x: Hex; y: Hex };
+	addedFrom: PasskeyAddedFrom;
+};
+
+/**
  * Where a passkey is stored, as its authenticator reported it to wallet-api (PS-1). Display only:
  * never an input to any decision. Every field is null for a passkey registered before wallet-api
  * recorded it.
@@ -115,6 +125,8 @@ export type WalletManagementApi = {
 		expiresAt: string;
 	}>;
 	getPendingAddition: (id: string) => Promise<PendingAddition>;
+	/** The keys deposited for this wallet and never bound, newest first. */
+	listUnsavedAdditions: () => Promise<UnsavedAddition[]>;
 	/**
 	 * Declines a pending addition. "fingerprint-mismatch" (the default) is the alertable WM-52 event;
 	 * "cancelled" is the user leaving the flow, recorded apart.
@@ -251,6 +263,14 @@ export function createWalletManagementApi(
 			api<PendingAddition>(`/v1/wallet/pending-additions/${id}`, {
 				auth: true,
 			}),
+
+		listUnsavedAdditions: async () =>
+			(
+				await api<{ additions: UnsavedAddition[] }>(
+					"/v1/wallet/pending-additions/unsaved",
+					{ auth: true },
+				)
+			).additions,
 
 		declinePendingAddition: (
 			id: string,
