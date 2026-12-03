@@ -135,7 +135,8 @@ interface WalletRuntime {
   readonly provider: GianoProvider
   /** The shared wallet-api session, held once across all runtimes. */
   readonly injection: WalletApiInjection
-  isAccountDeployed(address: `0x${string}`): Promise<boolean>
+  /** Whether the account has code on this chain; null when the chain could not be read. */
+  isAccountDeployed(address: `0x${string}`): Promise<boolean | null>
   /** Answered before any approve button or passkey prompt is offered. */
   checkSponsorship(tx: { to?: `0x${string}`; value?: bigint; data?: `0x${string}` }): Promise<SponsorshipPreflight>
   /** What `value` is denominated in on this chain (from the chain config; ETH / 18 by default). */
@@ -154,7 +155,7 @@ runtimes.servedChainIds                         // e.g. [8453, 84532]
 const runtime = runtimes.runtimeFor(8453)       // built here, reused next time
 
 const token = runtime.injection.getSessionToken()   // null when signed out
-const deployed = await runtime.isAccountDeployed('0x1234…')
+const deployed = await runtime.isAccountDeployed('0x1234…')   // true, false, or null when unreadable
 ```
 
 ### 3.1 Transaction descriptions
