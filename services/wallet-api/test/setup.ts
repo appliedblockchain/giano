@@ -55,6 +55,8 @@ export type MockChainState = {
 	ownerKeys: Set<string>;
 	/** lowercased Ethereum-address owners. */
 	ownerAddresses: Set<string>;
+	/** How long an owner read waits before it answers, so a test can hold two requests mid-flight. */
+	ownerReadDelayMs?: number;
 	/** The latest block's base fee. 0 stands in for a gasless chain; null for legacy gas pricing. */
 	baseFeePerGas: bigint | null;
 	/** What eth_gasPrice answers. */
@@ -158,8 +160,19 @@ export function startMockRpc(
 						: {}),
 				};
 			}
-			res.setHeader("content-type", "application/json");
-			res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+			const answer = () => {
+				res.setHeader("content-type", "application/json");
+				res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+			};
+			const ownerRead =
+				method === "eth_call" &&
+				(params?.[0]?.data ?? "").slice(0, 10).toLowerCase() ===
+					SEL_IS_OWNER_PUBLIC_KEY;
+			if (ownerRead && chainState?.ownerReadDelayMs) {
+				setTimeout(answer, chainState.ownerReadDelayMs);
+			} else {
+				answer();
+			}
 		});
 	});
 	return new Promise((resolve) => {

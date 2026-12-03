@@ -123,8 +123,9 @@ export default async function walletManagementRoutes(
 			(slot.status === "open" || slot.status === "filled") &&
 			slot.expiresAt.getTime() <= Date.now()
 		) {
-			// Guarded: a request that consumed or declined the slot meanwhile keeps its status.
-			await db
+			// Guarded: a request that consumed or declined the slot meanwhile keeps its status, and
+			// then this one reports that status, with no expiry recorded.
+			const expired = await db
 				.update(pendingAdditions)
 				.set({ status: "expired" })
 				.where(
@@ -132,7 +133,9 @@ export default async function walletManagementRoutes(
 						eq(pendingAdditions.id, slot.id),
 						inArray(pendingAdditions.status, ["open", "filled"]),
 					),
-				);
+				)
+				.returning({ id: pendingAdditions.id });
+			if (expired.length === 0) return reread(slot);
 			await audit(
 				{ tenantId: slot.tenantId, userId: slot.userId, sessionId: null },
 				slot.walletAddress,
@@ -143,6 +146,17 @@ export default async function walletManagementRoutes(
 			return { ...slot, status: "expired" };
 		}
 		return slot;
+	};
+
+	/** The slot as it is now, after a guarded update found another request changed it first. */
+	const reread = async (slot: PendingRow): Promise<PendingRow> => {
+		const current = await db.query.pendingAdditions.findFirst({
+			where: eq(pendingAdditions.id, slot.id),
+		});
+		if (!current) {
+			throw new ApiError(404, "pending-unknown", "no such pending addition");
+		}
+		return current;
 	};
 
 	/** WM-23: an expired, unknown or consumed slot is refused with a reason the user can act on. */
@@ -354,7 +368,7 @@ export default async function walletManagementRoutes(
 		async (request) => {
 			const slot = await ownSlot(request, request.params.id);
 			if (slot.status !== "open" && slot.status !== "filled") refuseDead(slot);
-			await db
+			const declined = await db
 				.update(pendingAdditions)
 				.set({ status: "declined" })
 				.where(
@@ -362,7 +376,11 @@ export default async function walletManagementRoutes(
 						eq(pendingAdditions.id, slot.id),
 						inArray(pendingAdditions.status, ["open", "filled"]),
 					),
-				);
+				)
+				.returning({ id: pendingAdditions.id });
+			// Another request bound, declined or expired the slot since it was read: refuse with
+			// what it is now, and record nothing.
+			if (declined.length === 0) refuseDead(await reread(slot));
 			const reason = request.body?.reason ?? "fingerprint-mismatch";
 			const cancelled = reason === "cancelled";
 			await audit(
@@ -481,7 +499,20 @@ export default async function walletManagementRoutes(
 			}
 
 			const [credential] = await db.transaction(async (tx) => {
-				const inserted = await tx
+				// The slot first, guarded: a decline or a second bind that landed since the status
+				// check above wins, and this bind is refused with no credential written.
+				const consumed = await tx
+					.update(pendingAdditions)
+					.set({ status: "consumed", consumedAt: sql`now()` })
+					.where(
+						and(
+							eq(pendingAdditions.id, slot.id),
+							inArray(pendingAdditions.status, ["filled", "expired"]),
+						),
+					)
+					.returning({ id: pendingAdditions.id });
+				if (consumed.length === 0) refuseDead(await reread(slot));
+				return tx
 					.insert(credentials)
 					.values({
 						tenantId: session.tenantId,
@@ -503,16 +534,6 @@ export default async function walletManagementRoutes(
 						name: request.body.name ?? null,
 					})
 					.returning();
-				await tx
-					.update(pendingAdditions)
-					.set({ status: "consumed", consumedAt: sql`now()` })
-					.where(
-						and(
-							eq(pendingAdditions.id, slot.id),
-							inArray(pendingAdditions.status, ["filled", "expired"]),
-						),
-					);
-				return inserted;
 			});
 
 			await audit(session, session.walletAddress, "pending-consumed", "ok", {
