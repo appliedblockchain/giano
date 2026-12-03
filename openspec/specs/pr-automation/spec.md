@@ -188,13 +188,12 @@ repeat, not as a comment. A round with only repeats SHALL count as having no new
 After the Copilot stage, the pipeline SHALL mark the PR ready for review itself (`gh pr ready`) when all of these hold
 on the head commit: the ledger has an internal review at level `high` and a security review that cover it, the Copilot
 rounds are done (the last round had no new comment and still covers the head, or the developer accepted the PR), no
-decision is pending, the head has a `local-ci/full` status of `success`, and every GitHub check that ran on the head
-passed. It SHALL tell the developer when it does. When any condition fails, it SHALL leave the PR a draft and report
-what is missing.
+decision is pending, and every GitHub check that ran on the head passed. It SHALL tell the developer when it does. When
+any condition fails, it SHALL leave the PR a draft and report what is missing.
 
 #### Scenario: Everything clean
-- **WHEN** both reviews and the Copilot rounds are done, no decision is pending, the local full tier passed and the
-  GitHub checks that ran are green
+- **WHEN** both reviews and the Copilot rounds are done, no decision is pending, and the GitHub checks that ran are
+  green
 - **THEN** the pipeline runs `gh pr ready` and reports the PR as ready for review with its ledger entries, and Docker,
   E2E and CodeQL then run on GitHub for the first time
 
@@ -203,8 +202,8 @@ what is missing.
 - **THEN** the PR stays a draft until the decision is made and applied
 
 #### Scenario: No local full run
-- **WHEN** everything else holds but the head has no `local-ci/full` status
-- **THEN** the PR stays a draft, and the report says to run `node scripts/ci-local.mjs --tier full`
+- **WHEN** everything else holds and the head has no local CI status (`local-ci`, or the earlier `local-ci/full`)
+- **THEN** the pipeline marks the PR ready: the local run is not a condition
 
 ### Requirement: Marking ready is gated on both reviews
 When Claude runs `gh pr ready`, the pipeline SHALL deny it unless the ledger shows an internal review at level `high`
@@ -338,12 +337,12 @@ instruction to the agents; no hook checks their pushes.
 - **THEN** it does not delete or skip the test, and reports the failing test with options instead
 
 ### Requirement: Agents run the local checks before pushing
-A pipeline agent SHALL run the local quick tier before every push, so that CI failures show up in minutes instead of
-after a GitHub Actions run, and SHALL push as soon as it passes. Nothing SHALL block or delay a push.
+A pipeline agent SHALL run local CI (`node scripts/ci-local.mjs`) before every push, so that failures show up in minutes
+instead of after a GitHub Actions run, and SHALL push as soon as it passes. Nothing SHALL block or delay a push.
 
 #### Scenario: CI fixer pushes a fix
 - **WHEN** the CI fixer has a lint fix ready
-- **THEN** it runs the local quick tier, and pushes right after it passes
+- **THEN** it runs local CI, and pushes right after it passes
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
 Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path
