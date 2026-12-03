@@ -464,6 +464,7 @@ function OwnerRowView({
 						className="link"
 						onClick={() => {
 							setRenaming(false);
+							setRenameFailed(false);
 							setName(row.name ?? "");
 						}}
 						disabled={saving}

@@ -252,6 +252,8 @@ export function AddFlow({
 
 	if (flow.step === "done" && flow.saveFailed) {
 		// On-chain, but wallet-api has no record of the passkey, so the new device cannot sign in yet.
+		// No way out but saving: leaving drops the only retry, and the passkey would stay an owner
+		// that can never sign in.
 		return (
 			<FlowShell title="Added, but not saved yet">
 				<p data-testid="manage-save-failed">
@@ -261,16 +263,14 @@ export function AddFlow({
 				</p>
 				<ChainProgressList progress={flow.chains} />
 				<div className="actions">
-					<button type="button" onClick={() => actions.dismissFlow()}>
-						Later
-					</button>
 					<button
 						type="button"
 						className="primary"
 						onClick={flow.retrySave}
+						disabled={flow.retrying}
 						data-testid="manage-retry-save"
 					>
-						Try again
+						{flow.retrying ? "Saving…" : "Try again"}
 					</button>
 				</div>
 			</FlowShell>
