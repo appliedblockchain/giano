@@ -421,7 +421,8 @@ a backup credential in one sitting.
 The registration path MUST bind rather than derive, and the derived-address path MUST remain in
 force for a user's first credential. When the owner change confirmed on-chain but binding failed,
 the binding MUST stay retryable after the user leaves the flow: the owner list marks that owner as
-not saved and offers to save it (`GET /v1/wallet/pending-additions/unsaved`).
+not saved and offers to save it (`POST /v1/wallet/pending-additions/unsaved`), under the name typed
+before when it is still known. When that cannot be checked, the list MUST say so.
 
 **WM-16** — Binding MUST be refused unless the requesting session is authenticated, belongs to the
 tenant, and is scoped to the wallet being bound to. A credential MUST NOT be bindable to a wallet
