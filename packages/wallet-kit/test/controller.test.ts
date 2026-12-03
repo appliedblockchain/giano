@@ -2046,25 +2046,77 @@ describe("member invites (openspec member-invites)", () => {
 		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
 	});
 
-	it("writes nothing on-chain when Decline or Back follow Approve", async () => {
-		for (const leave of ["decline", "back"] as const) {
-			const h = harness({
-				invitesEnabled: true,
-				invites: [filledInvite],
-				chains: { 31337: { deployed: true, owners: [bytesA] } },
-			});
-			await h.controller.load();
-			h.controller.startApproveInvite("invite-1");
-			const confirm = h.controller.flow as Extract<
-				ManagementFlow,
-				{ type: "invite"; step: "confirm" }
-			>;
-			confirm.approve();
-			confirm[leave]();
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
-			expect(h.api.completePendingAddition).not.toHaveBeenCalled();
-		}
+	it("writes nothing on-chain when Back follows Approve", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		confirm.back();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("ignores Decline once Approve was pressed: Decline works only from the confirm screen", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		confirm.decline();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.api.declinePendingAddition).not.toHaveBeenCalled();
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows who the invite is for when the member opens the link again", async () => {
+		localStorage.removeItem("giano:invite-joins");
+		const first = harness({ session: null, inviteStates: ["open", "waiting"] });
+		first.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(first, "join", "ready"));
+		(
+			first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
+		await settle(flowIs(first, "join", "waiting"));
+		first.controller.dismissFlow();
+		const back = harness({ session: null, inviteStates: ["waiting"] });
+		back.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(back, "join", "waiting"));
+		expect(back.controller.flow).toMatchObject({
+			label: "Maria (maria@example.com)",
+			fingerprint: ownerFingerprint(bytesB),
+		});
+		localStorage.removeItem("giano:invite-joins");
+		localStorage.removeItem("giano:passkey-on-device");
+		localStorage.removeItem("giano:passkey-joining-until");
+	});
+
+	it("offers no retry for a final answer about the link", async () => {
+		const h = harness({ session: null });
+		h.controller.joinFromInvite("too-short.");
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "join"; step: "error" }
+				>
+			).retry,
+		).toBeUndefined();
 	});
 
 	it("signs nothing for an invite cancelled, declined or expired since it was listed", async () => {

@@ -78,7 +78,11 @@ export function JoinFlow({
 						</div>
 					</>
 				) : (
-					<p>A passkey was set up on this device from this invite.</p>
+					// Storage could not be read, so which device set it up cannot be told.
+					<p>
+						A passkey was set up from this invite. If that was not you, tell the
+						wallet's admin not to approve it.
+					</p>
 				)}
 				<div className="status" data-testid="join-waiting">
 					<span className="spinner" />{" "}

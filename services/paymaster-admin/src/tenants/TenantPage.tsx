@@ -611,8 +611,10 @@ function TenantUsage({ tenantId }: { tenantId: string }) {
 	);
 }
 
-/** An invite lifetime in seconds, as people say it. */
-/** A lifetime in whole days when it is one, else in hours, with the plural of the number shown. */
+/**
+ * An invite lifetime in seconds, as people say it: whole days when it is one, else hours, with the
+ * plural of the number shown.
+ */
 function formatDays(seconds: number): string {
 	if (seconds >= 86400 && seconds % 86400 === 0) {
 		const days = seconds / 86400;

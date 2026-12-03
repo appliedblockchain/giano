@@ -360,7 +360,12 @@ export type ManagementFlow =
 			step: "error";
 			code: string;
 			message: string;
-			retry: () => void;
+			/**
+			 * Checks the invite again. Absent when the answer is final and a retry could only repeat
+			 * it: a link that is not valid (`invite-invalid`), or one someone else used
+			 * (`invite-already-used`).
+			 */
+			retry?: () => void;
 	  }
 
 	// a sponsorship refusal met before any passkey prompt (WM-48, WM-49, WK-13)
@@ -1688,8 +1693,10 @@ export function createManagementController({
 			warning: INVITE_APPROVAL_WARNING,
 			approve: () => void approveInvite(generation, invite, publicKey),
 			decline: () => {
-				// Ends any approval this screen started, and leaves no button to press twice.
+				// Only from the confirm screen: once Approve or Decline was pressed, a second press
+				// does nothing. Declining ends any approval this screen started.
 				if (generation !== flowGeneration) return;
+				if (flow?.type !== "invite" || flow.step !== "confirm") return;
 				const declining = ++flowGeneration;
 				setFlow({ type: "invite", step: "preparing" });
 				void declineInvite(declining, invite.id);
@@ -1863,10 +1870,6 @@ export function createManagementController({
 				step: "error",
 				code: "invite-invalid",
 				message: "the invite link is not valid",
-				retry: () => {
-					flow = null;
-					joinFromInvite(inviteToken);
-				},
 			});
 			return;
 		}
@@ -1897,10 +1900,6 @@ export function createManagementController({
 							code: "invite-already-used",
 							message:
 								"This invite link was already used to set up a passkey. If that was not you, tell your wallet's admin not to approve it.",
-							retry: () => {
-								flow = null;
-								joinFromInvite(inviteToken);
-							},
 						});
 						return;
 					}
@@ -1908,7 +1907,8 @@ export function createManagementController({
 						type: "join",
 						step: "waiting",
 						fingerprint: here === "unknown" ? null : here.fingerprint,
-						label: null,
+						// The label the claim gave when the passkey was set up, remembered with it.
+						label: here === "unknown" ? null : here.label,
 						walletAddress: null,
 					});
 					pollInvite(generation, inviteToken);
@@ -1953,7 +1953,11 @@ export function createManagementController({
 			});
 			// This device holds the passkey: what lets it wait, and be marked once approved, even if
 			// the member comes back days later (member-invites).
-			await recordInviteJoin(inviteToken, deposited.fingerprint);
+			await recordInviteJoin(
+				inviteToken,
+				deposited.fingerprint,
+				deposited.label,
+			);
 			markJoiningPasskeyOnDevice(Date.now(), INVITE_JOIN_WINDOW_MS);
 			setFlowIf(generation, {
 				type: "join",
