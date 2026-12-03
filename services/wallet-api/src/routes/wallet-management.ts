@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
-import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -22,6 +22,9 @@ import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
 import type { SessionContext } from "../services/sessions.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { coseToXY } from "./webauthn.js";
+
+/** A P-256 public key coordinate, as 32 bytes of hex. */
+const hex32Schema = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
 
 /**
  * The pending-addition lifecycle (D8, WM-18…WM-23) and the wallet-management audit trail
@@ -300,6 +303,81 @@ export default async function walletManagementRoutes(
 				claimCode: slot.claimCode,
 				expiresAt: expiresAt.toISOString(),
 			};
+		},
+	);
+
+	/**
+	 * Of the keys named, the ones this session's wallet deposited but never bound: the owner change
+	 * may have reached the chain while saving it failed, and the user left the screen that offered
+	 * the retry. The owner list names its on-chain passkey owners that have no registry row, and
+	 * offers to save the ones listed here; `/complete` binds them, an expired slot included, once
+	 * the chain confirms the key. Asking by key keeps abandoned attempts, which never reached the
+	 * chain, from crowding out the ones that did. Listing grants nothing: a key the chain does not
+	 * list is never bound.
+	 */
+	app.post(
+		"/v1/wallet/pending-additions/unsaved",
+		{
+			preHandler: app.requireSession,
+			schema: {
+				tags: ["wallet-management"],
+				security: [{ session: [] }],
+				body: z.object({
+					publicKeys: z
+						.array(z.object({ x: hex32Schema, y: hex32Schema }))
+						.max(50),
+				}),
+				response: {
+					200: z.object({
+						additions: z.array(
+							z.object({
+								id: z.string(),
+								publicKey: z.object({ x: z.string(), y: z.string() }),
+								addedFrom: z.object({
+									device: z.string().nullable(),
+									browser: z.string().nullable(),
+								}),
+							}),
+						),
+					}),
+				},
+			},
+		},
+		async (request) => {
+			const session = requireSessionOf(request);
+			const { publicKeys } = request.body;
+			if (publicKeys.length === 0) return { additions: [] };
+			const rows = await db.query.pendingAdditions.findMany({
+				where: and(
+					eq(pendingAdditions.tenantId, session.tenantId),
+					eq(pendingAdditions.userId, session.userId),
+					eq(pendingAdditions.walletAddress, session.walletAddress),
+					inArray(pendingAdditions.status, ["filled", "expired"]),
+					isNotNull(pendingAdditions.credentialId),
+					or(
+						...publicKeys.map(
+							(key) =>
+								sql`(lower(${pendingAdditions.publicKeyX}) = ${key.x.toLowerCase()} AND lower(${pendingAdditions.publicKeyY}) = ${key.y.toLowerCase()})`,
+						),
+					),
+				),
+				orderBy: (table, { desc }) => [desc(table.createdAt)],
+			});
+			// The newest slot per key: an older attempt at the same key is the same passkey.
+			const seen = new Set<string>();
+			const additions = [];
+			for (const row of rows) {
+				if (!row.publicKeyX || !row.publicKeyY) continue;
+				const key = `${row.publicKeyX.toLowerCase()}:${row.publicKeyY.toLowerCase()}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				additions.push({
+					id: row.id,
+					publicKey: { x: row.publicKeyX, y: row.publicKeyY },
+					addedFrom: { device: row.addedDevice, browser: row.addedBrowser },
+				});
+			}
+			return { additions };
 		},
 	);
 

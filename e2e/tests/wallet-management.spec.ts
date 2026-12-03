@@ -470,6 +470,96 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
 	});
 
+	test("a passkey whose save failed can be saved later from the passkey list", async ({
+		page,
+	}) => {
+		const { address, popup } = await openManagement(page);
+		let failSave = true;
+		let failUnsavedCheck = true;
+		await popup.route(
+			"**/v1/wallet/pending-additions/unsaved",
+			async (route) => {
+				if (failUnsavedCheck) {
+					await route.fulfill({
+						status: 503,
+						contentType: "application/json",
+						body: JSON.stringify({
+							error: "unavailable",
+							message: "unavailable",
+						}),
+					});
+				} else {
+					await route.continue();
+				}
+			},
+		);
+		await popup.route(
+			"**/v1/wallet/pending-additions/*/complete",
+			async (route) => {
+				if (failSave) {
+					await route.fulfill({
+						status: 503,
+						contentType: "application/json",
+						body: JSON.stringify({
+							error: "unavailable",
+							message: "unavailable",
+						}),
+					});
+				} else {
+					await route.continue();
+				}
+			},
+		);
+		await popup.getByTestId("manage-add-passkey").click();
+		await expect(popup.getByTestId("manage-consent-fingerprint")).toBeVisible({
+			timeout: 30_000,
+		});
+		await popup.getByTestId("manage-add-approve").click();
+		await expect(popup.getByTestId("manage-save-failed")).toBeVisible({
+			timeout: 90_000,
+		});
+		expect((await readOnChainOwners(address)).owners).toHaveLength(2);
+
+		// Leaving keeps the way to save it: the list offers it on the passkey's row. When the list
+		// cannot check, it says so, and checks again on request.
+		await popup.getByTestId("manage-save-later").click();
+		await expect(popup.getByTestId("manage-unsaved-unknown")).toBeVisible({
+			timeout: 30_000,
+		});
+		failUnsavedCheck = false;
+		await popup
+			.getByTestId("manage-unsaved-unknown")
+			.getByRole("button", { name: "Try again" })
+			.click();
+		await expect(popup.getByTestId("manage-owner-unsaved")).toBeVisible({
+			timeout: 30_000,
+		});
+		await expect(popup.getByTestId("manage-unsaved-unknown")).toHaveCount(0);
+		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
+
+		// Saving asks for a name, in the same box as Rename. Still failing: the row says so, once,
+		// and the box stays open with the name typed.
+		await popup.getByTestId("manage-save-unsaved").click();
+		await popup.getByTestId("manage-rename-input").fill("Backup key");
+		await popup.getByTestId("manage-rename-save").click();
+		await expect(popup.getByTestId("manage-save-unsaved-error")).toBeVisible({
+			timeout: 30_000,
+		});
+		await expect(popup.getByTestId("manage-error")).toHaveCount(0);
+		await expect(popup.getByTestId("manage-rename-input")).toHaveValue(
+			"Backup key",
+		);
+
+		failSave = false;
+		await popup.getByTestId("manage-rename-save").click();
+		await expect(popup.getByTestId("manage-owner-unsaved")).toHaveCount(0, {
+			timeout: 30_000,
+		});
+		await expect(popup.getByTestId("manage-owner-row")).toHaveCount(2);
+		await expect(popup.getByText("Backup key", { exact: true })).toBeVisible();
+		await expect(popup.getByTestId("manage-rename")).toHaveCount(2);
+	});
+
 	test("a rename that fails keeps the box open with the name typed, and says it was not saved", async ({
 		page,
 	}) => {

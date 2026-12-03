@@ -309,6 +309,7 @@ interface ManagementController {
 
   // ── the set ──
   rename(credentialId: string, name: string | null): Promise<void>
+  saveUnsaved(owner: OwnerRow, name?: string | null): Promise<boolean> // an owner added on-chain whose save failed
 
   // ── start a flow (each drives its own sub-state, below) ──
   startAddThisDevice(): void                    // WM-14
@@ -330,6 +331,8 @@ interface ManagementState {
   strays: OwnerRow[]
   /** True when served chains disagree on the owner set — a problem, not a list (WM-06). */
   divergent: boolean
+  /** True when wallet-api could not say which owners are passkeys whose save failed. */
+  unsavedUnknown: boolean
   /** Per-chain deployment/readability, so the client can say "unreachable" vs "one credential". */
   chains: { chainId: number; chainName: string; deployed: boolean | null }[]
   error: string | null
@@ -349,6 +352,12 @@ interface OwnerRow {
   transports: string[] | null
   /** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
   removedAt: string | null
+  /**
+   * An owner on-chain whose save failed: the wallet holds its deposited key but never bound it,
+   * so it cannot sign in yet. saveUnsaved(owner, name) binds it on the chains that list it. Its
+   * name is the one typed before the save failed, while the controller still knows it.
+   */
+  unsaved: boolean
 }
 ```
 

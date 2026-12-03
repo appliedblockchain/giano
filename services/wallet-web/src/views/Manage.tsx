@@ -186,6 +186,21 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				</div>
 			) : null}
 
+			{state.unsavedUnknown ? (
+				<div className="card" data-testid="manage-unsaved-unknown">
+					<p>
+						We could not check for passkeys that were added but not saved, so a
+						passkey shown as added outside this app may be one. Try again to
+						check.
+					</p>
+					<div className="actions">
+						<button type="button" onClick={() => void actions.load()}>
+							Try again
+						</button>
+					</div>
+				</div>
+			) : null}
+
 			{state.view === "unreadable" ? (
 				// WM-05: the set could not be read anywhere — say so; never render an empty list.
 				<div className="card" data-testid="manage-unreadable">
@@ -363,13 +378,20 @@ function OwnerRowView({
 	useEffect(() => setName(row.name ?? ""), [row.name]);
 
 	const [renameFailed, setRenameFailed] = useState(false);
+	// The same box names a passkey whose save failed, as it is saved: the name typed before the
+	// save failed is filled in.
+	const editable = !!row.credentialId || row.unsaved;
 	const saveName = async () => {
-		if (!row.credentialId) return;
+		if (!editable) return;
 		setSaving(true);
 		setRenameFailed(false);
 		try {
-			// The box stays open, with the name typed, when the rename was not saved.
-			if (await actions.rename(row.credentialId, name.trim() || null)) {
+			const typed = name.trim() || null;
+			const ok = row.unsaved
+				? await actions.saveUnsaved(row, typed)
+				: await actions.rename(row.credentialId as string, typed);
+			// The box stays open, with the name typed, when it was not saved.
+			if (ok) {
 				setRenaming(false);
 			} else {
 				setRenameFailed(true);
@@ -386,7 +408,10 @@ function OwnerRowView({
 		row.name ??
 		(row.kind === "address"
 			? "Ethereum account"
-			: (device ?? (row.credentialId ? "Passkey" : "Passkey added elsewhere")));
+			: (device ??
+				(row.credentialId || row.unsaved
+					? "Passkey"
+					: "Passkey added elsewhere")));
 	const storage = row.kind === "passkey" ? storageLabel(row) : null;
 	const added = row.createdAt
 		? `added ${new Date(row.createdAt).toLocaleDateString(undefined, {
@@ -438,12 +463,17 @@ function OwnerRowView({
 								</span>
 							))}
 					</>
+				) : row.unsaved ? (
+					// Added on-chain, but saving it failed: it cannot sign in until it is saved.
+					<span data-testid="manage-owner-unsaved">
+						Not saved yet, so it cannot sign in
+					</span>
 				) : (
 					// WM-04: an owner with no registry row is listed, never silently omitted.
 					"Added outside this app"
 				)}
 			</div>
-			{renaming && row.credentialId ? (
+			{renaming && editable ? (
 				<div className="owner-foot">
 					<input
 						value={name}
@@ -484,16 +514,33 @@ function OwnerRowView({
 				</div>
 			) : null}
 			{renaming && renameFailed ? (
-				<div className="error" data-testid="manage-rename-error">
-					The name was not saved. Try again.
+				<div
+					className="error"
+					data-testid={
+						row.unsaved ? "manage-save-unsaved-error" : "manage-rename-error"
+					}
+				>
+					{row.unsaved
+						? "The passkey was not saved. Try again."
+						: "The name was not saved. Try again."}
 				</div>
 			) : null}
-			{renaming && row.credentialId ? null : (
+			{renaming && editable ? null : (
 				<div className="owner-foot">
 					<span className="owner-fp" data-testid="manage-owner-fingerprint">
 						{row.fingerprint}
 					</span>
 					<span className="owner-actions">
+						{row.unsaved ? (
+							<button
+								type="button"
+								className="link"
+								onClick={() => setRenaming(true)}
+								data-testid="manage-save-unsaved"
+							>
+								Save
+							</button>
+						) : null}
 						{row.credentialId ? (
 							<button
 								type="button"

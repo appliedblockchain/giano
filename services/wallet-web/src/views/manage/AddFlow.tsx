@@ -252,17 +252,24 @@ export function AddFlow({
 
 	if (flow.step === "done" && flow.saveFailed) {
 		// On-chain, but wallet-api has no record of the passkey, so the new device cannot sign in yet.
-		// No way out but saving: leaving drops the only retry, and the passkey would stay an owner
-		// that can never sign in.
+		// Leaving is safe: the passkey list offers to save it later.
 		return (
 			<FlowShell title="Added, but not saved yet">
 				<p data-testid="manage-save-failed">
 					The passkey is now an owner of your wallet, but saving it to your
 					account failed, so it cannot sign in yet. Try again; nothing is signed
-					twice.
+					twice. You can also save it later from your list of passkeys.
 				</p>
 				<ChainProgressList progress={flow.chains} />
 				<div className="actions">
+					<button
+						type="button"
+						onClick={() => actions.dismissFlow()}
+						disabled={flow.retrying}
+						data-testid="manage-save-later"
+					>
+						Later
+					</button>
 					<button
 						type="button"
 						className="primary"
