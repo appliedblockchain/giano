@@ -44,14 +44,13 @@ export function AddFlow({
 	useEffect(() => {
 		if (flow.step === "confirm-fingerprint" && !seeded.current) {
 			seeded.current = true;
-			// The device the passkey was created on names it best ("iPhone · Safari"); without it,
-			// fall back to the date.
-			const from = addedFromLabel(flow);
+			// Named after the day, not the device: the device is self-reported by the new device's
+			// browser (shown beside the fingerprint as "reported"), and a backup added on this device
+			// would share the existing passkey's device name.
 			flow.setName(
-				from ??
-					(variant === "this-device"
-						? `Backup passkey · ${new Date().toLocaleDateString()}`
-						: `Another device · ${new Date().toLocaleDateString()}`),
+				variant === "this-device"
+					? `Backup passkey · ${new Date().toLocaleDateString()}`
+					: `Another device · ${new Date().toLocaleDateString()}`,
 			);
 		}
 	}, [flow, variant]);

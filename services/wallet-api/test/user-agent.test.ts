@@ -45,6 +45,13 @@ describe("describeUserAgent", () => {
 		).toEqual({ device: "iPhone", browser: "Opera" });
 	});
 
+	it("reads a pathological User-Agent quickly, from its first 512 characters", () => {
+		const long = `Version/${"1".repeat(16_000)}`;
+		const started = performance.now();
+		describeUserAgent(long);
+		expect(performance.now() - started).toBeLessThan(50);
+	});
+
 	it("says nothing it does not know", () => {
 		expect(describeUserAgent(undefined)).toEqual({
 			device: null,

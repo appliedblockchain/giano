@@ -11,8 +11,9 @@ Manual testing of the multi-passkey flow showed two problems.
 
 - wallet-api records the device family and browser of the request that created each passkey (its User-Agent), at registration and at the deposit of a passkey added from another device, and carries them when the pending addition is bound. `GET /v1/me/credentials` returns `addedFrom: { device, browser }`, and the pending-addition poll returns it once a key is deposited.
 - wallet-core and wallet-kit carry it (`PasskeyAddedFrom`) onto owner rows and onto the add flow's consent step.
-- The stock wallet shows each passkey as "Passkey added <date> on iPhone · Safari" over "Stored in Apple Passwords · synced", without the raw transports. Device A's consent for a passkey from another device shows where it was created and uses that as the default name.
-- The wallet origin has one sign-in button. "Sign in with passkey" is discoverable: the browser lists every passkey the device holds, whichever wallet it belongs to. `signInWithExistingPasskey` is kept as a deprecated alias.
+- The stock wallet shows each passkey as "Passkey added <date> on iPhone · Safari" over "Stored in Apple Passwords · synced", without the raw transports. Device A's consent for a passkey from another device shows where it was reported to be created ("Reported by the new device"); the default name stays on the date, because the new device's browser chooses the device it reports.
+- The wallet origin has one sign-in button. "Sign in with passkey" is discoverable: the browser lists every passkey the device holds, whichever wallet it belongs to. `signInWithExistingPasskey` is kept as a deprecated alias. That sign-in cannot create a passkey, so the controller adds `createWallet()` and the signed-out view offers "Create a new wallet" beside it (the BYO reference too).
+- After a sign-in, a logout or a session ended by wallet-api, every provider drops its cached account (`giano_clearAccount`, internal to the wallet), and `ensureAccount` signs an owner change only from the account of the signed-in wallet.
 
 ## Capabilities
 

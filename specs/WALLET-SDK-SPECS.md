@@ -301,7 +301,8 @@ interface ManagementController {
   load(): Promise<void>
 
   // ── sign-in (WM-57) ──
-  signIn(): Promise<void>                       // discoverable: any passkey this device holds
+  signIn(): Promise<void>                       // discoverable: a passkey this device already holds
+  createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
   signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
 
@@ -402,7 +403,7 @@ function renderManagement(pending: PendingRequest) {
   void mgmt.load()
 
   function render(state: ManagementState) {
-    if (state.view === 'signed-out') return renderSignIn(mgmt)     // button → mgmt.signIn()
+    if (state.view === 'signed-out') return renderSignIn(mgmt)     // mgmt.signIn(), and mgmt.createWallet() for a new user
     if (state.view === 'unreadable') return renderUnreadable(mgmt) // WM-05: say the chain could not be read
     if (mgmt.flow)                   return renderFlow(mgmt.flow)   // the step machine above
     return renderOwnerList(state, mgmt)                            // the set, with rename / add / remove buttons

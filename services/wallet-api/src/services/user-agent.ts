@@ -31,10 +31,17 @@ const BROWSERS: readonly [RegExp, string][] = [
 	[/Version\/[\d.]+.*Safari\//, "Safari"],
 ];
 
+/**
+ * How much of the User-Agent is read. Real browsers send far less; a capped input keeps every
+ * pattern below linear, however long a header a client sends (the Safari pattern backtracks).
+ */
+const MAX_USER_AGENT_LENGTH = 512;
+
 export function describeUserAgent(userAgent: string | undefined): AddedFrom {
 	if (!userAgent) return { device: null, browser: null };
+	const head = userAgent.slice(0, MAX_USER_AGENT_LENGTH);
 	const pick = (table: readonly [RegExp, string][]) =>
-		table.find(([pattern]) => pattern.test(userAgent))?.[1] ?? null;
+		table.find(([pattern]) => pattern.test(head))?.[1] ?? null;
 	return { device: pick(DEVICES), browser: pick(BROWSERS) };
 }
 
