@@ -27,7 +27,7 @@ import {
 	type ChainProgress,
 	clearAccount,
 } from "./apply-owner-change";
-import { preflightManagement } from "./preflight";
+import { type ManagementPreflight, preflightManagement } from "./preflight";
 
 /**
  * The headless wallet-management controller (WK-16): drives the whole of
@@ -152,10 +152,12 @@ export type ManagementFlow =
 			ok: boolean;
 			/**
 			 * The owner was added on-chain but wallet-api did not record the passkey, so the new
-			 * device cannot sign in yet. `retrySave` tries again; it is absent once saved.
+			 * device cannot sign in yet. `retrySave` tries again; it is absent once saved, and does
+			 * nothing while a retry is running, which `retrying` reports.
 			 */
 			saveFailed?: boolean;
 			retrySave?: () => void;
+			retrying?: boolean;
 			chains: ChainProgress[];
 			appliedChainIds: number[];
 			refusal?: SponsorshipRefusal;
@@ -352,6 +354,8 @@ export function createManagementController({
 	let signedOut = !runtime.injection.getSessionToken();
 	let loadedOnce = false;
 	let loading = false;
+	/** Counts loads, so only the latest one clears `loading` when it ends. */
+	let loadGeneration = 0;
 	let busy = false;
 	let error: string | null = null;
 	let notice: ManagementNotice | null = null;
@@ -541,24 +545,32 @@ export function createManagementController({
 		unwatchSession = runtime.injection.onSessionEnded((reason) => {
 			if (reason !== "unauthorized") return;
 			log("session ended by wallet-api");
-			void clearAccounts();
-			// A flow that needs no session survives the end of one: a new device claiming a code
-			// (opened from a pairing link on a device whose stored session had expired) keeps its
-			// code, which the link no longer carries.
-			const keep = flow !== null && flowNeedsNoSession(flow);
-			if (!keep) {
-				flowGeneration++;
-				stopPolling();
-				activeSlot = null;
-				flow = null;
-			}
-			flowDirty = false;
-			pendingEndedSession = false;
-			resetToSignedOut();
-			error = null;
-			notice = "session-ended";
-			notify();
+			endRefusedSession();
 		});
+	}
+
+	/**
+	 * What follows wallet-api's refusal of the session, however it was learned: the watcher above,
+	 * or a pre-flight that met it while nobody listened.
+	 */
+	function endRefusedSession() {
+		void clearAccounts();
+		// A flow that needs no session survives the end of one: a new device claiming a code
+		// (opened from a pairing link on a device whose stored session had expired) keeps its
+		// code, which the link no longer carries.
+		const keep = flow !== null && flowNeedsNoSession(flow);
+		if (!keep) {
+			flowGeneration++;
+			stopPolling();
+			activeSlot = null;
+			flow = null;
+		}
+		flowDirty = false;
+		pendingEndedSession = false;
+		resetToSignedOut();
+		error = null;
+		notice = "session-ended";
+		notify();
 	}
 
 	async function load(): Promise<void> {
@@ -567,6 +579,7 @@ export function createManagementController({
 			notify();
 			return;
 		}
+		const generation = ++loadGeneration;
 		loading = true;
 		error = null;
 		notify();
@@ -630,16 +643,20 @@ export function createManagementController({
 		} catch (err) {
 			const message = (err as Error).message;
 			const status = (err as { status?: number }).status;
+			const code = (err as { code?: unknown }).code;
 			// Only wallet-api's refusal of the session signs the user out, not any message that
-			// happens to mention a session.
-			if (status === 401 || isSessionEndedError(err)) {
+			// happens to mention a session. A sign-in that replaced the session while this load
+			// was in flight is not a refusal: the new session's own load fills the view.
+			if (code === "session-replaced") {
+				log("load superseded by a new session", message);
+			} else if (status === 401 || isSessionEndedError(err)) {
 				resetToSignedOut();
 			} else {
 				error = message;
 				log("load failed", message);
 			}
 		} finally {
-			loading = false;
+			if (generation === loadGeneration) loading = false;
 			notify();
 		}
 	}
@@ -671,13 +688,14 @@ export function createManagementController({
 
 	/**
 	 * Why a change must stop before any passkey prompt, beyond a refusal: sponsorship could not be
-	 * checked, or the session ended. Null when the change can go on.
+	 * checked, or this device could not load the wallet's account. Null when the change can go on.
+	 * A session that ended is not here: it signs the user out (`endRefusedSession`).
 	 */
-	const preflightStop = (preflight: { state: string; message?: string }) =>
+	const preflightStop = (preflight: ManagementPreflight) =>
 		preflight.state === "unavailable"
-			? `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment.${preflight.message ? ` (${preflight.message})` : ""}`
-			: preflight.state === "session-ended"
-				? "Your session ended. Sign in again, then retry."
+			? `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`
+			: preflight.state === "no-account"
+				? "This device could not load your wallet, so nothing was sent and no passkey was used. Sign out, sign in again, then retry."
 				: null;
 
 	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlow => ({
@@ -702,6 +720,10 @@ export function createManagementController({
 					walletAddress: wallet,
 				});
 				if (generation !== flowGeneration) return; // the flow was dismissed while checking
+				if (preflight.state === "session-ended") {
+					endRefusedSession();
+					return;
+				}
 				if (preflight.state === "refused") {
 					log(`add(${mode}): sponsorship refused before consent`, preflight);
 					setFlowIf(generation, refusedFlow(preflight));
@@ -899,6 +921,9 @@ export function createManagementController({
 			activeSlot = { id: slotId, settled: true };
 			saved = await bindAdded(slotId, outcome.appliedChainIds, nameOf);
 		}
+		// One retry at a time: a second click while one runs is ignored, so a slow failure can
+		// never replace the success screen of a retry that finished first.
+		let retrying = false;
 		const done = (saveFailed: boolean): ManagementFlow => ({
 			type: "add",
 			step: "done",
@@ -910,15 +935,21 @@ export function createManagementController({
 			...(saveFailed
 				? {
 						saveFailed: true,
-						retrySave: () =>
+						retrying,
+						retrySave: () => {
+							if (retrying) return;
+							retrying = true;
+							setFlowIf(generation, done(true));
 							void (async () => {
 								const retried = await bindAdded(
 									slotId,
 									outcome.appliedChainIds,
 									nameOf,
 								);
+								retrying = false;
 								setFlowIf(generation, done(!retried));
-							})(),
+							})();
+						},
 					}
 				: {}),
 		});
@@ -943,6 +974,12 @@ export function createManagementController({
 			});
 			return true;
 		} catch (err) {
+			// Only this session binds its own slot, so "already used" means an earlier attempt
+			// saved it and its answer was lost on the way back.
+			if ((err as { code?: unknown }).code === "pending-consumed") {
+				log("add: the passkey was already saved by an earlier attempt", slotId);
+				return true;
+			}
 			log(
 				"add: saving the passkey failed after on-chain success — offering a retry",
 				(err as Error).message,
@@ -984,6 +1021,10 @@ export function createManagementController({
 				walletAddress: wallet,
 			});
 			if (generation !== flowGeneration) return;
+			if (preflight.state === "session-ended") {
+				endRefusedSession();
+				return;
+			}
 			if (preflight.state === "refused") {
 				log("add-address: sponsorship refused before consent", preflight);
 				setFlowIf(generation, refusedFlow(preflight));
@@ -1040,9 +1081,13 @@ export function createManagementController({
 						inputError = "own-wallet";
 						return emit();
 					}
-					// Refused here, not by the contract after a passkey prompt (AlreadyOwner).
+					// Refused here, not by the contract after a passkey prompt (AlreadyOwner), but only
+					// when there is nothing to add: an owner on some chains only can be added again to
+					// repair the others, and the chains that already list it are skipped.
+					const reachable = chainSets.filter((row) => row.set?.deployed);
 					if (
-						chainSets.some((row) =>
+						reachable.length > 0 &&
+						reachable.every((row) =>
 							row.set?.owners.some(
 								(owner) =>
 									owner.kind === "address" &&
@@ -1093,7 +1138,20 @@ export function createManagementController({
 			runtimes,
 			walletAddress: me.walletAddress,
 			label: "add-address",
-			buildData: async () => encodeAddOwnerAddress(address),
+			buildData: async (chainRuntime) => {
+				// Read from THIS chain, now: a chain that already lists the address is skipped, so a
+				// repair of the other chains does not revert with AlreadyOwner here.
+				const set = await readOwnerSet(
+					chainRuntime.publicClient,
+					me?.walletAddress ?? address,
+				);
+				const listed = set.owners.some(
+					(owner) =>
+						owner.kind === "address" &&
+						owner.address?.toLowerCase() === address.toLowerCase(),
+				);
+				return listed ? null : encodeAddOwnerAddress(address);
+			},
 			onProgress: (rows) => {
 				if (flow?.type === "address" && flow.step === "applying")
 					setFlowIf(generation, { ...flow, chains: rows });

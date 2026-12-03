@@ -88,7 +88,6 @@ export type WalletRuntime = {
 	/** Read client for THIS chain — what the management view enumerates the owner set with (WM-01). */
 	publicClient: PublicClient;
 	factoryAddress: `0x${string}`;
-	/** True when the smart account has code on THIS chain (deployment is lazy and per chain, MC-29/MC-30). */
 	/** Whether the account has code on this chain; null when the chain could not be read. */
 	isAccountDeployed: (address: `0x${string}`) => Promise<boolean | null>;
 	/**

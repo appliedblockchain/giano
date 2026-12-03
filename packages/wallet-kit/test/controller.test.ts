@@ -1429,3 +1429,167 @@ describe("the leftovers from the first review", () => {
 		expect(await h.controller.rename("cred-a", "Phone")).toBe(false);
 	});
 });
+
+describe("the second review of the leftovers", () => {
+	const approveSameDeviceAdd = async (h: Harness) => {
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ step: "confirm-fingerprint" }
+			>
+		).approve();
+		await settle(flowIs(h, "add", "done"));
+		return h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "done" }
+		>;
+	};
+	const doneFlow = (h: Harness) =>
+		h.controller.flow as Extract<ManagementFlow, { type: "add"; step: "done" }>;
+
+	it("counts a retry refused as already used as saved: an earlier attempt saved the passkey", async () => {
+		const h = harness();
+		const complete = h.api.completePendingAddition as ReturnType<typeof vi.fn>;
+		complete.mockRejectedValueOnce(new Error("the answer was lost"));
+		complete.mockRejectedValueOnce(
+			Object.assign(new Error("this pending addition was already used"), {
+				code: "pending-consumed",
+				status: 409,
+			}),
+		);
+		const done = await approveSameDeviceAdd(h);
+		expect(done.saveFailed).toBe(true);
+
+		done.retrySave?.();
+		await settle(() => doneFlow(h).saveFailed !== true);
+		expect(doneFlow(h).ok).toBe(true);
+	});
+
+	it("runs one retry at a time, so a second click cannot replace the result of the first", async () => {
+		const h = harness();
+		const complete = h.api.completePendingAddition as ReturnType<typeof vi.fn>;
+		complete.mockRejectedValueOnce(new Error("503"));
+		let finish: () => void = () => undefined;
+		complete.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = () => resolve({ ok: true, credentialId: "cred-b" });
+				}),
+		);
+		const done = await approveSameDeviceAdd(h);
+
+		done.retrySave?.();
+		expect(doneFlow(h).retrying).toBe(true);
+		doneFlow(h).retrySave?.();
+		done.retrySave?.();
+		expect(complete).toHaveBeenCalledTimes(2);
+
+		finish();
+		await settle(() => doneFlow(h).saveFailed !== true);
+		expect(doneFlow(h).ok).toBe(true);
+		expect(complete).toHaveBeenCalledTimes(2);
+	});
+
+	it("adds an address that is an owner on some chains only, skipping the chains that list it", async () => {
+		const owner = getAddress("0x70997970c51812dc3a010c7d01b50e0d17dc79c8");
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, pad(owner, { size: 32 })] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddAddress();
+		await settle(flowIs(h, "address", "input"));
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "input" }
+		>;
+		input.setAddress(owner);
+		(h.controller.flow as typeof input).continue();
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "confirm" }
+		>;
+		expect(confirm.step).toBe("confirm");
+		confirm.acknowledge(true);
+		(h.controller.flow as typeof confirm).approve();
+		await settle(flowIs(h, "address", "done"));
+
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "done" }
+		>;
+		expect(done.chains.map((row) => row.state)).toEqual([
+			"skipped",
+			"confirmed",
+		]);
+		expect(done.appliedChainIds).toEqual([31338]);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
+			1,
+		);
+		expect(h.events.some((event) => event.startsWith("send:31338:"))).toBe(
+			true,
+		);
+	});
+
+	it("keeps the user signed in when a sign-in replaced the session while the list loaded", async () => {
+		const h = harness();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			Object.assign(new Error("sent with a session since replaced"), {
+				code: "session-replaced",
+				status: 401,
+			}),
+		);
+		await h.controller.load();
+		expect(h.controller.state.view).not.toBe("signed-out");
+		expect(h.controller.state.error).toBeNull();
+	});
+
+	it("still signs the user out on wallet-api's refusal of the session while loading", async () => {
+		const h = harness();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			Object.assign(new Error("unauthorized"), {
+				code: "401",
+				status: 401,
+			}),
+		);
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("signed-out");
+	});
+
+	it("signs the user out when the pre-flight meets a session that ended, with nobody watching", async () => {
+		const h = harness({ preflight: { state: "session-ended" } });
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(() => h.controller.state.view === "signed-out");
+		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.notice).toBe("session-ended");
+		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("says to sign in again, not to retry, when this device cannot load the wallet's account", async () => {
+		const h = harness({
+			chains: {
+				31337: {
+					deployed: false,
+					owners: [bytesA, bytesB],
+					addedOwner: true,
+				},
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "error"));
+		const message = (
+			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+		).message;
+		expect(message).toMatch(/could not load your wallet/);
+		expect(message).toMatch(/sign in again/);
+		expect(message).not.toMatch(/could not be checked/);
+		expect(h.runtimeFor(31337).checkSponsorship).not.toHaveBeenCalled();
+	});
+});
