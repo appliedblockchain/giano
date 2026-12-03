@@ -545,11 +545,11 @@
         }
       },
       "put": {
-        "summary": "Replace this tenant's sponsorship rules (for one chain)",
+        "summary": "Replace this tenant's sponsorship settings (for one chain)",
         "tags": [
           "admin"
         ],
-        "description": "Full replace, validated on write. Rejected with per-path messages on any violation, so an invalid rule set is never stored and therefore never interpreted permissively. Rules are per chain and never inherited from another chain (MC-67): enabling a new chain is an explicit act.",
+        "description": "Replaces the settings (enabled, caps, wallet management), validated on write. Rejected with per-path messages on any violation, so an invalid configuration is never stored and therefore never interpreted permissively. Settings are per chain and never inherited from another chain (MC-67): enabling a new chain is an explicit act. The contracts sponsored are rules, which a PUT without `allowlist` leaves as they are: sending { enabled: false } stops sponsorship but keeps the rules. `allowlist` is deprecated; when sent, it replaces only the rules with neither a client reference nor an expiry.",
         "requestBody": {
           "required": true,
           "content": {

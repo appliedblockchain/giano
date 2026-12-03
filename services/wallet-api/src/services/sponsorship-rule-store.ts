@@ -206,8 +206,10 @@ export async function legacyAllowlist(
 }
 
 /**
- * Rewrites the `allowlist` mirror in the stored settings from the legacy rules (design D8). A tenant
- * with no settings row has nothing to mirror into: it sponsors nothing, before or after a rollback.
+ * Rewrites the `allowlist` mirror in the stored settings from the legacy rules (design D8), and
+ * moves the settings `version` on: the mirror is part of what a settings read returns, so a write
+ * that read the old mirror must meet a 412. A tenant with no settings row has nothing to mirror
+ * into: it sponsors nothing, before or after a rollback.
  */
 export async function rewriteAllowlistMirror(
 	tx: Tx,
@@ -219,6 +221,7 @@ export async function rewriteAllowlistMirror(
 		.update(tenantSponsorship)
 		.set({
 			config: sql`jsonb_set(${tenantSponsorship.config}, '{allowlist}', ${JSON.stringify(allowlist)}::jsonb)`,
+			version: sql`${tenantSponsorship.version} + 1`,
 		})
 		.where(
 			and(
@@ -230,7 +233,7 @@ export async function rewriteAllowlistMirror(
 
 /**
  * Removes expired rules of a tenant on a chain, at most `limit` of them, recording each removal
- * (design D3). Returns the contracts it freed.
+ * (design D3).
  */
 export async function removeExpiredRules(
 	tx: Tx,
@@ -264,7 +267,13 @@ export async function removeExpiredRules(
 /**
  * The deprecated `allowlist` write: makes the legacy rules equal to `allowlist`, leaving every other
  * rule alone. Call it inside the settings transaction, so the settings and the rules change
- * together. Refuses a contract that already has a non-legacy rule, and a result over the cap.
+ * together. A contract already in the list keeps its rule, ID included. An expired rule counts as
+ * absent. Refuses a contract that already has an active non-legacy rule, and a write that would
+ * raise the number of active rules above the cap: a write that only keeps or lowers it is accepted,
+ * so a tenant already over the cap can still change its list.
+ *
+ * With `reconcile`, it rebuilds the legacy rules from a mirror an earlier release wrote (design D8),
+ * and refuses nothing: a contract that now has a non-legacy rule keeps that rule.
  */
 export async function replaceLegacyRules(
 	tx: Tx,
@@ -275,13 +284,19 @@ export async function replaceLegacyRules(
 		keyHash: string | null;
 		now: Date;
 		maxRules: number;
+		reconcile?: boolean;
 	},
 ): Promise<void> {
 	const { tenantId, chainId, keyHash, now } = args;
 	await lockTenantRules(tx, tenantId, chainId);
-	await removeExpiredRules(tx, { tenantId, chainId, now, limit: 500 });
+	await removeExpiredRules(tx, {
+		tenantId,
+		chainId,
+		now,
+		limit: EXPIRED_REMOVAL_BATCH,
+	});
 
-	const existing = await tx
+	const all = await tx
 		.select()
 		.from(tenantSponsorshipRules)
 		.where(
@@ -290,28 +305,41 @@ export async function replaceLegacyRules(
 				eq(tenantSponsorshipRules.chainId, chainId),
 			),
 		);
-	const byContract = new Map(existing.map((row) => [row.contract, row]));
 	const wanted = new Map(
 		args.allowlist.map((entry) => [entry.contract.toLowerCase(), entry]),
 	);
+	// An expired rule is absent (design D3): one for a wanted contract goes, whatever the batch above
+	// removed, so it can neither block the write nor collide with the new rule.
+	for (const row of all) {
+		if (isActive(row, now) || !wanted.has(row.contract)) continue;
+		await tx
+			.delete(tenantSponsorshipRules)
+			.where(eq(tenantSponsorshipRules.id, row.id));
+		await recordRuleEvent(tx, row, "expired-removed", null);
+	}
+	const existing = all.filter((row) => isActive(row, now));
+	const byContract = new Map(existing.map((row) => [row.contract, row]));
 
 	for (const [contract] of wanted) {
 		const row = byContract.get(contract);
-		if (row && !isLegacy(row))
-			throw new RuleWriteError(
-				"allowlist-conflict",
-				`${contract} already has a rule with a client reference or an expiry (${row.id}); change it through /v1/admin/sponsorship/rules`,
-				row,
-			);
+		if (!row || isLegacy(row)) continue;
+		if (args.reconcile) {
+			wanted.delete(contract);
+			continue;
+		}
+		throw new RuleWriteError(
+			"allowlist-conflict",
+			`${contract} already has a rule with a client reference or an expiry (${row.id}); change it through /v1/admin/sponsorship/rules`,
+			row,
+		);
 	}
 
-	const others = existing.filter(
-		(row) => !isLegacy(row) && (row.expiresAt === null || row.expiresAt > now),
-	).length;
-	if (others + wanted.size > args.maxRules)
+	const others = existing.filter((row) => !isLegacy(row)).length;
+	const after = others + wanted.size;
+	if (!args.reconcile && after > args.maxRules && after > existing.length)
 		throw new RuleWriteError(
 			"rule-limit-reached",
-			`the allowlist would make ${others + wanted.size} active rules, over the limit of ${args.maxRules}`,
+			`the allowlist would make ${after} active rules, over the limit of ${args.maxRules}`,
 		);
 
 	for (const row of existing) {
@@ -350,4 +378,113 @@ export async function replaceLegacyRules(
 			await recordRuleEvent(tx, updated, "updated", keyHash);
 		}
 	}
+}
+
+function sameAllowlist(a: AllowlistEntry[], b: AllowlistEntry[]): boolean {
+	if (a.length !== b.length) return false;
+	const byContract = new Map(
+		b.map((entry) => [entry.contract.toLowerCase(), entry]),
+	);
+	return a.every((entry) => {
+		const other = byContract.get(entry.contract.toLowerCase());
+		return (
+			other !== undefined && sameFunctions(entry.functions, other.functions)
+		);
+	});
+}
+
+/**
+ * Brings the legacy rules back in line with the stored `allowlist` mirror when an earlier release
+ * changed the mirror alone, during a rollback or a rolling deploy (design D8). Call it under the
+ * tenant's rule lock. Returns whether anything changed. The mirror is then rewritten from the rules,
+ * which drops any entry that now belongs to a non-legacy rule.
+ */
+export async function reconcileLegacyRules(
+	tx: Tx,
+	args: { tenantId: string; chainId: number; now: Date; maxRules: number },
+): Promise<boolean> {
+	const [row] = await tx
+		.select({ config: tenantSponsorship.config })
+		.from(tenantSponsorship)
+		.where(
+			and(
+				eq(tenantSponsorship.tenantId, args.tenantId),
+				eq(tenantSponsorship.chainId, args.chainId),
+			),
+		);
+	if (!row) return false;
+	const mirror = parseMirror((row.config as { allowlist?: unknown }).allowlist);
+	if (
+		sameAllowlist(
+			mirror,
+			await legacyAllowlist(tx, args.tenantId, args.chainId),
+		)
+	)
+		return false;
+	await replaceLegacyRules(tx, {
+		...args,
+		allowlist: mirror,
+		keyHash: null,
+		reconcile: true,
+	});
+	await rewriteAllowlistMirror(tx, args.tenantId, args.chainId);
+	return true;
+}
+
+/** The stored mirror's entries; anything that is not an entry is dropped. */
+function parseMirror(raw: unknown): AllowlistEntry[] {
+	if (!Array.isArray(raw)) return [];
+	const entries: AllowlistEntry[] = [];
+	for (const entry of raw) {
+		const { contract, functions } = (entry ?? {}) as {
+			contract?: unknown;
+			functions?: unknown;
+		};
+		if (typeof contract !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(contract))
+			continue;
+		if (functions === "all")
+			entries.push({ contract: contract as Address, functions: "all" });
+		else if (
+			Array.isArray(functions) &&
+			functions.every((f) => typeof f === "string")
+		)
+			entries.push({
+				contract: contract as Address,
+				functions: functions as Hex[],
+			});
+	}
+	return entries;
+}
+
+/**
+ * Reconciles every tenant and chain (design D8): at startup, and on each housekeeping tick, so a
+ * mirror an earlier release changed is applied to the rules even with no settings write. Returns
+ * the number of tenant chains it changed.
+ */
+export async function reconcileAllLegacyRules(
+	db: Db,
+	args: { now: Date; maxRules: number },
+): Promise<number> {
+	const rows = await db
+		.select({
+			tenantId: tenantSponsorship.tenantId,
+			chainId: tenantSponsorship.chainId,
+		})
+		.from(tenantSponsorship);
+	let changed = 0;
+	for (const { tenantId, chainId } of rows) {
+		const did = await db.transaction(async (tx) => {
+			await lockTenantRules(tx, tenantId, chainId);
+			return reconcileLegacyRules(tx, { tenantId, chainId, ...args });
+		});
+		if (did) changed += 1;
+	}
+	return changed;
+}
+
+/** How many expired rules one write removes. */
+const EXPIRED_REMOVAL_BATCH = 500;
+
+function isActive(row: Pick<RuleRow, "expiresAt">, now: Date): boolean {
+	return row.expiresAt === null || row.expiresAt > now;
 }

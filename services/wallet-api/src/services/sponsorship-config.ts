@@ -8,8 +8,8 @@ import { z } from "zod";
  * The settings (`enabled`, the caps, wallet management) are one value per tenant and chain. The
  * rules that name contracts are records of their own (`tenant_sponsorship_rules`, openspec
  * sponsorship-rules-api), so a tenant can add one without rewriting the others. `allowlist` is
- * still accepted in the settings for one minor release, as a deprecated way to write the rules
- * that have no client reference, and is stored as their mirror.
+ * still accepted in the settings for one minor release, as a deprecated way to write the legacy
+ * rules (those with neither a client reference nor an expiry), and is stored as their mirror.
  *
  * Deny-by-default is enforced in three places, on purpose: the defaults here, the
  * `sponsorship-enabled` rule in the engine, and the absence of a row in the database. A tenant
@@ -129,8 +129,10 @@ export const sponsorshipConfigSchema = z
 		enabled: z.boolean().default(false),
 		maxCostPerTxWei: weiSchema.optional(),
 		/**
-		 * Deprecated. The rules that have no client reference, written as one array. A write that
-		 * carries it replaces those rules; the stored value mirrors them. Evaluation never reads it.
+		 * Deprecated. The legacy rules (neither a client reference nor an expiry), written as one
+		 * array. A write that carries it replaces those rules, keeping the rule of a contract already
+		 * listed; a write without it leaves every rule alone. The stored value mirrors them.
+		 * Evaluation never reads it.
 		 */
 		allowlist: z.array(allowlistEntrySchema).optional(),
 		/**

@@ -5,8 +5,9 @@
 -- contract for every payment needs to add one rule at a time, and two writes at the same time
 -- could lose one of them. Each rule is now a row: one per tenant, chain and contract.
 --
--- config.allowlist stays in place. It mirrors the rules that have no client_reference, so a
--- rollback to the previous release still sponsors what it sponsored before (design D8).
+-- config.allowlist stays in place. It mirrors the legacy rules, those with neither a
+-- client_reference nor an expires_at, so a rollback to the previous release still sponsors what it
+-- sponsored before (design D8).
 
 CREATE TABLE tenant_sponsorship_rules (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

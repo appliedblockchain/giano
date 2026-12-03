@@ -27,10 +27,22 @@ import {
 import type { LedgerService } from "../services/sponsorship-ledger.js";
 import {
 	legacyAllowlist,
+	lockTenantRules,
 	RuleWriteError,
+	reconcileLegacyRules,
 	replaceLegacyRules,
 } from "../services/sponsorship-rule-store.js";
 import { sha256hex } from "../services/tenants.js";
+
+/** Settings that do not validate once merged with what is stored. */
+class InvalidSettings extends Error {
+	constructor(
+		message: string,
+		readonly issues: { path: string; message: string }[],
+	) {
+		super(message);
+	}
+}
 
 /**
  * A tenant's own view of its sponsorship: the rules it controls, and the position it needs to be
@@ -78,34 +90,80 @@ export default async function adminSponsorshipRoutes(
 	};
 
 	/**
-	 * Writes the new settings and appends them to the history, in one transaction. A deprecated
-	 * `allowlist` in them replaces the legacy rules in the same transaction, and the stored value's
-	 * `allowlist` is rewritten as the mirror of the legacy rules (design D8). Returns what was stored,
-	 * or the refusal of the rules write.
+	 * What a settings write asks for, built from the stored settings under the tenant's rule lock: the
+	 * new settings, and the deprecated `allowlist` only when the request named it. Or the 400 issues.
+	 */
+	type BuildSettings = (stored: Record<string, unknown>) =>
+		| {
+				ok: true;
+				config: SponsorshipConfig;
+				allowlist: SponsorshipConfig["allowlist"];
+		  }
+		| {
+				ok: false;
+				message: string;
+				issues: { path: string; message: string }[];
+		  };
+
+	/**
+	 * Writes the new settings and appends them to the history, in one transaction under the tenant's
+	 * rule lock, taken first by every write, so the settings are merged from what is stored now
+	 * (design D4).
+	 *
+	 * The legacy rules change only when the request named `allowlist` (design D8); the stored value's
+	 * `allowlist` is then rewritten as their mirror. Before anything, a mirror an earlier release
+	 * changed alone (a rollback) is applied to the rules. Returns what was stored, or why not.
 	 */
 	async function writeConfig(
 		tenantId: string,
 		chainId: number,
-		nextConfig: SponsorshipConfig,
+		build: BuildSettings,
 		keyHash: string | null,
 	): Promise<
 		| { ok: true; config: SponsorshipConfig }
 		| { ok: false; error: RuleWriteError }
+		| {
+				ok: false;
+				invalid: {
+					message: string;
+					issues: { path: string; message: string }[];
+				};
+		  }
 	> {
 		try {
 			const stored = await db.transaction(async (tx) => {
-				if (nextConfig.allowlist !== undefined) {
+				// The lock also serialises two first writes, where there is no row to lock yet.
+				await lockTenantRules(tx, tenantId, chainId);
+				const now = new Date();
+				const maxRules = config.SPONSORSHIP_MAX_RULES_PER_CHAIN;
+				await reconcileLegacyRules(tx, { tenantId, chainId, now, maxRules });
+				const [current] = await tx
+					.select({ config: tenantSponsorship.config })
+					.from(tenantSponsorship)
+					.where(
+						and(
+							eq(tenantSponsorship.tenantId, tenantId),
+							eq(tenantSponsorship.chainId, chainId),
+						),
+					);
+				// The mirror is the rules' view, never an input: a write that does not name `allowlist`
+				// leaves every rule alone.
+				const { allowlist: _mirror, ...settings } =
+					(current?.config as Record<string, unknown> | undefined) ?? {};
+				const built = build(settings);
+				if (!built.ok) throw new InvalidSettings(built.message, built.issues);
+				if (built.allowlist !== undefined) {
 					await replaceLegacyRules(tx, {
 						tenantId,
 						chainId,
-						allowlist: nextConfig.allowlist,
+						allowlist: built.allowlist,
 						keyHash,
-						now: new Date(),
-						maxRules: config.SPONSORSHIP_MAX_RULES_PER_CHAIN,
+						now,
+						maxRules,
 					});
 				}
 				const value: SponsorshipConfig = {
-					...nextConfig,
+					...built.config,
 					allowlist: await legacyAllowlist(tx, tenantId, chainId),
 				};
 				await tx.insert(tenantSponsorshipHistory).values({
@@ -137,9 +195,33 @@ export default async function adminSponsorshipRoutes(
 			return { ok: true, config: stored };
 		} catch (error) {
 			if (error instanceof RuleWriteError) return { ok: false, error };
+			if (error instanceof InvalidSettings)
+				return {
+					ok: false,
+					invalid: { message: error.message, issues: error.issues },
+				};
 			throw error;
 		}
 	}
+
+	/** The 400 a refused settings write answers. */
+	const writeRefusal = (
+		refusal:
+			| { error: RuleWriteError }
+			| {
+					invalid: {
+						message: string;
+						issues: { path: string; message: string }[];
+					};
+			  },
+	) =>
+		"invalid" in refusal
+			? {
+					error: "validation",
+					message: refusal.invalid.message,
+					issues: refusal.invalid.issues,
+				}
+			: allowlistRefusal(refusal.error);
 
 	/** The 400 a refused deprecated allowlist write answers. */
 	const allowlistRefusal = (error: RuleWriteError) => ({
@@ -213,11 +295,14 @@ export default async function adminSponsorshipRoutes(
 		{
 			schema: {
 				tags: ["admin"],
-				summary: "Replace this tenant's sponsorship rules (for one chain)",
+				summary: "Replace this tenant's sponsorship settings (for one chain)",
 				description:
-					"Full replace, validated on write. Rejected with per-path messages on any violation, so an invalid " +
-					"rule set is never stored and therefore never interpreted permissively. Rules are per chain and never " +
-					"inherited from another chain (MC-67): enabling a new chain is an explicit act.",
+					"Replaces the settings (enabled, caps, wallet management), validated on write. Rejected with per-path " +
+					"messages on any violation, so an invalid configuration is never stored and therefore never interpreted " +
+					"permissively. Settings are per chain and never inherited from another chain (MC-67): enabling a new chain " +
+					"is an explicit act. The contracts sponsored are rules, which a PUT without `allowlist` leaves as they " +
+					"are: sending { enabled: false } stops sponsorship but keeps the rules. `allowlist` is deprecated; when " +
+					"sent, it replaces only the rules with neither a client reference nor an expiry.",
 				security: [{ adminKey: [] }],
 				querystring: chainQuery,
 				body: z.unknown(),
@@ -243,6 +328,10 @@ export default async function adminSponsorshipRoutes(
 					issues: formatConfigIssues(parsed.error),
 				});
 			}
+			const namesAllowlist =
+				typeof request.body === "object" &&
+				request.body !== null &&
+				"allowlist" in request.body;
 
 			// Wallet management is platform-governed, so a tenant may lower its cap and never raise it.
 			// Rejected rather than clamped: a tenant that asked for a cap and silently got a different
@@ -263,11 +352,14 @@ export default async function adminSponsorshipRoutes(
 			const written = await writeConfig(
 				tenant.id,
 				chain.chainId,
-				parsed.data,
+				() => ({
+					ok: true,
+					config: parsed.data,
+					allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
+				}),
 				keyHashOf(request),
 			);
-			if (!written.ok)
-				return reply.code(400).send(allowlistRefusal(written.error));
+			if (!written.ok) return reply.code(400).send(writeRefusal(written));
 
 			// The reservation statement joins against this row, so a tenant that has just enabled
 			// sponsorship must have one — otherwise its first operation is refused for a reason that
@@ -321,49 +413,41 @@ export default async function adminSponsorshipRoutes(
 			const tenant = requireAdminTenantOf(request);
 			const chain = requireChainOf(request);
 			const chainId = chain.chainId;
-			const [row] = await db
-				.select({ config: tenantSponsorship.config })
-				.from(tenantSponsorship)
-				.where(
-					and(
-						eq(tenantSponsorship.tenantId, tenant.id),
-						eq(tenantSponsorship.chainId, chainId),
-					),
-				);
-
-			const merged = {
-				...((row?.config as Record<string, unknown>) ?? {}),
-				...request.body,
-			};
-			const parsed = sponsorshipConfigSchema.safeParse(merged);
-			if (!parsed.success) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "the merged sponsorship configuration is not valid",
-					issues: formatConfigIssues(parsed.error),
-				});
-			}
-
-			const capIssues = checkWalletManagementCap(
-				parsed.data,
-				walletManagementCapWei,
-			);
-			if (capIssues.length > 0) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "the merged sponsorship configuration is not valid",
-					issues: capIssues,
-				});
-			}
-
+			const namesAllowlist = "allowlist" in request.body;
+			// Merged with the settings as stored when the lock is held, never a copy read before.
 			const written = await writeConfig(
 				tenant.id,
 				chainId,
-				parsed.data,
+				(stored) => {
+					const parsed = sponsorshipConfigSchema.safeParse({
+						...stored,
+						...request.body,
+					});
+					if (!parsed.success)
+						return {
+							ok: false,
+							message: "the merged sponsorship configuration is not valid",
+							issues: formatConfigIssues(parsed.error),
+						};
+					const capIssues = checkWalletManagementCap(
+						parsed.data,
+						walletManagementCapWei,
+					);
+					if (capIssues.length > 0)
+						return {
+							ok: false,
+							message: "the merged sponsorship configuration is not valid",
+							issues: capIssues,
+						};
+					return {
+						ok: true,
+						config: parsed.data,
+						allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
+					};
+				},
 				keyHashOf(request),
 			);
-			if (!written.ok)
-				return reply.code(400).send(allowlistRefusal(written.error));
+			if (!written.ok) return reply.code(400).send(writeRefusal(written));
 			if (chain.paymaster) {
 				await ledger.ensureTenantRow({
 					tenantId: tenant.id,

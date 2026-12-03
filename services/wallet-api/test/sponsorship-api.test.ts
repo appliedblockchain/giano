@@ -24,6 +24,7 @@ import {
 	tenantSponsorshipRules,
 	tenants,
 } from "../src/db/schema.js";
+import { reconcileAllLegacyRules } from "../src/services/sponsorship-rule-store.js";
 import {
 	ADMIN_KEY,
 	type SponsorshipTestContext,
@@ -1074,6 +1075,75 @@ describe("sponsorship rules as records", () => {
 		expect(
 			(res.json() as { config: { allowlist: unknown[] } }).config.allowlist,
 		).toEqual([{ contract: TOKEN, functions: [TRANSFER] }]);
+	});
+
+	const patchConfig = (body: unknown) =>
+		ctx.app.inject({
+			method: "PATCH",
+			url: "/v1/admin/sponsorship",
+			headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			payload: body as object,
+		});
+
+	it("changes no rule on a settings PATCH that does not name allowlist", async () => {
+		const events = async () =>
+			(
+				await ctx.db
+					.select()
+					.from(tenantSponsorshipRuleEvents)
+					.where(eq(tenantSponsorshipRuleEvents.tenantId, tenantAId))
+			).length;
+		const before = await events();
+		const res = await patchConfig({ maxCostPerTxWei: "54321" });
+		expect(res.statusCode).toBe(200);
+		expect(await events()).toBe(before);
+		expect(await rulesOf(tenantAId)).toHaveLength(1);
+	});
+
+	it("lets a deprecated allowlist name a contract whose only rule expired", async () => {
+		await ctx.db.insert(tenantSponsorshipRules).values({
+			tenantId: tenantAId,
+			chainId: 31337,
+			contract: OTHER,
+			functions: "all",
+			clientReference: "milestone-1",
+			expiresAt: new Date(Date.now() - 1_000),
+		});
+		const res = await patchConfig({
+			allowlist: [
+				{ contract: TOKEN, functions: [TRANSFER] },
+				{ contract: OTHER, functions: "all" },
+			],
+		});
+		expect(res.statusCode, res.body).toBe(200);
+		const other = (await rulesOf(tenantAId)).find((r) => r.contract === OTHER);
+		expect(other).toMatchObject({ clientReference: null, expiresAt: null });
+	});
+
+	it("applies an allowlist the previous release wrote during a rollback", async () => {
+		// The previous release replaces TOKEN with OTHER, writing only the stored settings.
+		await ctx.db
+			.update(tenantSponsorship)
+			.set({
+				config: {
+					...generousConfig,
+					allowlist: [{ contract: OTHER, functions: "all" }],
+				},
+			})
+			.where(eq(tenantSponsorship.tenantId, tenantAId));
+		const changed = await reconcileAllLegacyRules(ctx.db, {
+			now: new Date(),
+			maxRules: 1000,
+		});
+		expect(changed).toBeGreaterThanOrEqual(1);
+		expect((await rulesOf(tenantAId)).map((r) => r.contract)).toEqual([OTHER]);
+		// Applied once: nothing left to do.
+		expect(
+			await reconcileAllLegacyRules(ctx.db, {
+				now: new Date(),
+				maxRules: 1000,
+			}),
+		).toBe(0);
 	});
 
 	it("records each rule change as an event", async () => {
