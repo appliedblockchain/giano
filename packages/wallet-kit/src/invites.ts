@@ -18,12 +18,12 @@ export function inviteUrl(walletOrigin: string, inviteToken: string): string {
 	return `${new URL(walletOrigin).origin}/#${INVITE_PARAM}=${encodeURIComponent(inviteToken)}`;
 }
 
-/** The invite token a link carries, or null when the URL carries none. */
 /** True when `value` has the shape of an invite token; anything else is a broken link. */
 export function isInviteToken(value: string): boolean {
 	return INVITE_TOKEN.test(value);
 }
 
+/** The invite token a link carries, or null when the URL carries none. */
 export function inviteTokenFromUrl(url: string): string | null {
 	try {
 		const fragment = new URL(url).hash.replace(/^#/, "");

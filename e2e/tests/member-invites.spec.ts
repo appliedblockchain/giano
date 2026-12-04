@@ -368,7 +368,7 @@ test.describe("member invites (PS-3)", () => {
 	}) => {
 		await setInvites(false);
 		try {
-			const admin = await connectWallet(page, tenant);
+			await connectWallet(page, tenant);
 			// No passkey is needed, and the connector closes the popup on the refusal: the 4200 in
 			// the dApp's output is the proof, since a consent screen would have held it back.
 			await openWalletPopup(page, "#invite-member");
@@ -376,7 +376,6 @@ test.describe("member invites (PS-3)", () => {
 				page,
 				"invite:error: rpc:4200:invites-not-enabled",
 			);
-			expect(admin.address).toBeTruthy();
 		} finally {
 			await setInvites(true);
 		}

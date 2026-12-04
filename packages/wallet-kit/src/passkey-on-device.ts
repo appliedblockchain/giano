@@ -58,7 +58,10 @@ const INVITE_JOINS_KEY = "giano:invite-joins";
 /** How long an invite's passkey may wait for approval: the longest invite lifetime, 30 days, and a day. */
 export const INVITE_JOIN_WINDOW_MS: number = 31 * 24 * 60 * 60 * 1000;
 
-type InviteJoins = Record<string, { fingerprint: string; until: number }>;
+type InviteJoins = Record<
+	string,
+	{ fingerprint: string; label: string | null; until: number }
+>;
 
 async function inviteKey(inviteToken: string): Promise<string> {
 	const digest = await crypto.subtle.digest(
@@ -70,7 +73,11 @@ async function inviteKey(inviteToken: string): Promise<string> {
 		.join("");
 }
 
-/** The stored records still in their window; throws when storage is unavailable. */
+/**
+ * The stored records still in their window; throws when storage is unavailable. A record past its
+ * window is deleted here too, not only at the next write: it holds the invite's label, which can
+ * name a person, and it must not outlive its use on a shared computer.
+ */
 function readInviteJoins(now: number): InviteJoins {
 	const raw = localStorage.getItem(INVITE_JOINS_KEY);
 	let parsed: unknown = {};
@@ -83,13 +90,30 @@ function readInviteJoins(now: number): InviteJoins {
 	for (const [key, value] of Object.entries(
 		typeof parsed === "object" && parsed !== null ? parsed : {},
 	)) {
-		const entry = value as { fingerprint?: unknown; until?: unknown };
+		const entry = value as {
+			fingerprint?: unknown;
+			label?: unknown;
+			until?: unknown;
+		};
 		if (
 			typeof entry?.fingerprint === "string" &&
 			typeof entry.until === "number" &&
 			entry.until > now
 		)
-			joins[key] = { fingerprint: entry.fingerprint, until: entry.until };
+			joins[key] = {
+				fingerprint: entry.fingerprint,
+				label: typeof entry.label === "string" ? entry.label : null,
+				until: entry.until,
+			};
+	}
+	const stored =
+		typeof parsed === "object" && parsed !== null
+			? Object.keys(parsed).length
+			: 0;
+	if (Object.keys(joins).length !== stored) {
+		if (Object.keys(joins).length === 0)
+			localStorage.removeItem(INVITE_JOINS_KEY);
+		else localStorage.setItem(INVITE_JOINS_KEY, JSON.stringify(joins));
 	}
 	return joins;
 }
@@ -102,12 +126,14 @@ function readInviteJoins(now: number): InviteJoins {
 export async function recordInviteJoin(
 	inviteToken: string,
 	fingerprint: string,
+	/** Who the invite is for, as the claim named it, so a reopened link can show it again. */
+	label: string | null = null,
 	now: number = Date.now(),
 ): Promise<void> {
 	const key = await inviteKey(inviteToken);
 	try {
 		const joins = readInviteJoins(now);
-		joins[key] = { fingerprint, until: now + INVITE_JOIN_WINDOW_MS };
+		joins[key] = { fingerprint, label, until: now + INVITE_JOIN_WINDOW_MS };
 		localStorage.setItem(INVITE_JOINS_KEY, JSON.stringify(joins));
 	} catch {
 		// Storage blocked: inviteJoinOnDevice then reports "unknown".
@@ -121,11 +147,13 @@ export async function recordInviteJoin(
 export async function inviteJoinOnDevice(
 	inviteToken: string,
 	now: number = Date.now(),
-): Promise<{ fingerprint: string } | null | "unknown"> {
+): Promise<{ fingerprint: string; label: string | null } | null | "unknown"> {
 	const key = await inviteKey(inviteToken);
 	try {
 		const entry = readInviteJoins(now)[key];
-		return entry ? { fingerprint: entry.fingerprint } : null;
+		return entry
+			? { fingerprint: entry.fingerprint, label: entry.label }
+			: null;
 	} catch {
 		return "unknown";
 	}

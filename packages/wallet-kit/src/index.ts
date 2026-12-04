@@ -68,6 +68,7 @@ export {
 	type AddressInputError,
 	type CreateManagementControllerOptions,
 	createManagementController,
+	FINAL_JOIN_CODES,
 	INVITE_APPROVAL_WARNING,
 	type ManagementChainStatus,
 	type ManagementController,
