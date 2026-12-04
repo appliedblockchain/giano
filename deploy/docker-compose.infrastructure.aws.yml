@@ -393,21 +393,10 @@ services:
   # nginx forwards `Host` and `Origin` untouched (`proxy_set_header Host $host`), which is
   # what lets wallet-api resolve a different tenant per request behind one container.
   #
-  # ⚠ GIANO_RP_ID IS DELIBERATELY UNSET, and that is load-bearing rather than an omission.
-  # Unset, the SPA takes its RP ID from `window.location.hostname` — the host the browser
-  # actually used, i.e. the TENANT's hostname. Setting it would pin every tenant to one RP ID
-  # and break the entire CNAME model. This is the single value in the deployment that cannot
-  # be undone by a `terraform apply`: passkeys bound to the wrong RP ID are orphaned (R1).
-  #
-  # ⚠ R9 — the constraint to hold is ONE STOCK-UI TENANT PER wallet-web TASK.
-  # GIANO_ALLOWED_DAPP_ORIGINS and GIANO_BRAND_NAME are per TENANT but reach the SPA per
-  # CONTAINER, from /config.json. Two stock-UI tenants sharing this task would get the UNION
-  # of their dApp allowlists on BOTH hostnames — tenant A's dApp could complete the popup
-  # handshake against tenant B's wallet origin — and wallet-api stores allowed_dapp_origins
-  # per tenant but READS IT NOWHERE, so there is no server-side backstop. Dev gets away with
-  # two tenants only because `byoui` brings its own SPA and its own allowlist. §16.4 (a
-  # Host-resolved tenant-config endpoint) is the fix and is a PREREQUISITE of the second
-  # stock-UI tenant, which is a deadline that looks fine in dev and is a hole in staging.
+  # The SPA reads the dApp allowlist, the RP ID and the brand name from wallet-api's
+  # /v1/tenant-config, for the tenant that owns the host the browser used (§16.4). The tenant
+  # row, edited in the console, is the only source: this task sets none of them, so each
+  # stock-UI tenant behind it gets its own values.
   # ════════════════════════════════════════════════════════════════════════════════════════
   wallet-web:
     image: ${GIANO_REGISTRY:-ghcr.io/appliedblockchain}/giano-wallet-web:${GIANO_IMAGE_TAG:-latest}
@@ -451,14 +440,7 @@ services:
       # be used here, and setting GIANO_PAYMASTER_ADDRESS would silently select it.
       GIANO_SPONSORSHIP_MODE: service
 
-      # ── Per-tenant values that are per-container until §16.4 (see R9 above) ─────────────
-      GIANO_ALLOWED_DAPP_ORIGINS: '["${URL_SCHEME:-https}://${EXAMPLE_DAPP_HOST:?set EXAMPLE_DAPP_HOST}"]'
-      GIANO_BRAND_NAME: ${EXAMPLE_BRAND_NAME:-Giano Example}
-      # A set of ONE, not a union: only `example` is served by this task. An empty value
-      # fails CLOSED (no dApp may connect), which is the correct direction.
-
       # GIANO_CSP_CONNECT_SRC unset: everything the SPA dials is same-origin now.
-      # ⚠ GIANO_RP_ID: intentionally absent. See the block comment above before adding it.
     healthcheck:
       # Matches the image. The hardened nginx runtime has no HTTP client (ABIP-2), so this is a
       # liveness check from shell built-ins — nginx is up and the config was rendered; the HTTP

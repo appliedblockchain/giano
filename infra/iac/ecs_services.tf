@@ -125,14 +125,14 @@ module "svc-wallet-web" {
       { chainId = tonumber(var.chain_id) },
       { chainId = tonumber(var.chain_b_id) },
     ], [for c in local.silent_data_chains : { chainId = c.chain_id, name = c.name }]))
-    GIANO_WALLET_API_UPSTREAM  = "http://wallet-api.${local.name_prefix}.local:8080"
-    GIANO_SPONSORSHIP_MODE     = "service"
-    GIANO_ALLOWED_DAPP_ORIGINS = jsonencode(["https://${local.tenant_hosts.example.dapp}"]) # R9 — one stock-UI tenant only
-    GIANO_BRAND_NAME           = var.example_brand_name
+    GIANO_WALLET_API_UPSTREAM = "http://wallet-api.${local.name_prefix}.local:8080"
+    GIANO_SPONSORSHIP_MODE    = "service"
     # No GIANO_RPC_URL / GIANO_BUNDLER_URL / GIANO_CSP_CONNECT_SRC: the SPA reads and submits
     # through wallet-api's /api/v1/rpc and /api/v1/bundler relays for every chain in
     # GIANO_CHAINS, so no keyed RPC URL ever reaches the browser. R3 closed.
-    # GIANO_RP_ID deliberately unset — load-bearing, §3.4, §14.3
+    # No dApp allowlist, RP ID or brand name: the SPA reads them from the tenant that owns the
+    # host the browser used, through wallet-api's /v1/tenant-config (§16.4). Set them on the
+    # tenant in the console.
   }
   secret_arns     = {}
   asm_kms_key_arn = aws_kms_key.asm-kms-key.arn
