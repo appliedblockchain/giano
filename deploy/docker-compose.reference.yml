@@ -133,12 +133,8 @@ services:
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080
       # defaults from the contracts registry when empty and CHAIN_ID is known
       GIANO_FACTORY_ADDRESS: ${FACTORY_ADDRESS:-}
-      # The wallet reads the dApp allowlist and the brand name from the tenant that owns its host
-      # (/api/v1/tenant-config): set them on the tenant in the console. These two apply only on a
-      # host that is no tenant. [] refuses every dApp.
-      GIANO_ALLOWED_DAPP_ORIGINS: ${ALLOWED_DAPP_ORIGINS:-[]}
-      GIANO_RP_ID: ${RP_ID:?}
-      GIANO_BRAND_NAME: ${BRAND_NAME:-Giano Wallet}
+      # The wallet reads the dApp allowlist, the RP ID and the brand name from the tenant that
+      # owns its host (/api/v1/tenant-config): set them on the tenant in the console.
 
 volumes:
   giano-pgdata:

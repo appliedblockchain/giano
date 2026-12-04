@@ -258,8 +258,9 @@ default token on both chains.
   in `deploy/docker-compose.e2e.yml`.
 
 That last one is the seam to watch: compose is YAML and cannot import a module, so the origins in
-`TENANT_FIXTURES`, `GIANO_ALLOWED_DAPP_ORIGINS` and `GIANO_RP_ID`
-have to be kept in step with `origins.mjs` by hand. Fixtures only ever create a tenant, so a
+`TENANT_FIXTURES` have to be kept in step with `origins.mjs` by hand (`tenant-fixtures.test.mjs`
+checks the dApp origins). The stock wallet reads its dApp allowlist and RP ID from the `stock`
+fixture, through wallet-api. Fixtures only ever create a tenant, so a
 changed fixture takes effect after `docker compose … down -v`, not on a restart.
 
 ### Adding or renaming a name
@@ -267,7 +268,7 @@ changed fixture takes effect after `docker compose … down -v`, not on a restar
 Add a row to `ROUTES` in `origins.mjs` and it is registered on the next `portless:up`. Renaming is
 the same edit — with one caveat: `wallet` and `wallet-byo` are also **WebAuthn RP IDs**, because a
 tenant's RP ID must equal its wallet origin's host. Renaming those two means updating `TENANT_FIXTURES`
-and `GIANO_RP_ID` in the compose file to match, and existing passkeys minted under the old RP ID
+in the compose file to match, and existing passkeys minted under the old RP ID
 will not be offered for the new one.
 
 Route names live in portless's machine-global namespace, so `app` and `api` are shared with every

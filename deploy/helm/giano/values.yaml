@@ -35,7 +35,6 @@ config:
   rpName: Giano Wallet
   # origins accepted during ceremonies (wallet-web origin) and by CORS (dApp origins)
   expectedOrigins: [] # e.g. ["https://wallet.clientapp.com"]
-  allowedDappOrigins: [] # e.g. ["https://app.clientapp.com"]
   corsOrigins: [] # dApp origins polling the public receipt endpoint
   # optional explicit addresses; default from the contracts registry for chainId
   entryPointAddress: ""

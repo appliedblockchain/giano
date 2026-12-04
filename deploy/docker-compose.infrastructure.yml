@@ -502,19 +502,10 @@ services:
   # nginx forwards Host and Origin untouched so wallet-api can resolve a different tenant per
   # request behind one container.
   #
-  # ⚠ GIANO_RP_ID is set here because this stack has exactly ONE stock-UI tenant. Unset, the
-  # SPA takes its RP ID from `window.location.hostname` — which is what a multi-tenant
-  # deployment must do, since a pinned RP ID would break the CNAME model. Pinning it here
-  # instead means opening the wallet on the shared host cannot mint a passkey against the
-  # serving hostname by accident.
-  #
-  # ⚠ The constraint to hold is ONE STOCK-UI TENANT PER wallet-web CONTAINER.
-  # GIANO_ALLOWED_DAPP_ORIGINS and GIANO_BRAND_NAME are per TENANT but reach the SPA per
-  # CONTAINER, from /config.json. Two stock-UI tenants here would get the UNION of their dApp
-  # allowlists on BOTH hostnames — tenant A's dApp could complete the popup handshake against
-  # tenant B's wallet origin — and wallet-api stores allowed_dapp_origins per tenant but
-  # reads it nowhere, so there is no server-side backstop. This stack gets away with two
-  # tenants only because `byo` brings its own SPA and its own allowlist.
+  # The SPA reads the dApp allowlist, the RP ID and the brand name from wallet-api's
+  # /v1/tenant-config, for the tenant that owns the host the browser used — here the `stock`
+  # tenant in TENANT_FIXTURES. On `wallet.giano.localhost`, which is no tenant, it accepts no
+  # dApp, and wallet-api refuses every passkey ceremony.
   # ════════════════════════════════════════════════════════════════════════════════════════
   wallet-web:
     build:
@@ -547,11 +538,6 @@ services:
       # sponsored. The e2e stack sponsors every chain; its tests depend on that.
       # wallet-api base URL nginx proxies /api and /.well-known/webauthn to
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080
-      # A set of ONE, not a union — see the warning above. Empty fails CLOSED, which is the
-      # correct direction.
-      GIANO_ALLOWED_DAPP_ORIGINS: '["http://stock.giano.localhost"]'
-      GIANO_RP_ID: wallet.stock.giano.localhost
-      GIANO_BRAND_NAME: Giano Local
 
   # ════════════════════════════════════════════════════════════════════════════════════════
   # wallet-byo — tenant `byo`'s wallet origin: a wallet SPA the tenant wrote itself.
