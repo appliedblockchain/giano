@@ -202,6 +202,198 @@
 			"owner": "Rui Sereno",
 			"reason": "False positive, the same one as AF-048. The first reason text of AF-048 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range, and needs a new fingerprint after each rebase, for the same reason as AF-048.",
 			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-048, once #382 is merged."
+		},
+		{
+			"id": "AF-050",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-wallet-web",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-wallet-web, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-051",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-wallet-web",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-wallet-web, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-052",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-wallet-web",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-wallet-web, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-053",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-wallet-web",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-wallet-web, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-054",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-paymaster-admin",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-paymaster-admin, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-055",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-paymaster-admin",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-paymaster-admin, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-056",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-paymaster-admin",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-paymaster-admin, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-057",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-paymaster-admin",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-paymaster-admin, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-058",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-example",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-example, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-059",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-example",
+				"package": "libssl3t64",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-example, both arches: libssl3t64 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-060",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-example",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-107494"
+			},
+			"severity": "high",
+			"location": "giano-example, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
+		},
+		{
+			"id": "AF-061",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-example",
+				"package": "openssl-provider-legacy",
+				"vulnerability": "CVE-2026-124709"
+			},
+			"severity": "high",
+			"location": "giano-example, both arches: openssl-provider-legacy 3.5.9-1~deb13u1+dhi1 in the DHI nginx 1.30 Debian 13 runtime. Fixed upstream in 3.5.10-1~deb13u1.",
+			"accepted": "2026-12-04",
+			"expires": "2026-12-18",
+			"owner": "Diogo Palhais",
+			"reason": "No fix in the base image yet. The package comes from the DHI nginx runtime (dhi.io/nginx:1.30-debian13, pinned by digest). The newest digest of that tag (2026-11-29) still ships OpenSSL 3.5.9-1~deb13u1+dhi2, Docker Scout reports both CVEs as not fixed for it, and the 1.31-debian13 tag is worse. These images serve the built SPA: nginx listens on plain HTTP 8080, and client TLS ends at the load balancer (ACM certificates). nginx uses OpenSSL only for an upstream configured as https, such as the example app's optional keyed RPC proxies; whether these CVEs reach that path is not assessed. Accepted for two weeks only, to unblock CI on main and on every PR while DHI ships a fix.",
+			"followUp": "Replace the dhi.io/nginx:1.30-debian13 and -dev digests in services/wallet-web, services/paymaster-admin and services/custom-example with the first DHI build that ships OpenSSL 3.5.10 or later, then remove AF-050 to AF-061. If DHI has not shipped one by the expiry, move these images to dhi.io/nginx:1.30-alpine3.23 (clean on 2026-12-04) instead of renewing."
 		}
 	]
 }
