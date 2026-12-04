@@ -21,6 +21,7 @@ import { FailureLabCard } from "./components/FailureLabCard";
 import { HeaderBar } from "./components/HeaderBar";
 import { HomeTab } from "./components/HomeTab";
 import { IdentityCard } from "./components/IdentityCard";
+import { InviteMemberCard } from "./components/InviteMemberCard";
 import { EventsCard, LedgerCard } from "./components/LedgerCard";
 import { ManagementCard } from "./components/ManagementCard";
 import { PreflightCard, PreflightLine } from "./components/PreflightCard";
@@ -81,7 +82,7 @@ const TAB_INTRO: Record<TabId, string> = {
 	setup:
 		"Is everything wired correctly, and which chain are you on? The checks here replace the timeouts a misconfiguration would otherwise produce.",
 	wallet:
-		"Your smart account: the same address on every chain the wallet serves, and the management view for its passkeys and owners.",
+		"Your smart account: the same address on every chain the wallet serves, the management view for its passkeys and owners, and member invites.",
 	transactions:
 		"Send value or call a contract, and sign messages. Declare who you expect to pay for gas; the receipt says who did.",
 	tokens:
@@ -166,6 +167,7 @@ function TabBody({ id }: { id: TabId }) {
 				<>
 					<IdentityCard />
 					<ManagementCard />
+					<InviteMemberCard />
 				</>
 			);
 		case "transactions":

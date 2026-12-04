@@ -18,6 +18,7 @@ export type Section =
 	| "erc20"
 	| "private-token"
 	| "management"
+	| "invites"
 	| "adapters"
 	| "failure-lab";
 

@@ -97,8 +97,21 @@ export function describeError(
 				: undefined;
 		}
 		if (error.code === RPC_ERRORS.UNSUPPORTED_METHOD) {
+			const reason = (error.data as { reason?: unknown } | undefined)?.reason;
+			if (reason === "invites-not-enabled") {
+				record.reason = "invites-not-enabled";
+				record.meaning =
+					"Member invites are off for this tenant (or this wallet has no wallet origin to put in a link), so the wallet refused before showing any screen.";
+				record.action =
+					"A Giano platform admin turns member invites on for the tenant in the paymaster console (Tenants, Edit, Member invites).";
+			} else {
+				record.meaning =
+					"Expected. Giano binds one chain per provider instance; a switch or add is refused with 4200.";
+			}
+		}
+		if (error.code === -32602) {
 			record.meaning =
-				"Expected. Giano binds one chain per provider instance; a switch or add is refused with 4200.";
+				"Invalid params: for giano_inviteMember, the label must be 1 to 120 characters of text, with no control or formatting characters.";
 		}
 		if (error.code === 4900) {
 			record.meaning =
