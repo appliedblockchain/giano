@@ -190,8 +190,8 @@ importers:
   .:
     dependencies:
       '@appliedblockchain/giano-connector':
-        specifier: 6.0.0
-        version: 6.0.0(a0eb7d97820a42e4ca78278ccee592d2)
+        specifier: 8.0.0
+        version: 8.0.0(a0eb7d97820a42e4ca78278ccee592d2)
       '@chakra-ui/react':
         specifier: 3.38.0
         version: 3.38.0(@emotion/react@11.14.0(@types/react@19.1.4)(react@19.1.0)(supports-color@8.1.1))(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
@@ -253,15 +253,15 @@ packages:
   '@adraffy/ens-normalize@1.11.0':
     resolution: {integrity: sha512-/3DDPKHqqIqxUULp8yP4zODUY1i+2xvVWsv8A79xGWdCAG+8sb0hRh0Rk2QyOJUnnbyPUAZYcpBuRe3nS2OIUg==}
 
-  '@appliedblockchain/giano-connector@6.0.0':
-    resolution: {integrity: sha512-CLPHQxuaGs797DiLgJfD+UbubXkZxHDzioN2F2cpbl/iu0DMy+w1R7cifkjmgfR8VEtlWTIYTs/ptcRDsySghA==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-connector/6.0.0/caae0d14effed35356b425fd1856e41b308a8cab}
+  '@appliedblockchain/giano-connector@8.0.0':
+    resolution: {integrity: sha512-rav9flKn4OUitBGYSqBREY+pTj5ieXtIza9ZlAWaDsf9MxvUMb+I2d7PZqsl1p1bultCSrRVj870TA/hAfhBaQ==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-connector/8.0.0/d7e851c16c4b3d8c6727281924aba2353496b99a}
     peerDependencies:
       '@rainbow-me/rainbowkit': ^2.2.0
       viem: ^2.57.10
       wagmi: ^2.15.0
 
-  '@appliedblockchain/giano-wallet-transport@6.0.0':
-    resolution: {integrity: sha512-MZXSm1h76PG94YaNoObvBEvOg8A02e2SOxQy7YLPgU+zFiihqqpQxV6FKvEFWHEVcgBhRM1obu33rWlTYALH5A==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-wallet-transport/6.0.0/ad8b8abd11bdd7528e22ce7e1ec725e08c424eea}
+  '@appliedblockchain/giano-wallet-transport@8.0.0':
+    resolution: {integrity: sha512-iDp4gOWgbGzPzh9iojV/im5GjYPgvBDtX1tDFFO3tv8RaApN4Gr9sTnGdlzhbLA6KgYyBf0pWKOb22KuQZ3ItQ==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-wallet-transport/8.0.0/609c8690b058a4ff601a72b578209001b238bb17}
 
   '@ark-ui/react@5.40.0':
     resolution: {integrity: sha512-ldJ2IoIyhtpUNDgYuRel3RNyEOW9Tl2xRqGwQjz0BwLF1oVejnTBVNBamlbjWPe6++YavDZL3+aG1NrM8MoTEA==}
@@ -2976,14 +2976,14 @@ snapshots:
 
   '@adraffy/ens-normalize@1.11.0': {}
 
-  '@appliedblockchain/giano-connector@6.0.0(a0eb7d97820a42e4ca78278ccee592d2)':
+  '@appliedblockchain/giano-connector@8.0.0(a0eb7d97820a42e4ca78278ccee592d2)':
     dependencies:
-      '@appliedblockchain/giano-wallet-transport': 6.0.0
+      '@appliedblockchain/giano-wallet-transport': 8.0.0
       '@rainbow-me/rainbowkit': 2.2.5(@tanstack/react-query@5.107.1(@types/react@19.1.4)(react@19.1.0))(@types/react@19.1.4)(babel-plugin-macros@3.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(viem@2.57.10(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.15.6(@tanstack/query-core@5.107.1)(@tanstack/react-query@5.107.1(@types/react@19.1.4)(react@19.1.0))(@types/react@19.1.4)(bufferutil@4.0.9)(immer@10.0.2)(ioredis@5.6.1(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.57.10(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))
       viem: 2.57.10(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7)
       wagmi: 2.15.6(@tanstack/query-core@5.107.1)(@tanstack/react-query@5.107.1(@types/react@19.1.4)(react@19.1.0))(@types/react@19.1.4)(bufferutil@4.0.9)(immer@10.0.2)(ioredis@5.6.1(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.57.10(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)
 
-  '@appliedblockchain/giano-wallet-transport@6.0.0':
+  '@appliedblockchain/giano-wallet-transport@8.0.0':
     dependencies:
       ulid: 3.0.2
       zod: 4.6.7
