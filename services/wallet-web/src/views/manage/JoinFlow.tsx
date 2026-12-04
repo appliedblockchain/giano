@@ -88,7 +88,7 @@ export function JoinFlow({
 					<span className="spinner" />{" "}
 					{flow.fingerprint
 						? "You can close this page. Open the invite link again on this device to see whether the admin approved it; your passkey works once they do."
-						: "Keep this page open until the admin approves your passkey."}
+						: "Keep this page open to see the admin's decision."}
 				</div>
 			</FlowShell>
 		);

@@ -362,8 +362,9 @@ export type ManagementFlow =
 			message: string;
 			/**
 			 * Checks the invite again. Absent when the answer is final and a retry could only repeat
-			 * it: a link that is not valid (`invite-invalid`), or one someone else used
-			 * (`invite-already-used`).
+			 * it (`FINAL_JOIN_CODES`): a link that is not valid or unknown, one someone else used, an
+			 * invite declined, expired or already approved, or invites turned off. A wallet can show
+			 * "Try again" exactly when it is present.
 			 */
 			retry?: () => void;
 	  }
@@ -525,6 +526,22 @@ function joinErrorCode(err: unknown): string {
 	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
 	return "network";
 }
+
+/**
+ * The join error codes that are final answers about the invite: checking it again can only repeat
+ * them, so their error step carries no `retry`.
+ */
+export const FINAL_JOIN_CODES: ReadonlySet<string> = new Set([
+	"invite-invalid",
+	"invite-already-used",
+	"invite-unknown",
+	"invites-not-enabled",
+	"pending-unknown",
+	"pending-declined",
+	"pending-expired",
+	"pending-consumed",
+	"pending-already-filled",
+]);
 
 export function createManagementController({
 	runtimes,
@@ -2039,10 +2056,14 @@ export function createManagementController({
 			step: "error",
 			code,
 			message: (err as Error).message,
-			retry: () => {
-				flow = null;
-				joinFromInvite(inviteToken);
-			},
+			...(FINAL_JOIN_CODES.has(code)
+				? {}
+				: {
+						retry: () => {
+							flow = null;
+							joinFromInvite(inviteToken);
+						},
+					}),
 		});
 	}
 

@@ -2085,25 +2085,70 @@ describe("member invites (openspec member-invites)", () => {
 	});
 
 	it("shows who the invite is for when the member opens the link again", async () => {
-		localStorage.removeItem("giano:invite-joins");
-		const first = harness({ session: null, inviteStates: ["open", "waiting"] });
-		first.controller.joinFromInvite(TOKEN);
-		await settle(flowIs(first, "join", "ready"));
-		(
-			first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
-		).start();
-		await settle(flowIs(first, "join", "waiting"));
-		first.controller.dismissFlow();
-		const back = harness({ session: null, inviteStates: ["waiting"] });
-		back.controller.joinFromInvite(TOKEN);
-		await settle(flowIs(back, "join", "waiting"));
-		expect(back.controller.flow).toMatchObject({
-			label: "Maria (maria@example.com)",
-			fingerprint: ownerFingerprint(bytesB),
-		});
-		localStorage.removeItem("giano:invite-joins");
-		localStorage.removeItem("giano:passkey-on-device");
-		localStorage.removeItem("giano:passkey-joining-until");
+		clearDevice();
+		try {
+			const first = harness({
+				session: null,
+				inviteStates: ["open", "waiting"],
+			});
+			first.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(first, "join", "ready"));
+			(
+				first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+			).start();
+			await settle(flowIs(first, "join", "waiting"));
+			first.controller.dismissFlow();
+			const back = harness({ session: null, inviteStates: ["waiting"] });
+			back.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(back, "join", "waiting"));
+			expect(back.controller.flow).toMatchObject({
+				label: "Maria (maria@example.com)",
+				fingerprint: ownerFingerprint(bytesB),
+			});
+		} finally {
+			clearDevice();
+		}
+	});
+
+	it("offers a retry only where one can help", async () => {
+		const cases: [Error, boolean][] = [
+			[
+				Object.assign(new Error("expired"), {
+					code: "pending-expired",
+					status: 410,
+				}),
+				false,
+			],
+			[
+				Object.assign(new Error("declined"), {
+					code: "pending-declined",
+					status: 409,
+				}),
+				false,
+			],
+			[
+				Object.assign(new Error("used"), {
+					code: "pending-already-filled",
+					status: 409,
+				}),
+				false,
+			],
+			[Object.assign(new Error("busy"), { code: "429", status: 429 }), true],
+			[new TypeError("Failed to fetch"), true],
+		];
+		for (const [error, retry] of cases) {
+			const h = harness({ session: null });
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				error,
+			);
+			h.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(h, "join", "error"));
+			const step = h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "join"; step: "error" }
+			>;
+			expect(step.retry !== undefined, step.code).toBe(retry);
+		}
 	});
 
 	it("offers no retry for a final answer about the link", async () => {

@@ -73,7 +73,11 @@ async function inviteKey(inviteToken: string): Promise<string> {
 		.join("");
 }
 
-/** The stored records still in their window; throws when storage is unavailable. */
+/**
+ * The stored records still in their window; throws when storage is unavailable. A record past its
+ * window is deleted here too, not only at the next write: it holds the invite's label, which can
+ * name a person, and it must not outlive its use on a shared computer.
+ */
 function readInviteJoins(now: number): InviteJoins {
 	const raw = localStorage.getItem(INVITE_JOINS_KEY);
 	let parsed: unknown = {};
@@ -101,6 +105,15 @@ function readInviteJoins(now: number): InviteJoins {
 				label: typeof entry.label === "string" ? entry.label : null,
 				until: entry.until,
 			};
+	}
+	const stored =
+		typeof parsed === "object" && parsed !== null
+			? Object.keys(parsed).length
+			: 0;
+	if (Object.keys(joins).length !== stored) {
+		if (Object.keys(joins).length === 0)
+			localStorage.removeItem(INVITE_JOINS_KEY);
+		else localStorage.setItem(INVITE_JOINS_KEY, JSON.stringify(joins));
 	}
 	return joins;
 }
