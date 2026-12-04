@@ -1,5 +1,82 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 8.0.0
+
+### Major Changes
+
+- 1c64240: Member invites, after review (PS-3):
+
+  - **Breaking change** (hence the major version): the `join` flow's `error` step has `retry` only when a retry can help. It is absent for a final answer about the invite (`FINAL_JOIN_CODES`, now exported): a link that is not valid or unknown, one someone else used, an invite declined, expired or already approved, or invites turned off. `retry` is optional on that step, so an app that calls `flow.retry()` must check it first; a wallet can show "Try again" exactly when it is present.
+  - The device's record of an invite it joined is deleted once past its window when it is read, not only at the next write: it holds the invite's label, which can name a person.
+  - A reopened invite link shows who the invite is for again: the label is remembered with the device's record of the passkey it set up.
+  - Decline on an invite works only from the confirm screen. Once Approve was pressed, a Decline does nothing.
+
+- 8caf603: The wallet can tell passkeys apart by the device and browser they were added from, and the wallet origin has one sign-in.
+
+  - wallet-core: `PasskeyAddedFrom` (`{ device, browser }`), optional on `RegistryCredential` and on `PendingAddition`, as wallet-api now reports it. The provider gains the internal `giano_clearAccount`, which drops its in-memory account with no event; the wallet host refuses it from an application.
+  - wallet-kit: `OwnerRow.addedFrom`, and `addedFrom` on the add flow's `confirm-fingerprint` step, so a wallet can show where a new passkey was reported to be created before the user signs for it.
+  - wallet-kit, **breaking change** (hence the major version): the management controller's `signIn` is now a discoverable sign-in with a passkey the device already holds, and no longer creates a passkey and a wallet when there is none. Use the new `createWallet()` for that, and offer it next to sign-in. `signInWithExistingPasskey` is a deprecated alias of `signIn`.
+  - wallet-kit: a sign-in, a logout and a session ended by wallet-api drop every runtime's cached account, and an owner change checks the provider holds the account of the signed-in wallet before it signs, restoring it from the session otherwise.
+
+### Minor Changes
+
+- 906ce6e: A connect without a session can sign in with whichever passkey the device holds, instead of only the passkeys of the user its browser last knew. A device that joined a wallet from another device no longer creates a new wallet on its first connect, and a returning user on a fresh browser can sign in with their synced passkey.
+
+  - wallet-core: a connect choice, `"existing" | "new" | null`, passed with the one connect: `eth_requestAccounts` with params `[{ connectChoice }]`, which reaches `getCredentialInfo({ connectChoice })` (new optional argument on the injection). `existing` asks the browser for any passkey it holds, with a challenge bound to no user (wallet-api's new `discoverable` option); `new` creates a wallet, under a fresh external user id when the stored one already has a wallet. That id is adopted only once the passkey is registered, so a cancelled prompt leaves the stored id unchanged. A session still decides. `setConnectChoice` also exists and is deprecated: a choice set there is shared by every request on the injection. `createWalletApiInjection`'s `credentialName` also accepts a function, called for each new passkey, and a new `onUnknownCredential` option is called when wallet-api does not know the passkey a sign-in used. A wallet-api error now carries its machine-readable `code`. `signInWithExistingPasskey` uses a discoverable challenge. `depositPasskeyIntoPendingAddition` accepts a `userName` function of the joined wallet's address, and returns `walletAddress`.
+  - wallet-kit: a connect `PendingRequest` carries `connect` (`session`, `held-passkey` or `default`) and, when there is a choice, `approveAlternative`. The host sends the choice with that connect alone, and replaces whatever params the application sent for `eth_requestAccounts`. The device remembers that it holds a passkey (`hasPasskeyOnDevice`, `markPasskeyOnDevice`): from a sign-in, a registration, or joining a wallet from another device. It forgets it (`forgetPasskeyOnDevice`) when wallet-api does not know the passkey it signed in with, such as a joining passkey the other device declined, except while a passkey it deposited into a claim may still be approved (`markJoiningPasskeyOnDevice`). The management sign-in uses a passkey the device holds when it is known to hold one. New passkeys are named after their wallet when it is known, else after the local day they are created (`passkeyName`), so a picker can tell them apart.
+
+- dd36ef9: Wallet management reports what really happened, and stops before a passkey prompt that could not succeed.
+
+  - wallet-kit: a chain that cannot be read fails the owner change instead of being skipped as "not deployed", so the change is not reported complete. `WalletRuntime.isAccountDeployed` resolves `null` when the chain cannot be read.
+  - wallet-kit: when the owner is added on-chain but wallet-api fails to record the new passkey, the add flow's `done` step has `saveFailed` and `retrySave`, and `ok` is false until it is saved. One retry runs at a time (`retrying`), and a retry refused as `pending-consumed` counts as saved, since an earlier attempt saved the passkey and its answer was lost.
+  - wallet-kit: a wallet deployed nowhere yet lists its own passkey as its owner, not as "not an owner"; when the chain that may hold the wallet cannot be read, the view is `unreadable`.
+  - wallet-kit: removing the passkey in use ends the session here even if wallet-api cannot confirm it.
+  - wallet-kit: a change stops before any passkey prompt when sponsorship cannot be checked, or when this device cannot load the wallet's account, which says to sign in again. A session that ended there signs the user out. An address that is already an owner on every chain where the account is deployed is refused at input (`already-owner`); an owner on some chains only can be added to the others, and the chains that list it are skipped.
+  - wallet-kit: a cancelled or abandoned pending addition is declined as `cancelled`, apart from a refused fingerprint, so only the latter is alertable (WM-52). `rename` resolves whether it was saved. A settled slot stops the poll. Only wallet-api's refusal of the session signs the user out; a session replaced by a sign-in while a load was in flight does not.
+  - wallet-core: `declinePendingAddition(id, reason?)` sends the reason.
+
+- 43a5b7a: Member invites, security level 1 for adding a passkey (PS-3), for tenants a platform admin opts in.
+
+  - **connector:** `provider.inviteMember({ label })` (or the `giano_inviteMember` request) asks the wallet's signed-in admin to invite a member and resolves with `{ inviteUrl, expiresAt }`, the link the application sends the member. It rejects with 4200 (`data.reason: "invites-not-enabled"`) when the tenant does not allow invites, and with -32602 for a label that is not 1 to 120 characters of text without control or formatting characters.
+  - **wallet-kit:** the host turns `giano_inviteMember` into an `invite` consent request. The management controller lists the admin's `pendingInvites` and adds `createInvite`, `startApproveInvite`, `cancelInvite` and `joinFromInvite`, with the `invite` and `join` flows. New helpers: `inviteUrl`, `inviteTokenFromUrl`, `INVITE_APPROVAL_WARNING` and `INVITES_NOT_ENABLED_REASON`. The join flow waits for approval, and marks the device once approved, only on the device that set up the passkey (recorded by the token's hash); elsewhere a used link is an error (`invite-already-used`). Approval reads the invite again before anything is signed, and a wallet must render the new `invite` `preparing` step. Release a wallet origin with the invite and join screens together with this version: without them, `inviteMember` waits on a blank consent screen.
+  - **wallet-core:** the management API adds `openInvite`, `listInvites` and `inviteStatus`. `claimPendingAddition` and `fillPendingAddition` also take `{ inviteToken }`, and `depositPasskeyIntoPendingAddition` takes `inviteToken` in place of `claimCode`. `me()` reports the tenant's `memberInvites` switch.
+
+- 50ad509: A second device can join a wallet by scanning a QR code (PS-2). The add flow's `claim-code` step carries `pairingUrl`: the wallet origin with the claim code in its fragment, which a wallet renders as a QR code. It is null on an opaque origin, where only typing the code works. `claimCodeFromUrl` reads the code back from such a link, `pairingUrl` builds one, and `startClaimOnThisDevice(code)` starts the claim with the code filled in. A claim survives the end of an expired stored session, since it needs none, and "try again" after a network failure keeps the code. The code only routes the new device: adding its passkey still needs the authorising device's signature after the fingerprint comparison, and typing the code still works.
+- c5b80ab: The wallet can show where each passkey is stored (PS-1). wallet-api now reports, per credential, a `storage` object: the passkey provider named by the authenticator's AAGUID (for example Google Password Manager, Apple Passwords, 1Password), whether the passkey is synced, and whether it can be. wallet-core types it as `PasskeyStorage`, optional on `RegistryCredential` so an older wallet-api still works. wallet-kit carries it onto each `OwnerRow` as `storage` and re-exports the type. Storage is display only: it never decides anything.
+- 2d439c9: A passkey added on-chain whose save failed can be saved later from the owner list, so leaving the "not saved yet" screen no longer leaves an owner that can never sign in.
+
+  - wallet-core: `listUnsavedAdditions(publicKeys)` on the management API, and the `UnsavedAddition` type: of the keys named, the ones this wallet deposited and never bound (`POST /v1/wallet/pending-additions/unsaved`).
+  - wallet-kit: `OwnerRow.unsaved` marks an on-chain owner the wallet holds such a key for, named as typed before the save failed while the controller knows it, and `saveUnsaved(row, name?)` binds it on the chains that list it, then reloads. A save refused as already used counts as saved, and a failed save sets no `error`. `ManagementState.unsavedUnknown` is true when wallet-api could not be asked.
+  - wallet-kit: adding an address reads the owner set of the wallet fixed when the change starts, never a fallback to the address being added.
+
+- ca2243b: `loadWalletConfig({ tenantConfig: true })` also reads wallet-api's `/v1/tenant-config` and prefers its `allowedDappOrigins`, `branding` and `rpId` to the config file's (openspec `tenant-config-endpoint`). wallet-api resolves the tenant by the page's host, so one wallet-web container can serve several tenants, each with its own dApp allowlist. When the host is no tenant (404), the file's values stand. When the request fails in any other way (a network error, more than 5 seconds, another status, a body of another shape), the wallet keeps the file's branding and rpId but accepts no dApp, because the file's list may belong to another tenant of the same container. Without the option, nothing changes. The new `TenantWalletConfig` type names the three values.
+
+### Patch Changes
+
+- 3f988cd: A wallet used from several devices now signs with the passkey this device holds, for the wallet the passkey is bound to. Before, the wallet-api injection used the user's first registered passkey: a device that joined a wallet through a pending addition could not connect (`Invalid credential`), and the first device could derive the joined passkey's own, empty account.
+
+  - `createWalletApiInjection().getCredentialInfo()` takes the credential and the wallet address from the session (`GET /v1/me`). Without a session it offers every credential of the user, and the authenticator presents the ones it holds.
+  - `GianoProviderInjection.onCredentialSignedIn` may return the wallet address the credential signs for, as `onCredentialCreated` already may. `true` keeps the old behaviour. The wallet-api injection returns the address from `authentication/verify`, and `eth_requestAccounts` connects to it.
+  - `giano_restoreAccount` no longer restores from the first of several credentials. It returns `[]`, and the caller signs in.
+  - New export `signInWithWebAuthn`: the passkey sign-in, returning the WebAuthn account and the address the injection named. `getWebAuthnAccount` is unchanged.
+  - The wallet-api injection's `logout()` ends the session here first, as a logout, and then tells wallet-api. Before, removing the passkey in use (WM-30) revoked the session, the logout got a 401, and the wallet reported "Your session ended" in place of the removal's outcome.
+  - wallet-kit: an owner change skips a chain where the account is not deployed before it restores the account there. A passkey added as an owner cannot connect to an undeployed account, so the chain was reported failed, and the change incomplete, instead of skipped.
+
+- Updated dependencies [906ce6e]
+- Updated dependencies [dd36ef9]
+- Updated dependencies [43a5b7a]
+- Updated dependencies [3f988cd]
+- Updated dependencies [8caf603]
+- Updated dependencies [c5b80ab]
+- Updated dependencies [1ad11fc]
+- Updated dependencies [2d439c9]
+- Updated dependencies [1b78bc5]
+- Updated dependencies [11c7239]
+  - @appliedblockchain/giano-wallet-core@8.0.0
+  - @appliedblockchain/giano-contracts@8.0.0
+  - @appliedblockchain/giano-wallet-transport@8.0.0
+  - @appliedblockchain/giano-tx-describe@8.0.0
+
 ## 7.2.2
 
 ### Patch Changes
