@@ -167,6 +167,10 @@ resource "aws_ecs_service" "svc" {
 
   enable_execute_command = var.enable_execute_command
 
+  # tasks do not inherit the service's tags on their own: without this, every task (and its ENI)
+  # launches untagged, missing default_tags and Name — §4.3.1
+  propagate_tags = "SERVICE"
+
   # desired_count is the one field another owner legitimately holds between applies: the
   # out-of-hours scheduler (§17.2) scales it directly. task_definition is deliberately NOT
   # ignored — deploy.yml and Terraform both read the same declared tag from

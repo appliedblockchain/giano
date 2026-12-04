@@ -2187,6 +2187,8 @@ Every service definition:
   ALB target; `0`/`100` for `bundler`, which has no target and only one task.
 - `wait_for_steady_state = true` in CI, so a failed deploy fails the workflow.
 - `enable_execute_command` from a workspace-keyed variable — on in `dev`, off in `prd`.
+- `propagate_tags = "SERVICE"` — tasks do not inherit the service's tags by default, so without it
+  every task and its ENI launches without `default_tags` or `Name` ([§4.3.1](#431-tagging)).
 - `lifecycle { ignore_changes = [desired_count] }` so the out-of-hours scheduler
   ([§17.2](#172-scheduling)) does not fight Terraform.
 
