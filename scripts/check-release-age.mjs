@@ -94,13 +94,25 @@ export function checkWorkspace(text, file) {
 	return errs;
 }
 
-/** `pnpm install` (or `pnpm i`) without --frozen-lockfile, outside comments. */
+/** The one place a lockfile is regenerated: the version PR's `changeset version` step in the release workflow. */
+const LOCKFILE_REFRESH_FILE = ".github/workflows/release.yml";
+
+/**
+ * `pnpm install` (or `pnpm i`) without --frozen-lockfile, outside comments. The one exception is
+ * `--lockfile-only` chained after `changeset version` in release.yml: it resolves nothing new (the version bump only
+ * rewrites `workspace:` ranges) and installs nothing, and the lockfile it writes is checked against the policy by the
+ * frozen install every job runs on the version PR.
+ */
 export function findUnfrozenInstalls(text, file) {
 	const errs = [];
 	text.split("\n").forEach((line, i) => {
 		const code = line.trimStart().startsWith("#") ? "" : line;
 		for (const m of code.matchAll(/\bpnpm\s+(install|i)\b([^;&|\n]*)/g)) {
-			if (!/--frozen-lockfile\b/.test(m[2])) {
+			const refresh =
+				file === LOCKFILE_REFRESH_FILE &&
+				/--lockfile-only\b/.test(m[2]) &&
+				/\bchangeset\s+version\s*&&\s*$/.test(code.slice(0, m.index));
+			if (!/--frozen-lockfile\b/.test(m[2]) && !refresh) {
 				errs.push({
 					file,
 					line: i + 1,
