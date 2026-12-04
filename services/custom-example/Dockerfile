@@ -9,10 +9,10 @@
 # environment-specific may enter this build — there are no `VITE_*` build args, and the post-build
 # scan (scripts/scan-bundle.mjs) fails the build if one leaks into dist/.
 #
-# ABIP-2: digest-pinned Docker Hardened Images. The runtime is DHI nginx, which runs as nginx
-# (65532:65532) and has no shell; the start-up script renders /config.js and the server block from
-# GIANO_* variables, so exactly /bin/sh, envsubst and jq are copied in from the nginx -dev image
-# (docs/abip-compliance.md, SPA tool allow-list) and the script uses nothing else.
+# ABIP-2: digest-pinned Docker Hardened Images. The runtime is DHI nginx on Alpine, which runs as nginx
+# (65532:65532) and ships busybox, its /bin/sh included (a recorded deviation, docs/abip-compliance.md);
+# the start-up script renders /config.js and the server block from GIANO_* variables, so exactly
+# envsubst and jq are copied in from the nginx -dev image and the script uses nothing else.
 
 FROM dhi.io/node:24-alpine3.23-dev@sha256:93960e52ba08d91ed90a09d26c112752fa6b1ee64e5471716923d125c61c509f AS build
 RUN corepack enable
@@ -36,16 +36,16 @@ ARG TARGETARCH
 RUN case "$TARGETARCH" in amd64) arch=x64 ;; *) arch="$TARGETARCH" ;; esac \
  && BIOME_BINARY="@biomejs/cli-linux-${arch}-musl/biome" pnpm build
 
-# The SPA tool allow-list, staged at its real paths with exactly the shared libraries it links
-# beyond what the runtime already has (glibc and the loader), plus the html root owned by nginx so
-# the entrypoint can render config.js into it. The final stage takes all of it in one COPY.
-FROM dhi.io/nginx:1.30-debian13-dev@sha256:c5b98a72c72b3b8869efa388c6634ad8f7c8f6c9322c0e8fb1281c2dfde595a9 AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends dash jq gettext-base \
- && rm -rf /var/lib/apt/lists/*
+# The SPA start-up tools, envsubst and jq, staged at their real paths with exactly the shared
+# libraries they link beyond what the runtime already has (musl and its loader), plus the html root
+# owned by nginx so the entrypoint can render config.js into it. The runtime's busybox provides
+# /bin/sh. The final stage takes all of it in one COPY.
+FROM dhi.io/nginx:1.30-alpine3.23-dev@sha256:9311d43062889f822a6ceb89888be0d6bb8614db3015bf95de063bb725b536ab AS tools
+RUN apk add --no-cache jq gettext-envsubst
 COPY deploy/docker/stage-spa-tools.sh /usr/local/bin/stage-spa-tools.sh
 RUN sh /usr/local/bin/stage-spa-tools.sh /staging
 
-FROM dhi.io/nginx:1.30-debian13@sha256:3aed0b5ad694d18eb4897a50d0fd0cdcf4b51b52219739a2d8f833323da39b67
+FROM dhi.io/nginx:1.30-alpine3.23@sha256:37fb0e631c4bc021687aad0e2f8bab87463f65d42cc370a4462f303262297d02
 COPY --from=tools /staging/ /
 # The dist carries a placeholder public/config.js so `pnpm dev` and `pnpm preview` work; the
 # entrypoint overwrites it at start, which is why the html root is the nginx user's.
@@ -54,8 +54,8 @@ COPY services/custom-example/docker/nginx.conf.template /etc/giano/nginx.conf.te
 COPY services/custom-example/docker/config.js.template /etc/giano/config.js.template
 COPY --chmod=0755 services/custom-example/docker/entrypoint.sh /entrypoint.sh
 EXPOSE 8080
-# No HTTP client in the image, by design: liveness from shell built-ins (nginx is up, config is
-# rendered). The HTTP check on / is the ALB's, Helm's httpGet probe, and e2e.yml's curl.
+# Liveness from shell built-ins (nginx is up, config is rendered), with busybox's sh from the base.
+# The HTTP check on / is the ALB's, Helm's httpGet probe, and e2e.yml's curl.
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \
   CMD ["/bin/sh", "-c", "test -s /run/nginx/nginx.pid && test -s /usr/share/nginx/html/config.js"]
 ENTRYPOINT ["/entrypoint.sh"]
