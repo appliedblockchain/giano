@@ -38,7 +38,7 @@ export const RPC_CODE_LABEL: Record<number, string> = {
 
 export function describeError(
 	error: unknown,
-	context?: { sponsoredSend?: boolean },
+	context?: { sponsoredSend?: boolean; method?: string },
 ): ErrorRecord {
 	if (error instanceof UnsupportedChainError) {
 		return {
@@ -109,7 +109,7 @@ export function describeError(
 					"Expected. Giano binds one chain per provider instance; a switch or add is refused with 4200.";
 			}
 		}
-		if (error.code === -32602) {
+		if (error.code === -32602 && context?.method === "giano_inviteMember") {
 			record.meaning =
 				"Invalid params: for giano_inviteMember, the label must be 1 to 120 characters of text, with no control or formatting characters.";
 		}

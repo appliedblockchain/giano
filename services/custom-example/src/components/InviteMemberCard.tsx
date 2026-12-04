@@ -1,6 +1,7 @@
 import { Button, HStack, Input, Stack, Text } from "@chakra-ui/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LuUserPlus } from "react-icons/lu";
+import { redactInviteUrl } from "../lib/invites";
 import { useDemo, useSectionEntries } from "../state/store";
 import { HexWithCopy, KeyValues, Outcomes, SectionCard } from "./primitives";
 import { Field } from "./ui/field";
@@ -20,6 +21,12 @@ export function InviteMemberCard() {
 	const [busy, setBusy] = useState(false);
 	const [invite, setInvite] = useState<Invite | null>(null);
 
+	// The link belongs to the admin who created it: drop it when the account or the chain changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the dependencies are the trigger, not inputs
+	useEffect(() => {
+		setInvite(null);
+	}, [account, selected.chainId]);
+
 	const send = async () => {
 		setBusy(true);
 		setInvite(null);
@@ -35,7 +42,13 @@ export function InviteMemberCard() {
 				},
 				async (api) => {
 					const created = await api.provider.inviteMember({ label });
+					// Set the ledger result first: runAction keeps a result the action has set, so the
+					// stored entry holds the redacted link while the card still receives the full one.
 					api.update({
+						result: {
+							inviteUrl: redactInviteUrl(created.inviteUrl),
+							expiresAt: created.expiresAt,
+						},
 						note: `link expires ${new Date(created.expiresAt).toLocaleString()}`,
 					});
 					return created;
@@ -62,12 +75,11 @@ export function InviteMemberCard() {
 			<Stack gap="3">
 				<Field
 					label="Who the invite is for"
-					helperText="Display only: the admin sees it on the consent and approval screens, and it becomes the passkey's name. 1 to 120 characters."
+					helperText="Display only: the admin sees it on the consent and approval screens, and it becomes the passkey's name. 1 to 120 characters; the wallet refuses anything else with -32602, so an empty or longer label shows that refusal."
 				>
 					<Input
 						value={label}
 						onChange={(event) => setLabel(event.target.value)}
-						maxLength={120}
 						data-testid="invite-label-input"
 					/>
 				</Field>
@@ -75,12 +87,7 @@ export function InviteMemberCard() {
 					<Button
 						colorPalette="brand"
 						onClick={() => void send()}
-						disabled={
-							!account ||
-							busy ||
-							!label.trim() ||
-							isChainDisabled(selected.chainId)
-						}
+						disabled={!account || busy || isChainDisabled(selected.chainId)}
 						loading={busy}
 						loadingText="Waiting for the admin…"
 						data-testid="invite-member"
