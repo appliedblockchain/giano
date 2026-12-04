@@ -261,7 +261,24 @@ export type LoadWalletConfigOptions = {
 	url?: string;
 	production?: boolean;
 	fetch?: typeof fetch;
+	/**
+	 * Also read the tenant's own settings from wallet-api's `/v1/tenant-config`, resolved by the
+	 * page's host, and prefer them to the file's: the dApp allowlist, the branding and the rpId.
+	 * The stock wallet sets it, because one wallet-web container can serve several tenant hosts.
+	 * - A 404 means the host is no tenant, so the file's values stand. wallet-api resolves the
+	 *   tenant by the request's Host, so a `walletApiUrl` on another host always gets a 404.
+	 * - Any other failure (a network error, more than 5 seconds, another status, a body of
+	 *   another shape) keeps the file's branding and rpId, but empties the dApp allowlist: the
+	 *   file's list may belong to another tenant of the same container.
+	 */
+	tenantConfig?: boolean;
 };
+
+/** The part of a `WalletConfig` that `/v1/tenant-config` returns. */
+export type TenantWalletConfig = Pick<
+	WalletConfig,
+	"allowedDappOrigins" | "branding" | "rpId"
+>;
 
 /**
  * Convenience loader for the stock `/config.json` shape (WK-07): fetches, validates and
@@ -274,14 +291,76 @@ export async function loadWalletConfig(
 	options: LoadWalletConfigOptions = {},
 ): Promise<WalletConfig> {
 	const url = options.url ?? "/config.json";
-	const cached = loaded.get(url);
+	const cacheKey = options.tenantConfig ? `${url} +tenant` : url;
+	const cached = loaded.get(cacheKey);
 	if (cached) return cached;
 	const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 	const response = await fetchImpl(url, { cache: "no-store" });
 	if (!response.ok)
 		throw new Error(`failed to load ${url}: ${response.status}`);
 	const raw = (await response.json()) as RawWalletConfig;
-	const config = resolveWalletConfig({ raw, production: options.production });
-	loaded.set(url, config);
+	const fileConfig = resolveWalletConfig({
+		raw,
+		production: options.production,
+	});
+	const tenant = options.tenantConfig
+		? await loadTenantConfig(fileConfig.walletApiUrl, fetchImpl)
+		: null;
+	const config = { ...fileConfig, ...tenant };
+	loaded.set(cacheKey, config);
 	return config;
+}
+
+const TENANT_CONFIG_TIMEOUT_MS = 5_000;
+
+async function loadTenantConfig(
+	walletApiUrl: string,
+	fetchImpl: typeof fetch,
+): Promise<Partial<TenantWalletConfig> | null> {
+	const url = `${walletApiUrl}/v1/tenant-config`;
+	// A wallet-api that does not answer must not keep the wallet from loading.
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), TENANT_CONFIG_TIMEOUT_MS);
+	try {
+		const response = await fetchImpl(url, {
+			cache: "no-store",
+			signal: controller.signal,
+		});
+		if (response.status === 404) return null;
+		if (!response.ok) throw new Error(`status ${response.status}`);
+		const tenant = parseTenantConfig(await response.json());
+		if (!tenant) throw new Error("unexpected response");
+		return tenant;
+	} catch (error) {
+		console.warn(
+			`[giano-wallet-kit] ${url} failed (${error instanceof Error ? error.message : String(error)}); the wallet accepts no dApp until it loads again`,
+		);
+		return { allowedDappOrigins: [] };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+function parseTenantConfig(body: unknown): TenantWalletConfig | null {
+	if (typeof body !== "object" || body === null) return null;
+	const { rpId, allowedDappOrigins, branding } = body as Record<
+		string,
+		unknown
+	>;
+	if (typeof rpId !== "string" || !rpId) return null;
+	if (
+		!Array.isArray(allowedDappOrigins) ||
+		!allowedDappOrigins.every((origin) => typeof origin === "string")
+	) {
+		return null;
+	}
+	if (typeof branding !== "object" || branding === null) return null;
+	const { name, logoUrl } = branding as Record<string, unknown>;
+	if (typeof name !== "string" || !name) return null;
+	if (logoUrl !== undefined && typeof logoUrl !== "string") return null;
+	return {
+		rpId,
+		allowedDappOrigins,
+		branding: logoUrl ? { name, logoUrl } : { name },
+	};
 }
