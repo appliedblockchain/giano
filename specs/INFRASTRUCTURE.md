@@ -3648,7 +3648,7 @@ convention CI is trusted to keep:
 
 **Hardened images (ABIP-2).** Every image `docker.yml` publishes builds on a digest-pinned Docker Hardened Image, with
 two exceptions: `giano-devnet`, a recorded exception, and `giano-contracts-deployer`, which is out of scope. The disposition,
-exceptions, SPA tool allow-list and digest-refresh procedure are in [`docs/abip-compliance.md`](../docs/abip-compliance.md).
+exceptions, SPA start-up tools (and the busybox deviation) and digest-refresh procedure are in [`docs/abip-compliance.md`](../docs/abip-compliance.md).
 
 What changes for operators:
 - **No shell in the Node runtimes.** wallet-api, wallet-byo, the bundler and the deployer have none. Start commands

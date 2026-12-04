@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-# Runs in the DHI nginx runtime, which carries exactly sh, envsubst and jq (docs/abip-compliance.md,
-# SPA tool allow-list). Shell built-ins and those three only — no sed, tr, grep or awk exists here,
-# which is why every JSON-shaped value below goes through jq.
+# Runs in the DHI nginx Alpine runtime with envsubst and jq added (docs/abip-compliance.md, SPA
+# start-up tools). Shell built-ins, sh, envsubst and jq only: the base's busybox has sed, tr, grep and
+# awk, but this script does not use them, which is why every JSON-shaped value below goes through jq.
 
 # Runtime config injection (R16, demo-deployment spec). One published image serves every deployment,
 # so this entrypoint — not the build — decides which chains the demo talks to and which wallet origin
