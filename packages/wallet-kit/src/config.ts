@@ -48,14 +48,21 @@ export type WalletConfig = {
 	chains: WalletChainConfig[];
 	/** Base URL of the wallet-api; '/api' when proxied same-origin. */
 	walletApiUrl: string;
-	/** dApp origins allowed to connect; empty = NONE (fail closed). Use ["*"] for local dev only. */
+	/**
+	 * dApp origins allowed to connect; empty = NONE (fail closed). Use ["*"] for local dev only.
+	 * `loadWalletConfig` takes it from wallet-api's `/v1/tenant-config`, never from the file.
+	 */
 	allowedDappOrigins: string[];
-	/** The WebAuthn relying-party id — the wallet origin's hostname. */
+	/** The WebAuthn relying-party id — the wallet origin's hostname. From `/v1/tenant-config`. */
 	rpId: string;
+	/** From `/v1/tenant-config`. */
 	branding: { name: string; logoUrl?: string };
 };
 
-/** Raw config: either a `chains` array, or the single-chain top-level shorthand. */
+/**
+ * Raw config: either a `chains` array, or the single-chain top-level shorthand. It holds no
+ * tenant settings: the dApp allowlist, the RP ID and the branding come from wallet-api.
+ */
 export type RawChainEntry = {
 	chainId?: number;
 	name?: string;
@@ -72,9 +79,6 @@ export type RawWalletConfig = RawChainEntry & {
 	passkeyDevicePreference?: PasskeyDevicePreference;
 	chains?: RawChainEntry[];
 	walletApiUrl?: string;
-	allowedDappOrigins?: string[];
-	rpId?: string;
-	branding?: { name: string; logoUrl?: string };
 	allowTestPaymaster?: boolean;
 };
 
@@ -87,7 +91,7 @@ export type ResolveWalletConfigOptions = {
 	 * with `allowTestPaymaster: true` (WK-05, R-29).
 	 */
 	production?: boolean;
-	/** Default rpId when the raw config names none; defaults to the current hostname. */
+	/** The rpId to fill in; defaults to the current hostname. */
 	defaultRpId?: string;
 };
 
@@ -95,6 +99,9 @@ export type ResolveWalletConfigOptions = {
  * Validates and normalises a raw wallet configuration (WK-06): failures are fatal and name
  * the chain and the field (MC-42). Both the multi-chain `chains` list and the single-chain
  * top-level shorthand are accepted (MC-88); supplying both is an error, not a merge.
+ *
+ * The tenant settings get their defaults: no dApp, `defaultRpId` or the current hostname, and
+ * the brand name "Giano Wallet". `loadWalletConfig` replaces them with the tenant's.
  */
 export function resolveWalletConfig({
 	raw,
@@ -127,9 +134,9 @@ export function resolveWalletConfig({
 			raw.passkeyDevicePreference,
 		),
 		walletApiUrl,
-		allowedDappOrigins: raw.allowedDappOrigins ?? [],
-		rpId: raw.rpId || defaultRpId || globalThis.location?.hostname || "",
-		branding: raw.branding ?? { name: "Giano Wallet" },
+		allowedDappOrigins: [],
+		rpId: defaultRpId || globalThis.location?.hostname || "",
+		branding: { name: "Giano Wallet" },
 	};
 }
 
@@ -261,17 +268,6 @@ export type LoadWalletConfigOptions = {
 	url?: string;
 	production?: boolean;
 	fetch?: typeof fetch;
-	/**
-	 * Also read the tenant's own settings from wallet-api's `/v1/tenant-config`, resolved by the
-	 * page's host, and prefer them to the file's: the dApp allowlist, the branding and the rpId.
-	 * The stock wallet sets it, because one wallet-web container can serve several tenant hosts.
-	 * - A 404 means the host is no tenant, so the file's values stand. wallet-api resolves the
-	 *   tenant by the request's Host, so a `walletApiUrl` on another host always gets a 404.
-	 * - Any other failure (a network error, more than 5 seconds, another status, a body of
-	 *   another shape) keeps the file's branding and rpId, but empties the dApp allowlist: the
-	 *   file's list may belong to another tenant of the same container.
-	 */
-	tenantConfig?: boolean;
 };
 
 /** The part of a `WalletConfig` that `/v1/tenant-config` returns. */
@@ -280,19 +276,26 @@ export type TenantWalletConfig = Pick<
 	"allowedDappOrigins" | "branding" | "rpId"
 >;
 
-/**
- * Convenience loader for the stock `/config.json` shape (WK-07): fetches, validates and
- * caches per URL. A tenant whose config lives elsewhere constructs a `WalletConfig`
- * directly, or calls `resolveWalletConfig` on its own raw shape.
- */
 const loaded = new Map<string, WalletConfig>();
 
+/**
+ * Convenience loader for the stock wallet (WK-07): fetches `/config.json`, validates it, then
+ * reads the tenant's dApp allowlist, branding and rpId from wallet-api's `/v1/tenant-config`,
+ * resolved by the page's host. Caches per URL. A tenant whose config lives elsewhere constructs
+ * a `WalletConfig` directly, or calls `resolveWalletConfig` on its own raw shape.
+ *
+ * When the tenant config does not load (a 404 because the host is no tenant, a network error,
+ * more than 5 seconds, another status, a body of another shape), the wallet keeps the defaults
+ * of `resolveWalletConfig`: it accepts no dApp. wallet-api refuses every ceremony on such a host
+ * anyway. wallet-api resolves the tenant by the request's Host, so a `walletApiUrl` on another
+ * host always gets a 404. Only a load that got the tenant config is cached, so the next call
+ * asks wallet-api again.
+ */
 export async function loadWalletConfig(
 	options: LoadWalletConfigOptions = {},
 ): Promise<WalletConfig> {
 	const url = options.url ?? "/config.json";
-	const cacheKey = options.tenantConfig ? `${url} +tenant` : url;
-	const cached = loaded.get(cacheKey);
+	const cached = loaded.get(url);
 	if (cached) return cached;
 	const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 	const response = await fetchImpl(url, { cache: "no-store" });
@@ -303,11 +306,9 @@ export async function loadWalletConfig(
 		raw,
 		production: options.production,
 	});
-	const tenant = options.tenantConfig
-		? await loadTenantConfig(fileConfig.walletApiUrl, fetchImpl)
-		: null;
+	const tenant = await loadTenantConfig(fileConfig.walletApiUrl, fetchImpl);
 	const config = { ...fileConfig, ...tenant };
-	loaded.set(cacheKey, config);
+	if (tenant) loaded.set(url, config);
 	return config;
 }
 
@@ -316,7 +317,7 @@ const TENANT_CONFIG_TIMEOUT_MS = 5_000;
 async function loadTenantConfig(
 	walletApiUrl: string,
 	fetchImpl: typeof fetch,
-): Promise<Partial<TenantWalletConfig> | null> {
+): Promise<TenantWalletConfig | null> {
 	const url = `${walletApiUrl}/v1/tenant-config`;
 	// A wallet-api that does not answer must not keep the wallet from loading.
 	const controller = new AbortController();
@@ -326,7 +327,7 @@ async function loadTenantConfig(
 			cache: "no-store",
 			signal: controller.signal,
 		});
-		if (response.status === 404) return null;
+		if (response.status === 404) throw new Error("this host is no tenant");
 		if (!response.ok) throw new Error(`status ${response.status}`);
 		const tenant = parseTenantConfig(await response.json());
 		if (!tenant) throw new Error("unexpected response");
@@ -335,7 +336,7 @@ async function loadTenantConfig(
 		console.warn(
 			`[giano-wallet-kit] ${url} failed (${error instanceof Error ? error.message : String(error)}); the wallet accepts no dApp until it loads again`,
 		);
-		return { allowedDappOrigins: [] };
+		return null;
 	} finally {
 		clearTimeout(timer);
 	}
