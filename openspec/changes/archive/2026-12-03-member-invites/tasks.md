@@ -59,4 +59,4 @@
   - the member signs in and transacts.
 - [x] 5.3 e2e refusals: invites off (no consent screen, `4200`), invites turned off with an invite open, cancel then join, a spent link opened in another browser (the used-link warning), a decline, and a token on the other tenant. An expired invite is covered by the wallet-api tests (2.6), because an e2e run cannot age an invite past its one-hour minimum.
 - [x] 5.4 Docs: the level-1 deviations in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (WM-19, WM-20, WM-21, WM-39, WM-40), and member invites in `specs/INTEGRATION.md` (delivering the link, what the token is, and the risk the tenant accepts).
-- [ ] 5.5 Run the wallet-api, wallet-kit, wallet-core and connector tests, the typecheck, lint and e2e, then open the stack's PRs on top of the PS-1 stack.
+- [x] 5.5 Run the wallet-api, wallet-kit, wallet-core and connector tests, the typecheck, lint and e2e, then open the stack's PRs on top of the PS-1 stack.
