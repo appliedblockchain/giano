@@ -142,9 +142,11 @@ export function JoinFlow({
 
 	const code = flow.step === "error" ? flow.code : flow.step;
 	const copy = JOIN_REFUSALS[code];
-	// Anything not a final answer about the invite (the network, a busy service, a cancelled passkey
-	// prompt) can be tried again: the token is no longer in the address bar, so Close would end it.
-	const retryable = flow.step === "error" && copy === undefined;
+	// The SDK offers a retry exactly when one can help (the network, a busy service, a cancelled
+	// passkey prompt), so the button follows it and the two can never disagree. The token is no
+	// longer in the address bar, so Close would end the flow.
+	const retry = flow.step === "error" ? flow.retry : undefined;
+	const retryable = retry !== undefined;
 	return (
 		<FlowShell
 			title={retryable ? "Something went wrong" : "This invite can't be used"}
@@ -153,11 +155,13 @@ export function JoinFlow({
 				{copy ??
 					(code === "cancelled"
 						? "The passkey prompt was cancelled. Try again to create your passkey."
-						: `The invite could not be checked right now. Try again in a moment. (${flow.step === "error" ? flow.message : ""})`)}
+						: retryable
+							? `The invite could not be checked right now. Try again in a moment. (${flow.step === "error" ? flow.message : ""})`
+							: "This invite link is not valid here. Ask the wallet's admin for a new one.")}
 			</p>
 			<div className="actions">
-				{retryable && flow.step === "error" ? (
-					<button type="button" onClick={flow.retry} data-testid="join-retry">
+				{retry ? (
+					<button type="button" onClick={retry} data-testid="join-retry">
 						Try again
 					</button>
 				) : null}
@@ -190,6 +194,8 @@ const JOIN_REFUSALS: Record<string, string> = {
 	"invite-already-used":
 		"Someone already used this invite to set up a passkey. If it was not you, tell the wallet's admin not to approve it.",
 	"invite-unknown":
+		"This invite link is not valid here. Check that you opened the whole link, or ask for a new one.",
+	"pending-unknown":
 		"This invite link is not valid here. Check that you opened the whole link, or ask for a new one.",
 	"invite-invalid":
 		"This invite link is not valid. Check that you opened the whole link, or ask for a new one.",
