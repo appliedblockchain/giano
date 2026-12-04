@@ -78,8 +78,9 @@ jobs:
           # `changeset version` bumps the workspace: ranges in the manifests but leaves
           # pnpm-lock.yaml alone, which would fail every `--frozen-lockfile` install on the version
           # PR. The action commits the whole working tree, so the refreshed lockfile lands with it.
-          # The one unfrozen install ABIP-6 allows, see docs/abip-compliance.md.
-          version: sh -c 'pnpm changeset version && pnpm install --lockfile-only'
+          # The one unfrozen install ABIP-6 allows, see docs/abip-compliance.md. Double quotes: the action
+          # runs this with @actions/exec, which splits the string itself and honours only those.
+          version: sh -c "pnpm changeset version && pnpm install --lockfile-only"
           publish: pnpm changeset publish
           title: "chore: version packages"
           commit: "chore: version packages"
