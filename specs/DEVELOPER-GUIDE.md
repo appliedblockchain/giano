@@ -519,12 +519,16 @@ wallet-web's nginx serves the SPA + `GET /config.json` and same-origin-proxies `
 `/.well-known/webauthn` → wallet-api — and nothing else. Chain reads go through wallet-api's
 `/api/v1/rpc/<chainId>` relay and bundler calls through `/api/v1/bundler/<chainId>`, so the wallet
 origin holds no node or bundler URL. Env: `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`,
-`GIANO_RP_ID`, `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array), `GIANO_FACTORY_ADDRESS` /
-`GIANO_PAYMASTER_ADDRESS` (default from the registry), `GIANO_BRAND_NAME`,
+`GIANO_FACTORY_ADDRESS` / `GIANO_PAYMASTER_ADDRESS` (default from the registry),
 `GIANO_NATIVE_CURRENCY_SYMBOL` / `GIANO_NATIVE_CURRENCY_DECIMALS` (what `value` is denominated in on
 this chain, named on the review screen; default `ETH` / `18` — in the `GIANO_CHAINS` shape set
 `nativeCurrency: { symbol, decimals }` on the descriptor instead). `GIANO_RPC_URL` /
 `GIANO_BUNDLER_URL` exist only to dial a node or bundler directly in development.
+
+No variable sets the dApp allowlist, the RP ID or the brand name. The wallet reads them from
+wallet-api's `GET /v1/tenant-config` (as `/api/v1/tenant-config`), for the tenant that owns the
+host the browser used. They come from the tenant row a platform admin edits in the console, so a
+change applies on the wallet's next load, with no restart.
 
 - Give each tenant's wallet its **own TLS host** — that host is the tenant's RP ID and must match
   the tenant's `walletOrigin`. WebAuthn requires a secure context.
@@ -541,26 +545,21 @@ own container is a separate question, and both answers are supported.
 | | **Per-tenant container** | **Shared UI + tenant `CNAME`** |
 | --- | --- | --- |
 | Shape | one wallet-web per tenant, each on that tenant's host | one wallet-web; each tenant `CNAME`s their wallet host to it |
-| `GIANO_RP_ID` | set to that tenant's host | **left unset** — the SPA derives it from `window.location.hostname` |
-| Per-tenant `/config.json` | yes — allowlist, brand, CSP rendered per container | no — one rendered config serves every host |
+| Per-tenant `/config.json` | yes — chains and CSP rendered per container | no — one rendered config serves every host |
 | Cost per tenant | container + TLS host + ingress route + tenant row | TLS certificate + DNS record + tenant row |
-| dApp allowlist | per tenant, fail-closed, from env | **union across tenants** until wallet-api serves it per host |
 | Best for | a handful of tenants; strong per-tenant isolation; self-hosting one tenant | many tenants; onboarding that scales without a deploy |
 
 Both rely on the same server-side tenancy: wallet-api resolves each request's tenant from `Origin`
 (ceremonies) or `Host` (`/.well-known/webauthn`, `/v1/tenant-config`), so nothing about tenant
 isolation in the database, policy, quotas or credentials differs between them.
 
-In the shared topology, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet
-from wallet-api's `GET /v1/tenant-config`, resolved by the wallet host (the SPA calls it as
-`/api/v1/tenant-config`). They come from the tenant row a platform admin writes, so a change applies
-on the wallet's next load, with no restart. `/config.json` is rendered per **container**, and its
-`allowedDappOrigins` and `branding` apply only on a host that is no tenant (a 404). If the request
-fails in any other way, the wallet keeps the file's brand but accepts no dApp, so one tenant never
-gets another tenant's list. A shared container should still set `GIANO_ALLOWED_DAPP_ORIGINS` to
-`[]`. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api on the
-wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet enforce the
-allowlist server-side: the browser enforces it.
+In both topologies, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet only
+from wallet-api's `GET /v1/tenant-config` (§5.5), so tenants that share one container each get their
+own values. On a host that is no tenant (a 404), or when the request fails, the wallet accepts no
+dApp, takes the host name as RP ID and shows "Giano Wallet". wallet-api refuses every ceremony on
+such a host anyway. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api
+on the wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet
+enforce the allowlist server-side: the browser enforces it.
 
 ### 5.5b Bring-your-own wallet UI (per tenant)
 
@@ -1002,8 +1001,8 @@ P-256 passkey).
       ([`INTEGRATION.md` §6](./INTEGRATION.md#6-tenants)).
 - [ ] **UserOp policy** tuned: deployment defaults (`USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`,
       `USEROP_ALLOWED_PAYMASTERS`) plus per-tenant `policy` overrides; paymasters pinned per tenant.
-- [ ] **Origins locked down:** each tenant's `expectedOrigins`, `allowedDappOrigins` /
-      `GIANO_ALLOWED_DAPP_ORIGINS` and `corsOrigins` to its real hosts only. dApp does **not**
+- [ ] **Origins locked down:** each tenant's `expectedOrigins`, `allowedDappOrigins` and
+      `corsOrigins` to its real hosts only. dApp does **not**
       send `COOP: same-origin`.
 - [ ] **TLS** on both the wallet host and the dApp host.
 - [ ] **Bundler executor funded and monitored** (alert on low balance); paymaster deposit funded.
@@ -1053,7 +1052,7 @@ P-256 passkey).
 | A demo address returns **502** | the route is registered but its port is dead — the compose stack or that host fixture is not running |
 | dApp rejected as an unknown origin after a rename | the `TENANT_FIXTURES` in `deploy/docker-compose.e2e.yml` must match the names in `e2e/origins.mjs` — and renaming a *wallet* name also changes that tenant's RP ID |
 | Popup never opens / `POPUP_BLOCKED` | call wallet methods from a user gesture; remove `COOP: same-origin` from the dApp (use `same-origin-allow-popups`) |
-| Handshake times out | dApp COOP severed `window.opener`; or the wallet origin isn't allow-listing the dApp origin (`GIANO_ALLOWED_DAPP_ORIGINS`) |
+| Handshake times out | dApp COOP severed `window.opener`; or the tenant's `allowedDappOrigins` (console) does not list the dApp origin |
 | tenant create/edit refused, or the `init` service fails: `origin … is not valid for rpId` | every tenant `expectedOrigins` host must equal that tenant's rpId or be a subdomain of it |
 | ceremony calls return `403 unknown-tenant` | the request's `Origin` header matches no active tenant's `walletOrigin`/`expectedOrigins` — check the tenant in the console's Platform area (is it suspended?) |
 | wallet-api won't boot: `chain … not in the registry` | set `ENTRYPOINT_ADDRESS` and `FACTORY_ADDRESS` explicitly |

@@ -104,19 +104,18 @@ single-chain shorthand are both accepted, and supplying both is a fatal error):
 ```ts
 import { loadWalletConfig } from '@appliedblockchain/giano-wallet-kit'
 
-const config = await loadWalletConfig()          // fetches and validates /config.json
+const config = await loadWalletConfig()          // fetches and validates /config.json,
+                                                 // then reads the tenant's settings from wallet-api
 ```
 
-With `tenantConfig: true`, the loader also reads `${walletApiUrl}/v1/tenant-config`. wallet-api
-answers with the `allowedDappOrigins`, `branding` and `rpId` of the tenant that owns the page's
-host, and the loader prefers them to the file's. When the host is no tenant (404), the file's values stand. When the request fails in any other way (a network error, more than 5 seconds, another status, a body of another shape), the wallet keeps the file's branding and rpId but accepts no dApp, because the file's list may belong to another tenant of the same container. wallet-api resolves the
-tenant by the request's `Host`, so `walletApiUrl` must be on the wallet's own origin. The stock
-wallet sets it, because one
-wallet-web container can serve several tenant hosts.
-
-```ts
-const config = await loadWalletConfig({ tenantConfig: true })
-```
+The file holds no tenant settings. After it, the loader reads `${walletApiUrl}/v1/tenant-config`.
+wallet-api answers with the `allowedDappOrigins`, `branding` and `rpId` of the tenant that owns the
+page's host, and these are the only source of the three values. When the host is no tenant (404),
+or the request fails in any other way (a network error, more than 5 seconds, another status, a body
+of another shape), the loader logs a warning and keeps the defaults: no dApp, the page's host name
+as `rpId`, and the brand name "Giano Wallet". wallet-api resolves the tenant by the request's
+`Host`, so `walletApiUrl` must be on the wallet's own origin. One wallet-web container can
+therefore serve several tenant hosts, each with its own values.
 
 ---
 

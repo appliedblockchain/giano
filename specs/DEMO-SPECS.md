@@ -181,7 +181,7 @@ typecheck → vite build → scan.
 
 `e2e/origins.mjs` gains `demo` (4410) and `demo-byo` (4411). `deploy/docker-compose.e2e.yml` adds
 `http://demo.localhost` / `http://demo-byo.localhost` to both tenants' `allowedDappOrigins` and
-`corsOrigins` and to wallet-web's `GIANO_ALLOWED_DAPP_ORIGINS`. The fixture's `app` / `app-byo`
+`corsOrigins`. The stock wallet reads its allowlist from the `stock` tenant, through wallet-api. The fixture's `app` / `app-byo`
 origins and the existing seven Playwright specs are unchanged. `pnpm demo:stock` / `demo:byo`
 start the demo on the new ports. An opt-in Playwright project (`--project demo`) smoke-tests the
 demo (R18 assumption).
