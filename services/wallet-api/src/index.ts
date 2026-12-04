@@ -276,15 +276,12 @@ if (config.SPONSORSHIP_ENABLED && config.PAYMASTER_WATCHER_ENABLED) {
 						Number(treasuryWei),
 					);
 				},
-				setLag(blocks, seconds) {
+				setLag(blocks) {
 					app.metrics.paymasterWatcherLagBlocks.set(
 						{ chain: chainLabel },
 						Number(blocks),
 					);
-					app.metrics.paymasterWatcherLagSeconds.set(
-						{ chain: chainLabel },
-						seconds,
-					);
+					app.metrics.watcherPassed(chainLabel);
 				},
 				setDivergence(wei) {
 					app.metrics.paymasterReconciliationDivergenceWei.set(
@@ -297,6 +294,8 @@ if (config.SPONSORSHIP_ENABLED && config.PAYMASTER_WATCHER_ENABLED) {
 						{ chain: chainLabel },
 						active ? 1 : 0,
 					);
+					if (active) app.metrics.watcherPassed(chainLabel);
+					else app.metrics.watcherStopped(chainLabel);
 				},
 			},
 			onDrift: (drift) => {

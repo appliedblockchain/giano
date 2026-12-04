@@ -72,7 +72,8 @@ export type WatcherMetrics = {
 		depositWei: bigint;
 		treasuryWei: bigint;
 	}) => void;
-	setLag: (blocks: bigint, seconds: number) => void;
+	/** A pass completed, `blocks` behind the chain head. */
+	setLag: (blocks: bigint) => void;
 	setDivergence: (wei: bigint) => void;
 	/** 1 while this replica holds the chain's lock and runs the watcher. Summed across replicas, 0 means nobody does. */
 	setActive: (active: boolean) => void;
@@ -324,6 +325,13 @@ export function createPaymasterWatcher(
 
 	const watcher: PaymasterWatcher = {
 		async pollOnce() {
+			// The lock this poll started under: if it is lost before the poll ends, `demote` or `stop`
+			// has already removed the lag, and this poll must not put it back.
+			const connection = lockConnection;
+			const setLag = (blocks: bigint) => {
+				if (connection === lockConnection && !stopping)
+					options.metrics?.setLag(blocks);
+			};
 			// cacheTime: 0 — viem otherwise serves a head up to `pollingInterval` old, and a poll bounded
 			// by a stale head skips blocks already mined: the event lands a whole poll late, or, for a
 			// caller that polls once and reads back (the chain suite), not at all.
@@ -335,7 +343,7 @@ export function createPaymasterWatcher(
 			});
 
 			if (to < from) {
-				options.metrics?.setLag(0n, 0);
+				setLag(0n);
 				return { from, to, events: 0 };
 			}
 
@@ -493,7 +501,7 @@ export function createPaymasterWatcher(
 
 			await setCursor(to);
 			await ledger.expireStale();
-			options.metrics?.setLag(head - to, 0);
+			setLag(head - to);
 
 			const total =
 				sponsored.length +

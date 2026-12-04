@@ -82,14 +82,16 @@ describe("paymaster watcher lock", () => {
 		await stopPostgres(container);
 	});
 
-	/** One wallet-api replica: its own pool, as each process has. */
-	function replica(): Replica {
+	/** One wallet-api replica: its own pool, as each process has. `metrics` lists the lag and activity calls in order. */
+	function replica(
+		options: { client?: PublicClient; metrics?: string[] } = {},
+	): Replica {
 		const { db, pool } = createDb(container.getConnectionUri());
 		let active = false;
 		const watcher = createPaymasterWatcher({
 			db,
 			pool,
-			client,
+			client: options.client ?? client,
 			paymaster,
 			ledger,
 			chainId: CHAIN_ID,
@@ -101,10 +103,13 @@ describe("paymaster watcher lock", () => {
 			metrics: {
 				setBalance: () => {},
 				setInvariant: () => {},
-				setLag: () => {},
+				setLag: () => {
+					options.metrics?.push("lag");
+				},
 				setDivergence: () => {},
 				setActive: (value) => {
 					active = value;
+					options.metrics?.push(value ? "active" : "inactive");
 				},
 			},
 		});
@@ -144,5 +149,39 @@ describe("paymaster watcher lock", () => {
 		// The old holder keeps competing for the lock but cannot take it while the new one holds it.
 		await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS * 3));
 		expect([first.active(), second.active()]).toEqual([false, true]);
+	});
+
+	it("a poll that ends after the watcher stops does not report the lag again", async () => {
+		// The next poll waits inside getBlockNumber until the test releases it.
+		let hold = false;
+		let release = () => {};
+		let held = () => {};
+		const polling = new Promise<void>((resolve) => {
+			held = resolve;
+		});
+		const slowClient = {
+			getBlockNumber: async () => {
+				if (hold) {
+					hold = false;
+					held();
+					await new Promise<void>((resolve) => {
+						release = resolve;
+					});
+				}
+				return 0n;
+			},
+			getLogs: async () => [],
+		} as unknown as PublicClient;
+		const metrics: string[] = [];
+		const holder = replica({ client: slowClient, metrics });
+		await holder.watcher.start();
+		expect(metrics).toContain("lag");
+
+		hold = true;
+		await polling;
+		await holder.watcher.stop();
+		release();
+		await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+		expect(metrics.at(-1)).toBe("inactive");
 	});
 });
