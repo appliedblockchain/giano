@@ -3,7 +3,7 @@
 //
 //   legacy    the nginx:1.27-alpine images this change replaces: templates in /etc/giano,
 //             server block to /etc/nginx/conf.d/default.conf, full busybox on PATH.
-//   hardened  the DHI nginx runtime (design D2): same paths — DHI nginx already lets its user
+//   hardened  the DHI nginx Alpine runtime: same paths — DHI nginx already lets its user
 //             (65532) write /etc/nginx/conf.d — but run as UID 65532 with PATH holding ONLY
 //             sh, envsubst, jq and the nginx stub, so a script that reaches for sed, awk, tr,
 //             grep or cat fails here exactly as it would in the hardened runtime.

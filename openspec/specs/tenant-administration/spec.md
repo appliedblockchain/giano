@@ -101,7 +101,7 @@ An unknown slug SHALL return 404.
 - **THEN** the deleted tenant is absent, and it appears with `?status=deleted`
 
 ### Requirement: Updates are optimistic and versioned
-`PATCH /v1/platform/tenants/:slug` SHALL accept only these fields: `rpName`, `expectedOrigins`, `allowedDappOrigins`, `corsOrigins`, `openRegistration`, `policy` and `branding`. It SHALL require `If-Match: "<version>"`. Every tenant write SHALL increment `version`, seed writes included. The response codes are:
+`PATCH /v1/platform/tenants/:slug` SHALL accept only these fields: `rpName`, `expectedOrigins`, `allowedDappOrigins`, `corsOrigins`, `openRegistration`, `policy`, `branding` and `memberInvites`. It SHALL require `If-Match: "<version>"`. Every tenant write SHALL increment `version`, seed writes included. The response codes are:
 - no `If-Match`: `428 precondition-required`;
 - a stale version: `412 version-mismatch`, with the current version in the body;
 - success: `200` with the updated tenant.
@@ -113,6 +113,10 @@ An unknown slug SHALL return 404.
 #### Scenario: Missing precondition
 - **WHEN** a patch arrives without `If-Match`
 - **THEN** the response is 428
+
+#### Scenario: Turn member invites on
+- **WHEN** a platform admin patches a tenant with `memberInvites: { enabled: true }`
+- **THEN** the response is 200, the tenant's `memberInvites` is `{ enabled: true, ttlSeconds: 604800 }`, and the change is in the tenant history
 
 ### Requirement: Platform admins manage admin keys of platform-admin-managed tenants
 For an active, platform-admin-managed tenant:

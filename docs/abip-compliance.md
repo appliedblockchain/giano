@@ -193,9 +193,9 @@ Hardened Images Usage and Migration". The repository-level contract is the `cont
 | `giano-wallet-byo` | DHI Node (Alpine) | no shell; esbuild bundles at start |
 | `giano-bundler` | DHI Node (Alpine) | no shell; entrypoint is `entrypoint.mjs` |
 | `giano-contracts-deployer` | DHI Node (Alpine) | no shell; the deploy CLI bundled into one file, no `node_modules`; runs as `node` (1000) |
-| `giano-wallet-web` | DHI nginx (Debian) | SPA tool allow-list; runs as `nginx` (65532) |
-| `giano-paymaster-admin` | DHI nginx (Debian) | SPA tool allow-list |
-| `giano-example` | DHI nginx (Debian) | SPA tool allow-list |
+| `giano-wallet-web` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below); runs as `nginx` (65532) |
+| `giano-paymaster-admin` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below) |
+| `giano-example` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below) |
 | `giano-devnet` | Foundry, **exception** | see below |
 
 ### Enforcement
@@ -255,18 +255,31 @@ The check reads this block, so the documented exceptions and the enforced except
 services/devnet/Dockerfile           ghcr.io/foundry-rs/foundry
 ```
 
-### SPA tool allow-list (applied guideline, not an exception)
+### SPA start-up tools, and the busybox deviation
 
 The three SPA images render their runtime configuration at container start (the Baanx build-once, deploy-anywhere
-pattern). This is the guide's "Nginx and Frontend Services" case. Exactly `/bin/sh`, `envsubst` and `jq`, with the
-two libraries `jq` links that the runtime lacks, are copied from the DHI nginx `-dev` image into the hardened nginx
-runtime by `deploy/docker/stage-spa-tools.sh`.
+pattern). This is the guide's "Nginx and Frontend Services" case. They build on the DHI nginx **Alpine** runtime
+(`dhi.io/nginx:1.30-alpine3.23`). `deploy/docker/stage-spa-tools.sh` copies exactly `envsubst` and `jq` into it from the
+DHI nginx `-dev` image, with the three libraries they link that the runtime lacks (`libjq`, `libonig`, `libintl`).
+`/bin/sh` is the runtime's own busybox `ash`.
 
-The start-up scripts use only those three tools and shell built-ins. `scripts/spa-parity` runs them with `PATH`
+The start-up scripts use only `sh`, `envsubst`, `jq` and shell built-ins. `scripts/spa-parity` runs them with `PATH`
 holding nothing else, and checks that they render what the previous images rendered for every environment the
-repository uses. Nothing else is added. The DHI nginx base itself ships coreutils and gawk, but no `sed`, no `grep`, no
-network client and no package manager. Those base utilities are Docker's, under its patch SLA, and the start-up does
-not use them.
+repository uses. The liveness check uses shell built-ins only.
+
+**Deviation (recorded 2026-12-04).** The DHI nginx Alpine runtime ships busybox: about 300 applets, among them `wget`,
+`nc`, `grep` and `sed`. The `container-images` capability otherwise forbids network clients and any shell or utility
+beyond what these images need, and a final stage cannot remove what its base ships.
+- **Why:** the DHI nginx Debian 13 runtime, which shipped none of these, carries two HIGH OpenSSL CVEs
+  (CVE-2026-107494, CVE-2026-124709) that DHI had not fixed, and the image gate failed every build. Every DHI nginx
+  Alpine tag available to the project ships busybox; the FIPS variants are not available to it.
+- **Decision:** approved by the project's tech lead: an attacker who can run commands inside the container is not
+  stopped by the absence of `wget`.
+- **Mitigation:** the images run as the DHI non-root user (65532) on an unprivileged port, with no package manager, and
+  the repository adds only `envsubst` and `jq`. The start-up and the liveness check use none of the busybox applets
+  beyond `sh`.
+- **Review:** move back to a runtime without busybox if DHI ships one for nginx, or when a Debian 13 build with a fixed
+  OpenSSL makes the deviation unnecessary.
 
 ### Refreshing a pinned digest
 
