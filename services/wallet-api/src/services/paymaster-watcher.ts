@@ -72,7 +72,8 @@ export type WatcherMetrics = {
 		depositWei: bigint;
 		treasuryWei: bigint;
 	}) => void;
-	setLag: (blocks: bigint, seconds: number) => void;
+	/** A pass completed, `blocks` behind the chain head. */
+	setLag: (blocks: bigint) => void;
 	setDivergence: (wei: bigint) => void;
 	/** 1 while this replica holds the chain's lock and runs the watcher. Summed across replicas, 0 means nobody does. */
 	setActive: (active: boolean) => void;
@@ -335,7 +336,7 @@ export function createPaymasterWatcher(
 			});
 
 			if (to < from) {
-				options.metrics?.setLag(0n, 0);
+				options.metrics?.setLag(0n);
 				return { from, to, events: 0 };
 			}
 
@@ -493,7 +494,7 @@ export function createPaymasterWatcher(
 
 			await setCursor(to);
 			await ledger.expireStale();
-			options.metrics?.setLag(head - to, 0);
+			options.metrics?.setLag(head - to);
 
 			const total =
 				sponsored.length +

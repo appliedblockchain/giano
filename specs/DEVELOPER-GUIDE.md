@@ -766,6 +766,7 @@ that looks nothing like a clock problem. Run NTP and alert on drift.
 | `giano_sponsorship_signatures_total{key_id}` | Any signature from an unexpected `key_id`; signing stopping entirely |
 | `giano_sponsorship_unavailable_total` | Signer, HSM or database failures — an outage, not a misconfiguration |
 | `giano_paymaster_watcher_lag_blocks` | Watcher stalled: settlements queue and balances go stale |
+| `giano_paymaster_watcher_lag_seconds` | Passes keep failing, for example on `eth_getLogs` errors: the block lag keeps its last value, this one grows. It counts from the last completed pass, or from when the replica took the chain lock, and is absent on a replica that does not hold it |
 | `giano_paymaster_watcher_active` | Sum across replicas is 0 for a chain for more than a few minutes: nobody is watching it, and the invariant and drawdown checks have stopped |
 
 The invariant is the one to understand: `Σ tenant balances + treasury ≤ deposit`. It is "at most"
