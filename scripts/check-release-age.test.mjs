@@ -141,6 +141,27 @@ describe("check-release-age: frozen installs", () => {
 		);
 	});
 
+	it("accepts the lockfile refresh after changeset version in release.yml only", () => {
+		const line =
+			"          version: sh -c 'pnpm changeset version && pnpm install --lockfile-only'\n";
+		assert.deepEqual(
+			findUnfrozenInstalls(line, ".github/workflows/release.yml"),
+			[],
+		);
+		assert.deepEqual(rules(findUnfrozenInstalls(line, "ci.yml")), [
+			"unfrozen-install",
+		]);
+		assert.deepEqual(
+			rules(
+				findUnfrozenInstalls(
+					"      - run: pnpm install --lockfile-only\n",
+					".github/workflows/release.yml",
+				),
+			),
+			["unfrozen-install"],
+		);
+	});
+
 	it("rejects the short form", () => {
 		assert.deepEqual(
 			rules(findUnfrozenInstalls("RUN pnpm i --filter x\n", "Dockerfile")),
