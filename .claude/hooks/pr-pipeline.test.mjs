@@ -38,8 +38,13 @@ import {
 	unwrap,
 	waitHome,
 } from "./pr-pipeline.mjs";
+import { mayConcern } from "./pr-pipeline-entry.mjs";
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), "pr-pipeline.mjs");
+const ENTRY = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"pr-pipeline-entry.mjs",
+);
 const SHA = "a".repeat(40);
 const NEW = "b".repeat(40);
 
@@ -1124,8 +1129,9 @@ else { process.stderr.write("unexpected: " + a.join(" ")); process.exit(1); }
 	return dir;
 }
 
+// Through the entry file, as .claude/settings.json runs the hooks.
 function hook(event, input, { path, env = {} } = {}) {
-	return spawnSync("node", [HOOK, event], {
+	return spawnSync("node", [ENTRY, event], {
 		input: JSON.stringify({ tool_name: "Bash", ...input }),
 		encoding: "utf8",
 		env: {
@@ -1905,5 +1911,80 @@ describe("waitHome", () => {
 	it("falls back to the directory when it is not a repository", () => {
 		const dir = mkdtempSync(join(tmpdir(), "not-a-repo-"));
 		assert.equal(waitHome(dir), dir);
+	});
+});
+
+describe("the entry file", () => {
+	it("passes every command that classify finds an event in", () => {
+		// Every double-quoted command these tests classify, and forms that hide the words.
+		const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+		const literals = [
+			...source.matchAll(/classify\(\s*("(?:[^"\\\n]|\\.)*")/g),
+		].map((m) => JSON.parse(m[1]));
+		const tricky = [
+			'g""h pr ready 7',
+			"'g'h pr ready 7",
+			"g\\\nh pr ready 7",
+			"/opt/homebrew/bin/gh pr ready 7",
+			"cd x && env A=1 timeout 60 gh pr ready 7",
+			'bash -c "gh pr ready 7"',
+			"cat <<EOF | bash\ngh pr ready 7\nEOF",
+			"echo 7 | xargs gh pr ready",
+			"gi''t push origin HEAD",
+			"node .claude/hooks/pr-pipeline.mjs arm ci 7",
+			"gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+		];
+		assert.ok(literals.length > 20, `found ${literals.length} literals`);
+		for (const command of [...literals, ...tricky])
+			if (classify(command).length > 0) assert.ok(mayConcern(command), command);
+	});
+
+	it("skips commands without the pipeline's words", () => {
+		for (const command of [
+			"ls -la",
+			"grep -rn foo src",
+			"pnpm test",
+			"cat a.txt | wc -l",
+		])
+			assert.equal(mayConcern(command), false, command);
+	});
+
+	it("exits at once, silent, for an unrelated command", () => {
+		for (const event of [
+			"pre-bash",
+			"post-bash",
+			"post-bash-failure",
+			"wait",
+		]) {
+			const r = hook(event, {
+				tool_input: { command: "ls -la" },
+				cwd: tmpdir(),
+			});
+			assert.equal(r.status, 0, event);
+			assert.equal(r.stdout, "", event);
+			assert.equal(r.stderr, "", event);
+		}
+	});
+
+	it("hands a pipeline command to the hook", () => {
+		const r = hook("post-bash", {
+			tool_input: { command: "gh pr create --title t --body b" },
+			cwd: tmpdir(),
+			agent_id: undefined,
+		});
+		assert.equal(r.status, 0);
+		assert.match(
+			JSON.parse(r.stdout).hookSpecificOutput.additionalContext,
+			/opens PRs as drafts/,
+		);
+	});
+
+	it("never blocks on bad input", () => {
+		const r = spawnSync("node", [ENTRY, "pre-bash"], {
+			input: "not json",
+			encoding: "utf8",
+		});
+		assert.equal(r.status, 0);
+		assert.match(r.stderr, /hook error/);
 	});
 });

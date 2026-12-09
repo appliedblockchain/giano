@@ -6,7 +6,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline.mjs\" pre-bash",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline-entry.mjs\" pre-bash",
 						"timeout": 60
 					}
 				]
@@ -18,12 +18,12 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline.mjs\" post-bash",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline-entry.mjs\" post-bash",
 						"timeout": 30
 					},
 					{
 						"type": "command",
-						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline.mjs\" wait",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline-entry.mjs\" wait",
 						"asyncRewake": true,
 						"timeout": 7200
 					}
@@ -36,7 +36,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline.mjs\" post-bash-failure",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-pipeline-entry.mjs\" post-bash-failure",
 						"timeout": 30
 					}
 				]

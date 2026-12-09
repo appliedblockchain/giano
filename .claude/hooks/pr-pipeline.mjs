@@ -1675,7 +1675,15 @@ async function main([event, ...rest]) {
 		return r.code;
 	}
 
-	const input = JSON.parse(readFileSync(0, "utf8"));
+	return hook(event, JSON.parse(readFileSync(0, "utf8")));
+}
+
+/**
+ * Handle one hook event (pre-bash, post-bash, post-bash-failure, wait) for the hook input. The
+ * entry file (pr-pipeline-entry.mjs) calls it after reading stdin; `main` calls it when this file
+ * runs as the hook itself.
+ */
+export async function hook(event, input) {
 	if (process.env.GIANO_PR_PIPELINE === "off" || input.tool_name !== "Bash")
 		return 0;
 	if (event === "pre-bash") {
