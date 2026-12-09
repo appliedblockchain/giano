@@ -92,7 +92,7 @@
 		"@account-abstraction/contracts": "workspace:0.9.0",
 		"@openzeppelin/contracts": "5.4.0",
 		"@openzeppelin/contracts-upgradeable": "5.4.0",
-		"@types/node": "24.19.2",
+		"@types/node": "26.6.11",
 		"@wagmi/cli": "2.10.1",
 		"ethers": "6.17.0",
 		"tsdown": "0.23.7",
