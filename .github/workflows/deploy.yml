@@ -173,7 +173,7 @@ jobs:
       AWS_ROLE_ARN: arn:aws:iam::379937780633:role/giano-${{ matrix.environment }}-gha-deploy
     steps:
       - name: Assume the deploy role
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
