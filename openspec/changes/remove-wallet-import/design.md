@@ -4,7 +4,7 @@
 
 `import-upgraded-legacy-wallets` added wallet imports as a temporary capability, built so that removing it is a deletion (its design decision 9):
 - **No published SDK surface.** The import client lives in `services/wallet-web/src/import`. wallet-core, wallet-kit and the connector have no import API.
-- **One table and one challenge kind.** `wallet_imports` (migration `0016_wallet_imports.sql`), and `wallet-import` in `challenges.kind`, which is a check constraint (`challenges_kind_check`), not a Postgres enum.
+- **One table and one challenge kind.** `wallet_imports` (migration `0018_wallet_imports.sql`), and `wallet-import` in `challenges.kind`, which is a check constraint (`challenges_kind_check`), not a Postgres enum.
 - **The audit log is the lasting record.** `import-completed` is written in the binding's transaction, with the address, the user, the chain, the credential and the key's fingerprint.
 - **Imported credentials are ordinary `credentials` rows.** Sign-in, sessions, the relay and sponsorship read `credentials.wallet_address` and never ask how it got there.
 - **The opt-in pieces are isolated:** the compose `legacy` profile, `e2e/devnet/legacy`, `demos/legacy-migration`, `e2e/tests/legacy`, and one extra origin in the stock tenant's fixture.
@@ -30,7 +30,7 @@ The removal ships as a normal release of the Giano services. Admins and engineer
 Engineers run the checks in `docs/WALLET-IMPORT-RUNBOOK.md` §4 before the release: agree with the client what happens to users who did not move, and look for slots still `open` or `filled`. The runbook is deleted by this change, so the checks are repeated in tasks.md (task 1.1), which engineers run before merging.
 - Alternative considered: an automated gate (refuse to migrate while slots are `filled`). It would make the release depend on client behaviour. A slot the client never completes would block every deployment, and the people deciding already have the query.
 
-### 2. A new migration; `0016` stays
+### 2. A new migration; `0018` stays
 The migration runner applies the files in `services/wallet-api/migrations` in order, so an applied migration is never deleted. A new migration, numbered after the last one at the time:
 1. deletes the challenges of kind `wallet-import`;
 2. recreates `challenges_kind_check` with `registration`, `authentication` and `pending-addition` only;
@@ -60,7 +60,7 @@ The removal also drops wallet-web's vitest dev dependency and direct wallet-core
 
 1. **Before the release:** run task 1.1, the manual checks, with the client.
 2. **Release:** deploy wallet-api, which runs the new migration, and wallet-web together. Deploy wallet-api first if they cannot go at once: a wallet-web that still serves `?import=` only gets `404` from the claim.
-3. **Rollback:** redeploy the previous version. The migration's data loss is limited to unfinished slots and import challenges, which a rollback does not need. The table and constraint are recreated by re-running `0016`'s statements by hand if imports must resume.
+3. **Rollback:** redeploy the previous version. The migration's data loss is limited to unfinished slots and import challenges, which a rollback does not need. The table and constraint are recreated by re-running `0018`'s statements by hand if imports must resume.
 
 ## Open Questions
 

@@ -421,7 +421,7 @@ export const pendingAdditions = pgTable(
 
 /**
  * A wallet import: the slot a tenant's backend opens to bring an existing, deployed account under
- * management with a new wallet-origin passkey (migration 0016). Opened with the tenant admin key,
+ * management with a new wallet-origin passkey (migration 0018). Opened with the tenant admin key,
  * claimed by the wallet origin with a single-use code, inert once filled, and bound only after the
  * chain shows the account on the Next Gen implementation with the deposited key as an owner.
  */

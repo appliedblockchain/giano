@@ -54,7 +54,7 @@ None. Sign-in, sessions, the relay's sender binding and sponsorship already work
 ## Impact
 
 - **wallet-api:**
-  - Migration `0016_wallet_imports.sql`, and the challenge kind `wallet-import`.
+  - Migration `0018_wallet_imports.sql`, and the challenge kind `wallet-import`.
   - Admin routes `/v1/admin/wallet-imports`, and wallet-origin routes `/v1/wallet-imports/claim[/fill]`.
   - The chain reads in `services/import-check.ts`, plus audit entries and the regenerated OpenAPI document.
 - **wallet-web:** the import page and the import client, with unit tests (wallet-web gains vitest, and a direct dependency on wallet-core for its public fingerprint and key helpers).
