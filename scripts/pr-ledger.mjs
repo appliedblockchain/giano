@@ -589,12 +589,47 @@ function ghJson(args, input) {
 export const LEDGER_AUTHORS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 /**
- * The ledger among a PR's comments: the first comment with the marker written by a repo owner,
- * member or collaborator. Returns `{ id, ledger }`, or `{ id: null, ledger: { entries: [] } }`.
+ * Whether GitHub user `login` may write to the repository: admin, maintain or write. Needs a `gh`
+ * account with push access; on any error the answer is no. Cached per process.
  */
-export function findLedger(comments) {
+const writers = new Map();
+export function canWrite(login) {
+	if (!login) return false;
+	if (!writers.has(login)) {
+		let ok = false;
+		try {
+			const p = gh(
+				"api",
+				`repos/{owner}/{repo}/collaborators/${encodeURIComponent(login)}/permission`,
+				"--jq",
+				".permission",
+			).trim();
+			ok = ["admin", "maintain", "write"].includes(p);
+		} catch {}
+		writers.set(login, ok);
+	}
+	return writers.get(login);
+}
+
+/**
+ * Whether a GitHub author is someone the pipeline trusts: an owner, member or collaborator by
+ * GitHub's author association, or, since a member with private membership can show as
+ * CONTRIBUTOR, a user with write access (`writes`). Anyone can comment on or review a public repo.
+ */
+export function trustedAuthor(association, login, writes = () => false) {
+	return LEDGER_AUTHORS.includes(association) || writes(login);
+}
+
+/**
+ * The ledger among a PR's comments: the first comment with the marker written by a trusted author
+ * (trustedAuthor). Returns `{ id, ledger }`, or `{ id: null, ledger: { entries: [] } }`.
+ */
+export function findLedger(comments, writes = () => false) {
 	for (const c of comments) {
-		if (!LEDGER_AUTHORS.includes(c.author_association)) continue;
+		// Only marker comments: a write-access check costs an API call.
+		if (typeof c.body !== "string" || !c.body.startsWith(LEDGER_MARKER))
+			continue;
+		if (!trustedAuthor(c.author_association, c.user?.login, writes)) continue;
 		const ledger = parseLedger(c.body);
 		if (ledger)
 			return {
@@ -614,7 +649,7 @@ export function readLedger(pr) {
 		"--slurp",
 		`repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`,
 	]);
-	return findLedger(pages.flat());
+	return findLedger(pages.flat(), canWrite);
 }
 
 /**
@@ -691,14 +726,15 @@ const VERDICTS = ["APPROVED", "CHANGES_REQUESTED"];
 
 /**
  * Whether a PR has a human reviewer: a requested user or team, or an approving or change-requesting
- * review, from someone other than the PR's author, bots and Copilot. The Copilot stage replies to
- * threads as the developer, which GitHub records as the author's COMMENTED reviews: they never count.
+ * review by a trusted author (trustedAuthor: anyone can review a public repo), from someone other
+ * than the PR's author, bots and Copilot. Only collaborators can be requested. The Copilot stage
+ * replies to threads as the developer, which GitHub records as the author's COMMENTED reviews:
+ * they never count.
  */
-export function hasHumanReviewer({
-	author,
-	reviewRequests = [],
-	reviews = [],
-}) {
+export function hasHumanReviewer(
+	{ author, reviewRequests = [], reviews = [] },
+	writes = () => false,
+) {
 	const self = author?.login?.toLowerCase();
 	const human = (login) =>
 		!!login && !/copilot|\[bot\]$/i.test(login) && login.toLowerCase() !== self;
@@ -706,13 +742,27 @@ export function hasHumanReviewer({
 		reviewRequests.some((r) =>
 			r.login ? human(r.login) : !!(r.name || r.slug),
 		) ||
-		reviews.some((r) => VERDICTS.includes(r.state) && human(r.author?.login))
+		reviews.some(
+			(r) =>
+				VERDICTS.includes(r.state) &&
+				human(r.author?.login) &&
+				trustedAuthor(r.authorAssociation, r.author.login, writes),
+		)
 	);
 }
 
 function measureFor(pr, ledger, cwd = process.cwd()) {
 	const info = prInfo(pr);
-	tryGit(cwd, "fetch", "-q", "origin", info.baseRefName, info.headRefName);
+	// The head by its pull ref, which the base repository has for a PR from a fork too; a fork's
+	// branch is not on origin, and one failing refspec would fetch nothing.
+	tryGit(
+		cwd,
+		"fetch",
+		"-q",
+		"origin",
+		info.baseRefName,
+		`+refs/pull/${info.number}/head:refs/pr-pipeline/pull/${info.number}`,
+	);
 	return {
 		info,
 		measure: gitMeasure({
@@ -840,6 +890,7 @@ function main(argv) {
 					"--json",
 					"author,reviewRequests,reviews",
 				]) ?? {},
+				canWrite,
 			),
 		});
 		console.log(

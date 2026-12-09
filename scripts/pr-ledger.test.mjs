@@ -105,6 +105,41 @@ describe("ledger document", () => {
 				5,
 			);
 	});
+
+	it("also trusts a CONTRIBUTOR with write access (a member with private membership)", () => {
+		const real = { entries: [entry()] };
+		const asked = [];
+		const writes = (login) => {
+			asked.push(login);
+			return login === "member";
+		};
+		const comments = [
+			{
+				id: 1,
+				author_association: "CONTRIBUTOR",
+				user: { login: "outsider" },
+				body: "LGTM",
+			},
+			{
+				id: 2,
+				author_association: "CONTRIBUTOR",
+				user: { login: "outsider" },
+				body: renderLedger(real),
+			},
+			{
+				id: 3,
+				author_association: "CONTRIBUTOR",
+				user: { login: "member" },
+				body: renderLedger(real),
+			},
+		];
+		assert.equal(findLedger(comments, writes).id, 3);
+		assert.deepEqual(
+			asked,
+			["outsider", "member"],
+			"only marker comments are checked",
+		);
+	});
 });
 
 describe("validateEntry", () => {
@@ -612,6 +647,41 @@ describe("CLI", () => {
 			["internal", "copilot"],
 		);
 		assert.deepEqual(s.labels, ["ai-review:high", "ai-review:copilot"]);
+	});
+
+	it("measures a fork PR, whose head is only under refs/pull/<N>/head on origin", () => {
+		// The PR's commits live in the "fork"; origin has them only as refs/pull/7/head.
+		const { g: gf, commit } = scratchRepo();
+		const reviewed = commit("a.txt", "a\n", "pr: a");
+		const head = commit("b.txt", "b\n", "pr: b");
+		const origin = mkdtempSync(join(tmpdir(), "pr-ledger-origin-"));
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+		gf("push", "-q", origin, "main", "feat:refs/pull/7/head");
+		const dir = mkdtempSync(join(tmpdir(), "pr-ledger-clone-"));
+		execFileSync("git", ["clone", "-q", "--no-local", origin, dir]);
+		const has = (sha) =>
+			spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: dir })
+				.status === 0;
+		assert.ok(!has(head), "the clone starts without the PR's head");
+		const gh = fakeGh(head);
+		const r = run(
+			gh,
+			dir,
+			"record",
+			"7",
+			"--stage",
+			"internal",
+			"--effort",
+			"high",
+			"--sha",
+			reviewed,
+			"--outcome",
+			"clean",
+		);
+		assert.equal(r.status, 0, r.stderr);
+		const covers = run(gh, dir, "covers", "7", "internal", "--effort", "high");
+		assert.equal(covers.status, 0, covers.stdout + covers.stderr);
+		assert.ok(has(head));
 	});
 
 	it("answers covers and ready with exit codes", () => {
@@ -1377,17 +1447,48 @@ describe("one-way doors in readiness", () => {
 		);
 		assert.equal(
 			hasHumanReviewer({
-				reviews: [{ author: { login: "diogopalhais" }, state: "APPROVED" }],
+				reviews: [
+					{
+						author: { login: "diogopalhais" },
+						authorAssociation: "MEMBER",
+						state: "APPROVED",
+					},
+				],
 			}),
 			true,
 		);
 		assert.equal(
 			hasHumanReviewer({
 				reviews: [
-					{ author: { login: "diogopalhais" }, state: "CHANGES_REQUESTED" },
+					{
+						author: { login: "diogopalhais" },
+						authorAssociation: "COLLABORATOR",
+						state: "CHANGES_REQUESTED",
+					},
 				],
 			}),
 			true,
+		);
+	});
+	it("counts a review only from a trusted author: anyone can review a public repo", () => {
+		const review = (authorAssociation) => ({
+			reviews: [
+				{ author: { login: "someone" }, authorAssociation, state: "APPROVED" },
+			],
+		});
+		for (const a of [
+			"NONE",
+			"CONTRIBUTOR",
+			"FIRST_TIME_CONTRIBUTOR",
+			undefined,
+		])
+			assert.equal(hasHumanReviewer(review(a)), false, String(a));
+		for (const a of ["OWNER", "MEMBER", "COLLABORATOR"])
+			assert.equal(hasHumanReviewer(review(a)), true, a);
+		assert.equal(
+			hasHumanReviewer(review("CONTRIBUTOR"), (login) => login === "someone"),
+			true,
+			"a CONTRIBUTOR with write access counts",
 		);
 	});
 	it("does not count the author's replies or comment-only reviews", () => {
