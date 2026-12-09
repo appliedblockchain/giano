@@ -30,7 +30,7 @@ The `userop-policy-defaults` change (G6) also made a `production` wallet-api ref
 
 ## Impact
 
-- **Code:** `services/wallet-api/src/services/chain-policy.ts` (new), `src/routes/platform-chain-policies.ts` (new), `src/config.ts`, `src/app.ts`, `src/services/userop-relay.ts`, `src/services/userop-policy.ts`, `src/db/schema.ts`, `migrations/0014_chain_relay_policy.sql`; `services/paymaster-admin/src/platform/RelayPolicyTab.tsx` (new), `src/lib/chain-policy.ts` (new), `src/lib/platform-api.ts`, `src/lib/router.tsx`, `src/App.tsx`.
+- **Code:** `services/wallet-api/src/services/chain-policy.ts` (new), `src/routes/platform-chain-policies.ts` (new), `src/config.ts`, `src/app.ts`, `src/services/userop-relay.ts`, `src/services/userop-policy.ts`, `src/db/schema.ts`, `migrations/0018_chain_relay_policy.sql`; `services/paymaster-admin/src/platform/RelayPolicyTab.tsx` (new), `src/lib/chain-policy.ts` (new), `src/lib/platform-api.ts`, `src/lib/router.tsx`, `src/App.tsx`.
 - **API:** `services/wallet-api/openapi/openapi.json`.
 - **Deploy:** `deploy/docker-compose.reference.yml` no longer sets the `USEROP_*` caps or requires the allowlists. AWS sets none of them. A `GIANO_CHAINS` entry with a `walletApi.policy` keeps working as an override.
 - **Docs:** `services/wallet-api/README.md` ("Relay policy"), `specs/MULTICHAIN_SPECS.md` §9.5.

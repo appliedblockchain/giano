@@ -2,7 +2,7 @@
 
 ## 1. Storage
 
-- [x] 1.1 `migrations/0014_chain_relay_policy.sql`: `chain_relay_policy` and `chain_relay_policy_history`.
+- [x] 1.1 `migrations/0018_chain_relay_policy.sql`: `chain_relay_policy` and `chain_relay_policy_history`.
 - [x] 1.2 `src/db/schema.ts`: the two tables.
 
 ## 2. Resolution and seed
