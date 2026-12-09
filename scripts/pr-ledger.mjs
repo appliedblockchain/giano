@@ -13,7 +13,8 @@
 // The ledger is one PR comment that starts with LEDGER_MARKER and holds a table and a JSON block.
 // It records which reviews ran on which commit, so no session or teammate runs a review twice.
 // `covers` measures the change since the reviewed commit, without the pipeline's own fix commits,
-// and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX. A `ci`
+// and calls it substantial above SUBSTANTIAL_LINES or when it touches CONTRACTS_PREFIX. A fix
+// commit's lines do not count, but its changes under CONTRACTS_PREFIX do: no one reviewed them. A `ci`
 // entry is not a review: it only records the CI fixer's commits, so they are left out too.
 // Copilot runs in rounds (design D12): after a round with comments is addressed, Copilot is asked
 // again, up to MAX_COPILOT_ROUNDS reviews per finalize. When the last allowed round still had
@@ -537,10 +538,14 @@ export function gitMeasure({ cwd, head, base, exclude }) {
 				.filter(Boolean);
 			let total = { lines: 0, paths: [] };
 			for (const c of commits) {
-				if (exclude.has(c)) continue;
 				const s = sumNumstat(
 					git(cwd, "show", "--numstat", "--no-renames", "--format=", c),
 				);
+				if (exclude.has(c)) {
+					// A pipeline commit's lines are left out, its contract changes are not.
+					s.lines = 0;
+					s.paths = s.paths.filter((p) => p.startsWith(CONTRACTS_PREFIX));
+				}
 				total = {
 					lines: total.lines + s.lines,
 					paths: [...new Set([...total.paths, ...s.paths])],
@@ -552,16 +557,27 @@ export function gitMeasure({ cwd, head, base, exclude }) {
 		// the review (fixes, the archive move) added to the patch then.
 		const mbBefore = git(cwd, "merge-base", sha, `origin/${base}`).trim();
 		const mbAfter = git(cwd, "merge-base", head, `origin/${base}`).trim();
-		return interdiff(
+		const extra = pipelinePatches(
+			cwd,
+			exclude,
+			`${mbBefore}..${sha}`,
+			`${mbAfter}..${head}`,
+		);
+		const change = interdiff(
 			git(cwd, "diff", "--no-renames", mbBefore, sha),
 			git(cwd, "diff", "--no-renames", mbAfter, head),
-			pipelinePatches(
-				cwd,
-				exclude,
-				`${mbBefore}..${sha}`,
-				`${mbAfter}..${head}`,
+			extra,
+		);
+		// As above: the pipeline's contract changes count.
+		const contracts = extra.flatMap((p) =>
+			[...patchLines(p).keys()].filter((path) =>
+				path.startsWith(CONTRACTS_PREFIX),
 			),
 		);
+		return {
+			lines: change.lines,
+			paths: [...new Set([...change.paths, ...contracts])],
+		};
 	};
 }
 

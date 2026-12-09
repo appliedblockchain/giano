@@ -537,6 +537,51 @@ describe("gitMeasure", () => {
 		);
 	});
 
+	it("counts a pipeline commit's contract changes, though not its lines", () => {
+		const { dir, commit } = scratchRepo();
+		const reviewed = commit("src/a.ts", lines(10, "a"), "work");
+		const fix = commit(
+			`${CONTRACTS_PREFIX}W.sol`,
+			"contract W {}\n",
+			"fix: review finding in a contract",
+		);
+		const head = commit("src/c.ts", lines(2, "c"), "small");
+		const m = gitMeasure({
+			cwd: dir,
+			head,
+			base: "main",
+			exclude: new Set([fix]),
+		})(reviewed);
+		assert.equal(m.lines, 2);
+		assert.deepEqual(m.paths.sort(), [`${CONTRACTS_PREFIX}W.sol`, "src/c.ts"]);
+		assert.equal(isSubstantial(m).substantial, true);
+	});
+
+	it("counts a pipeline commit's contract changes after a rebase too", () => {
+		const { dir, g, commit } = scratchRepo();
+		const reviewed = commit("src/a.ts", lines(10, "a"), "work");
+		const fix = commit(
+			`${CONTRACTS_PREFIX}W.sol`,
+			"contract W {}\n",
+			"fix: review finding in a contract",
+		);
+		g("switch", "-q", "main");
+		commit("other.md", lines(10, "main"), "unrelated main work");
+		g("update-ref", "refs/remotes/origin/main", "HEAD");
+		g("switch", "-q", "feat");
+		g("rebase", "-q", "main");
+		const head = g("rev-parse", "HEAD");
+		assert.notEqual(head, fix, "the fix was rebased into a new commit");
+		const m = gitMeasure({
+			cwd: dir,
+			head,
+			base: "main",
+			exclude: new Set([fix]),
+		})(reviewed);
+		assert.equal(m.lines, 0);
+		assert.deepEqual(m.paths, [`${CONTRACTS_PREFIX}W.sol`]);
+	});
+
 	it("reports a reviewed commit that does not exist", () => {
 		const { dir, g } = scratchRepo();
 		const m = gitMeasure({
