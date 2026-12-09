@@ -72,8 +72,11 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   rows. For a production class with a local sponsorship key inside a measured TEE, see
   `GIANO_KEY_CUSTODY` in the sponsorship variables of `specs/DEVELOPER-GUIDE.md`.
 - **wallet-web** — `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`, `GIANO_RP_ID`,
-  `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array), `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS`
-  (default from the contracts registry). No node or bundler URL: the wallet uses wallet-api's
+  `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS` (default from the contracts registry). The
+  wallet reads the dApp allowlist and the brand name of the tenant that owns its host from
+  wallet-api's `/api/v1/tenant-config`: set them on the tenant in the console.
+  `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array, default `[]`) and `GIANO_BRAND_NAME` apply only on a
+  host that is no tenant. If that request fails, the wallet accepts no dApp. No node or bundler URL: the wallet uses wallet-api's
   `/api/v1/rpc/<chainId>` and `/api/v1/bundler/<chainId>` relays (`GIANO_RPC_URL` /
   `GIANO_BUNDLER_URL` exist only to dial them directly in development).
 - **bundler** (optional in-stack, `giano-bundler`) — `GIANO_CHAINS`, the same backend chain

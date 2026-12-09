@@ -151,7 +151,10 @@ export async function runAction<T>(
 				: current.status;
 		patch({ status, result: current.result ?? (result as unknown) });
 	} catch (raw) {
-		error = describeError(raw, { sponsoredSend: spec.sponsoredSend });
+		error = describeError(raw, {
+			sponsoredSend: spec.sponsoredSend,
+			method: spec.method,
+		});
 		console.error(`[giano-demo] ${spec.section}/${spec.method} failed`, raw);
 		const timedOut =
 			error.name === "TransportError" && error.code === "REQUEST_TIMEOUT";

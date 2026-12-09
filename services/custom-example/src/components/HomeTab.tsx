@@ -70,8 +70,8 @@ export function HomeTab() {
 			tab: "wallet",
 			icon: <LuKeyRound />,
 			title: "Manage your wallet",
-			text: "Add a passkey, a second device or an externally-owned account, or remove one — on the wallet origin, not here.",
-			sdk: "openWalletManagement()",
+			text: "Add a passkey, a second device or an externally-owned account, or remove one — on the wallet origin, not here. Invite a member who sets up a passkey later.",
+			sdk: "openWalletManagement(), inviteMember()",
 		},
 		{
 			tab: "failure-lab",

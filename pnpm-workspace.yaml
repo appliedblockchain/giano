@@ -113,11 +113,6 @@ overrides:
 # transitive. Give its advisory and removal date in a comment. scripts/check-release-age.mjs
 # enforces the format and the removal in CI.
 minimumReleaseAge: 10080
-minimumReleaseAgeExclude:
-  # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical), fixed in cross-spawn 7.1.0. 7.1.2 was published
-  # 2026-11-29 and is 7 days old on 2026-12-06: remove this exclusion on that date. cross-spawn
-  # 7.0.6 is a current transitive dependency (@changesets/cli -> spawndamnit).
-  - cross-spawn@7.1.2
 
 # Exact versions (ABIP-7): `pnpm add` writes `1.2.3`, not `^1.2.3`.
 # scripts/check-pinned-versions.mjs enforces this in CI.

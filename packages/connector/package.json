@@ -1,6 +1,6 @@
 {
 	"name": "@appliedblockchain/giano-connector",
-	"version": "7.2.2",
+	"version": "8.0.0",
 	"description": "wagmi connector and RainbowKit wallet for Giano passkey smart wallets",
 	"license": "MIT",
 	"repository": {

@@ -36,16 +36,15 @@ export default defineConfig({
 	],
 	server: {
 		port: 5173,
-		// dev parity with the nginx proxy: /api and /.well-known go to the wallet-api
+		// dev parity with the nginx proxy: /api and /.well-known go to the wallet-api, with the
+		// page's Host, which wallet-api resolves the tenant by
 		proxy: {
 			"/api": {
 				target: "http://localhost:8080",
-				changeOrigin: true,
 				rewrite: (p) => p.replace(/^\/api/, ""),
 			},
 			"/.well-known/webauthn": {
 				target: "http://localhost:8080",
-				changeOrigin: true,
 			},
 		},
 	},
