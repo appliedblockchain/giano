@@ -45,8 +45,8 @@
 	},
 	"dependencies": {
 		"@appliedblockchain/giano-contracts": "workspace:*",
-		"ox": "0.7.1",
-		"uuid": "11.1.1"
+		"ox": "1.9.1",
+		"uuid": "14.0.3"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.11",
