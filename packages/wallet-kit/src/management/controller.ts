@@ -41,7 +41,6 @@ import {
 } from "./apply-owner-change";
 import {
 	type ManagementPreflight,
-	preflightManagement,
 	preflightManagementOnAnyChain,
 } from "./preflight";
 
@@ -1743,8 +1742,9 @@ export function createManagementController({
 		if (flow?.type !== "invite" || flow.step !== "confirm") return;
 		setFlow({ type: "invite", step: "preparing" });
 		const wallet = me.walletAddress;
-		const preflight = await preflightManagement({
-			runtime,
+		// The same owner addition as the add flows: refused only when every chain refuses.
+		const preflight = await preflightManagementOnAnyChain({
+			runtimes,
 			walletAddress: wallet,
 		});
 		if (generation !== flowGeneration) return;
