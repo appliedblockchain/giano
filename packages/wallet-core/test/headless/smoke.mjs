@@ -6,8 +6,11 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-// Node 21+ defines `navigator`; browsers define the rest. None may be needed at import time.
+// Node 21+ defines `navigator`, Node 25+ `sessionStorage` (and `localStorage` given a storage
+// file); browsers define the rest. None may be needed at import time.
 delete globalThis.navigator;
+delete globalThis.sessionStorage;
+delete globalThis.localStorage;
 for (const name of [
 	"navigator",
 	"window",
