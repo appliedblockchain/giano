@@ -1,3 +1,7 @@
+## Purpose
+
+Lets platform admins see and edit each served chain's relay policy, with the source of every field and the chain's problems, through the platform API and the paymaster console.
+
 ## ADDED Requirements
 
 ### Requirement: Platform admins can read every chain's relay policy

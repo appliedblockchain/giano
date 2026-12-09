@@ -36,4 +36,4 @@
 
 ## 7. Archive
 
-- [ ] 7.1 Archive after `userop-policy-defaults`, which creates the `userop-relay-policy` spec this change modifies.
+- [x] 7.1 Archive after `userop-policy-defaults`, which creates the `userop-relay-policy` spec this change modifies.

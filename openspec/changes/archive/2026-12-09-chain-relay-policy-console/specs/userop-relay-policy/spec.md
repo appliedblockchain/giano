@@ -36,12 +36,19 @@ When a chain's policy has a problem that would refuse an operation carrying a pa
 - **WHEN** chain 31337's stored policy does not parse and a funded tenant asks for paymaster data
 - **THEN** the request is refused as `temporarily-unavailable` under `chain-policy`, and no reservation is made
 
+### Requirement: A stored chain policy that cannot be parsed fails closed
+When a chain's stored policy does not parse, every operation on that chain SHALL be refused under `chain-policy` in every deployment class. The refusal SHALL be audit-logged on `userop_log`, logged at error level, and counted in `giano_userop_policy_rejections_total{rule="chain-policy"}`.
+
+#### Scenario: A hand-edited row
+- **WHEN** chain 8453's stored policy holds an unknown field
+- **THEN** its operations are refused under `chain-policy` and nothing reaches the bundler
+
 ## MODIFIED Requirements
 
 ### Requirement: Fee caps are meaningful on every served chain
 The fee caps for a chain SHALL resolve from the chain descriptor's `walletApi.policy`, else the `USEROP_MAX_FEE_PER_GAS` / `USEROP_MAX_PRIORITY_FEE_PER_GAS` env vars when set, else the chain's stored relay policy. A tenant's overrides SHALL then apply. When none of them sets a fee cap, a non-production deployment SHALL use a fallback of 500 gwei, and a `production` deployment SHALL refuse every operation on that chain under `chain-policy`. A refusal by a fee cap SHALL be counted in `giano_userop_policy_rejections_total` with its rule and chain.
 
-#### Scenario: Base with the seeded policy
+#### Scenario: Base with no configured caps
 - **WHEN** a deployment serves Base (8453) with its seeded policy and no override
 - **THEN** an operation with `maxFeePerGas` above 10 gwei is refused under `max-fee-cap`
 
@@ -52,13 +59,6 @@ The fee caps for a chain SHALL resolve from the chain descriptor's `walletApi.po
 ### Requirement: A tenant without its own allowlist inherits the deployment's choice
 A tenant with no `perChain` entry for a chain SHALL inherit that chain's allowlists, resolved from overrides and the stored policy. When neither decides an allowlist, a non-production deployment SHALL allow any address. A `production` deployment SHALL refuse every operation on that chain under `chain-policy` for an undecided `allowedTargets`, and every operation that carries a paymaster for an undecided `allowedPaymasters`; an operation with no paymaster SHALL NOT be refused for it. wallet-api SHALL NOT refuse to boot because of a chain policy or a tenant row.
 
-#### Scenario: Production without a decided allowlist
+#### Scenario: Production without a stated allowlist
 - **WHEN** a `production` deployment serves a chain whose stored policy has no `allowedPaymasters`, and nothing overrides it
 - **THEN** operations on that chain that carry a paymaster are refused under `chain-policy`, operations with no paymaster are relayed, and the other chains are unaffected
-
-### Requirement: A stored chain policy that cannot be parsed fails closed
-When a chain's stored policy does not parse, every operation on that chain SHALL be refused under `chain-policy` in every deployment class. The refusal SHALL be audit-logged on `userop_log`, logged at error level, and counted in `giano_userop_policy_rejections_total{rule="chain-policy"}`.
-
-#### Scenario: A hand-edited row
-- **WHEN** chain 8453's stored policy holds an unknown field
-- **THEN** its operations are refused under `chain-policy` and nothing reaches the bundler
