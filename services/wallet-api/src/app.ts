@@ -64,8 +64,9 @@ export type BuildAppOptions = {
 	/** Overridable in tests. */
 	fetchImpl?: typeof fetch;
 	/**
-	 * Seed each served chain's relay policy before the relay starts (default true). Only the OpenAPI
-	 * generator turns it off: it builds the app without a database and serves no request.
+	 * Seed each served chain's relay policy before the relay starts (default true). Turned off only
+	 * where the app is built without a database and serves no request: the OpenAPI generator and
+	 * the logger test.
 	 */
 	seedChainPolicies?: boolean;
 	/**
