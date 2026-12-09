@@ -42,7 +42,7 @@ function runtimes(preflights: Record<number, SponsorshipPreflight>) {
 	const runtimeFor = (chainId: number) =>
 		({
 			provider: {
-				getSmartAccount: () => ({}),
+				getSmartAccount: () => ({ address: WALLET }),
 				request: vi.fn(async ({ method }: { method: string }) => {
 					if (method === "eth_sendTransaction") {
 						sent.push(chainId);
