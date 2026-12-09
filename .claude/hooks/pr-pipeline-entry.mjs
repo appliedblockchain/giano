@@ -4,17 +4,20 @@
 
 /**
  * Whether a command line may hold something the pipeline acts on: a push (`git`), `gh pr ready`,
- * `gh pr create` or a Copilot request (`gh`), the GraphQL way out of draft (`markPullRequest…`), or
- * an `arm` line (`pr-pipeline`). Quotes and backslashes are removed first, as the shell would join
- * the word (`g""h`, `'gi't`, `g\
- * it`), so nothing that pr-pipeline.mjs's classify() reports is skipped. A false positive costs only
- * the time this file saves.
+ * `gh pr create` or a Copilot request (`gh`), the GraphQL way out of draft (`markPullRequest…`), an
+ * `arm` line (`pr-pipeline`), or a shell that may run a script holding any of these. Quotes and
+ * backslashes are removed first, as the shell would join the word (`g""h`, `'gi't`, `g\
+ * it`), so nothing that pr-pipeline.mjs's classify() reports is skipped. A false positive costs
+ * only the time this file saves.
  */
 export function mayConcern(command) {
 	const joined = String(command ?? "")
 		.replace(/\\\n/g, "")
 		.replace(/["'\\]/g, "");
-	return /gh|git|ready|pr-pipeline|markPullRequest/i.test(joined);
+	// A shell running a script (`bash x.sh`) may mark a PR ready from the script: the gate reads it.
+	return /gh|git|ready|pr-pipeline|markPullRequest|\b(?:ba|z|da)?sh\b/i.test(
+		joined,
+	);
 }
 
 async function run(event) {

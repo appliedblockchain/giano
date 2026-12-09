@@ -1952,6 +1952,17 @@ describe("the entry file", () => {
 			if (classify(command).length > 0) assert.ok(mayConcern(command), command);
 	});
 
+	it("passes a shell that runs a script, which the gate reads", () => {
+		const dir = mkdtempSync(join(tmpdir(), "entry-script-"));
+		const script = join(dir, "mark.sh");
+		writeFileSync(script, "#!/bin/sh\ngh pr ready 7\n");
+		const command = `bash ${script}`;
+		assert.ok(classify(command).length > 0);
+		assert.ok(mayConcern(command));
+		assert.ok(mayConcern(`sh ${script}`));
+		assert.ok(!mayConcern("ssh host uptime"));
+	});
+
 	it("skips commands without the pipeline's words", () => {
 		for (const command of [
 			"ls -la",
@@ -1999,5 +2010,71 @@ describe("the entry file", () => {
 		});
 		assert.equal(r.status, 0);
 		assert.match(r.stderr, /hook error/);
+	});
+});
+
+describe("the ready gate sees every way to run gh pr ready", () => {
+	const ready = (command) =>
+		classify(command).filter((e) => e.kind === "ready" && !e.undo);
+	it("reads gh's -R/--repo before the subcommand", () => {
+		for (const command of [
+			"gh pr -R appliedblockchain/giano ready 7",
+			"gh -R appliedblockchain/giano pr ready 7",
+			"gh --repo appliedblockchain/giano pr ready 7",
+			"gh --repo=appliedblockchain/giano pr ready 7",
+			"gh -Rappliedblockchain/giano pr ready 7",
+		])
+			assert.deepEqual(
+				ready(command),
+				[
+					{
+						kind: "ready",
+						pr: 7,
+						undo: false,
+						repo: "appliedblockchain/giano",
+					},
+				],
+				command,
+			);
+		assert.deepEqual(
+			classify("gh -R o/r pr create --draft").map((e) => e.kind),
+			["create"],
+		);
+	});
+	it("treats a ready that a shell reads from a pipe, a here-string or a script as unknown", () => {
+		const dir = mkdtempSync(join(tmpdir(), "gate-script-"));
+		writeFileSync(join(dir, "mark.sh"), "#!/bin/sh\ngh pr ready 7\n");
+		writeFileSync(join(dir, "other.sh"), "#!/bin/sh\necho already done\n");
+		for (const command of [
+			"echo 'gh pr ready 7' | bash",
+			"printf 'gh pr ready 7' | sh",
+			"bash <<< 'gh pr ready 7'",
+			`bash ${join(dir, "mark.sh")}`,
+			`cd ${dir} && bash mark.sh`,
+		])
+			assert.deepEqual(
+				ready(command),
+				[{ kind: "ready", pr: null, opaque: true, undo: false }],
+				command,
+			);
+		// A here-document is read precisely; unrelated shell input is no event.
+		assert.deepEqual(ready("cat <<EOF | bash\ngh pr ready 7\nEOF"), [
+			{ kind: "ready", pr: 7, undo: false },
+		]);
+		for (const command of [
+			"echo hi | bash",
+			`bash ${join(dir, "other.sh")}`,
+			"bash no-such-script.sh",
+		])
+			assert.deepEqual(ready(command), [], command);
+	});
+	it("denies the unknown ones without asking GitHub", () => {
+		const r = hook("pre-bash", {
+			cwd: tmpdir(),
+			tool_input: { command: "echo 'gh pr ready 7' | bash" },
+		});
+		const d = decision(r);
+		assert.equal(d.permissionDecision, "deny");
+		assert.match(d.permissionDecisionReason, /cannot check it/);
 	});
 });

@@ -437,6 +437,38 @@ const WRAPPERS = {
 	},
 };
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+
+/**
+ * `gh` with its global flags moved after the subcommand: `gh -R o/r pr ready 7` and
+ * `gh pr -R o/r ready 7` read as `gh pr ready 7 -R o/r`, so the repository still reaches repoOf.
+ */
+function ghArgv(argv) {
+	const words = argv.slice(1);
+	const flags = [];
+	const rest = [];
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i];
+		if (rest.length < 2 && (w === "-R" || w === "--repo")) {
+			flags.push(w, words[i + 1] ?? "");
+			i++;
+		} else if (rest.length < 2 && (/^--repo=/.test(w) || /^-R./.test(w)))
+			flags.push(
+				w.startsWith("-R") ? "-R" : "--repo",
+				w.replace(/^(-R|--repo=)/, ""),
+			);
+		else rest.push(w);
+	}
+	return ["gh", ...rest, ...flags];
+}
+
+/** Text that looks like it marks a PR ready: `gh … ready` or the GraphQL mutation. */
+const READY_TEXT = /\bgh\b[^\n;&|]*\bready\b|markPullRequestReadyForReview/;
+const mentionsReady = (text) =>
+	READY_TEXT.test(
+		String(text)
+			.replace(/\\\n/g, "")
+			.replace(/["'\\]/g, ""),
+	);
 /** Shell words that may stand before a command: `if gh pr ready 7; then …`, `while …; do git push`. */
 const KEYWORDS = new Set([
 	"if",
@@ -511,13 +543,29 @@ export function classify(command, startDir = null) {
 				...classify(sub, dir).filter((e) => e.kind === "ready" && !e.undo),
 			);
 		if (!words) continue;
-		const { argv, via } = unwrapWith(raw);
+		const unwrapped = unwrapWith(raw);
+		const via = unwrapped.via;
+		const argv =
+			unwrapped.argv[0] === "gh" ? ghArgv(unwrapped.argv) : unwrapped.argv;
 		if (SHELLS.has(argv[0])) {
 			// `bash -c "<command>"` runs a command line of its own, in a subshell.
 			const c = argv.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
-			if (c > 0 && argv[c + 1] !== undefined)
+			if (c > 0 && argv[c + 1] !== undefined) {
 				events.push(...classify(argv[c + 1], dir));
-			else stdinShell = true;
+				continue;
+			}
+			// `bash script.sh`: the gate reads the script when it exists, and denies a ready in it.
+			const script = argv.slice(1).find((a) => !a.startsWith("-"));
+			if (script !== undefined) {
+				let text = "";
+				try {
+					text = readFileSync(resolve(dir ?? process.cwd(), script), "utf8");
+				} catch {}
+				if (mentionsReady(text))
+					events.push({ kind: "ready", pr: null, opaque: true, undo: false });
+				continue;
+			}
+			stdinShell = true;
 			continue;
 		}
 		if (argv[0] === "eval") {
@@ -600,15 +648,21 @@ export function classify(command, startDir = null) {
 				});
 		}
 	}
-	// A here-document a shell reads runs as commands: the ready gate must see them.
-	if (stdinShell)
+	// A here-document a shell reads runs as commands: the ready gate must see them. A shell that
+	// reads a pipe or a here-string (`echo 'gh pr ready 7' | bash`, `bash <<< …`) gets text the
+	// gate cannot take apart: when the line looks like it marks a PR ready, the gate denies it.
+	if (stdinShell) {
+		let seen = false;
 		for (const t of tokenize(command))
 			if (t.heredoc !== undefined)
-				events.push(
-					...classify(t.heredoc, dir).filter(
-						(e) => e.kind === "ready" && !e.undo,
-					),
-				);
+				for (const e of classify(t.heredoc, dir))
+					if (e.kind === "ready" && !e.undo) {
+						events.push(e);
+						seen = true;
+					}
+		if (!seen && mentionsReady(command))
+			events.push({ kind: "ready", pr: null, opaque: true, undo: false });
+	}
 	// A substitution may also show up as a command of its own (`"$(a "$(gh pr ready 7)")"`): one
 	// ready event per PR is enough for the gate.
 	const seenReady = new Set();
@@ -1326,6 +1380,10 @@ function onPreBash(
 			if (ev.api)
 				return {
 					deny: "[pr-pipeline] Mark a PR ready with `gh pr ready <PR number>` as a command of its own, so the ready gate can check it, not through `gh api`.",
+				};
+			if (ev.opaque)
+				return {
+					deny: "[pr-pipeline] This command marks a PR ready through a shell that reads its commands from a pipe, a here-string or a script, so the ready gate cannot check it. Run `gh pr ready <PR number>` as a command of its own.",
 				};
 			if (ev.stdin)
 				return {
