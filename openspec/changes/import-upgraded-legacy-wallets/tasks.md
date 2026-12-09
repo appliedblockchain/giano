@@ -14,7 +14,7 @@
 
 ## 3. wallet-api: schema and routes
 
-- [x] 3.1 Migration `migrations/0018_wallet_imports.sql` plus the Drizzle schema: the `wallet_imports` table (design decision 2), and `wallet-import` added to the `challenges.kind` enum; verify `pnpm -F @appliedblockchain/giano-wallet-api test` runs the migration on a fresh database
+- [x] 3.1 Migration `migrations/0019_wallet_imports.sql` plus the Drizzle schema: the `wallet_imports` table (design decision 2), and `wallet-import` added to the `challenges.kind` enum; verify `pnpm -F @appliedblockchain/giano-wallet-api test` runs the migration on a fresh database
 - [x] 3.2 Config: `WALLET_IMPORT_TTL_SECONDS` (default 600, max 1800) and `WALLET_IMPORT_COMPLETE_WINDOW_SECONDS` (default 86400), validated at boot; verify the config tests cover the defaults and the out-of-range refusal
 - [x] 3.3 `POST /v1/admin/wallet-imports` (tenant admin key): validates the chain and the return origin (against `allowed_dapp_origins`), runs the open checks, issues the claim code, writes the audit entry; verify tests for each refusal in the spec (`401`, `409` not-deployed / not-giano-proxy / already-bound / user-has-credential, `422`)
 - [x] 3.4 `GET /v1/admin/wallet-imports/:id`: status, address, chain, expiry, and x, y and the fingerprint once filled; another tenant's slot answers `404`; verify tests
