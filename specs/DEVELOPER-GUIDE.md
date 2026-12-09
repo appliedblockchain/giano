@@ -548,17 +548,19 @@ own container is a separate question, and both answers are supported.
 | Best for | a handful of tenants; strong per-tenant isolation; self-hosting one tenant | many tenants; onboarding that scales without a deploy |
 
 Both rely on the same server-side tenancy: wallet-api resolves each request's tenant from `Origin`
-(ceremonies) or `Host` (`/.well-known/webauthn`), so nothing about tenant isolation in the database,
-policy, quotas or credentials differs between them.
+(ceremonies) or `Host` (`/.well-known/webauthn`, `/v1/tenant-config`), so nothing about tenant
+isolation in the database, policy, quotas or credentials differs between them.
 
-The shared topology has one caveat that matters, and it is the reason to choose deliberately rather
-than by default: `allowedDappOrigins` and `branding` reach the SPA from `/config.json`, which is
-rendered per **container**. Shared, they become the union of every tenant's values — so tenant A's
-dApp can complete the popup handshake against tenant B's wallet host, and every tenant shows one
-brand. wallet-api stores `allowed_dapp_origins` per tenant but does not currently serve it to the
-SPA or enforce it server-side. **Until it does, run the shared topology only where one tenant is
-live** (as `specs/DEV-INFRASTRUCTURE.md` §15.4 and R9 record for the dev environment), or run a
-container per tenant.
+In the shared topology, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet
+from wallet-api's `GET /v1/tenant-config`, resolved by the wallet host (the SPA calls it as
+`/api/v1/tenant-config`). They come from the tenant row a platform admin writes, so a change applies
+on the wallet's next load, with no restart. `/config.json` is rendered per **container**, and its
+`allowedDappOrigins` and `branding` apply only on a host that is no tenant (a 404). If the request
+fails in any other way, the wallet keeps the file's brand but accepts no dApp, so one tenant never
+gets another tenant's list. A shared container should still set `GIANO_ALLOWED_DAPP_ORIGINS` to
+`[]`. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api on the
+wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet enforce the
+allowlist server-side: the browser enforces it.
 
 ### 5.5b Bring-your-own wallet UI (per tenant)
 

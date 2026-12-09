@@ -98,6 +98,11 @@ test("hostile-origin message injection is ignored by the popup", async ({
 	await page.goto("/");
 	const popup = await openWalletPopup(page, "#connect");
 	await addVirtualAuthenticator(popup);
+	// Inject only once the dApp's real connect request holds the popup's one request slot. Sent
+	// earlier, the forged message can take the slot first, the real connect is refused ("another
+	// request is already pending") and the consent screen never shows.
+	const consent = popup.getByRole("button", { name: tenant.ui.connect });
+	await expect(consent).toBeVisible();
 
 	await page.evaluate(() => {
 		const w = window.open("", "giano-wallet");
@@ -112,10 +117,11 @@ test("hostile-origin message injection is ignored by the popup", async ({
 		);
 	});
 
-	// consent still required — nothing auto-approved
-	await expect(
-		popup.getByRole("button", { name: tenant.ui.connect }),
-	).toBeVisible();
+	// consent still required — nothing auto-approved, and the real request is still pending
+	await expect(consent).toBeVisible();
+	await expect(page.getByTestId("out")).not.toContainText(
+		/accounts: \[|connect:error/,
+	);
 });
 
 test("ROR well-known is served on the wallet origin", async ({ request }) => {

@@ -360,7 +360,13 @@ export type ManagementFlow =
 			step: "error";
 			code: string;
 			message: string;
-			retry: () => void;
+			/**
+			 * Checks the invite again. Absent when the answer is final and a retry could only repeat
+			 * it (`FINAL_JOIN_CODES`): a link that is not valid or unknown, one someone else used, an
+			 * invite declined, expired or already approved, or invites turned off. A wallet can show
+			 * "Try again" exactly when it is present.
+			 */
+			retry?: () => void;
 	  }
 
 	// a sponsorship refusal met before any passkey prompt (WM-48, WM-49, WK-13)
@@ -520,6 +526,22 @@ function joinErrorCode(err: unknown): string {
 	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
 	return "network";
 }
+
+/**
+ * The join error codes that are final answers about the invite: checking it again can only repeat
+ * them, so their error step carries no `retry`.
+ */
+export const FINAL_JOIN_CODES: ReadonlySet<string> = new Set([
+	"invite-invalid",
+	"invite-already-used",
+	"invite-unknown",
+	"invites-not-enabled",
+	"pending-unknown",
+	"pending-declined",
+	"pending-expired",
+	"pending-consumed",
+	"pending-already-filled",
+]);
 
 export function createManagementController({
 	runtimes,
@@ -1688,8 +1710,10 @@ export function createManagementController({
 			warning: INVITE_APPROVAL_WARNING,
 			approve: () => void approveInvite(generation, invite, publicKey),
 			decline: () => {
-				// Ends any approval this screen started, and leaves no button to press twice.
+				// Only from the confirm screen: once Approve or Decline was pressed, a second press
+				// does nothing. Declining ends any approval this screen started.
 				if (generation !== flowGeneration) return;
+				if (flow?.type !== "invite" || flow.step !== "confirm") return;
 				const declining = ++flowGeneration;
 				setFlow({ type: "invite", step: "preparing" });
 				void declineInvite(declining, invite.id);
@@ -1863,10 +1887,6 @@ export function createManagementController({
 				step: "error",
 				code: "invite-invalid",
 				message: "the invite link is not valid",
-				retry: () => {
-					flow = null;
-					joinFromInvite(inviteToken);
-				},
 			});
 			return;
 		}
@@ -1897,10 +1917,6 @@ export function createManagementController({
 							code: "invite-already-used",
 							message:
 								"This invite link was already used to set up a passkey. If that was not you, tell your wallet's admin not to approve it.",
-							retry: () => {
-								flow = null;
-								joinFromInvite(inviteToken);
-							},
 						});
 						return;
 					}
@@ -1908,7 +1924,8 @@ export function createManagementController({
 						type: "join",
 						step: "waiting",
 						fingerprint: here === "unknown" ? null : here.fingerprint,
-						label: null,
+						// The label the claim gave when the passkey was set up, remembered with it.
+						label: here === "unknown" ? null : here.label,
 						walletAddress: null,
 					});
 					pollInvite(generation, inviteToken);
@@ -1953,7 +1970,11 @@ export function createManagementController({
 			});
 			// This device holds the passkey: what lets it wait, and be marked once approved, even if
 			// the member comes back days later (member-invites).
-			await recordInviteJoin(inviteToken, deposited.fingerprint);
+			await recordInviteJoin(
+				inviteToken,
+				deposited.fingerprint,
+				deposited.label,
+			);
 			markJoiningPasskeyOnDevice(Date.now(), INVITE_JOIN_WINDOW_MS);
 			setFlowIf(generation, {
 				type: "join",
@@ -2035,10 +2056,14 @@ export function createManagementController({
 			step: "error",
 			code,
 			message: (err as Error).message,
-			retry: () => {
-				flow = null;
-				joinFromInvite(inviteToken);
-			},
+			...(FINAL_JOIN_CODES.has(code)
+				? {}
+				: {
+						retry: () => {
+							flow = null;
+							joinFromInvite(inviteToken);
+						},
+					}),
 		});
 	}
 
