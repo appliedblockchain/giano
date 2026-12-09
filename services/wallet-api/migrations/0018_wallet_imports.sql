@@ -26,11 +26,20 @@ CREATE TABLE wallet_imports (
   public_key_x text,
   public_key_y text,
   transports text[],
+  -- Where the deposited passkey is stored and the device and browser it was created on (PS-1, as in
+  -- pending_additions). Read at fill, copied to the credential at completion. Display only.
+  aaguid text,
+  device_type text,
+  backed_up boolean,
+  added_device text,
+  added_browser text,
   created_at timestamptz NOT NULL DEFAULT now(),
   -- An open slot must be filled by this time.
   expires_at timestamptz NOT NULL,
   filled_at timestamptz,
-  -- A filled slot may be completed until this time: the upgrade transaction is not ours to hurry.
+  -- A filled slot shows as completable until this time, then as expired. An expired slot that holds a
+  -- key still completes when the chain shows that key as an owner: by then the irreversible upgrade
+  -- may have landed, and the deposited key is the user's only way back into Giano.
   completable_until timestamptz,
   consumed_at timestamptz,
   -- The credential completion created, so a retried completion answers with the same one.

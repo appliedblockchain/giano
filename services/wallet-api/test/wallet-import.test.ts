@@ -22,7 +22,10 @@ import {
 } from "./setup.js";
 import {
 	createAuthenticator,
+	FLAG_BE,
+	FLAG_BS,
 	FLAG_UP,
+	FLAG_UV,
 	makeAuthenticationResponse,
 	makeRegistrationResponse,
 	type TestAuthenticator,
@@ -592,6 +595,128 @@ describe("completing an import", () => {
 	});
 });
 
+describe("where the imported passkey is stored (PS-1)", () => {
+	const GOOGLE = "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4";
+	const IPHONE_SAFARI =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+	it("is read at fill and copied to the credential at completion", async () => {
+		const address = legacyAccount();
+		const slot = await opened(address);
+		const auth = createAuthenticator();
+		const { challenge } = (await claim(slot.claimCode)).json() as {
+			challenge: string;
+		};
+		const filled = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/wallet-imports/claim/fill",
+			headers: { origin: WALLET_ORIGIN, "user-agent": IPHONE_SAFARI },
+			payload: {
+				claimCode: slot.claimCode,
+				response: makeRegistrationResponse(auth, {
+					challenge,
+					origin: WALLET_ORIGIN,
+					rpId: TENANT_A.rpId,
+					flags: FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS,
+					aaguid: GOOGLE,
+				}),
+			},
+		});
+		expect(filled.statusCode).toBe(200);
+		runB2(address, keyHex(auth));
+		const done = await complete(slot.id);
+		expect(done.statusCode).toBe(200);
+		const [credential] = await ctx.db
+			.select()
+			.from(credentials)
+			.where(eq(credentials.credentialId, done.json().credentialId));
+		expect(credential).toMatchObject({
+			aaguid: GOOGLE,
+			deviceType: "multiDevice",
+			backedUp: true,
+			addedDevice: "iPhone",
+			addedBrowser: "Safari",
+		});
+	});
+});
+
+describe("registration while an import is in progress", () => {
+	const options = (externalUserId: string) =>
+		ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: WALLET_ORIGIN },
+			payload: { externalUserId, kind: "auto" },
+		});
+
+	const verifyRegistration = (
+		externalUserId: string,
+		challenge: string,
+		auth = createAuthenticator(),
+	) =>
+		ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: WALLET_ORIGIN },
+			payload: {
+				externalUserId,
+				response: makeRegistrationResponse(auth, {
+					challenge,
+					origin: WALLET_ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+
+	it("refuses registration options for a user with an open or filled import", async () => {
+		const openSlot = await opened(legacyAccount(), "moving-open");
+		const refused = await options("moving-open");
+		expect(refused.statusCode).toBe(409);
+		expect(refused.json().error).toBe("import-in-progress");
+
+		const { externalUserId } = await filledImport();
+		const filled = await options(externalUserId);
+		expect(filled.statusCode).toBe(409);
+		expect(filled.json().error).toBe("import-in-progress");
+		expect((await read(openSlot.id)).json().status).toBe("open");
+	});
+
+	it("refuses a registration whose options came before the import, so the import still completes", async () => {
+		const address = legacyAccount();
+		const externalUserId = `moving-late-${address.slice(2, 8)}`;
+		const early = await options(externalUserId);
+		expect(early.statusCode).toBe(200);
+		expect(early.json().kind).toBe("registration");
+
+		const slot = await opened(address, externalUserId);
+		const auth = createAuthenticator();
+		expect((await fill(slot.claimCode, auth)).statusCode).toBe(200);
+		const refused = await verifyRegistration(
+			externalUserId,
+			early.json().challenge,
+		);
+		expect(refused.statusCode).toBe(409);
+		expect(refused.json().error).toBe("import-in-progress");
+
+		runB2(address, keyHex(auth));
+		expect((await complete(slot.id)).statusCode).toBe(200);
+	});
+
+	it("registers again once the import has expired unfilled", async () => {
+		const slot = await opened(legacyAccount(), "moved-away");
+		await ctx.db
+			.update(walletImports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(walletImports.id, slot.id));
+		const res = await options("moved-away");
+		expect(res.statusCode).toBe(200);
+		expect(res.json().kind).toBe("registration");
+		expect(
+			(await verifyRegistration("moved-away", res.json().challenge)).statusCode,
+		).toBe(200);
+	});
+});
+
 describe("expiry", () => {
 	it("an open slot past its expiry is refused with 410", async () => {
 		const slot = await opened(legacyAccount());
@@ -617,16 +742,63 @@ describe("expiry", () => {
 		expect((await complete(slot.id)).statusCode).toBe(200);
 	});
 
-	it("a filled slot past its window is refused with 410", async () => {
+	it("a filled slot past its window stops claim and fill, but still completes once the chain shows the key as owner", async () => {
+		const { address, externalUserId, slot, auth, key } = await filledImport();
+		await ctx.db
+			.update(walletImports)
+			.set({ completableUntil: new Date(Date.now() - 1000) })
+			.where(eq(walletImports.id, slot.id));
+		expect((await read(slot.id)).json().status).toBe("expired");
+		const reclaimed = await claim(slot.claimCode);
+		expect(reclaimed.statusCode).toBe(410);
+		expect(reclaimed.json().error).toBe("import-expired");
+
+		// The chain check still decides, as within the window.
+		const early = await complete(slot.id);
+		expect(early.statusCode).toBe(409);
+		expect(early.json().error).toBe("import-not-upgraded");
+
+		runB2(address, key);
+		const done = await complete(slot.id);
+		expect(done.statusCode).toBe(200);
+		expect(done.json().walletAddress.toLowerCase()).toBe(address);
+		expect((await read(slot.id)).json().status).toBe("consumed");
+		const completed = (await auditOf(slot.id)).find(
+			(e) => e.action === "import-completed",
+		);
+		expect(completed?.detail).toMatchObject({ afterCompletionWindow: true });
+		const me = await signIn(auth, externalUserId);
+		expect(me.walletAddress.toLowerCase()).toBe(address);
+	});
+
+	it("a slot that expired before a passkey was deposited cannot be completed", async () => {
+		const address = legacyAccount();
+		const slot = await opened(address);
+		await ctx.db
+			.update(walletImports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(walletImports.id, slot.id));
+		runB2(address, null);
+		const res = await complete(slot.id);
+		expect(res.statusCode).toBe(410);
+		expect(res.json().error).toBe("import-expired");
+	});
+
+	it("housekeeping expires a filled slot past its window, which keeps its key and still completes", async () => {
 		const { address, slot, key } = await filledImport();
 		await ctx.db
 			.update(walletImports)
 			.set({ completableUntil: new Date(Date.now() - 1000) })
 			.where(eq(walletImports.id, slot.id));
+		expect(await expireWalletImports(ctx.db)).toBeGreaterThanOrEqual(1);
+		const [row] = await ctx.db
+			.select()
+			.from(walletImports)
+			.where(eq(walletImports.id, slot.id));
+		expect(row.status).toBe("expired");
+		expect(row.credentialId).not.toBeNull();
 		runB2(address, key);
-		const res = await complete(slot.id);
-		expect(res.statusCode).toBe(410);
-		expect(res.json().error).toBe("import-expired");
+		expect((await complete(slot.id)).statusCode).toBe(200);
 	});
 
 	it("housekeeping expires and audits slots nobody touches again", async () => {

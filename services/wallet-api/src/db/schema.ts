@@ -447,6 +447,8 @@ export const walletImports = pgTable(
 		publicKeyX: text("public_key_x"),
 		publicKeyY: text("public_key_y"),
 		transports: text("transports").array(),
+		/** Where the deposited passkey is stored (PS-1), copied to the credential at completion. */
+		...passkeyStorageColumns(),
 		createdAt: timestamp("created_at", { withTimezone: true })
 			.notNull()
 			.defaultNow(),

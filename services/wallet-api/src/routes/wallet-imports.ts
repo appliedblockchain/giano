@@ -1,7 +1,7 @@
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import {
@@ -33,6 +33,7 @@ import {
 	type ImportCheck,
 } from "../services/import-check.js";
 import type { Tx } from "../services/tenants.js";
+import { addedFromColumns } from "../services/user-agent.js";
 import { generateClaimCode, normaliseClaimCode } from "./wallet-management.js";
 import { coseToXY } from "./webauthn.js";
 
@@ -186,7 +187,11 @@ const CHECK_REFUSALS: Record<
 	},
 };
 
-/** Expires a slot whose deadline passed, recording it when observed (as pending additions do). */
+/**
+ * Expires a slot whose deadline passed, recording it when observed (as pending additions do).
+ * Expiry stops claim and fill. A filled slot that expires keeps its key and can still be completed
+ * (see the completion route), so a slow or late upgrade never strands the user.
+ */
 export async function expireIfDue(
 	db: Db,
 	slot: ImportRow,
@@ -494,7 +499,9 @@ export default async function walletImportRoutes(
 	/**
 	 * Binds the deposited passkey to the imported address: the LAST step, after the account's own
 	 * owner signed the upgrade and the owner addition. Nothing is taken on trust: the chain is read
-	 * here, and the binding happens only if it shows a Next Gen Giano wallet the key owns.
+	 * here, and the binding happens only if it shows a Next Gen Giano wallet the key owns. That
+	 * check, not the completion window, authorises it: a filled slot that has since expired still
+	 * completes.
 	 */
 	app.post(
 		"/v1/admin/wallet-imports/:id/complete",
@@ -545,7 +552,12 @@ export default async function walletImportRoutes(
 					"import-not-filled",
 					"no passkey has been created for this wallet import yet",
 				);
-			if (slot.status !== "filled") refuseNotOpen(slot);
+			// A filled slot past its completion window still completes: the owner may already have
+			// signed the irreversible upgrade, and the deposited key is then the user's only way back
+			// into Giano. The chain check below is what authorises the binding; expiry only stops
+			// claim and fill. A slot that expired unfilled holds no key and stays refused.
+			const afterWindow = slot.status === "expired" && !!slot.credentialId;
+			if (slot.status !== "filled" && !afterWindow) refuseNotOpen(slot);
 			const { credentialId, cosePublicKey, publicKeyX, publicKeyY } = slot;
 			if (!credentialId || !cosePublicKey || !publicKeyX || !publicKeyY)
 				throw new Error(`wallet import ${slot.id} is filled but holds no key`);
@@ -631,6 +643,11 @@ export default async function walletImportRoutes(
 						publicKeyX,
 						publicKeyY,
 						transports: slot.transports ?? [],
+						aaguid: slot.aaguid,
+						deviceType: slot.deviceType,
+						backedUp: slot.backedUp,
+						addedDevice: slot.addedDevice,
+						addedBrowser: slot.addedBrowser,
 						// BOUND to the imported address, which the chain just confirmed this key owns.
 						// Never derived from the key: that would name a different, empty account.
 						walletAddress: slot.walletAddress,
@@ -647,7 +664,8 @@ export default async function walletImportRoutes(
 					.where(
 						and(
 							eq(walletImports.id, slot.id),
-							eq(walletImports.status, "filled"),
+							// "expired" too: a filled slot may pass its window during this request.
+							inArray(walletImports.status, ["filled", "expired"]),
 						),
 					)
 					.returning({ id: walletImports.id });
@@ -662,6 +680,7 @@ export default async function walletImportRoutes(
 				// chain, the credential and the key with its fingerprint, so it stands on its own after
 				// `wallet_imports` is dropped.
 				await auditImport(tx, slot, "import-completed", "ok", {
+					...(afterWindow ? { afterCompletionWindow: true } : {}),
 					credentialId: inserted.credentialId,
 					publicKeyX,
 					publicKeyY,
@@ -849,6 +868,11 @@ export default async function walletImportRoutes(
 					publicKeyY: y,
 					transports:
 						info.credential.transports ?? response.response.transports ?? [],
+					// Where the passkey is stored (PS-1), for the credential completion creates.
+					aaguid: info.aaguid,
+					deviceType: info.credentialDeviceType,
+					backedUp: info.credentialBackedUp,
+					...addedFromColumns(request.headers["user-agent"]),
 				})
 				// Guarded re-check: two concurrent fills of one slot must not both win.
 				.where(

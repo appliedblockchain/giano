@@ -26,7 +26,8 @@ export async function pruneExpiredChallenges(db: Db): Promise<void> {
  * Marks wallet imports whose deadline passed as expired, and audits each: an open slot past its
  * expiry, or a filled one past its completion window. Claim, fill and complete also expire a slot
  * when they meet it, so this sweep only makes sure a slot nobody touches again is recorded as
- * expired. Idempotent: a slot already expired is skipped.
+ * expired. Idempotent: a slot already expired is skipped. It changes only the status and deletes
+ * nothing: an expired slot that was filled keeps its key and can still be completed.
  */
 export async function expireWalletImports(
 	db: Db,
