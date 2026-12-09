@@ -1971,7 +1971,7 @@ describe("request routing & events", () => {
 			},
 		});
 		await connect(provider);
-		await provider.request({
+		const prepared = (await provider.request({
 			method: "eth_prepareUserOperation",
 			params: [
 				[
@@ -1982,9 +1982,15 @@ describe("request routing & events", () => {
 					},
 				],
 			] as never,
-		});
+		})) as { maxFeePerGas: unknown; maxPriorityFeePerGas: unknown };
 		// the mock chain has no base fee, so the legacy gas price is read
 		expect(methods).toContain("eth_gasPrice");
+		// equal fees on a legacy chain: the EntryPoint then pays back exactly the gas price the
+		// bundler's legacy transaction pays, and the prefund is not doubled
+		expect(BigInt(prepared.maxFeePerGas as bigint)).toBe(parseGwei("1"));
+		expect(BigInt(prepared.maxPriorityFeePerGas as bigint)).toBe(
+			parseGwei("1"),
+		);
 	});
 
 	it("does not estimate fees for a request that carries both", async () => {

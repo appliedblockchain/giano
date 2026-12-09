@@ -126,7 +126,7 @@ export type CreateGianoProviderParams = {
 	 * prepared op carries fees, resolved per chain — fee levels differ between chains
 	 * by orders of magnitude, so one figure cannot serve them all. Defaults to the current
 	 * chain's own estimate (`eth_maxPriorityFeePerGas` and the latest base fee, or `eth_gasPrice`
-	 * on a chain without EIP-1559 fees).
+	 * as both fields on a chain without EIP-1559 fees).
 	 */
 	estimateFeesPerGas?: (
 		chainId: number,
@@ -321,9 +321,12 @@ export const createGianoProvider = (
 					await readClient.estimateFeesPerGas();
 				return { maxFeePerGas, maxPriorityFeePerGas };
 			} catch {
-				// a chain without EIP-1559 fees: fall back to the legacy gas price
+				// A chain without EIP-1559 fees: both fields are the legacy gas price. The bundler sends
+				// a legacy transaction at maxFeePerGas, and the EntryPoint pays back maxFeePerGas only
+				// when the two are equal (otherwise min(maxFee, basefee + priority), about the gas
+				// price): a larger maxFee would cost the bundler the difference, and double the prefund.
 				const gasPrice = await readClient.getGasPrice();
-				return { maxFeePerGas: gasPrice * 2n, maxPriorityFeePerGas: gasPrice };
+				return { maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice };
 			}
 		});
 
