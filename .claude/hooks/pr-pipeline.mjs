@@ -916,9 +916,34 @@ function changesWithTasks(pr, cwd) {
  * null (closed), `checks` the check list; either throws when `gh` fails, and the wait polls again,
  * up to MAX_GH_ERRORS failures in a row.
  */
+/**
+ * One CI wait per PR: the latest wait to start claims the PR, and an older one ends at its next poll.
+ * `claim` holds the claim (a file in the state dir; tests pass their own). Without one, every wait
+ * owns its PR.
+ */
+export function fileClaim(home, number) {
+	const file = join(stateDir(home), `${number}.ci-wait`);
+	const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const read = () => {
+		try {
+			return JSON.parse(readFileSync(file, "utf8"));
+		} catch {
+			return null;
+		}
+	};
+	return {
+		take: (sha) => writeFileSync(file, `${JSON.stringify({ id, sha })}\n`),
+		mine: () => (read()?.id ?? id) === id,
+		release: () => {
+			if (read()?.id === id) rmSync(file, { force: true });
+		},
+	};
+}
+const ownClaim = { take() {}, mine: () => true, release() {} };
+
 export async function ciWait({
 	number,
-	sha,
+	sha: pushed,
 	cwd,
 	now = Date.now,
 	poll = sleep,
@@ -927,8 +952,44 @@ export async function ciWait({
 	nudge,
 	finalizing,
 	isAncestor = gitIsAncestor(cwd),
+	claim = ownClaim,
 }) {
-	const started = now();
+	claim.take(pushed);
+	try {
+		return await watchCi({
+			number,
+			sha: pushed,
+			cwd,
+			now,
+			poll,
+			view,
+			checks,
+			nudge,
+			finalizing,
+			isAncestor,
+			claim,
+		});
+	} finally {
+		claim.release();
+	}
+}
+
+async function watchCi({
+	number,
+	sha: pushed,
+	cwd,
+	now,
+	poll,
+	view,
+	checks,
+	nudge,
+	finalizing,
+	isAncestor,
+	claim,
+}) {
+	let sha = pushed;
+	const started = now(); // the deadline runs from the first start, within the hook's timeout
+	let since = started; // the grace for GitHub to show the head and its checks
 	const getChecks = checks ?? (() => prChecks(number, cwd));
 	// A finalizing session waits for this wait's verdict, so it is told when there is none.
 	const stalled = (why) =>
@@ -941,6 +1002,9 @@ export async function ciWait({
 	let errors = 0;
 	while (now() - started < CI_DEADLINE_MS) {
 		await poll(POLL_MS);
+		// A newer wait for this PR (a later push, an `arm`) took over.
+		if (!claim.mine())
+			return { code: 0, message: `another wait watches PR #${number}` };
 		let pr;
 		let list;
 		try {
@@ -958,17 +1022,19 @@ export async function ciWait({
 			return { code: 0, message: "PR closed or opted out" };
 		if (pr.headRefOid !== sha) {
 			// GitHub may not show the push yet: an older head is lag, anything else is a newer push.
-			if (
-				isAncestor(pr.headRefOid, sha) &&
-				now() - started < NO_CHECKS_GRACE_MS
-			)
+			if (isAncestor(pr.headRefOid, sha) && now() - since < NO_CHECKS_GRACE_MS)
 				continue;
-			return { code: 0, message: `superseded by ${short(pr.headRefOid)}` };
+			// A newer push that no wait claimed (made outside this session, or an agent's push whose
+			// `arm` line was not run): watch it instead of ending without a word.
+			sha = pr.headRefOid;
+			since = now();
+			claim.take(sha);
+			continue;
 		}
 		const ci = ciState(list);
 		if (ci.state === "pending") continue;
 		if (ci.state === "none") {
-			if (now() - started < NO_CHECKS_GRACE_MS) continue;
+			if (now() - since < NO_CHECKS_GRACE_MS) continue;
 			return stalled("no CI checks were reported");
 		}
 		if (ci.state === "cancelled") {
@@ -1189,6 +1255,7 @@ async function onWait(input) {
 							number: pr.number,
 							sha,
 							cwd: home,
+							claim: fileClaim(home, pr.number),
 							nudge: nudgeFor(home),
 							finalizing: (n) =>
 								existsSync(join(stateDir(home), `${n}.finalizing`)),

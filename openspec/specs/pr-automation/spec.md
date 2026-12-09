@@ -26,7 +26,9 @@ Actions workflow.
 When Claude pushes to a branch that has an open PR, the pipeline SHALL wait for CI on the pushed commit without
 blocking the session. The wait SHALL be done by a script, without an agent. If CI passes, the pipeline SHALL stay
 silent. If CI fails, the pipeline SHALL start a background agent that diagnoses the failure and applies the
-fix-or-ask rule. A newer push to the same branch SHALL replace the wait for the older commit.
+fix-or-ask rule. There SHALL be one wait per PR: the latest wait to start owns the PR, and an older one SHALL end at its
+next poll. When the PR's head moves to a commit that no wait owns (a push made outside the session), the wait SHALL
+watch the new head instead of ending.
 
 #### Scenario: CI passes
 - **WHEN** Claude pushes a commit and every CI check on it passes
@@ -34,11 +36,15 @@ fix-or-ask rule. A newer push to the same branch SHALL replace the wait for the 
 
 #### Scenario: Lint failure
 - **WHEN** CI fails on the pushed commit because `pnpm lint` reports a formatting error in a changed file
-- **THEN** a background agent fixes it, commits, pushes to the PR branch, and reports the commit in one line
+- **THEN** a background agent fixes it, commits, asks before pushing to the PR branch, and reports the commit in one line
 
 #### Scenario: Superseded push
-- **WHEN** a second push lands on the branch before CI for the first one ends
-- **THEN** the wait for the first commit ends without waking the session
+- **WHEN** a second push through Claude lands on the branch before CI for the first one ends
+- **THEN** the wait for the first commit ends without waking the session, and the second push's wait watches the PR
+
+#### Scenario: Push from outside the session
+- **WHEN** the developer pushes from a terminal while a wait for an earlier commit is running
+- **THEN** that wait follows the new head, and wakes the session if its CI fails
 
 #### Scenario: Push inside a failed command
 - **WHEN** Claude runs `git push && npm test`, the push lands, and the tests fail, so the whole command fails

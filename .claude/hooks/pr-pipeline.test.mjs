@@ -25,6 +25,7 @@ import {
 	copilotReview,
 	copilotVerdict,
 	copilotWait,
+	fileClaim,
 	firstWake,
 	LOCK_TTL_MS,
 	lockLive,
@@ -686,17 +687,74 @@ describe("ciWait", () => {
 		assert.match(r.message, /- CI \/ Lint: https:\/\/x\/1/);
 		assert.match(r.message, /pr-ci-fixer/);
 	});
-	it("ends silently when a newer push supersedes the commit", async () => {
+	it("watches a newer head that no other wait claimed", async () => {
 		const c = clock();
+		const taken = [];
 		const r = await ciWait({
 			number: 7,
 			sha: SHA,
 			...c,
 			view: () => pr({ headRefOid: NEW }),
+			checks: () => [
+				{ bucket: "fail", name: "Lint", workflow: "CI", link: "l" },
+			],
+			isAncestor: () => false,
+			claim: { take: (sha) => taken.push(sha), mine: () => true, release() {} },
+		});
+		assert.equal(r.code, 2);
+		assert.match(r.message, /CI failed on PR #7 at bbbbbbbb/);
+		assert.deepEqual(taken, [SHA, NEW]);
+	});
+	it("ends quietly when a newer wait claimed the PR", async () => {
+		const c = clock();
+		let released = false;
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => assert.fail("no GitHub call once another wait owns the PR"),
 			checks: () => assert.fail(),
 			isAncestor: () => false,
+			claim: {
+				take() {},
+				mine: () => false,
+				release: () => {
+					released = true;
+				},
+			},
 		});
-		assert.deepEqual(r, { code: 0, message: "superseded by bbbbbbbb" });
+		assert.deepEqual(r, { code: 0, message: "another wait watches PR #7" });
+		assert.ok(released);
+	});
+	it("lets the newest of two waits for a PR own it, through the state file", async () => {
+		const { work } = repoWithRemote();
+		const older = fileClaim(work, 7);
+		const newer = fileClaim(work, 7);
+		older.take(SHA);
+		assert.ok(older.mine());
+		newer.take(NEW);
+		assert.ok(
+			!older.mine(),
+			"a newer wait stops the older one at its next poll",
+		);
+		assert.ok(newer.mine());
+		older.release(); // not the owner: leaves the claim
+		assert.ok(newer.mine());
+		const c = clock();
+		const r = await ciWait({
+			number: 7,
+			sha: SHA,
+			...c,
+			view: () => pr(),
+			checks: () => [{ bucket: "pass" }],
+			isAncestor: () => false,
+			claim: older,
+		});
+		assert.equal(r.code, 0, "the older wait re-claims at start, then finishes");
+		assert.ok(
+			fileClaim(work, 7).mine(),
+			"after it finished, the PR is unclaimed",
+		);
 	});
 	it("treats an older head as GitHub lag", async () => {
 		const c = clock();
