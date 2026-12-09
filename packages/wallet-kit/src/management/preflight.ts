@@ -61,9 +61,9 @@ export async function preflightManagementOnAnyChain({
 }: {
 	runtimes: WalletRuntimes;
 	walletAddress: `0x${string}`;
-}): Promise<SponsorshipPreflight> {
+}): Promise<ManagementPreflight> {
 	let refusal: Extract<SponsorshipPreflight, { state: "refused" }> | undefined;
-	let other: SponsorshipPreflight | undefined;
+	let other: ManagementPreflight | undefined;
 	for (const chainId of runtimes.servedChainIds) {
 		const result = await preflightManagement({
 			runtime: runtimes.runtimeFor(chainId),
