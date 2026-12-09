@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-# Runs in the DHI nginx runtime, which carries exactly sh, envsubst and jq (docs/abip-compliance.md,
-# SPA tool allow-list). Shell built-ins and those three only.
+# Runs in the DHI nginx Alpine runtime with envsubst and jq added (docs/abip-compliance.md, SPA
+# start-up tools). Shell built-ins, sh, envsubst and jq only: the base's busybox utilities go unused.
 
 # Runtime config injection: one published image serves every deployment, so nothing about which
 # chains or which paymasters this console administers is baked in at build time.

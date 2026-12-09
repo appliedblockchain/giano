@@ -548,17 +548,19 @@ own container is a separate question, and both answers are supported.
 | Best for | a handful of tenants; strong per-tenant isolation; self-hosting one tenant | many tenants; onboarding that scales without a deploy |
 
 Both rely on the same server-side tenancy: wallet-api resolves each request's tenant from `Origin`
-(ceremonies) or `Host` (`/.well-known/webauthn`), so nothing about tenant isolation in the database,
-policy, quotas or credentials differs between them.
+(ceremonies) or `Host` (`/.well-known/webauthn`, `/v1/tenant-config`), so nothing about tenant
+isolation in the database, policy, quotas or credentials differs between them.
 
-The shared topology has one caveat that matters, and it is the reason to choose deliberately rather
-than by default: `allowedDappOrigins` and `branding` reach the SPA from `/config.json`, which is
-rendered per **container**. Shared, they become the union of every tenant's values — so tenant A's
-dApp can complete the popup handshake against tenant B's wallet host, and every tenant shows one
-brand. wallet-api stores `allowed_dapp_origins` per tenant but does not currently serve it to the
-SPA or enforce it server-side. **Until it does, run the shared topology only where one tenant is
-live** (as `specs/DEV-INFRASTRUCTURE.md` §15.4 and R9 record for the dev environment), or run a
-container per tenant.
+In the shared topology, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet
+from wallet-api's `GET /v1/tenant-config`, resolved by the wallet host (the SPA calls it as
+`/api/v1/tenant-config`). They come from the tenant row a platform admin writes, so a change applies
+on the wallet's next load, with no restart. `/config.json` is rendered per **container**, and its
+`allowedDappOrigins` and `branding` apply only on a host that is no tenant (a 404). If the request
+fails in any other way, the wallet keeps the file's brand but accepts no dApp, so one tenant never
+gets another tenant's list. A shared container should still set `GIANO_ALLOWED_DAPP_ORIGINS` to
+`[]`. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api on the
+wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet enforce the
+allowlist server-side: the browser enforces it.
 
 ### 5.5b Bring-your-own wallet UI (per tenant)
 
@@ -661,8 +663,9 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_ENABLED` | Master switch. Off means the sponsorship routes 404 and nothing is signed |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | The production paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. **Required, no default** — it is what gates the signer below. Not `NODE_ENV`: a testnet deployment runs as a production build, and testnet is where a local key is allowed |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`** |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or (development and testnet only) a 32-byte hex key |
+| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee` |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept `SPONSORSHIP_SIGNER_KIND=local`. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or a 32-byte hex key for `local` (development and testnet, or production with `GIANO_KEY_CUSTODY=tee`) |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
@@ -1012,6 +1015,8 @@ P-256 passkey).
 - [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KIND=hsm`, backed by an AWS HSM key through
       [`evm-hsm-signer`](https://github.com/appliedblockchain/evm-hsm-signer) — a local key is refused
       for a production deployment class, and this key authorises spending against customer funds.
+      The one exception is a self-hosted wallet-api inside a measured TEE, where the operator creates
+      the key inside the TEE (`GIANO_KEY_CUSTODY=tee`, `GIANO_ENVIRONMENT=reference` only).
 - [ ] **`SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` calibrated for this chain.** Wallet management is
       sponsored whatever a tenant lists, so this cap is what bounds it. Sized for a passkey addition
       at this chain's fee levels — too tight refuses account recovery, too loose leaves a tenant's one

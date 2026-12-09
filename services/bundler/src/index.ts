@@ -1,5 +1,6 @@
 import { pino } from "pino";
 import { type BundlerConfig, ConfigError, loadConfig } from "./config.js";
+import { logSerializers } from "./log-serializers.js";
 import { createMetrics } from "./metrics.js";
 import { createChainRegistry } from "./registry.js";
 import { createRpcServer } from "./rpc.js";
@@ -16,6 +17,8 @@ try {
 const log = pino({
 	level: config.logLevel,
 	base: { service: "giano-bundler" },
+	// viem's errors carry calldata and the node's URL: log only their short message.
+	serializers: logSerializers,
 });
 for (const warning of config.warnings) log.warn(warning);
 

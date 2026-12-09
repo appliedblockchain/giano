@@ -65,11 +65,18 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, userop policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
-  has no console host, so it registers no platform route. Neither tenants nor platform admins are
-  configuration: both are rows.
+  has no console host, so it registers no platform route, unless you run your own console:
+  `GIANO_CONSOLE_DOMAIN` (its hostname, which becomes the sign-in domain) and
+  `GIANO_BOOTSTRAP_ADMINS` (comma-separated addresses), on both wallet-api and the init step. Any
+  other environment refuses them. Neither tenants nor platform admins are configuration: both are
+  rows. For a production class with a local sponsorship key inside a measured TEE, see
+  `GIANO_KEY_CUSTODY` in the sponsorship variables of `specs/DEVELOPER-GUIDE.md`.
 - **wallet-web** — `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`, `GIANO_RP_ID`,
-  `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array), `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS`
-  (default from the contracts registry). No node or bundler URL: the wallet uses wallet-api's
+  `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS` (default from the contracts registry). The
+  wallet reads the dApp allowlist and the brand name of the tenant that owns its host from
+  wallet-api's `/api/v1/tenant-config`: set them on the tenant in the console.
+  `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array, default `[]`) and `GIANO_BRAND_NAME` apply only on a
+  host that is no tenant. If that request fails, the wallet accepts no dApp. No node or bundler URL: the wallet uses wallet-api's
   `/api/v1/rpc/<chainId>` and `/api/v1/bundler/<chainId>` relays (`GIANO_RPC_URL` /
   `GIANO_BUNDLER_URL` exist only to dial them directly in development).
 - **bundler** (optional in-stack, `giano-bundler`) — `GIANO_CHAINS`, the same backend chain
@@ -77,6 +84,11 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   overrides, not `debug_traceCall`), and `BUNDLER_EXECUTOR_PRIVATE_KEYS` (from a secret, funded on
   every chain served). One process serves every chain at `POST /<chainId>`; a multi-chain wallet-api
   points `BUNDLER_BASE_URL` at it. The old `BUNDLER_RPC_URL` and `ALTO_*` variables are refused.
+  `bundler.lookupRpcUrl` moves `eth_getUserOperationReceipt` and `eth_getUserOperationByHash` to
+  another RPC. These two answer anyone, so give them an RPC users may read through when submission
+  uses one they may not. On Silent Data that is the public RPC, and there the by-hash lookup
+  answers null. The bundler checks at start-up that the lookup RPC serves the same chain, and waits
+  until it does (see `packages/contracts/chains.ts`).
 
 `ENTRYPOINT_ADDRESS`/`FACTORY_ADDRESS` default from
 `@appliedblockchain/giano-contracts` for known chains; set them explicitly for others.
@@ -110,10 +122,19 @@ keys kept in 1Password (`docs/key-ceremony.md`) and are never given to a client 
 Adopting a new chain is a request to Applied Blockchain; the Job fails on a chain where a contract is
 missing.
 
+**Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
+chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
+on the deployer (`core --self-hosted`). That key becomes the chain's deployer for the run, so its
+own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
+be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet
+addresses exist only on your deployment. Then `timelock` and `handoff` (`deploy:cli`, with the same
+`--record-dir`) hand the paymaster's timelocked roles to your timelock. They take the contracts from
+the record, so they need no flag.
+
 ## 6. Tenants
 
-Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins, in the
-paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
+Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins (on a
+`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in the paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
 The platform admins are rows too: the init step bootstraps an environment's first platform admins
 into an empty table, and from then on they add and remove each other in the console's Admins tab.
 wallet-api boots with no tenants. Each tenant carries its `walletOrigin` (host = RP ID),
@@ -154,25 +175,73 @@ contract; the operator runbook is in
 2. **Fund the balance.** `GET /v1/admin/sponsorship/balance` with the tenant's admin key returns the
    paymaster address and the exact call (`depositFor(<tenantId>)`). A bare transfer to the paymaster
    is rejected — funds must be attributable to one tenant, and a plain transfer carries no tenant.
-3. **Say what to sponsor.** `PUT /v1/admin/sponsorship`. Until this is written the tenant sponsors
-   nothing; that is the intended default, not a fault.
+3. **Switch sponsorship on.** `PUT /v1/admin/sponsorship` holds the settings. Until they are
+   written the tenant sponsors nothing; that is the intended default, not a fault.
+4. **Say which contracts to sponsor.** `POST /v1/admin/sponsorship/rules`, once per contract.
+   Until a rule is active the tenant sponsors nothing, wallet management included.
 
 ```json
 {
   "enabled": true,
   "maxCostPerTxWei": "500000000000000000",
-  "allowlist": [
-    { "contract": "0xYourToken", "functions": ["transfer(address,uint256)"] },
-    { "contract": "0xYourGame", "functions": "all" }
-  ],
   "lowBalanceThresholdWei": "1000000000000000000"
 }
 ```
 
+```json
+{ "contract": "0xYourToken", "functions": ["transfer(address,uint256)"] }
+```
+
+`GET /v1/admin/sponsorship` returns a `version`, also as an `ETag`. Send it back as
+`If-Match: "3"` on a `PUT` or `PATCH`: a write from a stale version is refused with `412`, with the
+current version, so a concurrent edit is never lost. A write without `If-Match` is still accepted,
+and is deprecated.
+
 There is deliberately no way to express "any contract". `functions: "all"` covers allowing a
 contract without enumerating its ABI. Function signatures are normalised to selectors on write, so
-either form works. An invalid rule set is rejected with per-path messages and **not stored** — it is
-never interpreted permissively.
+either form works. An invalid rule or setting is rejected with per-path messages and **not stored**
+— it is never interpreted permissively.
+
+**Rules, one at a time.** Each rule is a record with an `id`, and a contract has at most one active
+rule:
+
+| Endpoint | Does |
+| --- | --- |
+| `POST /v1/admin/sponsorship/rules` | Creates a rule: `201`. `409 duplicate-contract` when the contract already has an active rule, `409 rule-limit-reached` at the limit (`SPONSORSHIP_MAX_RULES_PER_CHAIN` active rules per chain, 1000 by default) |
+| `GET /v1/admin/sponsorship/rules` | Active rules, newest first, a page at a time (`cursor`, `limit`); filters `contract`, `clientReference`, `includeExpired=true` |
+| `GET` / `PATCH` / `DELETE /v1/admin/sponsorship/rules/:id` | Reads one rule; changes its `functions` or `expiresAt` (`null` removes the expiry); removes it |
+| `GET /v1/admin/sponsorship/rules/events` | Who created, changed or removed which rule, and when |
+
+A rule may carry a `clientReference` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`), such as
+the id of the payment it is for. A create that repeats a reference returns the existing rule with
+`200` when it describes the same rule, and `409 client-reference-conflict` when it does not, so a
+retried request never adds a second rule. A rule may also carry an `expiresAt`: after that time it
+allows nothing, does not count toward the limit, and is removed.
+
+**Contracts you deploy at run time.** When your app deploys a contract per payment or per group,
+at an address you can predict (`CREATE2`, or a factory's `cloneDeterministic`), create the rule
+for the predicted address **before** the deployment, with a `clientReference` and an `expiresAt`.
+The user's first call to the new contract is then sponsored with no delay. Allow the factory too,
+with its own rule, so the deployment itself is sponsored:
+
+```json
+{
+  "contract": "0xPredictedEscrow",
+  "functions": ["confirm()", "release()"],
+  "clientReference": "milestone-42",
+  "expiresAt": "2027-01-31T00:00:00Z"
+}
+```
+
+If the factory lets anyone deploy, bind the salt to the caller (the factory hashes `msg.sender`
+into it), or check what was deployed before relying on the rule: otherwise someone else can deploy
+first at the predicted address, with their own initial state, and your rule sponsors calls to
+it.
+
+**Deprecated: `allowlist` in the settings.** For one minor release, `PUT` and `PATCH
+/v1/admin/sponsorship` still accept an `allowlist` array, and `GET` still returns one. It covers
+the rules with neither a `clientReference` nor an `expiresAt`: a write replaces exactly those
+rules, and refuses a contract that already has another kind of rule. Move to the rules endpoints.
 
 **Wallet management is sponsored, and you do not configure it.** Transactions the wallet makes to
 itself to add or remove an owner (a passkey or an address), for example during recovery, are covered
@@ -292,7 +361,7 @@ carrying the block height they were computed at, so the figures can be reproduce
 | --- | --- |
 | `GET /v1/admin/sponsorship/balance` | Balance, outstanding reservations, available, deficit, the fee in force, and where to fund |
 | `GET /v1/admin/sponsorship/spend` | Every settled transaction with gas, fee and overhead separately, each traceable to a `Sponsored` event |
-| `GET /v1/admin/sponsorship/decisions` | Every decision, refusals included, with the rule-by-rule results — this is what answers "why did my user see a refusal?" |
+| `GET /v1/admin/sponsorship/decisions` | Every decision, refusals included, with the rule-by-rule results and the ids of the rules that allowed it (`ruleIds`) — this is what answers "why did my user see a refusal?" |
 
 ### 7.4 Custody: the honest limits
 
@@ -407,6 +476,7 @@ with no session uses, and which authorise nothing):
 | `GET /v1/wallet/pending-additions/:id` | Poll the slot for the deposited public key (to display and compare its fingerprint, WM-20) |
 | `POST /v1/wallet/pending-additions/:id/complete` | Bind the deposited credential to the wallet, *after* the owner change confirmed on-chain (WM-15) |
 | `POST /v1/wallet/pending-additions/:id/decline` | Abandon the slot; a declined fingerprint is counted and alertable (WM-52) |
+| `POST /v1/wallet/pending-additions/unsaved` | Of the public keys named, the ones deposited and never bound to the wallet, so a passkey added on-chain whose save failed can be saved later from the owner list |
 | `POST /v1/wallet/pending-additions/claim` (no session) | Resolve a claim code to a registration challenge for the new device |
 | `POST /v1/wallet/pending-additions/claim/fill` (no session) | Deposit the new device's credential into the slot — inert until signed for |
 | `POST /v1/wallet/owner-events` | Audit an owner change the registry has no row for (an externally-owned account) |
@@ -416,6 +486,77 @@ The full request/response shapes are in the OpenAPI document (`/docs`), and
 `addOwner*`/`removeOwnerAtIndex` encoders, `createWalletManagementApi`) is the reference client.
 In practice you rarely drive these endpoints by hand: the wallet SDK below packages the whole
 management flow as a headless controller, and both Giano wallet UIs are built on it.
+
+### Member invites (security level 1)
+
+Adding a passkey is a real-time ceremony by default (level 0): the user's two devices are online
+together and the user compares a fingerprint on both. An organisation whose wallet is shared by its
+team cannot always do that: a member registers with your app, and the wallet's admin may not be
+reachable for days. Member invites (level 1) let the admin invite the member from your app, and
+approve the member's passkey later. A Giano platform admin turns them on for your tenant on request
+(`memberInvites`); they are off otherwise.
+
+**The flow:**
+
+1. Your app asks the signed-in admin to invite a member, from a user gesture:
+
+   ```ts
+   const { inviteUrl, expiresAt } = await provider.inviteMember({
+     label: "Maria (maria@example.com)", // display only: what the admin sees
+   });
+   ```
+
+   The wallet shows the admin your origin and the label, with what approving means. On confirm, it
+   resolves with the link. It rejects with `4200` (`data.reason: "invites-not-enabled"`) when your
+   tenant does not allow invites, `4001` when the admin declines, `4100` when your app is not
+   connected or the wallet is signed out, and `-32602` when the label is not 1 to 120 characters of
+   text without control or formatting characters.
+2. **Your app delivers `inviteUrl` to the member**, for example by email. It is
+   `https://<wallet origin>/#invite=<token>`. The token alone identifies the invite, on your wallet
+   origin only, and it is single-use. Treat it like a password-reset link: send it to the member
+   only, do not log it, and do not pass it to analytics. The passkey must be created on the wallet
+   origin, so if your email links to a page of your own, that page must send the member on to
+   `inviteUrl` with the fragment intact, and carry the token in a fragment itself, never in the
+   query string (`https://app/go?to=<inviteUrl>` puts it in server logs and the `Referer` header).
+   Keep analytics and third-party scripts off that page: they can read `location.href`, fragment
+   included. Your backend, your email provider and its logs hold the token until it is used, so
+   keep them to the access you give password-reset links.
+3. The member opens the link and creates a passkey. It stays inert: not an owner, not able to sign
+   in. Their screen shows its fingerprint and that it waits for the admin. The device that created
+   the passkey remembers the invite, so the member can close the page and open the link again
+   later on that device. Opened anywhere else, a link already used says so, and tells the member to
+   warn the admin.
+4. The next time the admin opens Manage, they see the member under **Pending members**, with your
+   label, the device, browser and passkey provider it was set up on, and its fingerprint. Approving
+   signs `addOwnerPublicKey` with the admin's passkey on every network, sponsored as wallet
+   management. The admin can also decline it, or cancel an invite no one has used.
+5. The member signs in with their passkey, to the admin's wallet.
+
+**What your app learns:** the link and its expiry. Not the owner set and not the names. Holding the
+token, your app can also read the invite's state (`open`, `waiting`, `approved`, `declined` or
+`expired`) from `POST /v1/wallet/pending-additions/invite/status`, as the member's screen does.
+
+**Identity:** an approved member's passkey is a credential of the wallet's user, so `/v1/me`
+returns that user's `externalUserId` for every member. The member's passkey is named after your
+label, which is how members of one wallet are told apart.
+
+**The risk you accept.** At level 1 the admin approves without the live fingerprint comparison of
+level 0. Whoever uses an invite link before the member, for example from a forwarded email or a
+compromised inbox, puts their own passkey in front of the admin, and becomes an owner with full
+control of the wallet if the admin approves it. Mitigations: invites are single-use (the real
+member, opening a link someone else used, is told so and asked to warn the admin), expire, can be
+cancelled, and show the device and fingerprint at approval. An invite no one used expires after
+your tenant's lifetime (7 days by default). Once a passkey is set up, the deadline restarts, so a
+member can wait up to twice the lifetime for approval. Removing a passkey or revoking the admin's
+sessions closes the admin's open invites. Tell your admins to confirm the fingerprint with the
+member by another channel, such as a call, before approving.
+
+**For a bring-your-own wallet**, the same steps are `POST /v1/wallet/pending-additions` with
+`{ kind: "invite", label }`, `GET /v1/wallet/pending-additions?kind=invite`, the claim and fill
+endpoints with `{ inviteToken }`, `POST /v1/wallet/pending-additions/invite/status`, and the
+existing complete and decline endpoints. wallet-kit packages them: the host answers
+`giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
+`cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`.
 
 ### Transaction descriptions on the review screen
 

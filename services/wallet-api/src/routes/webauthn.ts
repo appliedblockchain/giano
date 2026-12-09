@@ -11,7 +11,7 @@ import {
 	decodeClientDataJSON,
 	decodeCredentialPublicKey,
 } from "@simplewebauthn/server/helpers";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Hex } from "viem";
@@ -24,6 +24,7 @@ import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
 import type { SessionService } from "../services/sessions.js";
+import { addedFromColumns } from "../services/user-agent.js";
 import { computeWalletAddress } from "../services/wallet-address.js";
 
 const registrationResponseSchema = z
@@ -186,6 +187,13 @@ export default async function webauthnRoutes(
 					kind: z
 						.enum(["auto", "registration", "authentication"])
 						.default("auto"),
+					/**
+					 * A sign-in with whichever passkey the device holds for this RP. The challenge is
+					 * bound to no user, so any credential of the tenant can answer it, and the server
+					 * finds the user from the credential. Only with kind 'authentication'. The response
+					 * lists no credential ids and says nothing about externalUserId.
+					 */
+					discoverable: z.boolean().default(false),
 				}),
 				response: {
 					200: z.object({
@@ -195,6 +203,8 @@ export default async function webauthnRoutes(
 						userExists: z.boolean(),
 						credentialIds: z.array(z.string()),
 					}),
+					/** `discoverable-needs-authentication`: a discoverable challenge is for sign-in only. */
+					400: errorResponseSchema,
 					401: errorResponseSchema,
 					403: errorResponseSchema,
 					409: errorResponseSchema,
@@ -213,7 +223,32 @@ export default async function webauthnRoutes(
 					});
 				}
 			}
-			const { externalUserId, kind } = request.body;
+			const { externalUserId, kind, discoverable } = request.body;
+			if (discoverable) {
+				if (kind !== "authentication") {
+					throw new ApiError(
+						400,
+						"discoverable-needs-authentication",
+						"a discoverable challenge is for sign-in only: send kind 'authentication'",
+					);
+				}
+				// A device can hold a passkey for a user other than the one it last knew: a passkey
+				// added from another device (WM-18), or a returning user on a fresh browser. A
+				// challenge bound to the device's user would refuse that passkey (C3). An unbound one
+				// lets the passkey identify its own user, which is all possession proves anyway.
+				const challenge = await challenges.issue(
+					"authentication",
+					null,
+					tenant.id,
+				);
+				return {
+					kind: "authentication" as const,
+					challenge,
+					rpId: tenant.rpId,
+					userExists: false,
+					credentialIds: [],
+				};
+			}
 			const user = await db.query.users.findFirst({
 				where: and(
 					eq(users.tenantId, tenant.id),
@@ -232,6 +267,9 @@ export default async function webauthnRoutes(
 								isNull(credentials.removedAt),
 							),
 						)
+						// A fixed order, oldest first. Without it, Postgres returns rows in storage
+						// order, which changes as rows are updated.
+						.orderBy(asc(credentials.createdAt), asc(credentials.id))
 				: [];
 			const resolvedKind =
 				kind === "auto"
@@ -452,6 +490,11 @@ export default async function webauthnRoutes(
 						counter: BigInt(info.credential.counter),
 						transports:
 							info.credential.transports ?? response.response.transports ?? [],
+						// Where the passkey is stored (PS-1). Display only, never authority.
+						aaguid: info.aaguid,
+						deviceType: info.credentialDeviceType,
+						backedUp: info.credentialBackedUp,
+						...addedFromColumns(request.headers["user-agent"]),
 						walletAddress,
 						// WM-08: persisted as the credential's initial name rather than dropped. A name is
 						// a local label only — never an input to any decision (WM-11).
@@ -639,10 +682,22 @@ export default async function webauthnRoutes(
 					"authenticator counter regressed — possible cloned credential",
 				);
 			}
-			if (newCounter > credential.counter) {
+			// The counter moves forward, and the backup flags follow the authenticator: a passkey can
+			// start or stop syncing after it was registered (PS-1, display only).
+			const { credentialDeviceType, credentialBackedUp } =
+				verification.authenticationInfo;
+			if (
+				newCounter > credential.counter ||
+				credential.deviceType !== credentialDeviceType ||
+				credential.backedUp !== credentialBackedUp
+			) {
 				await db
 					.update(credentials)
-					.set({ counter: newCounter })
+					.set({
+						...(newCounter > credential.counter ? { counter: newCounter } : {}),
+						deviceType: credentialDeviceType,
+						backedUp: credentialBackedUp,
+					})
 					.where(eq(credentials.id, credential.id));
 			}
 

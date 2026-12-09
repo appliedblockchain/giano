@@ -1,6 +1,6 @@
 {
 	"name": "@appliedblockchain/giano-wallet-transport",
-	"version": "7.2.2",
+	"version": "8.0.0",
 	"description": "JSON-RPC-over-postMessage popup transport between dApps and the Giano wallet origin",
 	"license": "MIT",
 	"repository": {
@@ -29,6 +29,7 @@
 		"dist"
 	],
 	"publishConfig": {
+		"@appliedblockchain:registry": "https://npm.pkg.github.com",
 		"registry": "https://npm.pkg.github.com",
 		"access": "restricted"
 	},

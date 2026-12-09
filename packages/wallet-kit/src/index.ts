@@ -19,6 +19,12 @@ export type {
 	UnknownReason,
 	UnknownTransaction,
 } from "@appliedblockchain/giano-tx-describe";
+// ── the wallet-management controller (WK-16…WK-21) ──
+/** Where a passkey is stored (PS-1), as wallet-api reports it on each owner row. */
+export type {
+	PasskeyAddedFrom,
+	PasskeyStorage,
+} from "@appliedblockchain/giano-wallet-core";
 // ── the error shapes and reason codes a client keys behaviour off (spec §9, WK-15), and the
 // exact bytes a personal_sign / eth_sign request signs, for the consent screen ──
 export {
@@ -37,6 +43,7 @@ export {
 	type RawWalletConfig,
 	type ResolveWalletConfigOptions,
 	resolveWalletConfig,
+	type TenantWalletConfig,
 	type WalletChainConfig,
 	type WalletConfig,
 } from "./config";
@@ -49,30 +56,46 @@ export {
 export {
 	type CreateWalletHostOptions,
 	createWalletHost,
+	INVITES_NOT_ENABLED_REASON,
 	type WalletHost,
 } from "./host";
+// ── the link a member opens to join a wallet they were invited to (openspec member-invites) ──
+export { inviteTokenFromUrl, inviteUrl } from "./invites";
 export type {
 	ChainProgress,
 	ChainStepState,
 } from "./management/apply-owner-change";
-// ── the wallet-management controller (WK-16…WK-21) ──
 export {
 	type AddressInputError,
 	type CreateManagementControllerOptions,
 	createManagementController,
+	FINAL_JOIN_CODES,
+	INVITE_APPROVAL_WARNING,
 	type ManagementChainStatus,
 	type ManagementController,
 	type ManagementFlow,
 	type ManagementNotice,
 	type ManagementState,
 	type OwnerRow,
+	type PendingInviteRow,
 	type SponsorshipRefusal,
 } from "./management/controller";
+// ── the link a second device opens to join a wallet (PS-2) ──
+export { claimCodeFromUrl, pairingUrl } from "./pairing";
+export {
+	forgetPasskeyOnDevice,
+	hasPasskeyOnDevice,
+	markJoiningPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+} from "./passkey-on-device";
 // ── how a consent screen shows a personal_sign / eth_sign message ──
 export {
 	describePersonalMessage,
 	type PersonalMessageDisplay,
 } from "./personal-message";
+// ── how a connect signs in, and what the device remembers about its passkeys ──
+export type { ConnectOffer, ConsentDecision } from "./requests";
 export { type PendingRequest, type RequestStore, toRpcError } from "./requests";
 // ── runtimes (WK-01…WK-05) ──
 export {

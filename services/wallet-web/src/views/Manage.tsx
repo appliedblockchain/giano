@@ -3,13 +3,20 @@ import type {
 	ManagementNotice,
 	OwnerRow,
 } from "@appliedblockchain/giano-wallet-kit";
+import {
+	claimCodeFromUrl,
+	inviteTokenFromUrl,
+	type PendingInviteRow,
+} from "@appliedblockchain/giano-wallet-kit";
 import { useManagement } from "@appliedblockchain/giano-wallet-kit/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddFlow, type AddVariant } from "./manage/AddFlow";
 import { AddressFlow } from "./manage/AddressFlow";
 import { ClaimFlow } from "./manage/ClaimFlow";
+import { InviteFlow } from "./manage/InviteFlow";
+import { JoinFlow } from "./manage/JoinFlow";
 import { RemoveFlow } from "./manage/RemoveFlow";
-import { RefusalNotice } from "./manage/shared";
+import { addedFromLabel, RefusalNotice } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
 
 /**
@@ -28,6 +35,31 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 	// Which entry point started the add flow is a copy decision, so it lives in the view.
 	const [addVariant, setAddVariant] = useState<AddVariant>("this-device");
 
+	// PS-2: a pairing link (a scanned QR code) opens the wallet origin with the claim code in its
+	// fragment. Start the claim with it filled in; the user still continues before a passkey is made.
+	// Only on the wallet origin's own page, never in an application's popup.
+	const claimedFromLink = useRef(false);
+	useEffect(() => {
+		if (claimedFromLink.current || onClose) return;
+		const code = claimCodeFromUrl(window.location.href);
+		// A member invite's link (openspec member-invites): the token routes this device to it. A
+		// link whose token does not parse (a mail client added a character) still opens the join
+		// flow, which says the link is not valid instead of showing the plain sign-in page.
+		const inviteToken =
+			inviteTokenFromUrl(window.location.href) ??
+			(/[#&]invite=/.test(window.location.hash) ? "" : null);
+		if (!code && inviteToken === null) return;
+		claimedFromLink.current = true;
+		// The code or token has done its job: keep it out of the address bar and the history.
+		window.history.replaceState(
+			null,
+			"",
+			window.location.pathname + window.location.search,
+		);
+		if (inviteToken !== null) actions.joinFromInvite(inviteToken);
+		else if (code) actions.startClaimOnThisDevice(code);
+	}, [actions, onClose]);
+
 	// ── Active flow ──────────────────────────────────────────────────────────────────
 	if (flow) {
 		if (flow.type === "add")
@@ -45,6 +77,9 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 			return <RemoveFlow flow={flow} state={state} actions={actions} />;
 		if (flow.type === "claim")
 			return <ClaimFlow flow={flow} actions={actions} />;
+		if (flow.type === "invite")
+			return <InviteFlow flow={flow} actions={actions} />;
+		if (flow.type === "join") return <JoinFlow flow={flow} actions={actions} />;
 		// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
 		return (
 			<>
@@ -92,19 +127,20 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					</button>
 					<button
 						type="button"
-						onClick={() => void actions.signInWithExistingPasskey()}
-						disabled={state.busy}
-						data-testid="manage-sign-in-existing"
-					>
-						Use a passkey created on another device
-					</button>
-					<button
-						type="button"
 						onClick={() => actions.startClaimOnThisDevice()}
 						disabled={state.busy}
 						data-testid="manage-claim-entry"
 					>
 						Add this device to an existing wallet
+					</button>
+					{/* Sign-in uses a passkey the device holds; a new user creates their wallet here. */}
+					<button
+						type="button"
+						onClick={() => void actions.createWallet()}
+						disabled={state.busy}
+						data-testid="manage-create-wallet"
+					>
+						Create a new wallet
 					</button>
 					{onClose ? (
 						<button type="button" onClick={onClose}>
@@ -123,9 +159,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				<h2>Wallet</h2>
 				{state.walletAddress ? (
 					<>
-						<div className="kv">
+						{/* The address on a line of its own, so it breaks only where it must. */}
+						<div className="wallet-address">
 							<span className="k">Address</span>
-							<span className="v" data-testid="settings-address">
+							<span className="address" data-testid="settings-address">
 								{state.walletAddress}
 							</span>
 						</div>
@@ -136,15 +173,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 								data-testid={`settings-chain-${row.chainId}`}
 							>
 								<span className="k">
-									{row.chainName} ({row.chainId})
+									{row.chainName}{" "}
+									<span className="chain-id">{row.chainId}</span>
 								</span>
-								<span className="v">
-									{row.deployed === null
-										? "unreachable"
-										: row.deployed
-											? `deployed · ${row.owners} owner(s)`
-											: "deploys with your first transaction"}
-								</span>
+								<span className="v plain">{chainStatus(row)}</span>
 							</div>
 						))}
 					</>
@@ -170,6 +202,21 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				</div>
 			) : null}
 
+			{state.unsavedUnknown ? (
+				<div className="card" data-testid="manage-unsaved-unknown">
+					<p>
+						We could not check for passkeys that were added but not saved, so a
+						passkey shown as added outside this app may be one. Try again to
+						check.
+					</p>
+					<div className="actions">
+						<button type="button" onClick={() => void actions.load()}>
+							Try again
+						</button>
+					</div>
+				</div>
+			) : null}
+
 			{state.view === "unreadable" ? (
 				// WM-05: the set could not be read anywhere — say so; never render an empty list.
 				<div className="card" data-testid="manage-unreadable">
@@ -189,22 +236,23 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 
 			{state.walletAddress && state.view === "set" && (
 				<div className="card">
-					<h2>Who can act on this wallet</h2>
+					<h2>Who can use this wallet</h2>
+					{/* WM-06: the list is the one read from this network. */}
 					{state.chains.length > 1 && state.referenceChainName ? (
-						<p>
-							As recorded on {state.referenceChainName} — an owner change
-							applies per network.
-						</p>
+						<p className="owner-meta">Read from {state.referenceChainName}.</p>
 					) : null}
-					{state.owners.map((row) => (
-						<OwnerRowView
-							key={row.ownerBytes}
-							row={row}
-							actions={actions}
-							canRemove={state.owners.length > 1}
-							onRemove={() => actions.startRemove(row)}
-						/>
-					))}
+					{/* Wrapped, so the last owner row is the last child whatever follows the list. */}
+					<div className="owner-list">
+						{state.owners.map((row) => (
+							<OwnerRowView
+								key={row.ownerBytes}
+								row={row}
+								actions={actions}
+								canRemove={state.owners.length > 1}
+								onRemove={() => actions.startRemove(row)}
+							/>
+						))}
+					</div>
 					{state.owners.length === 1 ? (
 						<p data-testid="manage-last-owner-note">
 							This is the only credential that can act on the wallet, so it
@@ -219,7 +267,9 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							data-testid="manage-stray-credential"
 						>
 							<span className="k">
+								{/* A passkey has no stored name until the user gives one: show its device first. */}
 								{stray.name ??
+									addedFromLabel(stray) ??
 									`${(stray.credentialId ?? stray.fingerprint).slice(0, 12)}…`}
 							</span>
 							<span className="v">
@@ -237,6 +287,10 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					) : null}
 				</div>
 			)}
+
+			{state.walletAddress && state.pendingInvites.length > 0 ? (
+				<PendingMembers invites={state.pendingInvites} actions={actions} />
+			) : null}
 
 			{state.walletAddress && (
 				<div className="card">
@@ -318,6 +372,121 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 	);
 }
 
+/**
+ * The member invites waiting on this admin (openspec member-invites): ones a member has set up a
+ * passkey for, to review and approve or decline, and ones no one has used yet, to cancel.
+ */
+function PendingMembers({
+	invites,
+	actions,
+}: {
+	invites: PendingInviteRow[];
+	actions: ManagementController;
+}) {
+	return (
+		<div className="card" data-testid="manage-pending-members">
+			<h2>Pending members</h2>
+			{invites.map((invite) => (
+				<PendingMemberRow key={invite.id} invite={invite} actions={actions} />
+			))}
+		</div>
+	);
+}
+
+/**
+ * One pending member. Cancelling spends the invite's token for good, and is how an admin stops a
+ * leaked link, so it asks first, shows when it runs, and says when it did not work.
+ */
+function PendingMemberRow({
+	invite,
+	actions,
+}: {
+	invite: PendingInviteRow;
+	actions: ManagementController;
+}) {
+	const [confirming, setConfirming] = useState(false);
+	const [cancelling, setCancelling] = useState(false);
+	const [cancelFailed, setCancelFailed] = useState(false);
+	const cancel = async () => {
+		setCancelling(true);
+		setCancelFailed(false);
+		try {
+			if (!(await actions.cancelInvite(invite.id))) setCancelFailed(true);
+			else setConfirming(false);
+		} finally {
+			setCancelling(false);
+		}
+	};
+	return (
+		<div
+			className="owner-row"
+			data-testid="manage-pending-member"
+			data-status={invite.status}
+		>
+			<div className="owner-head">
+				<span className="owner-name">{invite.label}</span>
+				<span className="owner-badge">
+					{invite.status === "filled" ? "Waiting for you" : "Invited"}
+				</span>
+			</div>
+			<div className="owner-meta">
+				{invite.status === "filled"
+					? `Passkey set up${addedFromLabel(invite) ? ` on ${addedFromLabel(invite)}` : ""}. Review it before you approve.`
+					: `Not used yet. Expires ${new Date(invite.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`}
+			</div>
+			<div className="actions">
+				{invite.status === "filled" ? (
+					<button
+						type="button"
+						className="primary"
+						onClick={() => actions.startApproveInvite(invite.id)}
+						data-testid="manage-review-member"
+					>
+						Review
+					</button>
+				) : confirming ? (
+					<>
+						<span className="owner-meta">
+							Cancel this invite? Its link stops working for good.
+						</span>
+						<button
+							type="button"
+							className="link"
+							onClick={() => setConfirming(false)}
+							disabled={cancelling}
+						>
+							Keep it
+						</button>
+						<button
+							type="button"
+							className="link danger"
+							onClick={() => void cancel()}
+							disabled={cancelling}
+							data-testid="manage-cancel-invite-confirm"
+						>
+							{cancelling ? "Cancelling…" : "Cancel invite"}
+						</button>
+					</>
+				) : (
+					<button
+						type="button"
+						className="link"
+						onClick={() => setConfirming(true)}
+						data-testid="manage-cancel-invite"
+					>
+						Cancel invite
+					</button>
+				)}
+			</div>
+			{cancelFailed ? (
+				<div className="error" data-testid="manage-cancel-invite-error">
+					The invite was not cancelled, so its link still works. Try again.
+				</div>
+			) : null}
+		</div>
+	);
+}
+
 /** Why the user is looking at sign-in (G5), in words. */
 const NOTICES: Record<ManagementNotice, string> = {
 	"session-ended": "Your session ended. Sign in again.",
@@ -343,129 +512,241 @@ function OwnerRowView({
 
 	useEffect(() => setName(row.name ?? ""), [row.name]);
 
+	const [renameFailed, setRenameFailed] = useState(false);
+	// The same box names a passkey whose save failed, as it is saved: the name typed before the
+	// save failed is filled in.
+	const editable = !!row.credentialId || row.unsaved;
 	const saveName = async () => {
-		if (!row.credentialId) return;
+		if (!editable) return;
 		setSaving(true);
+		setRenameFailed(false);
 		try {
-			await actions.rename(row.credentialId, name.trim() || null);
-			setRenaming(false);
+			const typed = name.trim() || null;
+			const ok = row.unsaved
+				? await actions.saveUnsaved(row, typed)
+				: await actions.rename(row.credentialId as string, typed);
+			// The box stays open, with the name typed, when it was not saved.
+			if (ok) {
+				setRenaming(false);
+			} else {
+				setRenameFailed(true);
+			}
 		} finally {
 			setSaving(false);
 		}
 	};
 
-	// WM-03/WM-09: identifiable without a name — kind, fingerprint, creation date, transports.
+	// WM-03/WM-09: identifiable without a name — the device it was added on, where it is stored,
+	// when it was added, and a fingerprint derived from its key.
+	const device = addedFromLabel(row);
 	const title =
-		row.name ?? (row.kind === "address" ? "Ethereum account" : "Passkey");
-	const subtitle =
-		row.kind === "address"
-			? row.address
-			: row.credentialId
-				? `passkey · added ${row.createdAt ? new Date(row.createdAt).toLocaleDateString() : "unknown"}${row.transports?.length ? ` · ${row.transports.join("/")}` : ""}`
-				: "passkey · added outside this deployment"; // WM-04: never silently omitted
+		row.name ??
+		(row.kind === "address"
+			? "Ethereum account"
+			: (device ??
+				(row.credentialId || row.unsaved
+					? "Passkey"
+					: "Passkey added elsewhere")));
+	const storage = row.kind === "passkey" ? storageLabel(row) : null;
+	const added = row.createdAt
+		? `added ${new Date(row.createdAt).toLocaleDateString(undefined, {
+				day: "numeric",
+				month: "short",
+				year: "numeric",
+			})}`
+		: null;
 
 	return (
 		<div
-			style={{ borderBottom: "1px dashed var(--border)", padding: "8px 0" }}
+			className="owner-row"
 			data-testid="manage-owner-row"
 			data-fingerprint={row.fingerprint}
 		>
-			<div
-				style={{
-					display: "flex",
-					justifyContent: "space-between",
-					gap: 8,
-					alignItems: "baseline",
-				}}
-			>
-				<div>
-					<b data-testid="manage-owner-name">{title}</b>{" "}
-					{row.isCurrent ? (
-						<span
-							style={{
-								background: "var(--pill)",
-								borderRadius: 6,
-								padding: "1px 6px",
-								fontSize: 11,
-							}}
-							data-testid="manage-owner-current"
-						>
-							this session
-						</span>
-					) : null}
-					<div
-						style={{
-							color: "var(--muted)",
-							fontSize: 12,
-							wordBreak: "break-all",
-						}}
-					>
-						{subtitle}
-					</div>
-				</div>
-				<span
-					className="v"
-					style={{ fontFamily: "ui-monospace, monospace", fontSize: 13 }}
-					data-testid="manage-owner-fingerprint"
-				>
-					{row.fingerprint}
+			<div className="owner-head">
+				<span className="owner-name" data-testid="manage-owner-name">
+					{title}
 				</span>
+				{row.isCurrent ? (
+					<span className="owner-badge" data-testid="manage-owner-current">
+						Current
+					</span>
+				) : null}
 			</div>
-			<div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-				{row.credentialId ? (
-					renaming ? (
-						<>
-							<input
-								value={name}
-								onChange={(event) => setName(event.target.value)}
-								placeholder="Name this credential"
-								style={{
-									flex: 1,
-									borderRadius: 8,
-									border: "1px solid var(--border)",
-									padding: "6px 8px",
-									background: "var(--bg)",
-									color: "var(--fg)",
-								}}
-								data-testid="manage-rename-input"
-							/>
+			<div className="owner-meta" data-testid="manage-owner-meta">
+				{row.kind === "address" ? (
+					<span style={{ fontFamily: "ui-monospace, monospace" }}>
+						{row.address}
+					</span>
+				) : row.credentialId ? (
+					<>
+						{/* A user-given name hides the device from the title, so it moves here. Only the
+						    parts that exist are shown, with a separator between them and none at the end. */}
+						{[
+							row.name && device && row.name !== device ? device : null,
+							storage ? (
+								<span key="storage" data-testid="manage-owner-storage">
+									{storage}
+								</span>
+							) : null,
+							added,
+						]
+							.filter(Boolean)
+							.map((part, index) => (
+								<span key={typeof part === "string" ? part : `part-${index}`}>
+									{index > 0 ? " · " : null}
+									{part}
+								</span>
+							))}
+					</>
+				) : row.unsaved ? (
+					// Added on-chain, but saving it failed: it cannot sign in until it is saved.
+					<span data-testid="manage-owner-unsaved">
+						Not saved yet, so it cannot sign in
+					</span>
+				) : (
+					// WM-04: an owner with no registry row is listed, never silently omitted.
+					"Added outside this app"
+				)}
+			</div>
+			{renaming && editable ? (
+				<div className="owner-foot">
+					<input
+						value={name}
+						onChange={(event) => setName(event.target.value)}
+						placeholder={device ?? "Name this passkey"}
+						style={{
+							flex: 1,
+							borderRadius: 8,
+							border: "1px solid var(--border)",
+							padding: "6px 8px",
+							background: "var(--bg)",
+							color: "var(--fg)",
+						}}
+						data-testid="manage-rename-input"
+					/>
+					<button
+						type="button"
+						className="link"
+						onClick={() => {
+							setRenaming(false);
+							setRenameFailed(false);
+							setName(row.name ?? "");
+						}}
+						disabled={saving}
+						data-testid="manage-rename-cancel"
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						className="link"
+						onClick={() => void saveName()}
+						disabled={saving}
+						data-testid="manage-rename-save"
+					>
+						Save
+					</button>
+				</div>
+			) : null}
+			{renaming && renameFailed ? (
+				<div
+					className="error"
+					data-testid={
+						row.unsaved ? "manage-save-unsaved-error" : "manage-rename-error"
+					}
+				>
+					{row.unsaved
+						? "The passkey was not saved. Try again."
+						: "The name was not saved. Try again."}
+				</div>
+			) : null}
+			{renaming && editable ? null : (
+				<div className="owner-foot">
+					<span className="owner-fp" data-testid="manage-owner-fingerprint">
+						{row.fingerprint}
+					</span>
+					<span className="owner-actions">
+						{row.unsaved ? (
 							<button
 								type="button"
-								style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-								onClick={() => void saveName()}
-								disabled={saving}
-								data-testid="manage-rename-save"
+								className="link"
+								onClick={() => setRenaming(true)}
+								data-testid="manage-save-unsaved"
 							>
 								Save
 							</button>
-						</>
-					) : (
+						) : null}
+						{row.credentialId ? (
+							<button
+								type="button"
+								className="link"
+								onClick={() => setRenaming(true)}
+								data-testid="manage-rename"
+							>
+								Rename
+							</button>
+						) : null}
 						<button
 							type="button"
-							style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-							onClick={() => setRenaming(true)}
-							data-testid="manage-rename"
+							className="link danger"
+							onClick={onRemove}
+							disabled={!canRemove}
+							title={
+								canRemove
+									? undefined
+									: "The last remaining credential cannot be removed"
+							}
+							data-testid="manage-remove"
 						>
-							Rename
+							Remove
 						</button>
-					)
-				) : null}
-				<button
-					type="button"
-					style={{ flex: "none", padding: "6px 10px", fontSize: 13 }}
-					className="danger"
-					onClick={onRemove}
-					disabled={!canRemove}
-					title={
-						canRemove
-							? undefined
-							: "The last remaining credential cannot be removed"
-					}
-					data-testid="manage-remove"
-				>
-					Remove
-				</button>
-			</div>
+					</span>
+				</div>
+			)}
 		</div>
 	);
+}
+
+/** Transports that mean a separate, roaming authenticator, such as a USB or NFC security key. */
+const ROAMING_TRANSPORTS = new Set(["usb", "nfc", "ble"]);
+
+/**
+ * Where a passkey is stored, in a few words (PS-1): "Apple Passwords · synced", "Security key · this
+ * device only", "This device only". The provider when its authenticator named one, a security key when
+ * it is a roaming single-device key, and whether it is synced. Null for a row with no registry entry.
+ * Display only: never an input to any decision.
+ */
+function storageLabel(row: OwnerRow): string | null {
+	if (!row.storage) return null;
+	const { provider, synced, deviceType } = row.storage;
+	if (provider === null && synced === null && deviceType === null) {
+		return "Where it is stored was not recorded";
+	}
+	const securityKey =
+		provider === null &&
+		deviceType === "singleDevice" &&
+		!!row.transports?.some((transport) => ROAMING_TRANSPORTS.has(transport));
+	const where = provider ?? (securityKey ? "Security key" : null);
+	const sync = synced
+		? "synced"
+		: deviceType === "singleDevice"
+			? "this device only"
+			: deviceType === "multiDevice"
+				? "not synced"
+				: null;
+	const label = [where, sync]
+		.filter((part): part is string => part !== null)
+		.join(" · ");
+	return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** One network's line in the wallet card: whether the wallet exists there, and its owners. */
+function chainStatus(row: {
+	deployed: boolean | null;
+	owners: number | null;
+}): string {
+	if (row.deployed === null) return "Unreachable";
+	if (!row.deployed) return "Not deployed yet";
+	const owners = row.owners ?? 0;
+	return `Deployed · ${owners} ${owners === 1 ? "owner" : "owners"}`;
 }

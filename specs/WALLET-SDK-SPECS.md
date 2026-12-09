@@ -107,6 +107,17 @@ import { loadWalletConfig } from '@appliedblockchain/giano-wallet-kit'
 const config = await loadWalletConfig()          // fetches and validates /config.json
 ```
 
+With `tenantConfig: true`, the loader also reads `${walletApiUrl}/v1/tenant-config`. wallet-api
+answers with the `allowedDappOrigins`, `branding` and `rpId` of the tenant that owns the page's
+host, and the loader prefers them to the file's. When the host is no tenant (404), the file's values stand. When the request fails in any other way (a network error, more than 5 seconds, another status, a body of another shape), the wallet keeps the file's branding and rpId but accepts no dApp, because the file's list may belong to another tenant of the same container. wallet-api resolves the
+tenant by the request's `Host`, so `walletApiUrl` must be on the wallet's own origin. The stock
+wallet sets it, because one
+wallet-web container can serve several tenant hosts.
+
+```ts
+const config = await loadWalletConfig({ tenantConfig: true })
+```
+
 ---
 
 ## 3. Runtimes
@@ -135,7 +146,8 @@ interface WalletRuntime {
   readonly provider: GianoProvider
   /** The shared wallet-api session, held once across all runtimes. */
   readonly injection: WalletApiInjection
-  isAccountDeployed(address: `0x${string}`): Promise<boolean>
+  /** Whether the account has code on this chain; null when the chain could not be read. */
+  isAccountDeployed(address: `0x${string}`): Promise<boolean | null>
   /** Answered before any approve button or passkey prompt is offered. */
   checkSponsorship(tx: { to?: `0x${string}`; value?: bigint; data?: `0x${string}` }): Promise<SponsorshipPreflight>
   /** What `value` is denominated in on this chain (from the chain config; ETH / 18 by default). */
@@ -154,7 +166,7 @@ runtimes.servedChainIds                         // e.g. [8453, 84532]
 const runtime = runtimes.runtimeFor(8453)       // built here, reused next time
 
 const token = runtime.injection.getSessionToken()   // null when signed out
-const deployed = await runtime.isAccountDeployed('0x1234…')
+const deployed = await runtime.isAccountDeployed('0x1234…')   // true, false, or null when unreadable
 ```
 
 ### 3.1 Transaction descriptions
@@ -300,20 +312,22 @@ interface ManagementController {
   subscribe(listener: (state: ManagementState) => void): () => void
   load(): Promise<void>
 
-  // ── sign-in (WK offers both, WM-57) ──
-  signIn(): Promise<void>                       // create-or-use a passkey on this device
-  signInWithExistingPasskey(): Promise<void>    // discoverable: a device handed a credential via handoff
+  // ── sign-in (WM-57) ──
+  signIn(): Promise<void>                       // discoverable: a passkey this device already holds
+  createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
+  signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
 
   // ── the set ──
   rename(credentialId: string, name: string | null): Promise<void>
+  saveUnsaved(owner: OwnerRow, name?: string | null): Promise<boolean> // an owner added on-chain whose save failed
 
   // ── start a flow (each drives its own sub-state, below) ──
   startAddThisDevice(): void                    // WM-14
   startAddSecondDevice(): void                  // WM-18…WM-23
   startAddAddress(): void                       // WM-24…WM-26
   startRemove(owner: OwnerRow): void            // WM-27…WM-32
-  startClaimOnThisDevice(): void                // the NEW device's side of a handoff
+  startClaimOnThisDevice(code?): void           // the NEW device's side of a handoff
 
   // ── act within the active flow ──
   readonly flow: ManagementFlow | null
@@ -328,6 +342,8 @@ interface ManagementState {
   strays: OwnerRow[]
   /** True when served chains disagree on the owner set — a problem, not a list (WM-06). */
   divergent: boolean
+  /** True when wallet-api could not say which owners are passkeys whose save failed. */
+  unsavedUnknown: boolean
   /** Per-chain deployment/readability, so the client can say "unreachable" vs "one credential". */
   chains: { chainId: number; chainName: string; deployed: boolean | null }[]
   error: string | null
@@ -347,6 +363,12 @@ interface OwnerRow {
   transports: string[] | null
   /** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
   removedAt: string | null
+  /**
+   * An owner on-chain whose save failed: the wallet holds its deposited key but never bound it,
+   * so it cannot sign in yet. saveUnsaved(owner, name) binds it on the chains that list it. Its
+   * name is the one typed before the save failed, while the controller still knows it.
+   */
+  unsaved: boolean
 }
 ```
 
@@ -402,7 +424,7 @@ function renderManagement(pending: PendingRequest) {
   void mgmt.load()
 
   function render(state: ManagementState) {
-    if (state.view === 'signed-out') return renderSignIn(mgmt)     // buttons → mgmt.signIn() / signInWithExistingPasskey()
+    if (state.view === 'signed-out') return renderSignIn(mgmt)     // mgmt.signIn(), and mgmt.createWallet() for a new user
     if (state.view === 'unreadable') return renderUnreadable(mgmt) // WM-05: say the chain could not be read
     if (mgmt.flow)                   return renderFlow(mgmt.flow)   // the step machine above
     return renderOwnerList(state, mgmt)                            // the set, with rename / add / remove buttons

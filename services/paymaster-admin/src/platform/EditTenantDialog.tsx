@@ -36,7 +36,13 @@ type Form = {
 	openRegistration: boolean;
 	policy: PolicyForm;
 	branding: string;
+	memberInvites: boolean;
+	/** How long a member invite lives, in whole hours, as typed. */
+	inviteHours: string;
 };
+
+/** wallet-api's bounds on an invite's life (openspec member-invites): one hour to thirty days. */
+const INVITE_HOURS = { min: 1, max: 30 * 24, default: 7 * 24 };
 
 const toForm = (tenant: PlatformTenant): Form => ({
 	rpName: tenant.rpName,
@@ -49,7 +55,32 @@ const toForm = (tenant: PlatformTenant): Form => ({
 	openRegistration: tenant.openRegistration,
 	policy: policyToForm(tenant.policy),
 	branding: JSON.stringify(tenant.branding, null, 2),
+	memberInvites: tenant.memberInvites?.enabled ?? false,
+	inviteHours: String(
+		Math.round(
+			(tenant.memberInvites?.ttlSeconds ?? INVITE_HOURS.default * 3600) / 3600,
+		),
+	),
 });
+
+/** The typed lifetime in seconds, or null when it is not a whole number of hours within the bounds. */
+function inviteTtlSeconds(hours: string): number | null {
+	const value = Number(hours);
+	if (
+		!Number.isInteger(value) ||
+		value < INVITE_HOURS.min ||
+		value > INVITE_HOURS.max
+	)
+		return null;
+	return value * 3600;
+}
+
+/** A lifetime in hours, also in days when it is a whole number of them: "168 hours (7 days)". */
+function hoursHint(seconds: number | null): string | null {
+	if (seconds === null || seconds % 86400 !== 0) return null;
+	const days = seconds / 86400;
+	return `${days} day${days === 1 ? "" : "s"}`;
+}
 
 /**
  * Edit a tenant's mutable fields (specs/PLATFORM-ADMIN-SPECS.md §11.3). Optimistic: the request
@@ -110,7 +141,8 @@ export function EditTenantDialog({
 				| "expectedOrigins"
 				| "allowedDappOrigins"
 				| "corsOrigins"
-				| "branding",
+				| "branding"
+				| "inviteHours",
 		) =>
 		(event: { target: { value: string } }) =>
 			setForm({ ...form, [field]: event.target.value });
@@ -121,8 +153,33 @@ export function EditTenantDialog({
 		onClose();
 	};
 
+	// The lifetime matters only while invites are on: off, nothing in it blocks Save.
+	const inviteTtl = inviteTtlSeconds(form.inviteHours);
+	const inviteTtlInvalid = form.memberInvites && inviteTtl === null;
+	/**
+	 * The invite switch is the security setting: it is sent only when changed from what the form
+	 * opened with, so a save after a 412 never undoes another admin's change to it without the
+	 * platform admin touching it. A wallet-api from before invites never sees the field either.
+	 */
+	const invitesPatch = () => {
+		const start = opened.current?.form;
+		const enabledChanged = form.memberInvites !== start?.memberInvites;
+		const ttlChanged =
+			form.memberInvites &&
+			inviteTtl !== null &&
+			inviteTtl !== inviteTtlSeconds(start?.inviteHours ?? "");
+		if (!enabledChanged && !ttlChanged) return {};
+		return {
+			memberInvites: {
+				enabled: form.memberInvites,
+				...(form.memberInvites && inviteTtl !== null
+					? { ttlSeconds: inviteTtl }
+					: {}),
+			},
+		};
+	};
 	const save = async () => {
-		if (!branding.ok) return;
+		if (!branding.ok || inviteTtlInvalid) return;
 		const result = await act((api) =>
 			api.update(tenant.slug, baseVersion, {
 				rpName: form.rpName.trim(),
@@ -132,6 +189,7 @@ export function EditTenantDialog({
 				openRegistration: form.openRegistration,
 				policy: formToPolicy(form.policy),
 				branding: branding.value,
+				...invitesPatch(),
 			}),
 		);
 		if (!result) return;
@@ -229,6 +287,54 @@ export function EditTenantDialog({
 										{fieldError("adminKeys")}
 									</Text>
 								)}
+								<Stack gap="2">
+									<Checkbox.Root
+										checked={form.memberInvites}
+										onCheckedChange={(event) =>
+											setForm({
+												...form,
+												memberInvites: event.checked === true,
+											})
+										}
+										data-testid="edit-member-invites"
+									>
+										<Checkbox.HiddenInput />
+										<Checkbox.Control />
+										<Checkbox.Label>Member invites</Checkbox.Label>
+									</Checkbox.Root>
+									<Text fontSize="sm" color="fg.muted">
+										Lets a wallet's admin invite a member from the tenant's app
+										and approve their passkey later, without a live fingerprint
+										check. Someone who gets an invite link before the member can
+										put their own passkey in front of the admin. Turn it on only
+										for a tenant that accepts that risk.
+									</Text>
+									{form.memberInvites && (
+										<Field.Root
+											invalid={
+												inviteTtlInvalid || !!fieldError("memberInvites")
+											}
+										>
+											<Field.Label>Invite lifetime (hours)</Field.Label>
+											<Input
+												value={form.inviteHours}
+												onChange={set("inviteHours")}
+												inputMode="numeric"
+												data-testid="edit-invite-hours"
+											/>
+											{hoursHint(inviteTtl) ? (
+												<Field.HelperText>
+													{hoursHint(inviteTtl)}
+												</Field.HelperText>
+											) : null}
+											<Field.ErrorText>
+												{inviteTtlInvalid
+													? "A whole number of hours, from 1 to 720 (30 days)"
+													: fieldError("memberInvites")}
+											</Field.ErrorText>
+										</Field.Root>
+									)}
+								</Stack>
 								<PolicyFields
 									value={form.policy}
 									onChange={(policy) => setForm({ ...form, policy })}
@@ -268,6 +374,7 @@ export function EditTenantDialog({
 								loading={busy}
 								disabled={
 									!branding.ok ||
+									inviteTtlInvalid ||
 									!form.rpName.trim() ||
 									policyProblems(form.policy).length > 0
 								}

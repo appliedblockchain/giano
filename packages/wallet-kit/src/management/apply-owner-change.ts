@@ -1,4 +1,4 @@
-import type { Hex } from "viem";
+import type { Address, Hex } from "viem";
 import type {
 	SponsorshipPreflight,
 	WalletRuntime,
@@ -70,13 +70,32 @@ export type ApplyOwnerChangeOptions = {
 const log = (label: string, data: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data);
 
-/** Restores the in-memory account from the persisted session — no passkey prompt. */
-export async function ensureAccount(runtime: WalletRuntime): Promise<boolean> {
-	if (runtime.provider.getSmartAccount()) return true;
+/**
+ * Makes sure the provider holds the account of `walletAddress`, restoring it from the persisted
+ * session when needed — no passkey prompt. A cached account of another wallet (left over from before
+ * a sign-in that named a different wallet) is dropped first, never used: an owner change signed from
+ * it would send the wallet's self-call from the wrong account.
+ */
+export async function ensureAccount(
+	runtime: WalletRuntime,
+	walletAddress: Address,
+): Promise<boolean> {
+	const holds = () =>
+		runtime.provider.getSmartAccount()?.address.toLowerCase() ===
+		walletAddress.toLowerCase();
+	if (holds()) return true;
+	if (runtime.provider.getSmartAccount()) await clearAccount(runtime);
 	await runtime.provider
 		.request({ method: "giano_restoreAccount", params: [] })
 		.catch(() => undefined);
-	return !!runtime.provider.getSmartAccount();
+	return holds();
+}
+
+/** Drops the provider's in-memory account, with no event (see giano_clearAccount). */
+export async function clearAccount(runtime: WalletRuntime): Promise<void> {
+	await runtime.provider
+		.request({ method: "giano_clearAccount", params: [] } as never)
+		.catch(() => undefined);
 }
 
 export async function applyOwnerChange(
@@ -114,21 +133,36 @@ export async function applyOwnerChange(
 		}
 
 		try {
-			if (!(await ensureAccount(runtime))) {
+			// WM-46/Q2: never attempted on a chain where the account is not deployed — stated,
+			// not hidden. Nothing applies the change there later: an account deployed afterwards
+			// starts with the owners in its factory salt, and the owner list shows the difference.
+			// Checked before the account is restored: a passkey added as an owner cannot connect
+			// to an account that is not deployed, so restoring first would fail the chain instead
+			// of skipping it.
+			const deployed = await runtime.isAccountDeployed(walletAddress);
+			if (deployed === null) {
+				// Unknown is not "not deployed": the change was not applied here, and the chain may
+				// hold the account. It is a failure, so the change is not reported complete.
 				update(chainId, {
 					state: "failed",
-					detail: "no signed-in account for this chain",
+					detail:
+						"this network could not be reached — the change is not applied here",
 				});
 				continue;
 			}
-
-			// WM-46/Q2: never attempted on a chain where the account is not deployed — stated,
-			// not hidden. The chain reconciles when the account first deploys there.
-			if (!(await runtime.isAccountDeployed(walletAddress))) {
+			if (!deployed) {
 				update(chainId, {
 					state: "skipped",
 					detail:
 						"the account is not deployed on this chain yet — the change is not applied here",
+				});
+				continue;
+			}
+
+			if (!(await ensureAccount(runtime, walletAddress))) {
+				update(chainId, {
+					state: "failed",
+					detail: "no signed-in account for this chain",
 				});
 				continue;
 			}

@@ -3,13 +3,14 @@ import type {
 	ManagementFlow,
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
-import { useEffect, useRef } from "react";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
 import {
+	addedFromLabel,
 	ChainProgressList,
 	ChainsNotice,
 	FlowShell,
 	inputStyle,
+	PairingQr,
 	RefusalNotice,
 } from "./shared";
 
@@ -37,20 +38,6 @@ export function AddFlow({
 			? "Add a passkey on this device"
 			: "Add a passkey on another device";
 
-	// Seed the default credential name once per confirm step — the copy is the wallet's, not
-	// the kit's, so the default lives here.
-	const seeded = useRef(false);
-	useEffect(() => {
-		if (flow.step === "confirm-fingerprint" && !seeded.current) {
-			seeded.current = true;
-			flow.setName(
-				variant === "this-device"
-					? `Backup passkey · ${new Date().toLocaleDateString()}`
-					: `Another device · ${new Date().toLocaleDateString()}`,
-			);
-		}
-	}, [flow, variant]);
-
 	if (flow.step === "preparing") {
 		return (
 			<FlowShell title={titles}>
@@ -70,11 +57,20 @@ export function AddFlow({
 		const formatted = `${flow.claimCode.slice(0, 4)}-${flow.claimCode.slice(4)}`;
 		return (
 			<FlowShell title="On your other device…">
+				{flow.pairingUrl ? (
+					<>
+						<p>
+							1. Scan this code with the other device's camera. It opens{" "}
+							<b>{window.location.origin}</b> with the code filled in.
+						</p>
+						<PairingQr url={flow.pairingUrl} />
+					</>
+				) : null}
 				<p>
-					1. Open <b>{window.location.origin}</b> on the other device and choose{" "}
-					<b>“Add this device to an existing wallet”</b>.
+					{flow.pairingUrl ? "Or open " : "Open "}
+					<b>{window.location.origin}</b> there, choose{" "}
+					<b>“Add this device to an existing wallet”</b>, and enter:
 				</p>
-				<p>2. Enter this code there:</p>
 				<div
 					className="data-box"
 					style={{ fontSize: 26, textAlign: "center", letterSpacing: 3 }}
@@ -83,8 +79,9 @@ export function AddFlow({
 					{formatted}
 				</div>
 				<p>
-					The code only routes the other device here — it cannot add anything by
-					itself. It expires at {new Date(flow.expiresAt).toLocaleTimeString()}.
+					2. Create the passkey there, then compare the fingerprints. The code
+					only routes the other device here — it cannot add anything by itself.
+					It expires at {new Date(flow.expiresAt).toLocaleTimeString()}.
 				</p>
 				<p>
 					<span className="spinner" /> Waiting for the other device…
@@ -102,12 +99,15 @@ export function AddFlow({
 		// WM-17/WM-20/WM-21: the consent screen shows the fingerprint of the key it is about
 		// to sign for — recomputed by the kit from the key as received — BEFORE the
 		// authorising signature's passkey prompt is raised.
+		// A name is stored only when the user types one. Without it, the list shows the passkey by
+		// its device and browser, like every other unnamed passkey, so the placeholder shows that.
 		const nameInput = (
 			<label style={{ fontSize: 13 }}>
-				Name it (you can rename later)
+				Name it (optional, you can rename later)
 				<input
 					value={flow.name}
 					onChange={(event) => flow.setName(event.target.value)}
+					placeholder={addedFromLabel(flow) ?? "e.g. My phone"}
 					style={inputStyle}
 					data-testid="manage-add-name"
 				/>
@@ -161,6 +161,16 @@ export function AddFlow({
 				>
 					{flow.fingerprint}
 				</div>
+				{addedFromLabel(flow) ? (
+					<div className="kv">
+						{/* Self-reported by the new device's browser, with no session: say so, so it is not
+						    taken as proof of which device it is. The fingerprint is the check. */}
+						<span className="k">Reported by the new device</span>
+						<span className="v" data-testid="manage-consent-added-from">
+							{addedFromLabel(flow)}
+						</span>
+					</div>
+				) : null}
 				<ChainsNotice chains={state.chains} />
 				{nameInput}
 				<div className="actions">
@@ -234,6 +244,40 @@ export function AddFlow({
 						data-testid="manage-flow-done"
 					>
 						Back to the list
+					</button>
+				</div>
+			</FlowShell>
+		);
+	}
+
+	if (flow.step === "done" && flow.saveFailed) {
+		// On-chain, but wallet-api has no record of the passkey, so the new device cannot sign in yet.
+		// Leaving is safe: the passkey list offers to save it later.
+		return (
+			<FlowShell title="Added, but not saved yet">
+				<p data-testid="manage-save-failed">
+					The passkey is now an owner of your wallet, but saving it to your
+					account failed, so it cannot sign in yet. Try again; nothing is signed
+					twice. You can also save it later from your list of passkeys.
+				</p>
+				<ChainProgressList progress={flow.chains} />
+				<div className="actions">
+					<button
+						type="button"
+						onClick={() => actions.dismissFlow()}
+						disabled={flow.retrying}
+						data-testid="manage-save-later"
+					>
+						Later
+					</button>
+					<button
+						type="button"
+						className="primary"
+						onClick={flow.retrySave}
+						disabled={flow.retrying}
+						data-testid="manage-retry-save"
+					>
+						{flow.retrying ? "Saving…" : "Try again"}
 					</button>
 				</div>
 			</FlowShell>

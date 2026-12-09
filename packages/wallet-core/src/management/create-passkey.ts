@@ -19,11 +19,18 @@ export class PendingAdditionKeyMismatchError extends GianoError {}
 
 export type DepositPasskeyParameters = {
 	api: WalletManagementApi;
-	claimCode: string;
+	/** The level-0 slot's claim code, or a member invite's token. */
+	claimCode?: string;
+	/** A member invite's token (openspec member-invites), in place of a claim code. */
+	inviteToken?: string;
 	/** The WebAuthn user handle for the new credential (the caller packs it — see encodeUserId). */
 	userId: BufferSource;
-	/** Display name the authenticator shows for the passkey. */
-	userName: string;
+	/**
+	 * The name the authenticator shows for the passkey in its picker. A function gets the address
+	 * of the wallet being joined (undefined from a wallet-api that does not report it), so the
+	 * name can tell this wallet's passkey apart from others for the same site.
+	 */
+	userName: string | ((walletAddress: Hex | undefined) => string);
 };
 
 export type DepositedPasskey = {
@@ -34,6 +41,10 @@ export type DepositedPasskey = {
 	 * user to compare against the authorising device's screen (WM-20, WM-21).
 	 */
 	fingerprint: string;
+	/** The wallet being joined, as wallet-api reported it at claim. */
+	walletAddress: Hex | undefined;
+	/** A member invite's label, as wallet-api reported it at claim; null for a device slot. */
+	label: string | null;
 };
 
 /**
@@ -47,11 +58,19 @@ export type DepositedPasskey = {
 export async function depositPasskeyIntoPendingAddition(
 	parameters: DepositPasskeyParameters,
 ): Promise<DepositedPasskey> {
-	const { api, claimCode, userId, userName } = parameters;
-	const claimed = await api.claimPendingAddition(claimCode);
+	const { api, claimCode, inviteToken, userId, userName } = parameters;
+	if ((claimCode === undefined) === (inviteToken === undefined))
+		throw new GianoError("give exactly one of claimCode and inviteToken");
+	const route =
+		inviteToken !== undefined
+			? { inviteToken }
+			: { claimCode: claimCode ?? "" };
+	const claimed = await api.claimPendingAddition(route);
+	const name =
+		typeof userName === "function" ? userName(claimed.walletAddress) : userName;
 	const credential = await createWebAuthnCredential({
 		challenge: fromBase64Url(claimed.challenge),
-		user: { id: userId, name: userName },
+		user: { id: userId, name, displayName: name },
 		authenticatorSelection: {
 			userVerification: DEFAULT_USER_VERIFICATION_REQUIREMENT,
 			residentKey: DEFAULT_RESIDENT_KEY_REQUIREMENT,
@@ -63,7 +82,7 @@ export async function depositPasskeyIntoPendingAddition(
 	});
 	// Parse the key before it is deposited: a malformed key fails here and never reaches the slot.
 	const local = parseP256PublicKey(credential.publicKey);
-	const filled = await api.fillPendingAddition(claimCode, credential.raw);
+	const filled = await api.fillPendingAddition(route, credential.raw);
 	// The same-device flow (WM-14) signs the add-owner call with the key returned here, and its
 	// screen shows the fingerprint returned here. Both come from the key this device created, so
 	// the user approves the key that is added. wallet-api's copy must be the same key: if it is
@@ -79,5 +98,7 @@ export async function depositPasskeyIntoPendingAddition(
 	return {
 		publicKey: local,
 		fingerprint: ownerFingerprint(publicKeyOwnerBytes(local.x, local.y)),
+		walletAddress: claimed.walletAddress,
+		label: claimed.label ?? null,
 	};
 }

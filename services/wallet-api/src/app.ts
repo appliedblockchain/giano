@@ -11,6 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/index.js";
+import { logSerializers } from "./log-serializers.js";
 import authPlugin from "./plugins/auth.js";
 import chainPlugin from "./plugins/chain.js";
 import errorHandler from "./plugins/error-handler.js";
@@ -19,6 +20,7 @@ import tenantPlugin from "./plugins/tenant.js";
 import { releaseVersion } from "./release-version.js";
 import adminRoutes from "./routes/admin.js";
 import adminSponsorshipRoutes from "./routes/admin-sponsorship.js";
+import adminSponsorshipRulesRoutes from "./routes/admin-sponsorship-rules.js";
 import adminTxMappingRoutes from "./routes/admin-tx-mappings.js";
 import bundlerRelayRoutes from "./routes/bundler-relay.js";
 import credentialRoutes from "./routes/credentials.js";
@@ -90,6 +92,8 @@ export async function buildApp({
 		trustProxy: config.TRUST_PROXY,
 		logger: {
 			level: config.LOG_LEVEL,
+			// viem's errors carry calldata and the node's URL: log only their short message.
+			serializers: logSerializers,
 			...(config.NODE_ENV === "development"
 				? { transport: { target: "pino-pretty" } }
 				: {}),
@@ -277,6 +281,7 @@ export async function buildApp({
 	await app.register(wellKnownRoutes, { db });
 	await app.register(adminRoutes, { db, sessions });
 	await app.register(adminSponsorshipRoutes, { db, config, ledger, registry });
+	await app.register(adminSponsorshipRulesRoutes, { db, config });
 	await app.register(adminTxMappingRoutes, { db });
 	await app.register(txMappingRoutes, { db });
 	if (sponsoringChains.length > 0) {

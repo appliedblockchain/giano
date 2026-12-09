@@ -323,14 +323,13 @@ Named here rather than left to be discovered. The requirement numbers are
   ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md)); there is no tenant-facing onboarding or
   self-service.
 - **Multi-party approval (BR-36).** The account admits several owners; there is no threshold rule.
-- **Branding (BR-18, partial).** A tenant's `branding` is accepted, validated and stored, and no
-  code reads it. The stock wallet UI is Giano-branded for every tenant it serves.
-- **Host-resolved tenant config.** The stock `wallet-web` takes its dApp allowlist and brand from a
-  per-*container* `config.json`, so two tenants sharing one container would enforce the union of
-  their allowlists on both hostnames — and `wallet-api` stores `allowed_dapp_origins` per tenant but
-  reads it nowhere, so there is no server-side backstop. Until a `Host`-resolved config endpoint
-  lands beside `/.well-known/webauthn`, a shared `wallet-web` safely serves one tenant, and a second
-  tenant must bring its own UI. See [`DEV-INFRASTRUCTURE.md` §15.4](./DEV-INFRASTRUCTURE.md).
+- **Branding (BR-18, partial).** A tenant's `branding` is accepted, validated and stored. The stock
+  wallet UI shows only its `name` (else the tenant's RP name), and `logoUrl` is passed on but not
+  shown.
+- **Server-side dApp allowlist.** The stock `wallet-web` reads each tenant's dApp allowlist from
+  wallet-api's `Host`-resolved `/v1/tenant-config`, and the browser enforces it. wallet-api does
+  not check the calling dApp's origin on ceremony routes, so there is no server-side backstop. See
+  [`INFRASTRUCTURE.md` §16.4](./INFRASTRUCTURE.md#164-a-host-resolved-tenant-config-endpoint).
 - **Owner-set convergence across chains.** An owner change applies to the chain it was made on. The
   account already supports chain-independent replay of owner operations; the job that uses it, and
   the paymaster domain change it depends on, are not built.

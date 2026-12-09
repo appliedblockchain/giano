@@ -13,6 +13,11 @@
  *   public, so committing them is safe — what matters is who holds the keys.
  * - `localStack`: a compose stack on a developer machine or in CI. Only these may load tenant
  *   fixtures, so no live configuration can create a tenant.
+ *
+ * `reference` is the one exception to "in code". A self-hosted install is not Giano's, so Giano
+ * cannot commit its console host or its admins. `reference` reads them from two variables instead
+ * (see `ReferenceConsole`). Without them it runs no console, as before. The operator decides how
+ * those variables are reviewed: in a TEE, they sit in the measured configuration.
  */
 
 export type PlatformAdminSeed = { id: string; address: `0x${string}` };
@@ -58,7 +63,8 @@ export const ENVIRONMENTS = {
 		bootstrapAdmins: [GIOVANNI],
 		localStack: false,
 	},
-	// A client-run deployment from deploy/docker-compose.reference.yml: no console of Giano's.
+	// A client-run deployment from deploy/docker-compose.reference.yml. No console unless the
+	// operator sets GIANO_CONSOLE_DOMAIN (see ReferenceConsole below).
 	reference: { siweDomain: null, bootstrapAdmins: [], localStack: false },
 
 	// ── Local stacks (deploy/docker-compose.*.yml) ───────────────────────────────────────────────
@@ -105,16 +111,86 @@ export type ResolvedEnvironment = Omit<Environment, "siweUri"> & {
 	siweUri: string | null;
 };
 
-/** The environment named by GIANO_ENVIRONMENT, with its sign-in URI resolved. Throws on an unknown name. */
+/**
+ * A self-hosted install's console, from `GIANO_CONSOLE_DOMAIN` and `GIANO_BOOTSTRAP_ADMINS`. Only
+ * `reference` reads them. An empty value counts as unset.
+ *
+ * - `consoleDomain`: the console's hostname, e.g. `console.example.com`. It becomes `siweDomain`,
+ *   and `siweUri` is `https://<consoleDomain>`.
+ * - `bootstrapAdmins`: a comma-separated list of addresses. The init step writes them only into an
+ *   empty platform admins table, as for every other environment. Each gets the id
+ *   `admin-<address without 0x, lowercase>`.
+ */
+export type ReferenceConsole = {
+	consoleDomain?: string;
+	bootstrapAdmins?: string;
+};
+
+/** A hostname: lowercase labels of letters, digits and inner hyphens, at least two labels. No scheme, port or path. */
+const HOSTNAME =
+	/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+function parseBootstrapAdmins(raw: string): PlatformAdminSeed[] {
+	const entries = raw.split(",").map((entry) => entry.trim());
+	const seen = new Set<string>();
+	return entries.map((entry) => {
+		if (!ADDRESS.test(entry)) {
+			throw new Error(
+				`GIANO_BOOTSTRAP_ADMINS must be a comma-separated list of 0x addresses (got "${entry}")`,
+			);
+		}
+		const address = entry.toLowerCase();
+		if (seen.has(address)) {
+			throw new Error(`GIANO_BOOTSTRAP_ADMINS lists ${entry} twice`);
+		}
+		seen.add(address);
+		return {
+			id: `admin-${address.slice(2)}`,
+			address: entry as `0x${string}`,
+		};
+	});
+}
+
+/**
+ * The environment named by GIANO_ENVIRONMENT, with its sign-in URI resolved. Throws on an unknown
+ * name, and on a `reference` console that is not valid. `reference` is optional: without it every
+ * environment resolves as before.
+ */
 export function resolveEnvironment(
 	name: string | undefined,
+	reference: ReferenceConsole = {},
 ): ResolvedEnvironment {
 	if (!name || !(name in ENVIRONMENTS)) {
 		throw new Error(
 			`GIANO_ENVIRONMENT must be one of ${ENVIRONMENT_NAMES.join(", ")} (got ${name ? `"${name}"` : "nothing"})`,
 		);
 	}
-	const environment: Environment = ENVIRONMENTS[name as EnvironmentName];
+	const consoleDomain = reference.consoleDomain || undefined;
+	const rawAdmins = reference.bootstrapAdmins || undefined;
+	if (name !== "reference" && (consoleDomain || rawAdmins)) {
+		throw new Error(
+			`GIANO_CONSOLE_DOMAIN and GIANO_BOOTSTRAP_ADMINS apply only to GIANO_ENVIRONMENT=reference; "${name}" takes its console from src/environments.ts`,
+		);
+	}
+	if (rawAdmins && !consoleDomain) {
+		throw new Error(
+			"GIANO_BOOTSTRAP_ADMINS is set without GIANO_CONSOLE_DOMAIN: with no console, those admins could never sign in",
+		);
+	}
+	if (consoleDomain && !HOSTNAME.test(consoleDomain)) {
+		throw new Error(
+			`GIANO_CONSOLE_DOMAIN must be a lowercase hostname, without scheme, port or path (got "${consoleDomain}")`,
+		);
+	}
+
+	const environment: Environment = consoleDomain
+		? {
+				...ENVIRONMENTS.reference,
+				siweDomain: consoleDomain,
+				bootstrapAdmins: rawAdmins ? parseBootstrapAdmins(rawAdmins) : [],
+			}
+		: ENVIRONMENTS[name as EnvironmentName];
 	const siweUri = environment.siweDomain
 		? (environment.siweUri ?? `https://${environment.siweDomain}`)
 		: null;

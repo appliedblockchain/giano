@@ -12,11 +12,13 @@ import {
 import { actorOf, createTenantAdminService } from "../services/tenant-admin.js";
 import {
 	IMMUTABLE_TENANT_FIELDS,
+	memberInvitesOf,
 	type Tenant,
 	TenantWriteError,
 	tenantCreateSchema,
 	tenantPatchSchema,
 } from "../services/tenants.js";
+import { ifMatchVersion } from "./if-match.js";
 
 /** One head read per sponsoring chain before a delete; a chain that does not answer counts as stale. */
 const HEAD_TIMEOUT_MS = 3000;
@@ -52,6 +54,8 @@ const tenantSchema = z.object({
 	policy: z.record(z.string(), z.unknown()),
 	/** Stored and editable, and read by nothing yet (O-7). */
 	branding: z.record(z.string(), z.unknown()),
+	/** Security level 1 for adding a passkey: member invites (openspec member-invites). */
+	memberInvites: z.object({ enabled: z.boolean(), ttlSeconds: z.number() }),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	statusChangedAt: z.string().nullable(),
@@ -71,18 +75,11 @@ const tenantView = (tenant: Tenant): z.infer<typeof tenantSchema> => ({
 	openRegistration: tenant.openRegistration,
 	policy: tenant.policy as Record<string, unknown>,
 	branding: tenant.branding as Record<string, unknown>,
+	memberInvites: memberInvitesOf(tenant.memberInvites),
 	createdAt: tenant.createdAt.toISOString(),
 	updatedAt: tenant.updatedAt.toISOString(),
 	statusChangedAt: tenant.statusChangedAt?.toISOString() ?? null,
 });
-
-/** `"3"`, `W/"3"` or a bare `3`; null when absent or not a version. */
-function ifMatchVersion(request: FastifyRequest): number | null | undefined {
-	const header = request.headers["if-match"];
-	if (header === undefined) return undefined;
-	const match = /^(?:W\/)?"?(\d+)"?$/.exec(String(header).trim());
-	return match ? Number(match[1]) : null;
-}
 
 function sendWriteError(reply: FastifyReply, error: unknown) {
 	if (!(error instanceof TenantWriteError)) throw error;

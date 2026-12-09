@@ -3,12 +3,20 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
-import { credentials, walletManagementLog } from "../db/schema.js";
+import {
+	credentials,
+	pendingAdditions,
+	tenants,
+	walletManagementLog,
+} from "../db/schema.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { ApiError } from "../plugins/error-handler.js";
 import type { ChainRegistry } from "../services/chains.js";
+import { closeMemberInvites } from "../services/member-invites.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
+import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionService } from "../services/sessions.js";
+import { memberInvitesOf } from "../services/tenants.js";
 
 /**
  * Identity ALWAYS comes from the session — no endpoint accepts a userId in the URL
@@ -35,6 +43,28 @@ export default async function credentialRoutes(
 		createdAt: z.string(),
 		/** Set once the key was verified removed on-chain — shown as "no longer an owner" (WM-04). */
 		removedAt: z.string().nullable(),
+		/**
+		 * Where the passkey is stored, as its authenticator reported it (PS-1). Display only, never an
+		 * input to any decision. Every field is null for a passkey registered before this was recorded.
+		 */
+		storage: z.object({
+			/** The passkey provider named by the AAGUID, or null when it is not one we know. */
+			provider: z.string().nullable(),
+			/** True when the passkey is backed up (synced), false when it is not. */
+			synced: z.boolean().nullable(),
+			/** 'singleDevice': it cannot leave its authenticator. 'multiDevice': it can be synced. */
+			deviceType: z.enum(["singleDevice", "multiDevice"]).nullable(),
+			/** The authenticator's AAGUID, as reported. */
+			aaguid: z.string().nullable(),
+		}),
+		/**
+		 * The device and browser the passkey was added from, from that request's User-Agent (PS-1).
+		 * Self-reported and display only; null for a passkey added before this was recorded.
+		 */
+		addedFrom: z.object({
+			device: z.string().nullable(),
+			browser: z.string().nullable(),
+		}),
 	});
 
 	app.get(
@@ -48,15 +78,31 @@ export default async function credentialRoutes(
 						externalUserId: z.string(),
 						walletAddress: z.string(),
 						credentialId: z.string(),
+						/**
+						 * What the session's tenant allows, for a wallet deciding what to offer. Member
+						 * invites: whether the wallet may answer `giano_inviteMember` (openspec member-invites).
+						 */
+						tenant: z.object({
+							memberInvites: z.object({
+								enabled: z.boolean(),
+								ttlSeconds: z.number(),
+							}),
+						}),
 					}),
 				},
 			},
 		},
 		async (request) => {
 			const session = requireSessionOf(request);
-			const credential = await db.query.credentials.findFirst({
-				where: eq(credentials.id, session.credentialId),
-			});
+			const [credential, tenant] = await Promise.all([
+				db.query.credentials.findFirst({
+					where: eq(credentials.id, session.credentialId),
+				}),
+				db.query.tenants.findFirst({
+					columns: { memberInvites: true },
+					where: eq(tenants.id, session.tenantId),
+				}),
+			]);
 			// A session references its credential by foreign key, so the row exists.
 			if (!credential) {
 				throw new Error(
@@ -67,6 +113,7 @@ export default async function credentialRoutes(
 				externalUserId: session.externalUserId,
 				walletAddress: session.walletAddress,
 				credentialId: credential.credentialId,
+				tenant: { memberInvites: memberInvitesOf(tenant?.memberInvites) },
 			};
 		},
 	);
@@ -93,15 +140,36 @@ export default async function credentialRoutes(
 					transports: credentials.transports,
 					createdAt: credentials.createdAt,
 					removedAt: credentials.removedAt,
+					aaguid: credentials.aaguid,
+					deviceType: credentials.deviceType,
+					backedUp: credentials.backedUp,
+					addedDevice: credentials.addedDevice,
+					addedBrowser: credentials.addedBrowser,
 				})
 				.from(credentials)
 				.where(eq(credentials.userId, requireSessionOf(request).userId));
 			return {
-				credentials: rows.map((row) => ({
-					...row,
-					createdAt: row.createdAt.toISOString(),
-					removedAt: row.removedAt ? row.removedAt.toISOString() : null,
-				})),
+				credentials: rows.map(
+					({
+						aaguid,
+						deviceType,
+						backedUp,
+						addedDevice,
+						addedBrowser,
+						...row
+					}) => ({
+						...row,
+						createdAt: row.createdAt.toISOString(),
+						removedAt: row.removedAt ? row.removedAt.toISOString() : null,
+						storage: {
+							provider: passkeyProviderName(aaguid),
+							synced: backedUp,
+							deviceType,
+							aaguid,
+						},
+						addedFrom: { device: addedDevice, browser: addedBrowser },
+					}),
+				),
 			};
 		},
 	);
@@ -248,6 +316,17 @@ export default async function credentialRoutes(
 				.where(eq(credentials.id, row.id));
 			// WM-30/WM-31: a removed owner's sessions end now, not at their natural expiry.
 			await sessions.revokeAllForCredential(row.id);
+			// Removing a passkey is how a user evicts whoever held it: the member invites opened for
+			// this wallet close too (openspec member-invites).
+			await closeMemberInvites(
+				db,
+				session.tenantId,
+				and(
+					eq(pendingAdditions.userId, session.userId),
+					eq(pendingAdditions.walletAddress, row.walletAddress),
+				),
+				"credential-removed",
+			);
 			await db.insert(walletManagementLog).values({
 				tenantId: session.tenantId,
 				userId: session.userId,

@@ -38,7 +38,8 @@ export function requireTenantOf(request: FastifyRequest): Tenant {
  * Per-request tenant resolution (specs/DEVELOPER-GUIDE.md §1). The Origin header is
  * authoritative for ceremony routes because WebAuthn independently verifies the ceremony
  * ran on that origin (clientDataJSON.origin must match the resolved tenant's
- * expected_origins); the Host header is authoritative for /.well-known/webauthn.
+ * expected_origins); the Host header is authoritative for /.well-known/webauthn and
+ * /v1/tenant-config.
  *
  * The onRequest hook only ever *identifies* — failing closed is the job of the route
  * guards, because /healthz, /metrics, /docs and the public receipt endpoint are
@@ -72,7 +73,7 @@ export default fp(
 			},
 		);
 
-		/** Host-based resolution for the ROR well-known document (no Origin on same-origin GETs). */
+		/** Host-based resolution for the ROR well-known document and the tenant config (no Origin on same-origin GETs). */
 		app.decorate(
 			"requireTenantByHost",
 			async (request: FastifyRequest, reply: FastifyReply) => {

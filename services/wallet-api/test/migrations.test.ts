@@ -373,3 +373,199 @@ describe("migration 0007_tenant_lifecycle", () => {
 		]);
 	});
 });
+
+/**
+ * 0016 adds member invites. Existing pending additions are level-0 device slots and must stay
+ * valid, every tenant starts with invites off, and a slot is reached by exactly one of a claim
+ * code and an invite token.
+ */
+describe("migration 0016_member_invites", () => {
+	let container: StartedPostgreSqlContainer;
+	let client: pg.Client;
+	let tenantId: string;
+	let userId: string;
+
+	beforeAll(async () => {
+		container = await new PostgreSqlContainer("postgres:17-alpine").start();
+		await runMigrations(container.getConnectionUri(), upTo("0015"));
+		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await client.connect();
+		const { rows } = await client.query(
+			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
+       VALUES ('acme', 'https://wallet.acme.app', 'wallet.acme.app', 'Acme', ARRAY['https://wallet.acme.app'])
+       RETURNING id`,
+		);
+		tenantId = rows[0].id;
+		const user = await client.query(
+			`INSERT INTO users (tenant_id, external_id) VALUES ($1, 'user-1') RETURNING id`,
+			[tenantId],
+		);
+		userId = user.rows[0].id;
+		await client.query(
+			`INSERT INTO pending_additions (tenant_id, user_id, wallet_address, claim_code, expires_at)
+       VALUES ($1, $2, '0x${"c".repeat(40)}', 'ABCD1234', now() + interval '5 minutes')`,
+			[tenantId, userId],
+		);
+	}, 120_000);
+
+	afterAll(async () => {
+		await client?.end();
+		await stopPostgres(container);
+	});
+
+	it("keeps existing slots as device slots, and turns invites off for every tenant", async () => {
+		expect(
+			await runMigrations(container.getConnectionUri(), upTo("0016")),
+		).toEqual(["0016_member_invites.sql"]);
+		const slot = await client.query(
+			`SELECT kind, label, invite_token_hash, claim_code FROM pending_additions`,
+		);
+		expect(slot.rows[0]).toEqual({
+			kind: "device",
+			label: null,
+			invite_token_hash: null,
+			claim_code: "ABCD1234",
+		});
+		const tenant = await client.query(`SELECT member_invites FROM tenants`);
+		expect(tenant.rows[0].member_invites).toEqual({ enabled: false });
+	});
+
+	it("requires exactly one of a claim code and an invite token", async () => {
+		const insert = (code: string | null, hash: string | null) =>
+			client.query(
+				`INSERT INTO pending_additions (tenant_id, user_id, wallet_address, claim_code, invite_token_hash, kind, expires_at)
+         VALUES ($1, $2, '0x${"c".repeat(40)}', $3, $4, 'invite', now() + interval '7 days')`,
+				[tenantId, userId, code, hash],
+			);
+		await expect(insert(null, null)).rejects.toThrow(
+			/pending_additions_route_check/,
+		);
+		await expect(insert("WXYZ9876", "hash-1")).rejects.toThrow(
+			/pending_additions_route_check/,
+		);
+		await expect(insert(null, "hash-2")).resolves.toBeDefined();
+	});
+});
+
+/**
+ * 0017 moves sponsorship rules out of the settings. A deployment upgrading must sponsor exactly what
+ * it did before, so every stored allowlist entry becomes a rule, and the settings keep their
+ * allowlist as the mirror a rollback reads.
+ */
+describe("migration 0017_sponsorship_rules", () => {
+	let container: StartedPostgreSqlContainer;
+	let client: pg.Client;
+	let tenantId: string;
+
+	beforeAll(async () => {
+		container = await new PostgreSqlContainer("postgres:17-alpine").start();
+		await runMigrations(container.getConnectionUri(), upTo("0016"));
+		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await client.connect();
+		const { rows } = await client.query(
+			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
+       VALUES ('acme', 'https://wallet.acme.app', 'wallet.acme.app', 'Acme', ARRAY['https://wallet.acme.app'])
+       RETURNING id`,
+		);
+		tenantId = rows[0].id;
+		await client.query(
+			`INSERT INTO tenant_sponsorship (tenant_id, chain_id, config) VALUES
+         ($1, 31337, $2), ($1, 31338, $3)`,
+			[
+				tenantId,
+				JSON.stringify({
+					enabled: true,
+					maxCostPerTxWei: "1000",
+					allowlist: [
+						{
+							contract: "0x3333333333333333333333333333333333333333",
+							functions: ["0xa9059cbb"],
+						},
+						{
+							contract: "0x4444444444444444444444444444444444444444",
+							functions: "all",
+						},
+					],
+				}),
+				JSON.stringify({ enabled: false }),
+			],
+		);
+	});
+
+	afterAll(async () => {
+		await client?.end();
+		await stopPostgres(container);
+	});
+
+	it("turns every stored allowlist entry into a rule, with a created event, and keeps the mirror", async () => {
+		expect(
+			await runMigrations(container.getConnectionUri(), upTo("0017")),
+		).toEqual(["0017_sponsorship_rules.sql"]);
+
+		const rules = await client.query(
+			`SELECT chain_id, contract, functions, client_reference, expires_at
+         FROM tenant_sponsorship_rules WHERE tenant_id = $1 ORDER BY contract`,
+			[tenantId],
+		);
+		expect(rules.rows).toEqual([
+			{
+				chain_id: "31337",
+				contract: "0x3333333333333333333333333333333333333333",
+				functions: ["0xa9059cbb"],
+				client_reference: null,
+				expires_at: null,
+			},
+			{
+				chain_id: "31337",
+				contract: "0x4444444444444444444444444444444444444444",
+				functions: "all",
+				client_reference: null,
+				expires_at: null,
+			},
+		]);
+
+		const events = await client.query(
+			`SELECT action, created_by_key_hash FROM tenant_sponsorship_rule_events WHERE tenant_id = $1`,
+			[tenantId],
+		);
+		expect(events.rows).toHaveLength(2);
+		expect(events.rows.every((e) => e.action === "created")).toBe(true);
+		expect(events.rows.every((e) => e.created_by_key_hash === null)).toBe(true);
+
+		const settings = await client.query(
+			`SELECT chain_id, version, config->'allowlist' AS allowlist FROM tenant_sponsorship ORDER BY chain_id`,
+		);
+		expect(settings.rows.map((r) => r.version)).toEqual([1, 1]);
+		expect(settings.rows[0].allowlist).toHaveLength(2);
+	});
+
+	it("gives existing decisions an empty list of rules", async () => {
+		const { rows } = await client.query(
+			`SELECT column_default, is_nullable FROM information_schema.columns
+       WHERE table_name = 'sponsorship_decisions' AND column_name = 'rule_ids'`,
+		);
+		expect(rows[0].is_nullable).toBe("NO");
+	});
+
+	it("refuses a second rule for the same contract, and a reused client reference", async () => {
+		await expect(
+			client.query(
+				`INSERT INTO tenant_sponsorship_rules (tenant_id, chain_id, contract, functions)
+         VALUES ($1, 31337, '0x3333333333333333333333333333333333333333', '"all"')`,
+				[tenantId],
+			),
+		).rejects.toThrow(/tenant_sponsorship_rules_contract_key/);
+		await client.query(
+			`INSERT INTO tenant_sponsorship_rules (tenant_id, chain_id, contract, functions, client_reference)
+       VALUES ($1, 31337, '0x5555555555555555555555555555555555555555', '"all"', 'milestone-1')`,
+			[tenantId],
+		);
+		await expect(
+			client.query(
+				`INSERT INTO tenant_sponsorship_rules (tenant_id, chain_id, contract, functions, client_reference)
+         VALUES ($1, 31337, '0x6666666666666666666666666666666666666666', '"all"', 'milestone-1')`,
+				[tenantId],
+			),
+		).rejects.toThrow(/tenant_sponsorship_rules_reference_key/);
+	});
+});

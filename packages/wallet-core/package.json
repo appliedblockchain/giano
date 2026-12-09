@@ -1,6 +1,6 @@
 {
 	"name": "@appliedblockchain/giano-wallet-core",
-	"version": "7.2.2",
+	"version": "8.0.0",
 	"description": "Giano wallet core: EIP-1193 provider, passkey smart account (viem), provider injection seam",
 	"license": "MIT",
 	"repository": {
@@ -29,6 +29,7 @@
 		"dist"
 	],
 	"publishConfig": {
+		"@appliedblockchain:registry": "https://npm.pkg.github.com",
 		"registry": "https://npm.pkg.github.com",
 		"access": "restricted"
 	},

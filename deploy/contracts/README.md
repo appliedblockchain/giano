@@ -14,6 +14,9 @@ records yet. Old examples can still contain legacy addresses.
 
 ## Start here
 
+Deploying Giano from nothing, contracts and environment together? Follow
+[`docs/FRESH-DEPLOYMENT.md`](../../docs/FRESH-DEPLOYMENT.md), which orders the steps below with the rest.
+
 From the repository root:
 
 ```sh
@@ -222,6 +225,13 @@ target would land at that key's own CREATE3 address. On a testnet it records the
 On every non-local chain the paymaster `ROLE_ADMIN` must not be a deployer key (the signer or a class
 deployer).
 Testnet deviations are shown in the plan and recorded; the usual confirmation is the only gate.
+
+A self-hosted install that serves one chain alone deploys from its own key with
+`deploy:cli core --self-hosted` (`SELF_HOSTED=true` in the deployer image). The key then stands in for
+the class's canonical deployer for that run: its own CREATE3 addresses are the expected ones, so it
+is not a deviation, and the mainnet canonical deployer need not be configured. Overrides and
+contracts recorded elsewhere remain deviations, and a mainnet still refuses them. The flag refuses a
+Giano canonical deployer, a local chain, a rehearsal, and every command but `core`.
 
 Missing public-chain prerequisites require investigation or the upstream deployment procedure;
 never use anvil impersonation, `setCode`, or local installation commands on either network.

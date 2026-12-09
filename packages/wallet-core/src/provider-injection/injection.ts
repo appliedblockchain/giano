@@ -7,6 +7,16 @@ import type { GianoEntryPointVersion } from "../giano-entry-point";
 import type { ChainType } from "../provider";
 import type { CredentialInfo, DecodedUserId, XYVector } from "./types";
 
+/**
+ * What a connect asks of `getCredentialInfo`. `connectChoice` is the user's choice on the connect
+ * screen for this one call: `existing` signs in with a passkey the device holds, `new` creates a new
+ * wallet, and null or absent is the default. It travels with the call, so no other request can read
+ * or change it while the connect runs.
+ */
+export type CredentialInfoOptions = {
+	connectChoice?: "existing" | "new" | null;
+};
+
 export type GianoProviderInjection<
 	EPVersion extends EntryPointVersion = GianoEntryPointVersion,
 > = {
@@ -32,7 +42,7 @@ export type GianoProviderInjection<
 	 *    - `'user-pick'` to show a list of credentials to choose from, instead of enforcing one from storage
 	 *  - challenge: Cryptographically secure random challenge for the WebAuthn operation
 	 */
-	getCredentialInfo(): Promise<CredentialInfo>;
+	getCredentialInfo(options?: CredentialInfoOptions): Promise<CredentialInfo>;
 	/**
 	 * @param credentialName - The name of the credential
 	 * @param challenge - The challenge used to create the credential
@@ -58,7 +68,16 @@ export type GianoProviderInjection<
 		chainType: ChainType,
 	): BufferSource | Promise<BufferSource>;
 	decodeUserId(userId: BufferSource): DecodedUserId | Promise<DecodedUserId>;
-	onCredentialSignedIn(credential: PublicKeyCredential): Promise<boolean>; // method to control if the credential is signed in or not
+	/**
+	 * Signs the credential in.
+	 *
+	 * @returns `false` when the sign-in failed. On success, the smart account the credential
+	 *          signs for, or `true` to leave the account to `getCredentialInfo().address` or, when
+	 *          that is not set, to the address derived from the credential. Return the address
+	 *          when one user can hold several credentials: a credential added with
+	 *          `addOwnerPublicKey` derives a different, empty account.
+	 */
+	onCredentialSignedIn(credential: PublicKeyCredential): Promise<boolean | Hex>;
 	getPublicKeyByCredentialId(rawId: ArrayBuffer): Promise<XYVector>;
 	onCredentialKey(rawId: ArrayBuffer, xyVector: XYVector): Promise<void>;
 	/**

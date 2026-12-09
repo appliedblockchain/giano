@@ -49,8 +49,16 @@ const REMOTE = 19877;
 
 async function run(
 	chainId: number,
-	options: { testing: boolean; optIn?: boolean },
-): Promise<{ commands: string[]; registry: Record<string, unknown> }> {
+	options: {
+		testing: boolean;
+		optIn?: boolean;
+		env?: Record<string, string>;
+	},
+): Promise<{
+	commands: string[];
+	args: string[][];
+	registry: Record<string, unknown>;
+}> {
 	const outDir = mkdtempSync(join(root, "out-"));
 	const log = join(outDir, "cli.log");
 	const contracts = Object.fromEntries(
@@ -85,17 +93,19 @@ async function run(
 							}),
 						}),
 				...(options.testing ? { DEPLOY_TESTING: "true" } : {}),
+				...options.env,
 			},
 		},
 	);
-	const commands = readFileSync(log, "utf8")
+	const args = readFileSync(log, "utf8")
 		.trim()
 		.split("\n")
-		.map((line) => (JSON.parse(line) as string[])[0]);
+		.map((line) => JSON.parse(line) as string[]);
+	const commands = args.map((command) => command[0]);
 	const registry = JSON.parse(
 		readFileSync(join(outDir, `giano-addresses.${chainId}.json`), "utf8"),
 	) as Record<string, unknown>;
-	return { commands, registry };
+	return { commands, args, registry };
 }
 
 test("with DEPLOY_TESTING, every local chain lists the private test token, as testing deploys it there", async () => {
@@ -127,5 +137,27 @@ test("without DEPLOY_TESTING, testing does not run and the private test token is
 		});
 		assert.deepEqual(commands, ["core"]);
 		assert.equal(registry.privateTestErc20, undefined, String(chainId));
+	}
+});
+
+test("SELF_HOSTED=true passes --self-hosted to core only", async () => {
+	const { args } = await run(REMOTE, {
+		testing: true,
+		optIn: true,
+		env: { SELF_HOSTED: "true" },
+	});
+	assert.equal(args[0][0], "core");
+	assert.ok(args[0].includes("--self-hosted"));
+	assert.equal(args[1][0], "testing");
+	assert.ok(!args[1].includes("--self-hosted"));
+});
+
+test("without SELF_HOSTED=true, core runs without --self-hosted", async () => {
+	for (const value of [undefined, "false", "1"]) {
+		const { args } = await run(REMOTE, {
+			testing: false,
+			env: value === undefined ? {} : { SELF_HOSTED: value },
+		});
+		assert.ok(!args[0].includes("--self-hosted"), String(value));
 	}
 });

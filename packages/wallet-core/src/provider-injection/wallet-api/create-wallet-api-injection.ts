@@ -25,8 +25,13 @@ export type CreateWalletApiInjectionOptions = {
 	apiUrl: string;
 	/** The client project's user id — the R6a binding point between app auth and credentials. */
 	externalUserId: string;
-	/** Display name for newly created passkeys. */
-	credentialName?: string;
+	/**
+	 * The name the authenticator shows for a new passkey in its picker (for example the brand and the
+	 * day). A function is called for each new passkey. It reaches the authenticator only: it is not
+	 * sent to wallet-api, so the passkey has no label in wallet-api's registry until the user names
+	 * it, and a wallet shows it by the device and browser it was added from until then.
+	 */
+	credentialName?: string | (() => string);
 	/**
 	 * Production hook: returns headers authorizing the ceremony-options call for this
 	 * user (e.g. an admin-key-backed grant minted by the client project's backend).
@@ -45,12 +50,34 @@ export type CreateWalletApiInjectionOptions = {
 	 * Persist the adopted id so later ceremonies and silent restores list the credential.
 	 */
 	onExternalUserIdChanged?: (externalUserId: string) => void;
+	/**
+	 * Called when wallet-api does not know the passkey a sign-in used (`unknown-credential`): for
+	 * example one created on this device to join a wallet, whose addition the other device declined
+	 * or let expire. The wallet uses it to stop offering that passkey as the device's own.
+	 */
+	onUnknownCredential?: () => void;
 	/** Initial session token (e.g. restored from storage). */
 	sessionToken?: string | null;
 	fetch?: typeof fetch;
 };
 
+/**
+ * How the next connect signs in when there is no session.
+ * - `existing`: with any passkey this device holds for the wallet origin (a discoverable sign-in).
+ *   The passkey names its own user and wallet, whatever user this device last knew.
+ * - `new`: create a passkey and a new wallet, under a fresh external user id if the one this
+ *   device holds already has a wallet.
+ */
+export type ConnectChoice = "existing" | "new";
+
 export type WalletApiInjection = GianoProviderInjection & {
+	/**
+	 * @deprecated Pass the choice to the connect call instead: `eth_requestAccounts` with params
+	 * `[{ connectChoice }]`, which reaches `getCredentialInfo({ connectChoice })`. A choice set here
+	 * is one value shared by every request on the injection, so another request can read it while a
+	 * connect runs. It still applies to a `getCredentialInfo` call that names no choice.
+	 */
+	setConnectChoice(choice: ConnectChoice | null): void;
 	/** Current wallet-api session bearer token (null when signed out). */
 	getSessionToken(): string | null;
 	/** The external user id currently in force (may have been adopted at sign-in). */
@@ -117,6 +144,7 @@ export function createWalletApiInjection(
 		getRegistrationGrant,
 		onSessionChanged,
 		onExternalUserIdChanged,
+		onUnknownCredential,
 		fetch: fetchImpl = globalThis.fetch.bind(globalThis),
 	} = options;
 	const preference = resolvePasskeyDevicePreference(
@@ -221,36 +249,132 @@ export function createWalletApiInjection(
 		}
 		if (!response.ok) {
 			let message = `${response.status}`;
+			let code: string | undefined;
 			try {
 				const body = (await response.json()) as {
 					message?: string;
 					error?: string;
 				};
 				message = body.message ?? body.error ?? message;
+				code = body.error;
 			} catch {
 				// non-JSON error body
 			}
-			throw new Error(`wallet-api ${path} failed: ${message}`);
+			// The machine-readable code rides on the error, for callers that act on one reason.
+			throw Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
+				code,
+			});
 		}
 		return (await response.json()) as T;
 	}
 
+	/**
+	 * wallet-api's sign-in check. A passkey it does not know is reported to `onUnknownCredential`
+	 * before the error goes on, whichever sign-in path asked.
+	 */
+	async function verifyAuthentication<T>(
+		credential: PublicKeyCredential,
+	): Promise<T> {
+		try {
+			return await api<T>("/v1/webauthn/authentication/verify", {
+				method: "POST",
+				body: JSON.stringify({
+					response: serializeAuthenticationCredential(credential),
+				}),
+			});
+		} catch (error) {
+			if ((error as { code?: string }).code === "unknown-credential")
+				onUnknownCredential?.();
+			throw error;
+		}
+	}
+
+	/**
+	 * The credential and wallet of the current session. Null when there is no usable session: none,
+	 * or wallet-api refuses it (401). "unknown" when wallet-api could not answer (a network error, a
+	 * 5xx, a malformed answer).
+	 *
+	 * Read without ending the session on a 401: this runs inside a connect or a restore, where the
+	 * user is signing in anyway and the new session replaces the old token. Ending it here would
+	 * show "your session ended" in the middle of that sign-in. Any later call that carries the
+	 * refused token still ends the session (G5).
+	 */
+	async function sessionAccount(): Promise<
+		{ credentialId: string; walletAddress: Hex } | null | "unknown"
+	> {
+		const token = sessionToken;
+		if (!token) return null;
+		try {
+			const response = await fetchImpl(`${base}/v1/me`, {
+				headers: { authorization: `Bearer ${token}` },
+			});
+			if (response.status === 401) return null;
+			if (!response.ok) return "unknown";
+			const me = (await response.json()) as {
+				credentialId?: unknown;
+				walletAddress?: unknown;
+			};
+			return typeof me.credentialId === "string" &&
+				typeof me.walletAddress === "string"
+				? {
+						credentialId: me.credentialId,
+						walletAddress: me.walletAddress as Hex,
+					}
+				: "unknown";
+		} catch {
+			return "unknown";
+		}
+	}
+
+	let connectChoice: ConnectChoice | null = null;
+	/**
+	 * The fresh external user id each "new wallet" connect registers under, keyed by the challenge it
+	 * was issued with. It is adopted only once that passkey is registered (onCredentialCreated): a
+	 * cancelled prompt must not leave the device with an id that has no wallet. Keyed by challenge,
+	 * not one shared value, so another request meanwhile (a silent restore on another chain) cannot
+	 * lose or change it.
+	 */
+	const pendingUserIds = new Map<string, string>();
+	/** Enough for every prompt a user can have open; older entries belong to abandoned connects. */
+	const MAX_PENDING_USER_IDS = 8;
+
+	type Options = {
+		kind: string;
+		challenge: string;
+		userExists: boolean;
+		credentialIds: string[];
+	};
+	const ceremonyOptions = async (body: Record<string, unknown>) => {
+		const grantHeaders = getRegistrationGrant
+			? await getRegistrationGrant()
+			: {};
+		return api<Options>("/v1/webauthn/options", {
+			method: "POST",
+			headers: grantHeaders,
+			body: JSON.stringify({ externalUserId, ...body }),
+		});
+	};
+	/** A sign-in challenge bound to no user: whichever passkey answers names its own user. */
+	const discoverableChallenge = async () =>
+		fromBase64Url(
+			(await ceremonyOptions({ kind: "authentication", discoverable: true }))
+				.challenge,
+		);
+
 	return {
+		setConnectChoice: (choice) => {
+			connectChoice = choice;
+		},
 		getSessionToken: () => sessionToken,
 		getExternalUserId: () => externalUserId,
 
 		signInWithExistingPasskey: async () => {
-			const grantHeaders = getRegistrationGrant
-				? await getRegistrationGrant()
-				: {};
-			const options_ = await api<{ challenge: string }>(
-				"/v1/webauthn/options",
-				{
-					method: "POST",
-					headers: grantHeaders,
-					body: JSON.stringify({ externalUserId, kind: "authentication" }),
-				},
-			);
+			// Discoverable, and bound to no user: the passkey this device holds may belong to a user
+			// other than the one it last knew (a passkey added from another device, WM-18).
+			const options_ = await ceremonyOptions({
+				kind: "authentication",
+				discoverable: true,
+			});
 			// No allowCredentials: the authenticator surfaces its resident credentials for this
 			// RP, which is the only way a device can use a credential the local storage has
 			// never heard of. The single passkey prompt IS the ceremony.
@@ -266,17 +390,12 @@ export function createWalletApiInjection(
 				),
 			)) as PublicKeyCredential | null;
 			if (!credential) throw new Error("no passkey was selected");
-			const result = await api<{
+			const result = await verifyAuthentication<{
 				walletAddress: Hex;
 				externalUserId: string;
 				credentialId: string;
 				session: { token: string };
-			}>("/v1/webauthn/authentication/verify", {
-				method: "POST",
-				body: JSON.stringify({
-					response: serializeAuthenticationCredential(credential),
-				}),
-			});
+			}>(credential);
 			setSession(result.session.token);
 			adoptExternalUserId(result.externalUserId);
 			return {
@@ -287,12 +406,21 @@ export function createWalletApiInjection(
 		},
 
 		logout: async () => {
-			if (sessionToken) {
-				await api("/v1/sessions/logout", { method: "POST", auth: true }).catch(
-					() => undefined,
-				);
-			}
+			const token = sessionToken;
+			if (!token) return;
+			// The revoke starts BEFORE the session ends here: a session-ended listener may navigate
+			// away on "logout", which would cancel a request started after it and leave the token
+			// valid on the server. keepalive lets the request finish even if the page unloads.
+			// Its answer is ignored: a 401 means the session had already ended there (removing the
+			// passkey in use revokes it, WM-30), which is no reason to report the logout as a session
+			// wallet-api refused.
+			const revoked = fetchImpl(`${base}/v1/sessions/logout`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${token}` },
+				keepalive: true,
+			}).catch(() => undefined);
 			endSession("logout");
+			await revoked;
 		},
 
 		logoutAll: async () => {
@@ -317,40 +445,99 @@ export function createWalletApiInjection(
 			return () => endedListeners.delete(listener);
 		},
 
-		getNameForCredential: () => credentialName,
+		getNameForCredential: () =>
+			typeof credentialName === "function" ? credentialName() : credentialName,
 
-		getCredentialInfo: async () => {
-			const grantHeaders = getRegistrationGrant
-				? await getRegistrationGrant()
-				: {};
-			const result = await api<{
-				kind: string;
-				challenge: string;
-				credentialIds: string[];
-			}>("/v1/webauthn/options", {
-				method: "POST",
-				headers: grantHeaders,
-				body: JSON.stringify({ externalUserId }),
-			});
-			const [firstCredential] = result.credentialIds;
+		getCredentialInfo: async (options) => {
+			// This call's own choice; the deprecated shared one only when the caller named none.
+			const choice =
+				options?.connectChoice !== undefined
+					? options.connectChoice
+					: connectChoice;
+			// A user can hold several credentials, one per device (WM-35), and this device holds only
+			// some of them. With a session, the session names the credential this device signed in
+			// with and the wallet it acts for, whatever external user id this device stores: falling
+			// back to that user's list would connect to the address derived from someone else's key.
+			// The challenge is discoverable for the same reason: one bound to the stored user would
+			// refuse the session's credential when the two differ.
+			const session = await sessionAccount();
+			if (session !== null && session !== "unknown") {
+				return {
+					credentialId: fromBase64Url(session.credentialId),
+					challenge: await discoverableChallenge(),
+					address: session.walletAddress,
+				};
+			}
+
+			// The session could not be read: rather than block every sign-in until the user logs out,
+			// let the authenticator offer the passkeys it holds, and the sign-in name the wallet. A
+			// silent restore cannot use this (it returns no account for "user-pick"), so it never
+			// guesses a credential. A user who chose to create a new wallet goes on to create it.
+			if (
+				choice === "existing" ||
+				(session === "unknown" && choice !== "new")
+			) {
+				// The authenticator offers every passkey it holds for the wallet origin, and the one
+				// the user picks names its own wallet at sign-in (onCredentialSignedIn).
+				return {
+					credentialId: "user-pick" as const,
+					challenge: await discoverableChallenge(),
+				};
+			}
+
+			let result = await ceremonyOptions({});
+			if (choice === "new" && result.userExists) {
+				// A new wallet needs a user of its own: wallet-api refuses a passkey added to an
+				// existing user outside a pending addition. The id is kept apart until the passkey is
+				// registered, so a cancelled prompt leaves the stored id as it was.
+				const fresh = globalThis.crypto.randomUUID().replace(/-/g, "");
+				result = await ceremonyOptions({
+					kind: "registration",
+					externalUserId: fresh,
+				});
+				pendingUserIds.set(result.challenge, fresh);
+				if (pendingUserIds.size > MAX_PENDING_USER_IDS) {
+					const [oldest] = pendingUserIds.keys();
+					pendingUserIds.delete(oldest);
+				}
+			}
+			const challenge = fromBase64Url(result.challenge);
+			if (choice === "new") return { credentialId: null, challenge };
+
+			// No choice made: the stored user's credentials when it has some, else a new wallet.
+			// Offer them all and let the authenticator present the ones it holds; the sign-in then
+			// names the wallet (onCredentialSignedIn).
+			const [only, ...others] = result.credentialIds;
+			if (!only) return { credentialId: null, challenge };
 			return {
-				credentialId: firstCredential ? fromBase64Url(firstCredential) : null,
-				challenge: fromBase64Url(result.challenge),
+				credentialId:
+					others.length === 0
+						? fromBase64Url(only)
+						: result.credentialIds.map(fromBase64Url),
+				challenge,
 			};
 		},
 
-		onCredentialCreated: async (name, _challenge, credential) => {
+		onCredentialCreated: async (_name, challenge, credential) => {
+			// No credentialName: the name given to the authenticator is for its picker (brand and day),
+			// not a label for the user. Until the user names it, a wallet shows a passkey by the device
+			// and browser it was added from, as it does for a passkey added from another device.
+			// The user this passkey's own challenge was issued for, whatever ran in between.
+			const challengeKey = toBase64Url(challenge as ArrayBuffer);
+			const registeringAs = pendingUserIds.get(challengeKey) ?? externalUserId;
 			const result = await api<{
 				walletAddress: Hex;
 				session: { token: string };
 			}>("/v1/webauthn/registration/verify", {
 				method: "POST",
 				body: JSON.stringify({
-					externalUserId,
-					credentialName: name,
+					externalUserId: registeringAs,
 					response: serializeRegistrationCredential(credential),
 				}),
 			});
+			// Registered: the new wallet's user is now this device's user.
+			adoptExternalUserId(registeringAs);
+			pendingUserIds.delete(challengeKey);
 			setSession(result.session.token);
 			// Phase 2: no server-side wallet deployment — returning null lets the provider
 			// keep the counterfactual first-userop factory/factoryData deployment path.
@@ -358,19 +545,18 @@ export function createWalletApiInjection(
 		},
 
 		onCredentialSignedIn: async (credential) => {
-			const result = await api<{
+			const result = await verifyAuthentication<{
 				verified: boolean;
+				walletAddress?: Hex;
 				externalUserId?: string;
 				session: { token: string };
-			}>("/v1/webauthn/authentication/verify", {
-				method: "POST",
-				body: JSON.stringify({
-					response: serializeAuthenticationCredential(credential),
-				}),
-			});
+			}>(credential);
 			setSession(result.session.token);
 			adoptExternalUserId(result.externalUserId);
-			return result.verified;
+			if (!result.verified) return false;
+			// The wallet the credential is bound to. A credential added from another device derives
+			// a different, empty account, so the provider must not derive it (WM-15).
+			return result.walletAddress ?? true;
 		},
 
 		getPublicKeyByCredentialId: async (rawId): Promise<XYVector> => {

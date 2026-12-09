@@ -1,16 +1,22 @@
 import {
+	type DepositPasskeyParameters,
 	encodeRemoveOwnerAtIndex,
+	type MemberInvite,
+	type MemberInviteState,
 	ownerFingerprint,
 	publicKeyOwnerBytes,
 	type RegistryCredential,
 	SessionEndedError,
+	type UnsavedAddition,
 	type WalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
 import { getAddress, type Hex, pad } from "viem";
 import { describe, expect, it, vi } from "vitest";
+import { ensureAccount } from "../src/management/apply-owner-change";
 import {
 	createManagementController,
 	type ManagementFlow,
+	type OwnerRow,
 } from "../src/management/controller";
 import type {
 	SponsorshipPreflight,
@@ -47,6 +53,11 @@ type ChainState = {
 	/** null entries are removal holes — indices are never reused (WM-02). */
 	owners: (Hex | null)[];
 	unreachable?: boolean;
+	/**
+	 * The signed-in passkey was added as an owner: the provider holds no account until it is
+	 * restored, and it cannot restore one on a chain where the account is not deployed.
+	 */
+	addedOwner?: boolean;
 };
 
 type Harness = ReturnType<typeof harness>;
@@ -59,6 +70,10 @@ function harness({
 	credentials = [credentialA] as RegistryCredential[],
 	preflight = { state: "sponsored" } as SponsorshipPreflight,
 	session = "token" as string | null,
+	invitesEnabled = false,
+	invites = [] as MemberInvite[],
+	walletOrigin = "https://wallet.example",
+	inviteStates = ["open"] as MemberInviteState[],
 } = {}) {
 	/** Ordered record of everything consequential, for ordering assertions. */
 	const events: string[] = [];
@@ -77,6 +92,10 @@ function harness({
 		const cached = runtimeCache.get(chainId);
 		if (cached) return cached;
 		const chain = chains[chainId];
+		// The account the provider holds is the wallet's own: ensureAccount checks the address.
+		let smartAccount: { address: string } | null = chain.addedOwner
+			? null
+			: { address: WALLET };
 		const runtime = {
 			chainId,
 			chainName: `Chain ${chainId}`,
@@ -105,7 +124,7 @@ function harness({
 				},
 			},
 			provider: {
-				getSmartAccount: () => ({}),
+				getSmartAccount: () => smartAccount,
 				on: vi.fn(),
 				request: vi.fn(
 					async ({
@@ -115,6 +134,19 @@ function harness({
 						method: string;
 						params?: unknown[];
 					}) => {
+						if (method === "giano_restoreAccount") {
+							if (!chain.deployed)
+								throw new Error(
+									"A passkey added as an owner can connect only to a deployed account.",
+								);
+							smartAccount = { address: WALLET };
+							return [WALLET];
+						}
+						if (method === "giano_clearAccount") {
+							events.push(`clear:${chainId}`);
+							smartAccount = null;
+							return null;
+						}
 						if (method === "eth_sendTransaction") {
 							events.push(
 								`send:${chainId}:${(params as [{ data: Hex }])[0].data}`,
@@ -171,7 +203,22 @@ function harness({
 			externalUserId: "user",
 			walletAddress: WALLET,
 			credentialId: "cred-a",
+			tenant: {
+				memberInvites: { enabled: invitesEnabled, ttlSeconds: 604800 },
+			},
 		})),
+		listInvites: vi.fn(async () => invites),
+		openInvite: vi.fn(async () => {
+			events.push("invite:open");
+			return {
+				id: "invite-1",
+				inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+				expiresAt: "2026-01-08T00:00:00Z",
+			};
+		}),
+		inviteStatus: vi.fn(async () =>
+			inviteStates.length > 1 ? inviteStates.shift() : inviteStates[0],
+		),
 		listCredentials: vi.fn(async () => credentials),
 		renameCredential: vi.fn(async () => ({ ok: true, name: "renamed" })),
 		markCredentialRemoved: vi.fn(async () => {
@@ -186,12 +233,24 @@ function harness({
 				expiresAt: "2026-01-01T00:05:00Z",
 			};
 		}),
-		getPendingAddition: vi.fn(async () => ({
-			id: "slot-1",
-			status: "open",
-			expiresAt: "2026-01-01T00:05:00Z",
-			publicKey: null,
-		})),
+		listUnsavedAdditions: vi.fn(async () => [] as UnsavedAddition[]),
+		// An invite reads back as listed; any other slot as a fresh device slot.
+		getPendingAddition: vi.fn(async (id: string) => {
+			const invite = invites.find((row) => row.id === id);
+			return invite
+				? {
+						id,
+						status: invite.status,
+						expiresAt: invite.expiresAt,
+						publicKey: invite.publicKey,
+					}
+				: {
+						id: "slot-1",
+						status: "open",
+						expiresAt: "2026-01-01T00:05:00Z",
+						publicKey: null,
+					};
+		}),
 		declinePendingAddition: vi.fn(async () => {
 			events.push("slot:decline");
 			return { ok: true };
@@ -208,15 +267,23 @@ function harness({
 		}),
 	} as unknown as WalletManagementApi;
 
-	const depositPasskey = vi.fn(async () => {
-		events.push("ceremony:create-passkey");
-		return { publicKey: keyB, fingerprint: ownerFingerprint(bytesB) };
-	});
+	const depositPasskey = vi.fn(
+		async (_parameters: DepositPasskeyParameters) => {
+			events.push("ceremony:create-passkey");
+			return {
+				publicKey: keyB,
+				fingerprint: ownerFingerprint(bytesB),
+				walletAddress: WALLET,
+				label: _parameters.inviteToken ? "Maria (maria@example.com)" : null,
+			};
+		},
+	);
 
 	const controller = createManagementController({
 		runtimes,
 		config: { walletApiUrl: "/api", branding: { name: "Test Wallet" } },
 		pollIntervalMs: 5,
+		walletOrigin,
 		internals: { api, depositPasskey },
 	});
 
@@ -273,6 +340,31 @@ describe("loading the set (WK-17, WM-01…WM-06)", () => {
 			isCurrent: false,
 		});
 		expect(state.deployed).toBe(true);
+	});
+
+	it("carries where each passkey is stored onto its owner row, and null where the registry has no row (PS-1)", async () => {
+		const storage = {
+			provider: "Google Password Manager",
+			synced: true,
+			deviceType: "multiDevice" as const,
+			aaguid: "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4",
+		};
+		const addedFrom = { device: "Mac", browser: "Chrome" };
+		const h = harness({
+			credentials: [{ ...credentialA, storage, addedFrom }],
+		});
+		await h.controller.load();
+		expect(h.controller.state.owners[0].storage).toEqual(storage);
+		expect(h.controller.state.owners[0].addedFrom).toEqual(addedFrom);
+		expect(h.controller.state.owners[1].addedFrom).toBeNull();
+		// the on-chain owner with no registry row has nothing to say about storage
+		expect(h.controller.state.owners[1].storage).toBeNull();
+	});
+
+	it("leaves storage null for a registry row from a wallet-api that does not report it", async () => {
+		const h = harness();
+		await h.controller.load();
+		expect(h.controller.state.owners[0].storage).toBeNull();
 	});
 
 	it("shows registry rows the chain does not back as strays, never omitted (WM-04)", async () => {
@@ -388,6 +480,37 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		]);
 	});
 
+	it("skips an undeployed chain for a passkey added as an owner, rather than failing it (WM-46)", async () => {
+		// The passkey cannot restore an account on a chain where the account is not deployed, so
+		// the deployment check must come before the restore.
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA], addedOwner: true },
+				31338: { deployed: false, owners: [], addedOwner: true },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ step: "confirm-fingerprint" }
+			>
+		).approve();
+		await settle(flowIs(h, "add", "done"));
+
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ step: "done"; type: "add" }
+		>;
+		expect(done.chains.map((row) => row.state)).toEqual([
+			"confirmed",
+			"skipped",
+		]);
+		expect(done.ok).toBe(true);
+	});
+
 	it("never binds when nothing confirmed on-chain", async () => {
 		const h = harness();
 		const runtime = h.runtimeFor(31337);
@@ -438,6 +561,50 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		expect(confirm.fingerprint).not.toBe("FAK-EEE");
 	});
 
+	it("shows device A which device and browser the new passkey came from (PS-1)", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+			addedFrom: { device: "iPhone", browser: "Safari" },
+		});
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ step: "confirm-fingerprint" }
+				>
+			).addedFrom,
+		).toEqual({ device: "iPhone", browser: "Safari" });
+	});
+
+	it("reads the device a same-device passkey was created on from its slot", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+			addedFrom: { device: "Mac", browser: "Chrome" },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ step: "confirm-fingerprint" }
+				>
+			).addedFrom,
+		).toEqual({ device: "Mac", browser: "Chrome" });
+	});
+
 	it("declines a mismatch: the slot is declined, counted, and nothing is added (WM-21, WM-52)", async () => {
 		const h = harness();
 		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -456,7 +623,10 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 			>
 		).decline();
 		await settle(flowIs(h, "add", "declined"));
-		expect(h.api.declinePendingAddition).toHaveBeenCalledWith("slot-1");
+		expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+			"slot-1",
+			"fingerprint-mismatch",
+		);
 		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
 			0,
 		);
@@ -706,6 +876,48 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		).toBe(ownerFingerprint(bytesB));
 	});
 
+	it("names the new passkey after the wallet it joins, shows that wallet, and marks the device as holding a passkey", async () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice();
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "claim"; step: "input" }
+		>;
+		input.setCode("AB3D9KFM");
+		(h.controller.flow as typeof input).submit();
+		await settle(flowIs(h, "claim", "deposited"));
+
+		const { userName } = h.depositPasskey.mock.calls[0][0];
+		expect(typeof userName).toBe("function");
+		expect((userName as (wallet: Hex | undefined) => string)(WALLET)).toBe(
+			`Test Wallet · ${WALLET.slice(0, 6)}…${WALLET.slice(-4)}`,
+		);
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "claim"; step: "deposited" }
+				>
+			).walletAddress,
+		).toBe(WALLET);
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		localStorage.removeItem("giano:passkey-on-device");
+	});
+
+	it("fills in the code a pairing link carried, and waits for the user to continue (PS-2)", () => {
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "claim"; step: "input" }
+		>;
+		expect(input.step).toBe("input");
+		expect(input.code).toBe("AB3D9KFM");
+		// No passkey is created until the user continues.
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
 	it("keys the error on the machine-readable code, distinct from a network failure", async () => {
 		const h = harness({ session: null });
 		h.depositPasskey.mockRejectedValue(
@@ -764,8 +976,26 @@ describe("renaming and lifecycle", () => {
 		expect(h.controller.flow).toBeNull();
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 		await vi.waitFor(() =>
-			expect(h.api.declinePendingAddition).toHaveBeenCalledWith("slot-1"),
+			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+				"slot-1",
+				"cancelled",
+			),
 		);
+	});
+
+	it("gives device A the pairing link for the new device, on the wallet origin (PS-2)", async () => {
+		const h = harness();
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "claim-code"));
+		const step = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "claim-code" }
+		>;
+		expect(step.pairingUrl).toBe(
+			`${globalThis.location.origin}/#claim=${step.claimCode}`,
+		);
+		h.controller.dismissFlow();
 	});
 
 	it("declines an abandoned pending addition on dismiss (WM-52)", async () => {
@@ -775,7 +1005,10 @@ describe("renaming and lifecycle", () => {
 		await settle(flowIs(h, "add", "claim-code"));
 		h.controller.dismissFlow();
 		await vi.waitFor(() =>
-			expect(h.api.declinePendingAddition).toHaveBeenCalledWith("slot-1"),
+			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+				"slot-1",
+				"cancelled",
+			),
 		);
 		expect(h.controller.flow).toBeNull();
 	});
@@ -811,6 +1044,69 @@ describe("the session ends (G5)", () => {
 			notice: "session-ended",
 			error: null,
 		});
+	});
+
+	it("keeps a claim when an expired stored session ends: a claim needs no session", async () => {
+		const h = harness();
+		h.controller.subscribe(() => undefined);
+		// A pairing link opened on a device whose stored session had expired.
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		h.endSession("unauthorized");
+		expect(h.controller.flow).toMatchObject({
+			type: "claim",
+			step: "input",
+			code: "AB3D9KFM",
+		});
+		expect(h.controller.state.notice).toBe("session-ended");
+	});
+
+	it("keeps the code to try again after a network failure, not after a refused code", async () => {
+		const h = harness({ session: null });
+		h.depositPasskey.mockRejectedValueOnce(new Error("fetch failed"));
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({
+			step: "input",
+			code: "AB3D9KFM",
+		});
+
+		h.controller.dismissFlow();
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("expired"), { code: "pending-expired" }),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+	});
+
+	it("ignores an argument to startClaimOnThisDevice that is not a code", async () => {
+		const h = harness({ session: null });
+		h.controller.startClaimOnThisDevice({ type: "click" } as unknown as string);
+		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
 	});
 
 	it("drops an open flow when the session ends", async () => {
@@ -879,11 +1175,1121 @@ describe("the session ends (G5)", () => {
 		expect(h.controller.state.notice).toBeNull();
 	});
 
+	it("signs in with whichever passkey the device holds, never the stored user's list", async () => {
+		const h = harness({ session: null });
+		const runtime = h.runtimeFor(31337);
+		h.issueSession();
+		await h.controller.signIn();
+		expect(runtime.injection.signInWithExistingPasskey).toHaveBeenCalledOnce();
+		expect(
+			(runtime.provider.request as ReturnType<typeof vi.fn>).mock.calls.some(
+				([request]) =>
+					(request as { method: string }).method === "eth_requestAccounts",
+			),
+		).toBe(false);
+		// The deprecated name does the same.
+		await h.controller.signInWithExistingPasskey();
+		expect(runtime.injection.signInWithExistingPasskey).toHaveBeenCalledTimes(
+			2,
+		);
+	});
+
 	it("destroy stops watching the session", () => {
 		const h = harness();
 		h.controller.subscribe(() => undefined);
 		expect(h.watchers()).toBe(1);
 		h.controller.destroy();
 		expect(h.watchers()).toBe(0);
+	});
+});
+describe("the account the provider holds (Rui's #351 review)", () => {
+	/** A runtime whose provider holds `held`, and restores `restores` from the session. */
+	function fakeRuntime(held: string | null, restores: string | null) {
+		let account: { address: string } | null = held ? { address: held } : null;
+		const calls: string[] = [];
+		const runtime = {
+			provider: {
+				getSmartAccount: () => account,
+				request: vi.fn(async ({ method }: { method: string }) => {
+					calls.push(method);
+					if (method === "giano_clearAccount") account = null;
+					if (method === "giano_restoreAccount")
+						account = restores ? { address: restores } : null;
+					return null;
+				}),
+			},
+		} as unknown as WalletRuntime;
+		return { runtime, calls };
+	}
+
+	it("keeps a cached account of the same wallet", async () => {
+		const { runtime, calls } = fakeRuntime(WALLET, WALLET);
+		expect(await ensureAccount(runtime, WALLET)).toBe(true);
+		expect(calls).toEqual([]);
+	});
+
+	it("drops a cached account of another wallet and restores the session's", async () => {
+		const other = "0x00000000000000000000000000000000000000bb";
+		const { runtime, calls } = fakeRuntime(other, WALLET);
+		expect(await ensureAccount(runtime, WALLET)).toBe(true);
+		expect(calls).toEqual(["giano_clearAccount", "giano_restoreAccount"]);
+	});
+
+	it("refuses when the session restores another wallet than the one asked for", async () => {
+		const other = "0x00000000000000000000000000000000000000bb";
+		const { runtime } = fakeRuntime(null, other);
+		expect(await ensureAccount(runtime, WALLET)).toBe(false);
+	});
+
+	it("clears every runtime's account on logout and after a sign-in", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		await h.controller.load();
+		await h.controller.logout();
+		expect(h.events).toEqual(
+			expect.arrayContaining(["logout", "clear:31337", "clear:31338"]),
+		);
+		h.events.length = 0;
+		h.issueSession();
+		await h.controller.signIn();
+		expect(h.events).toEqual(
+			expect.arrayContaining(["clear:31337", "clear:31338"]),
+		);
+	});
+
+	it("creates a new wallet through a connect that asks for one", async () => {
+		const h = harness({ session: null });
+		const runtime = h.runtimeFor(31337) as unknown as {
+			provider: { request: ReturnType<typeof vi.fn> };
+		};
+		await h.controller.createWallet();
+		expect(runtime.provider.request).toHaveBeenCalledWith({
+			method: "eth_requestAccounts",
+			params: [{ connectChoice: "new" }],
+		});
+	});
+});
+
+describe("the leftovers from the first review", () => {
+	const approveSameDeviceAdd = async (h: Harness) => {
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ step: "confirm-fingerprint" }
+			>
+		).approve();
+		await settle(flowIs(h, "add", "done"));
+		return h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "done" }
+		>;
+	};
+
+	it("fails, rather than skips, a chain that could not be read, so the change is not reported complete", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		(h.runtimeFor(31338) as { isAccountDeployed: unknown }).isAccountDeployed =
+			async () => null;
+		const done = await approveSameDeviceAdd(h);
+		expect(done.chains.map((row) => row.state)).toEqual([
+			"confirmed",
+			"failed",
+		]);
+		expect(done.ok).toBe(false);
+	});
+
+	it("says the passkey is not saved when wallet-api fails to record it, and saves it on retry", async () => {
+		const h = harness();
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("pending-expired"));
+		const done = await approveSameDeviceAdd(h);
+		expect(done.appliedChainIds).toEqual([31337]);
+		expect(done.saveFailed).toBe(true);
+		expect(done.ok).toBe(false);
+
+		done.retrySave?.();
+		await settle(
+			() =>
+				(h.controller.flow as { saveFailed?: boolean } | null)?.saveFailed !==
+				true,
+		);
+		const retried = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "done" }
+		>;
+		expect(retried.ok).toBe(true);
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(2);
+	});
+
+	it("lists a wallet's own passkey as its owner while the wallet is deployed nowhere yet", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: false, owners: [] },
+				31338: { deployed: false, owners: [] },
+			},
+		});
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("set");
+		expect(h.controller.state.deployed).toBe(false);
+		expect(h.controller.state.owners.map((row) => row.credentialId)).toEqual([
+			"cred-a",
+		]);
+		expect(h.controller.state.strays).toEqual([]);
+	});
+
+	it("is unreadable, not 'NOT an owner', when the chain that may hold the wallet cannot be read", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA], unreachable: true },
+				31338: { deployed: false, owners: [] },
+			},
+		});
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("unreadable");
+		expect(h.controller.state.strays).toEqual([]);
+	});
+
+	it("ends this device's session when removing the passkey in use, even if wallet-api cannot confirm it", async () => {
+		const h = harness({
+			chains: { 31337: { deployed: true, owners: [bytesA, bytesB] } },
+		});
+		(
+			h.api.markCredentialRemoved as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("wallet-api unavailable"));
+		await h.controller.load();
+		const current = h.controller.state.owners.find((row) => row.isCurrent);
+		if (!current) throw new Error("no current owner");
+		h.controller.startRemove(current);
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "remove"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "remove", "done"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "remove"; step: "done" }
+				>
+			).endedSession,
+		).toBe(true);
+		expect(h.events).toContain("logout");
+	});
+
+	it("stops before any passkey prompt when sponsorship cannot be checked", async () => {
+		const h = harness({
+			preflight: { state: "unavailable", message: "503" } as never,
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/could not be checked/);
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("refuses an address that is already an owner before any passkey prompt", async () => {
+		const owner = getAddress("0x70997970c51812dc3a010c7d01b50e0d17dc79c8");
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, pad(owner, { size: 32 })] },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddAddress();
+		await settle(flowIs(h, "address", "input"));
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "input" }
+		>;
+		input.setAddress(owner);
+		(h.controller.flow as typeof input).continue();
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "address"; step: "input" }
+				>
+			).error,
+		).toBe("already-owner");
+	});
+
+	it("stops polling and says so when the slot was declined elsewhere", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "declined",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: null,
+		});
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/declined/);
+	});
+
+	it("shows an error mentioning a session without signing the user out", async () => {
+		const h = harness();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("could not reach the session store"),
+		);
+		await h.controller.load();
+		expect(h.controller.state.view).not.toBe("signed-out");
+		expect(h.controller.state.error).toMatch(/session store/);
+	});
+
+	it("reports whether a rename was saved", async () => {
+		const h = harness();
+		await h.controller.load();
+		expect(await h.controller.rename("cred-a", "Laptop")).toBe(true);
+		(h.api.renameCredential as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("500"),
+		);
+		expect(await h.controller.rename("cred-a", "Phone")).toBe(false);
+	});
+});
+
+describe("the second review of the leftovers", () => {
+	const approveSameDeviceAdd = async (h: Harness) => {
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ step: "confirm-fingerprint" }
+			>
+		).approve();
+		await settle(flowIs(h, "add", "done"));
+		return h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "add"; step: "done" }
+		>;
+	};
+	const doneFlow = (h: Harness) =>
+		h.controller.flow as Extract<ManagementFlow, { type: "add"; step: "done" }>;
+
+	it("counts a retry refused as already used as saved: an earlier attempt saved the passkey", async () => {
+		const h = harness();
+		const complete = h.api.completePendingAddition as ReturnType<typeof vi.fn>;
+		complete.mockRejectedValueOnce(new Error("the answer was lost"));
+		complete.mockRejectedValueOnce(
+			Object.assign(new Error("this pending addition was already used"), {
+				code: "pending-consumed",
+				status: 409,
+			}),
+		);
+		const done = await approveSameDeviceAdd(h);
+		expect(done.saveFailed).toBe(true);
+
+		done.retrySave?.();
+		await settle(() => doneFlow(h).saveFailed !== true);
+		expect(doneFlow(h).ok).toBe(true);
+	});
+
+	it("runs one retry at a time, so a second click cannot replace the result of the first", async () => {
+		const h = harness();
+		const complete = h.api.completePendingAddition as ReturnType<typeof vi.fn>;
+		complete.mockRejectedValueOnce(new Error("503"));
+		let finish: () => void = () => undefined;
+		complete.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = () => resolve({ ok: true, credentialId: "cred-b" });
+				}),
+		);
+		const done = await approveSameDeviceAdd(h);
+
+		done.retrySave?.();
+		expect(doneFlow(h).retrying).toBe(true);
+		doneFlow(h).retrySave?.();
+		done.retrySave?.();
+		expect(complete).toHaveBeenCalledTimes(2);
+
+		finish();
+		await settle(() => doneFlow(h).saveFailed !== true);
+		expect(doneFlow(h).ok).toBe(true);
+		expect(complete).toHaveBeenCalledTimes(2);
+	});
+
+	it("adds an address that is an owner on some chains only, skipping the chains that list it", async () => {
+		const owner = getAddress("0x70997970c51812dc3a010c7d01b50e0d17dc79c8");
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, pad(owner, { size: 32 })] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddAddress();
+		await settle(flowIs(h, "address", "input"));
+		const input = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "input" }
+		>;
+		input.setAddress(owner);
+		(h.controller.flow as typeof input).continue();
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "confirm" }
+		>;
+		expect(confirm.step).toBe("confirm");
+		confirm.acknowledge(true);
+		(h.controller.flow as typeof confirm).approve();
+		await settle(flowIs(h, "address", "done"));
+
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "address"; step: "done" }
+		>;
+		expect(done.chains.map((row) => row.state)).toEqual([
+			"skipped",
+			"confirmed",
+		]);
+		expect(done.appliedChainIds).toEqual([31338]);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
+			1,
+		);
+		expect(h.events.some((event) => event.startsWith("send:31338:"))).toBe(
+			true,
+		);
+	});
+
+	it("keeps the user signed in when a sign-in replaced the session while the list loaded", async () => {
+		const h = harness();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			Object.assign(new Error("sent with a session since replaced"), {
+				code: "session-replaced",
+				status: 401,
+			}),
+		);
+		await h.controller.load();
+		expect(h.controller.state.view).not.toBe("signed-out");
+		expect(h.controller.state.error).toBeNull();
+	});
+
+	it("still signs the user out on wallet-api's refusal of the session while loading", async () => {
+		const h = harness();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			Object.assign(new Error("unauthorized"), {
+				code: "401",
+				status: 401,
+			}),
+		);
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("signed-out");
+	});
+
+	it("signs the user out when the pre-flight meets a session that ended, with nobody watching", async () => {
+		const h = harness({ preflight: { state: "session-ended" } });
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(() => h.controller.state.view === "signed-out");
+		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.notice).toBe("session-ended");
+		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("says to sign in again, not to retry, when this device cannot load the wallet's account", async () => {
+		const h = harness({
+			chains: {
+				31337: {
+					deployed: false,
+					owners: [bytesA, bytesB],
+					addedOwner: true,
+				},
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "error"));
+		const message = (
+			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+		).message;
+		expect(message).toMatch(/could not load your wallet/);
+		expect(message).toMatch(/sign in again/);
+		expect(message).not.toMatch(/could not be checked/);
+		expect(h.runtimeFor(31337).checkSponsorship).not.toHaveBeenCalled();
+	});
+});
+
+describe("saving a passkey whose save failed, from the owner list", () => {
+	const unsavedB: UnsavedAddition = {
+		id: "slot-b",
+		publicKey: keyB,
+		addedFrom: { device: "iPhone", browser: "Safari" },
+	};
+
+	it("marks an on-chain owner the wallet holds an unsaved key for, and saves it on the chains that list it", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+		});
+		const list = h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>;
+		list.mockResolvedValueOnce([unsavedB]);
+		await h.controller.load();
+		const row = h.controller.state.owners.find(
+			(owner) => owner.ownerBytes.toLowerCase() === bytesB.toLowerCase(),
+		);
+		expect(row).toMatchObject({
+			unsaved: true,
+			credentialId: null,
+			addedFrom: { device: "iPhone", browser: "Safari" },
+		});
+		expect(
+			h.controller.state.owners.find(
+				(owner) => owner.ownerBytes.toLowerCase() === bytesA.toLowerCase(),
+			)?.unsaved,
+		).toBe(false);
+
+		// Asked only about the on-chain passkey owner with no registry row.
+		expect(list).toHaveBeenCalledWith([keyB]);
+
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(true);
+		expect(h.api.completePendingAddition).toHaveBeenCalledWith("slot-b", {
+			chainIds: [31337],
+			name: undefined,
+		});
+		// Reloaded: the list is asked again.
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not ask wallet-api when every passkey owner is registered", async () => {
+		const h = harness({
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		expect(h.api.listUnsavedAdditions).not.toHaveBeenCalled();
+		expect(h.controller.state.unsavedUnknown).toBe(false);
+	});
+
+	it("keeps the name typed before the save failed, and saves under it from the list", async () => {
+		const h = harness();
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("503"));
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ step: "confirm-fingerprint" }
+		>;
+		confirm.setName("Work laptop");
+		(h.controller.flow as typeof confirm).approve();
+		await settle(flowIs(h, "add", "done"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "add"; step: "done" }
+				>
+			).saveFailed,
+		).toBe(true);
+
+		// Later: the list offers the passkey, under the name typed.
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ ...unsavedB, id: "slot-1" },
+		]);
+		h.controller.dismissFlow();
+		await settle(() =>
+			h.controller.state.owners.some((owner) => owner.unsaved),
+		);
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(row?.name).toBe("Work laptop");
+
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(true);
+		expect(h.api.completePendingAddition).toHaveBeenLastCalledWith("slot-1", {
+			chainIds: [31337],
+			name: "Work laptop",
+		});
+	});
+
+	it("saves under the name given in the list, or none for null", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		await h.controller.saveUnsaved(row as OwnerRow, " Phone ");
+		expect(h.api.completePendingAddition).toHaveBeenLastCalledWith("slot-b", {
+			chainIds: [31337],
+			name: "Phone",
+		});
+		await h.controller.saveUnsaved(row as OwnerRow, null);
+		expect(h.api.completePendingAddition).toHaveBeenLastCalledWith("slot-b", {
+			chainIds: [31337],
+			name: undefined,
+		});
+	});
+
+	it("leaves no error behind when the session ended during a save", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new SessionEndedError());
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(false);
+		expect(h.controller.state.error).toBeNull();
+	});
+
+	it("counts a save refused as already used as saved", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(
+			Object.assign(new Error("already used"), { code: "pending-consumed" }),
+		);
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(true);
+	});
+
+	it("keeps offering the save when it fails", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			unsavedB,
+		]);
+		(
+			h.api.completePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("503"));
+		await h.controller.load();
+		const row = h.controller.state.owners.find((owner) => owner.unsaved);
+		expect(await h.controller.saveUnsaved(row as OwnerRow)).toBe(false);
+		// The row says so; no second error in the banner.
+		expect(h.controller.state.error).toBeNull();
+		expect(
+			h.controller.state.owners.find((owner) => owner.unsaved),
+		).toBeDefined();
+	});
+
+	it("still lists the owners when the unsaved passkeys cannot be read, and says it could not check", async () => {
+		const h = harness();
+		(
+			h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("404"));
+		await h.controller.load();
+		expect(h.controller.state.view).toBe("set");
+		expect(h.controller.state.error).toBeNull();
+		expect(h.controller.state.unsavedUnknown).toBe(true);
+		expect(h.controller.state.owners.every((owner) => !owner.unsaved)).toBe(
+			true,
+		);
+	});
+
+	it("marks nothing unsaved for a key the registry already holds", async () => {
+		const h = harness();
+		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ ...unsavedB, publicKey: keyA },
+		]);
+		await h.controller.load();
+		expect(h.controller.state.owners.every((owner) => !owner.unsaved)).toBe(
+			true,
+		);
+	});
+});
+
+describe("member invites (openspec member-invites)", () => {
+	const filledInvite: MemberInvite = {
+		id: "invite-1",
+		kind: "invite",
+		label: "Maria (maria@example.com)",
+		status: "filled",
+		createdAt: "2026-01-01T00:00:00Z",
+		expiresAt: "2026-01-08T00:00:00Z",
+		filledAt: "2026-01-02T00:00:00Z",
+		publicKey: keyB,
+		addedFrom: { device: "Mac", browser: "Firefox" },
+		provider: "iCloud Keychain",
+	};
+
+	it("lists the waiting invites with their fingerprint, only when the tenant allows invites", async () => {
+		const off = harness({ invites: [filledInvite] });
+		await off.controller.load();
+		expect(off.controller.state.pendingInvites).toEqual([]);
+		expect(off.api.listInvites).not.toHaveBeenCalled();
+
+		const on = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await on.controller.load();
+		expect(on.controller.state.memberInvites).toEqual({
+			enabled: true,
+			ttlSeconds: 604800,
+		});
+		expect(on.controller.state.pendingInvites).toEqual([
+			expect.objectContaining({
+				id: "invite-1",
+				status: "filled",
+				fingerprint: ownerFingerprint(bytesB),
+				provider: "iCloud Keychain",
+			}),
+		]);
+	});
+
+	it("returns the invite link on the wallet origin", async () => {
+		const h = harness({ invitesEnabled: true });
+		await h.controller.load();
+		const created = await h.controller.createInvite(
+			"Maria (maria@example.com)",
+		);
+		expect(h.api.openInvite).toHaveBeenCalledWith("Maria (maria@example.com)");
+		expect(created.inviteUrl).toBe(
+			"https://wallet.example/#invite=test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+		);
+	});
+
+	it("approves with the warning and the fingerprint, writing the chain before the registry binds", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		expect(confirm.fingerprint).toBe(ownerFingerprint(bytesB));
+		expect(confirm.warning).toMatch(/full control/);
+		confirm.approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events.indexOf("registry:bind")).toBeGreaterThan(
+			h.events.indexOf("receipt:31337"),
+		);
+		expect(h.api.completePendingAddition).toHaveBeenCalledWith("invite-1", {
+			chainIds: [31337],
+			name: undefined,
+		});
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		expect((h.controller.flow as { ok: boolean }).ok).toBe(true);
+	});
+
+	it("declines a waiting invite, and cancels an open one", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).decline();
+		await settle(flowIs(h, "invite", "declined"));
+		expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+			"invite-1",
+			"fingerprint-mismatch",
+		);
+		h.controller.dismissFlow();
+		expect(await h.controller.cancelInvite("invite-2")).toBe(true);
+		expect(h.api.declinePendingAddition).toHaveBeenLastCalledWith(
+			"invite-2",
+			"cancelled",
+		);
+	});
+
+	it("joins from a token with no session, waits for the admin, and marks the device once approved", async () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		// The admin approves only when the test says so, so the waiting step can be seen.
+		const states: MemberInviteState[] = ["open", "waiting"];
+		const h = harness({ session: null, inviteStates: states });
+		h.controller.joinFromInvite("test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx");
+		await settle(flowIs(h, "join", "ready"));
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "waiting"));
+		expect(h.depositPasskey.mock.calls[0][0]).toMatchObject({
+			inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+		});
+		expect(h.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+			label: "Maria (maria@example.com)",
+		});
+		states.splice(0, states.length, "approved");
+		await settle(flowIs(h, "join", "approved"));
+		expect(h.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		localStorage.removeItem("giano:passkey-on-device");
+	});
+
+	const TOKEN = "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx";
+	const clearDevice = () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		localStorage.removeItem("giano:invite-joins");
+		localStorage.removeItem("giano:passkey-joining-until");
+	};
+
+	it("tells a device that did not set up the passkey that the link was already used", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["waiting"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "error"));
+		expect(h.controller.flow).toMatchObject({
+			code: "invite-already-used",
+			message: expect.stringMatching(
+				/tell your wallet's admin not to approve it/,
+			),
+		});
+		expect(h.api.inviteStatus).toHaveBeenCalledTimes(1); // no polling
+	});
+
+	it("lets the device that set up the passkey come back to it days later, and marks it once approved", async () => {
+		clearDevice();
+		const first = harness({ session: null, inviteStates: ["open", "waiting"] });
+		first.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(first, "join", "ready"));
+		(
+			first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
+		await settle(flowIs(first, "join", "waiting"));
+		// Marked as joining at once: an approval days later still finds the device marked.
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		first.controller.dismissFlow();
+
+		// The member reopens the link: waiting, with the fingerprint of the passkey set up here.
+		const back = harness({ session: null, inviteStates: ["waiting"] });
+		back.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(back, "join", "waiting"));
+		expect(back.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+		});
+		back.controller.dismissFlow();
+
+		// Approved while away: reopening says so and marks this device.
+		localStorage.removeItem("giano:passkey-on-device");
+		const later = harness({ session: null, inviteStates: ["approved"] });
+		later.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(later, "join", "approved"));
+		expect(later.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		clearDevice();
+	});
+
+	it("never marks a device that only watched an invite be approved", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["approved"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "approved"));
+		expect(h.controller.flow).toMatchObject({ onThisDevice: false });
+		expect(localStorage.getItem("giano:passkey-on-device")).toBeNull();
+	});
+
+	it("stops waiting when the invite is unknown, instead of polling for ever", async () => {
+		clearDevice();
+		const h = harness({ session: null, inviteStates: ["open"] });
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "ready"));
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "waiting"));
+		(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValue(
+			Object.assign(new Error("no such invite"), {
+				code: "pending-unknown",
+				status: 404,
+			}),
+		);
+		await settle(flowIs(h, "join", "error"));
+		const calls = (h.api.inviteStatus as ReturnType<typeof vi.fn>).mock.calls
+			.length;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mock.calls.length,
+		).toBe(calls);
+		clearDevice();
+	});
+
+	it("approves once however many times Approve is pressed", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		expect(h.controller.flow).toMatchObject({ step: "preparing" });
+		confirm.approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
+			1,
+		);
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
+	});
+
+	it("writes nothing on-chain when Back follows Approve", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		confirm.back();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("ignores Decline once Approve was pressed: Decline works only from the confirm screen", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "invite"; step: "confirm" }
+		>;
+		confirm.approve();
+		confirm.decline();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.api.declinePendingAddition).not.toHaveBeenCalled();
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows who the invite is for when the member opens the link again", async () => {
+		clearDevice();
+		try {
+			const first = harness({
+				session: null,
+				inviteStates: ["open", "waiting"],
+			});
+			first.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(first, "join", "ready"));
+			(
+				first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+			).start();
+			await settle(flowIs(first, "join", "waiting"));
+			first.controller.dismissFlow();
+			const back = harness({ session: null, inviteStates: ["waiting"] });
+			back.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(back, "join", "waiting"));
+			expect(back.controller.flow).toMatchObject({
+				label: "Maria (maria@example.com)",
+				fingerprint: ownerFingerprint(bytesB),
+			});
+		} finally {
+			clearDevice();
+		}
+	});
+
+	it("offers a retry only where one can help", async () => {
+		const cases: [Error, boolean][] = [
+			[
+				Object.assign(new Error("expired"), {
+					code: "pending-expired",
+					status: 410,
+				}),
+				false,
+			],
+			[
+				Object.assign(new Error("declined"), {
+					code: "pending-declined",
+					status: 409,
+				}),
+				false,
+			],
+			[
+				Object.assign(new Error("used"), {
+					code: "pending-already-filled",
+					status: 409,
+				}),
+				false,
+			],
+			[Object.assign(new Error("busy"), { code: "429", status: 429 }), true],
+			[new TypeError("Failed to fetch"), true],
+		];
+		for (const [error, retry] of cases) {
+			const h = harness({ session: null });
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				error,
+			);
+			h.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(h, "join", "error"));
+			const step = h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "join"; step: "error" }
+			>;
+			expect(step.retry !== undefined, step.code).toBe(retry);
+		}
+	});
+
+	it("offers no retry for a final answer about the link", async () => {
+		const h = harness({ session: null });
+		h.controller.joinFromInvite("too-short.");
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "join"; step: "error" }
+				>
+			).retry,
+		).toBeUndefined();
+	});
+
+	it("signs nothing for an invite cancelled, declined or expired since it was listed", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+		});
+		await h.controller.load();
+		(
+			h.api.getPendingAddition as ReturnType<typeof vi.fn>
+		).mockResolvedValueOnce({
+			id: "invite-1",
+			status: "declined",
+			expiresAt: filledInvite.expiresAt,
+			publicKey: keyB,
+		});
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "invite", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/changed since it was listed/);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+	});
+
+	it("says a decline that failed did not happen, since the invite can still be approved", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		(
+			h.api.declinePendingAddition as ReturnType<typeof vi.fn>
+		).mockRejectedValueOnce(new Error("network"));
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).decline();
+		await settle(flowIs(h, "invite", "error"));
+		expect(
+			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+		).toMatch(/could not be declined/);
+	});
+
+	it("keeps the invite list shown when a refresh fails", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		expect(h.controller.state.pendingInvites).toHaveLength(1);
+		(h.api.listInvites as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("503"),
+		);
+		await h.controller.load();
+		expect(h.controller.state.pendingInvites).toHaveLength(1);
+	});
+
+	it("says a broken link is not valid, without asking wallet-api", async () => {
+		const h = harness({ session: null });
+		h.controller.joinFromInvite("too-short.");
+		expect(h.controller.flow).toMatchObject({
+			step: "error",
+			code: "invite-invalid",
+		});
+		expect(h.api.inviteStatus).not.toHaveBeenCalled();
+	});
+
+	it("names a join failure so a wallet can tell a final answer from one worth retrying", async () => {
+		const cases: [unknown, string][] = [
+			[
+				Object.assign(new Error("declined"), {
+					code: "pending-declined",
+					status: 409,
+				}),
+				"pending-declined",
+			],
+			[
+				Object.assign(new Error("slow down"), { code: "429", status: 429 }),
+				"rate-limited",
+			],
+			[
+				Object.assign(new Error("boom"), { code: "502", status: 502 }),
+				"unavailable",
+			],
+			[new TypeError("Failed to fetch"), "network"],
+		];
+		for (const [error, code] of cases) {
+			const h = harness({ session: null });
+			(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				error,
+			);
+			h.controller.joinFromInvite(TOKEN);
+			await settle(flowIs(h, "join", "error"));
+			expect(h.controller.flow).toMatchObject({ code });
+		}
+		// A cancelled passkey prompt.
+		const h = harness({ session: null, inviteStates: ["open"] });
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("cancelled"), { name: "NotAllowedError" }),
+		);
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "ready"));
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "error"));
+		expect(h.controller.flow).toMatchObject({ code: "cancelled" });
+	});
+
+	it("opens no invite on an opaque origin, where there is no link to give", async () => {
+		const h = harness({ invitesEnabled: true, walletOrigin: "null" });
+		await h.controller.load();
+		await expect(h.controller.createInvite("Maria")).rejects.toThrow(
+			/own origin/,
+		);
+		expect(h.api.openInvite).not.toHaveBeenCalled();
+	});
+
+	it("says an invite expired or was declined without creating a passkey", async () => {
+		for (const state of ["expired", "declined"] as const) {
+			const h = harness({ session: null, inviteStates: [state] });
+			h.controller.joinFromInvite(
+				"test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
+			);
+			await settle(flowIs(h, "join", state));
+			expect(h.depositPasskey).not.toHaveBeenCalled();
+		}
 	});
 });

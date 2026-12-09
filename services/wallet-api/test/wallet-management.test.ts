@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+	credentials,
 	pendingAdditions,
 	users,
 	walletManagementLog,
@@ -21,7 +22,10 @@ import {
 } from "./setup.js";
 import {
 	createAuthenticator,
+	FLAG_BE,
+	FLAG_BS,
 	FLAG_UP,
+	FLAG_UV,
 	makeAuthenticationResponse,
 	makeRegistrationResponse,
 	type TestAuthenticator,
@@ -70,6 +74,7 @@ const register = async (
 	externalUserId: string,
 	auth: TestAuthenticator,
 	credentialName?: string,
+	storage: { flags?: number; aaguid?: string } = {},
 ): Promise<Registered> => {
 	const options = await getOptions(externalUserId, "registration");
 	const res = await ctx.app.inject({
@@ -83,6 +88,7 @@ const register = async (
 				challenge: options.challenge,
 				origin: ORIGIN,
 				rpId: TENANT_A.rpId,
+				...storage,
 			}),
 		},
 	});
@@ -93,6 +99,7 @@ const register = async (
 const authenticate = async (
 	auth: TestAuthenticator,
 	externalUserId: string,
+	flags?: number,
 ) => {
 	const options = await getOptions(externalUserId, "authentication");
 	return ctx.app.inject({
@@ -104,6 +111,7 @@ const authenticate = async (
 				challenge: options.challenge,
 				origin: ORIGIN,
 				rpId: TENANT_A.rpId,
+				flags,
 			}),
 		},
 	});
@@ -130,6 +138,13 @@ const listCredentials = async (token: string) => {
 				publicKeyX: string;
 				publicKeyY: string;
 				removedAt: string | null;
+				storage: {
+					provider: string | null;
+					synced: boolean | null;
+					deviceType: "singleDevice" | "multiDevice" | null;
+					aaguid: string | null;
+				};
+				addedFrom: { device: string | null; browser: string | null };
 			}[];
 		}
 	).credentials;
@@ -157,6 +172,7 @@ const fill = async (
 	claimCode: string,
 	auth: TestAuthenticator,
 	flags?: number,
+	aaguid?: string,
 ) => {
 	const claimed = await claim(claimCode);
 	expect(claimed.statusCode).toBe(200);
@@ -172,6 +188,7 @@ const fill = async (
 				origin: ORIGIN,
 				rpId: TENANT_A.rpId,
 				flags,
+				aaguid,
 			}),
 		},
 	});
@@ -211,6 +228,267 @@ describe("credential names (WM-07, WM-08)", () => {
 		const { session: freshSession } = second.json() as Registered;
 		const credentials = await listCredentials(freshSession.token);
 		expect(credentials[0].name).toBe("The phone I still have");
+	});
+});
+
+describe("where a passkey is stored (PS-1)", () => {
+	const GOOGLE = "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4";
+	const ONE_PASSWORD = "bada5566-a7aa-401f-bd96-45619a55120d";
+
+	it("records the provider and the backup flags at registration, and lists them", async () => {
+		const { session } = await register(
+			"storage-synced",
+			createAuthenticator(),
+			undefined,
+			{ aaguid: GOOGLE, flags: FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS },
+		);
+		const [credential] = await listCredentials(session.token);
+		expect(credential.storage).toEqual({
+			provider: "Google Password Manager",
+			synced: true,
+			deviceType: "multiDevice",
+			aaguid: GOOGLE,
+		});
+	});
+
+	it("names no provider for an AAGUID it does not know, or the all-zero one", async () => {
+		const { session } = await register(
+			"storage-unknown",
+			createAuthenticator(),
+		);
+		const [credential] = await listCredentials(session.token);
+		expect(credential.storage).toEqual({
+			provider: null,
+			synced: false,
+			deviceType: "singleDevice",
+			aaguid: "00000000-0000-0000-0000-000000000000",
+		});
+	});
+
+	it("carries the storage of a passkey added from another device to its bound row", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("storage-handoff", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(
+			slot.claimCode,
+			deviceB,
+			FLAG_UP | FLAG_UV | FLAG_BE,
+			ONE_PASSWORD,
+		);
+		expect(filled.statusCode).toBe(200);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		const { credentialId } = completed.json() as { credentialId: string };
+
+		const added = (await listCredentials(a.session.token)).find(
+			(credential) => credential.credentialId === credentialId,
+		);
+		expect(added?.storage).toEqual({
+			provider: "1Password",
+			synced: false,
+			deviceType: "multiDevice",
+			aaguid: ONE_PASSWORD,
+		});
+	});
+
+	it("refreshes whether the passkey is synced at each sign-in, and keeps the provider", async () => {
+		const auth = createAuthenticator();
+		await register("storage-refresh", auth, undefined, { aaguid: GOOGLE });
+		const signedIn = await authenticate(
+			auth,
+			"storage-refresh",
+			FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS,
+		);
+		expect(signedIn.statusCode).toBe(200);
+		const { session } = signedIn.json() as Registered;
+		const [credential] = await listCredentials(session.token);
+		expect(credential.storage).toEqual({
+			provider: "Google Password Manager",
+			synced: true,
+			deviceType: "multiDevice",
+			aaguid: GOOGLE,
+		});
+	});
+});
+
+describe("which device and browser a passkey was added from (PS-1)", () => {
+	const MAC_CHROME =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	const IPHONE_SAFARI =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+	it("records it at registration, and at the deposit from another device, and shows the second device to the first", async () => {
+		const deviceA = createAuthenticator();
+		const options = await getOptions("added-from-user", "registration");
+		const registered = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: ORIGIN, "user-agent": MAC_CHROME },
+			payload: {
+				externalUserId: "added-from-user",
+				response: makeRegistrationResponse(deviceA, {
+					challenge: options.challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(registered.statusCode).toBe(200);
+		const a = registered.json() as Registered;
+		expect((await listCredentials(a.session.token))[0].addedFrom).toEqual({
+			device: "Mac",
+			browser: "Chrome",
+		});
+
+		// Device B deposits from an iPhone.
+		const deviceB = createAuthenticator();
+		const slot = await openSlot(a.session.token);
+		const claimed = await claim(slot.claimCode);
+		const { challenge } = claimed.json() as { challenge: string };
+		const filled = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/wallet/pending-additions/claim/fill",
+			headers: { origin: ORIGIN, "user-agent": IPHONE_SAFARI },
+			payload: {
+				claimCode: slot.claimCode,
+				response: makeRegistrationResponse(deviceB, {
+					challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(filled.statusCode).toBe(200);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+
+		// Device A's poll names the device the key came from, before it signs for it.
+		const polled = await ctx.app.inject({
+			method: "GET",
+			url: `/v1/wallet/pending-additions/${slot.id}`,
+			headers: authed(a.session.token),
+		});
+		expect((polled.json() as { addedFrom: unknown }).addedFrom).toEqual({
+			device: "iPhone",
+			browser: "Safari",
+		});
+
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: { ...authed(a.session.token), "user-agent": MAC_CHROME },
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		const { credentialId } = completed.json() as { credentialId: string };
+		// The bound row keeps the iPhone, not device A's browser that completed the binding.
+		const added = (await listCredentials(a.session.token)).find(
+			(credential) => credential.credentialId === credentialId,
+		);
+		expect(added?.addedFrom).toEqual({ device: "iPhone", browser: "Safari" });
+	});
+});
+
+describe("signing in with whichever passkey the device holds", () => {
+	const signInWith = async (
+		auth: TestAuthenticator,
+		storedExternalUserId: string,
+		discoverable: boolean,
+	) => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: ORIGIN },
+			payload: {
+				externalUserId: storedExternalUserId,
+				kind: "authentication",
+				discoverable,
+			},
+		});
+		expect(res.statusCode).toBe(200);
+		const options = res.json() as {
+			challenge: string;
+			credentialIds: string[];
+			userExists: boolean;
+		};
+		const verified = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/authentication/verify",
+			headers: { origin: ORIGIN },
+			payload: {
+				response: makeAuthenticationResponse(auth, {
+					challenge: options.challenge,
+					origin: ORIGIN,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		return { options, verified };
+	};
+
+	it("lets a device whose stored user is someone else sign in with the passkey it holds, to that passkey's wallet", async () => {
+		// The device last knew user 'stale-user'; the passkey it holds now belongs to 'joined-user'.
+		await register("stale-user", createAuthenticator());
+		const held = createAuthenticator();
+		const joined = await register("joined-user", held);
+
+		// A challenge bound to the stored user refuses the other user's passkey (C3)...
+		const bound = await signInWith(held, "stale-user", false);
+		expect(bound.verified.statusCode).toBe(400);
+		expect((bound.verified.json() as { error: string }).error).toBe(
+			"challenge-user-mismatch",
+		);
+
+		// ...a discoverable one lets the passkey name its own user and wallet.
+		const { options, verified } = await signInWith(held, "stale-user", true);
+		expect(options.credentialIds).toEqual([]);
+		expect(options.userExists).toBe(false);
+		expect(verified.statusCode).toBe(200);
+		expect(verified.json()).toMatchObject({
+			externalUserId: "joined-user",
+			walletAddress: joined.walletAddress,
+			credentialId: joined.credentialId,
+		});
+	});
+
+	it("refuses a discoverable challenge for anything but sign-in", async () => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: ORIGIN },
+			payload: {
+				externalUserId: "anyone",
+				kind: "registration",
+				discoverable: true,
+			},
+		});
+		expect(res.statusCode).toBe(400);
+		expect((res.json() as { error: string }).error).toBe(
+			"discoverable-needs-authentication",
+		);
+	});
+
+	it("tells the claiming device which wallet it is joining", async () => {
+		const a = await register("claim-wallet-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const claimed = await claim(slot.claimCode);
+		expect(claimed.statusCode).toBe(200);
+		expect((claimed.json() as { walletAddress: string }).walletAddress).toBe(
+			a.walletAddress,
+		);
 	});
 });
 
@@ -312,6 +590,39 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 		expect((again.json() as { error: string }).error).toBe("pending-consumed");
 	});
 
+	it("lists a user's credentials oldest first, however Postgres stores the rows", async () => {
+		const deviceA = createAuthenticator();
+		const deviceB = createAuthenticator();
+		const a = await register("ordered-user", deviceA, "Device A");
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337], name: "Device B" },
+		});
+		expect(completed.statusCode).toBe(200);
+		const b = completed.json() as { credentialId: string };
+
+		// Storage order is A, B. Give B the earlier creation time, so only an explicit order puts
+		// it first: the list must follow the creation time, not where Postgres put the row (an
+		// insert can reuse free space ahead of older rows).
+		await ctx.db
+			.update(credentials)
+			.set({ createdAt: sql`now() - interval '1 hour'` })
+			.where(eq(credentials.credentialId, b.credentialId));
+
+		expect(
+			(await getOptions("ordered-user", "authentication")).credentialIds,
+		).toEqual([b.credentialId, a.credentialId]);
+	});
+
 	it("refuses a bind from a session scoped to another wallet (WM-16)", async () => {
 		const { session } = await register("victim-user", createAuthenticator());
 		const attacker = await register("attacker-user", createAuthenticator());
@@ -332,6 +643,296 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 		});
 		expect(foreignComplete.statusCode).toBe(404);
 		expect((await listCredentials(attacker.session.token)).length).toBe(1);
+	});
+
+	it("records a cancel apart from a fingerprint mismatch, so only a mismatch is alertable (WM-52)", async () => {
+		const { session } = await register("cancel-user", createAuthenticator());
+		const slot = await openSlot(session.token);
+		const cancelled = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/decline`,
+			headers: authed(session.token),
+			payload: { reason: "cancelled" },
+		});
+		expect(cancelled.statusCode).toBe(200);
+		const rows = await ctx.db
+			.select({ action: walletManagementLog.action })
+			.from(walletManagementLog)
+			.where(
+				sql`${walletManagementLog.detail}->>'pendingAdditionId' = ${slot.id}`,
+			);
+		expect(rows.map((row) => row.action)).toContain("pending-cancelled");
+		expect(rows.map((row) => row.action)).not.toContain("pending-declined");
+	});
+
+	it("binds a passkey whose slot expired while the owner change was confirming", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("late-bind-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		// Signing on every chain took longer than the slot lives.
+		await ctx.db
+			.update(pendingAdditions)
+			.set({ expiresAt: sql`now() - interval '1 minute'` })
+			.where(eq(pendingAdditions.id, slot.id));
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		// The new device can sign in to the wallet.
+		const signedIn = await authenticate(deviceB, "late-bind-user");
+		expect(signedIn.statusCode).toBe(200);
+		expect((signedIn.json() as Registered).walletAddress).toBe(a.walletAddress);
+	});
+
+	it("binds a slot once when two binds race, and refuses the other with a reason", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("race-bind-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+
+		const complete = () =>
+			ctx.app.inject({
+				method: "POST",
+				url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+				headers: authed(a.session.token),
+				payload: { chainIds: [31337] },
+			});
+		// Both pass the status check while the chain is read; only one may bind.
+		ctx.chainState.ownerReadDelayMs = 200;
+		const results = await Promise.all([complete(), complete()]).finally(() => {
+			ctx.chainState.ownerReadDelayMs = undefined;
+		});
+		expect(results.map((result) => result.statusCode).sort()).toEqual([
+			200, 409,
+		]);
+		const refused = results.filter((result) => result.statusCode === 409);
+		expect(refused.map((result) => result.json().error)).toEqual([
+			"pending-consumed",
+		]);
+		expect(await listCredentials(a.session.token)).toHaveLength(2);
+	});
+
+	it("refuses a bind when a decline lands while the chain is read, and records only the decline", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("race-decline-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+
+		// The bind passes its status check, then waits on the chain; the decline lands meanwhile.
+		ctx.chainState.ownerReadDelayMs = 200;
+		const completing = ctx.app
+			.inject({
+				method: "POST",
+				url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+				headers: authed(a.session.token),
+				payload: { chainIds: [31337] },
+			})
+			.finally(() => {
+				ctx.chainState.ownerReadDelayMs = undefined;
+			});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const declined = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/decline`,
+			headers: authed(a.session.token),
+			payload: { reason: "fingerprint-mismatch" },
+		});
+		expect(declined.statusCode).toBe(200);
+		const completed = await completing;
+		expect(completed.statusCode).toBe(409);
+		expect((completed.json() as { error: string }).error).toBe(
+			"pending-declined",
+		);
+
+		const [row] = await ctx.db
+			.select({ status: pendingAdditions.status })
+			.from(pendingAdditions)
+			.where(eq(pendingAdditions.id, slot.id));
+		expect(row.status).toBe("declined");
+		expect(await listCredentials(a.session.token)).toHaveLength(1);
+		const actions = (
+			await ctx.db
+				.select({ action: walletManagementLog.action })
+				.from(walletManagementLog)
+				.where(
+					sql`${walletManagementLog.detail}->>'pendingAdditionId' = ${slot.id}`,
+				)
+		).map((entry) => entry.action);
+		expect(actions).toContain("pending-declined");
+		expect(actions).not.toContain("pending-consumed");
+	});
+
+	it("refuses a decline of a slot that is already bound", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("decline-after-bind-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		const declined = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/decline`,
+			headers: authed(a.session.token),
+			payload: { reason: "cancelled" },
+		});
+		expect(declined.statusCode).toBe(409);
+		expect((declined.json() as { error: string }).error).toBe(
+			"pending-consumed",
+		);
+	});
+
+	const listUnsaved = async (
+		token: string,
+		publicKeys: { x: string; y: string }[],
+	) =>
+		(
+			(
+				await ctx.app.inject({
+					method: "POST",
+					url: "/v1/wallet/pending-additions/unsaved",
+					headers: authed(token),
+					payload: { publicKeys },
+				})
+			).json() as {
+				additions: { id: string; publicKey: { x: string; y: string } }[];
+			}
+		).additions;
+
+	it("lists a deposited key that was never bound, so it can be saved later, and drops it once bound", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("unsaved-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		// Saving failed and the slot expired since: it is still listed, and still bindable.
+		await ctx.db
+			.update(pendingAdditions)
+			.set({ expiresAt: sql`now() - interval '1 minute'` })
+			.where(eq(pendingAdditions.id, slot.id));
+		expect(await listUnsaved(a.session.token, [publicKey])).toEqual([
+			expect.objectContaining({ id: slot.id, publicKey }),
+		]);
+		// Matched whatever the case of the hex.
+		expect(
+			await listUnsaved(a.session.token, [
+				{ x: publicKey.x.toUpperCase().replace("0X", "0x"), y: publicKey.y },
+			]),
+		).toHaveLength(1);
+		// Another user never sees it, even naming its key.
+		const other = await register("unsaved-other", createAuthenticator());
+		expect(await listUnsaved(other.session.token, [publicKey])).toEqual([]);
+
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		expect(await listUnsaved(a.session.token, [publicKey])).toEqual([]);
+	});
+
+	it("lists only the keys asked for, so abandoned attempts never crowd out the one on-chain", async () => {
+		const a = await register("unsaved-many-user", createAuthenticator());
+		const wanted = createAuthenticator();
+		const wantedSlot = await openSlot(a.session.token);
+		const wantedKey = (
+			(await fill(wantedSlot.claimCode, wanted)).json() as {
+				publicKey: { x: string; y: string };
+			}
+		).publicKey;
+		// Abandoned attempts: filled, never signed for, never bound.
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const abandoned = await openSlot(a.session.token);
+			await fill(abandoned.claimCode, createAuthenticator());
+		}
+		expect(await listUnsaved(a.session.token, [wantedKey])).toEqual([
+			expect.objectContaining({ id: wantedSlot.id }),
+		]);
+		expect(await listUnsaved(a.session.token, [])).toEqual([]);
+	});
+
+	it("does not list a declined slot as unsaved", async () => {
+		const a = await register("unsaved-declined-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const { publicKey } = (
+			await fill(slot.claimCode, createAuthenticator())
+		).json() as {
+			publicKey: { x: string; y: string };
+		};
+		await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/decline`,
+			headers: authed(a.session.token),
+			payload: { reason: "fingerprint-mismatch" },
+		});
+		expect(await listUnsaved(a.session.token, [publicKey])).toEqual([]);
+	});
+
+	it("still refuses to bind an expired slot whose key the chain does not list", async () => {
+		const a = await register("late-unsigned-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		await fill(slot.claimCode, createAuthenticator());
+		await ctx.db
+			.update(pendingAdditions)
+			.set({ expiresAt: sql`now() - interval '1 minute'` })
+			.where(eq(pendingAdditions.id, slot.id));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(409);
+		expect((completed.json() as { error: string }).error).toBe(
+			"not-an-owner-on-chain",
+		);
+	});
+
+	it("refuses to deposit a passkey the tenant already registered, with a reason", async () => {
+		const held = createAuthenticator();
+		const a = await register("duplicate-user", held);
+		const slot = await openSlot(a.session.token);
+		// The same passkey again: binding it would fail on the unique key after device A signed.
+		const filled = await fill(slot.claimCode, held);
+		expect(filled.statusCode).toBe(409);
+		expect((filled.json() as { error: string }).error).toBe(
+			"credential-already-registered",
+		);
 	});
 
 	it("refuses an unknown, expired or declined slot with distinct actionable reasons (WM-22, WM-23, WM-52)", async () => {

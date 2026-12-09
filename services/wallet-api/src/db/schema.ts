@@ -12,6 +12,7 @@ import {
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 	uuid,
 } from "drizzle-orm/pg-core";
 
@@ -39,6 +40,14 @@ export const tenants = pgTable(
 		/** Partial userop PolicyConfig overrides (bigints as decimal strings). */
 		policy: jsonb("policy").notNull().default({}),
 		branding: jsonb("branding").notNull().default({}),
+		/**
+		 * Security level 1 for adding a passkey (openspec member-invites). Set only by platform
+		 * admins; off unless one turns it on.
+		 */
+		memberInvites: jsonb("member_invites")
+			.$type<{ enabled: boolean; ttlSeconds?: number }>()
+			.notNull()
+			.default({ enabled: false }),
 		/** Only an active tenant resolves; deleted is a terminal tombstone (platform admin-tenant-lifecycle). */
 		status: text("status", { enum: ["active", "suspended", "deleted"] })
 			.notNull()
@@ -219,6 +228,23 @@ export const users = pgTable(
 	],
 );
 
+/**
+ * Where a passkey is stored (PS-1), as its authenticator reported it. Display only: never an input to
+ * authorisation or matching. NULL for a credential registered before these columns existed.
+ */
+const passkeyStorageColumns = () => ({
+	/** The authenticator's AAGUID, which names the passkey provider. All zeros when it reports none. */
+	aaguid: text("aaguid"),
+	/** 'singleDevice': cannot leave its authenticator. 'multiDevice': can be synced. */
+	deviceType: text("device_type", { enum: ["singleDevice", "multiDevice"] }),
+	/** Whether the passkey is backed up (synced) now. A sign-in refreshes it. */
+	backedUp: boolean("backed_up"),
+	/** The device family the passkey was added from, from the request's User-Agent ("iPhone"). */
+	addedDevice: text("added_device"),
+	/** The browser the passkey was added from, from the request's User-Agent ("Safari"). */
+	addedBrowser: text("added_browser"),
+});
+
 export const credentials = pgTable(
 	"credentials",
 	{
@@ -240,6 +266,7 @@ export const credentials = pgTable(
 		walletAddress: text("wallet_address").notNull(),
 		/** User-set label (WM-07). Never an input to authorisation or matching (WM-11). */
 		name: text("name"),
+		...passkeyStorageColumns(),
 		/**
 		 * Set once the owner key was verified removed on-chain (WM-31). The row is kept so the
 		 * interface can show the credential honestly as "no longer an owner" (WM-04); a removed
@@ -353,7 +380,16 @@ export const pendingAdditions = pgTable(
 			.notNull()
 			.references(() => users.id, { onDelete: "cascade" }),
 		walletAddress: text("wallet_address").notNull(),
-		claimCode: text("claim_code").notNull().unique(),
+		/** A level-0 slot's code. Null for an invite, which is reached by its token instead. */
+		claimCode: text("claim_code").unique(),
+		/** `device`: today's real-time addition. `invite`: a member invite (level 1). */
+		kind: text("kind", { enum: ["device", "invite"] })
+			.notNull()
+			.default("device"),
+		/** An invite's display-only label, such as the member's name; the passkey's name on approval. */
+		label: text("label"),
+		/** sha256 of an invite's token. The token itself is returned once and never stored. */
+		inviteTokenHash: text("invite_token_hash").unique(),
 		status: text("status", {
 			enum: ["open", "filled", "consumed", "declined", "expired"],
 		})
@@ -364,6 +400,7 @@ export const pendingAdditions = pgTable(
 		publicKeyX: text("public_key_x"),
 		publicKeyY: text("public_key_y"),
 		transports: text("transports").array(),
+		...passkeyStorageColumns(),
 		createdAt: timestamp("created_at", { withTimezone: true })
 			.notNull()
 			.defaultNow(),
@@ -484,8 +521,94 @@ export const tenantSponsorship = pgTable(
 			.defaultNow(),
 		/** sha256 of the admin key that wrote it — who changed the rules, without storing the key. */
 		updatedByKeyHash: text("updated_by_key_hash"),
+		/**
+		 * Incremented by every settings write. A write that names a stale version in `If-Match` is
+		 * refused, so two edits from the same version cannot both succeed. 0 means never written.
+		 */
+		version: integer("version").notNull().default(0),
 	},
 	(t) => [primaryKey({ columns: [t.tenantId, t.chainId] })],
+);
+
+/**
+ * A tenant's sponsorship rules, one row per contract (openspec sponsorship-rules-api).
+ *
+ * A row per rule, not an array in the settings, so a tenant that deploys a contract for every
+ * payment can add one rule without reading or rewriting the others, and the unique keys hold under
+ * concurrent writes. `config.allowlist` in `tenant_sponsorship` mirrors the legacy rules, those
+ * with neither a client reference nor an expiry, for the deprecated field and for a rollback;
+ * evaluation never reads it.
+ */
+export const tenantSponsorshipRules = pgTable(
+	"tenant_sponsorship_rules",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		tenantId: uuid("tenant_id")
+			.notNull()
+			.references(() => tenants.id, { onDelete: "cascade" }),
+		chainId: bigint("chain_id", { mode: "number" }).notNull(),
+		/** Lower case, as the rules engine compares it. */
+		contract: text("contract").notNull(),
+		/** `"all"`, or the 4-byte selectors the rule allows. */
+		functions: jsonb("functions").$type<"all" | string[]>().notNull(),
+		/** The tenant's own reference: a create that repeats it returns the existing rule. */
+		clientReference: text("client_reference"),
+		/** After this time the rule allows nothing. */
+		expiresAt: timestamp("expires_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		createdByKeyHash: text("created_by_key_hash"),
+		updatedByKeyHash: text("updated_by_key_hash"),
+	},
+	(t) => [
+		unique("tenant_sponsorship_rules_contract_key").on(
+			t.tenantId,
+			t.chainId,
+			t.contract,
+		),
+		uniqueIndex("tenant_sponsorship_rules_reference_key")
+			.on(t.tenantId, t.chainId, t.clientReference)
+			.where(sql`client_reference IS NOT NULL`),
+		index("tenant_sponsorship_rules_expires_idx").on(
+			t.tenantId,
+			t.chainId,
+			t.expiresAt,
+		),
+	],
+);
+
+/** Who created, changed or removed which rule. A removed rule keeps its events. */
+export const tenantSponsorshipRuleEvents = pgTable(
+	"tenant_sponsorship_rule_events",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		tenantId: uuid("tenant_id")
+			.notNull()
+			.references(() => tenants.id, { onDelete: "cascade" }),
+		chainId: bigint("chain_id", { mode: "number" }).notNull(),
+		ruleId: uuid("rule_id").notNull(),
+		action: text("action", {
+			enum: ["created", "updated", "deleted", "expired-removed"],
+		}).notNull(),
+		/** The rule after the change, or before a removal. */
+		rule: jsonb("rule").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		/** Null when wallet-api made the change itself: a migration, or removing an expired rule. */
+		createdByKeyHash: text("created_by_key_hash"),
+	},
+	(t) => [
+		index("tenant_sponsorship_rule_events_tenant_idx").on(
+			t.tenantId,
+			t.chainId,
+			t.createdAt,
+		),
+	],
 );
 
 export const tenantSponsorshipHistory = pgTable(
@@ -624,6 +747,8 @@ export const sponsorshipDecisions = pgTable(
 		outcome: text("outcome", { enum: ["allowed", "refused"] }).notNull(),
 		reason: text("reason"),
 		ruleResults: jsonb("rule_results").notNull().default([]),
+		/** The rules that allowed the operation's application calls; empty for wallet management alone. */
+		ruleIds: uuid("rule_ids").array().notNull().default(sql`'{}'`),
 		feeWei: numeric("fee_wei", { precision: 78, scale: 0 }),
 		reservationId: uuid("reservation_id").references(
 			() => sponsorshipReservations.id,

@@ -45,6 +45,8 @@ export type ChainConfig = {
 	name: string;
 	/** The entry's `bundler.rpcUrl`, else its shared `rpcUrl`. */
 	rpcUrl: string;
+	/** The entry's `bundler.lookupRpcUrl`: where the receipt and by-hash lookups read. Absent means `rpcUrl`. */
+	lookupRpcUrl?: string;
 	entryPoint: Address;
 	/** 'auto' resolves when the chain connects: OP-stack when the GasPriceOracle predeploy has code. */
 	chainType: ChainType | "auto";
@@ -215,6 +217,7 @@ function parseChains(raw: string): ChainConfig[] {
 			chainId: entry.chainId,
 			name: entry.name,
 			rpcUrl: entry.bundler.rpcUrl ?? entry.rpcUrl,
+			lookupRpcUrl: entry.bundler.lookupRpcUrl,
 			entryPoint: getAddress(
 				entry.entryPoint ??
 					gianoAddresses[entry.chainId]?.entryPoint ??

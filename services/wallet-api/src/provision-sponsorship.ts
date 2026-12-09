@@ -82,6 +82,13 @@ const config = (() => {
 				.join("\n")}`,
 		);
 	}
+	// The API accepts sponsorship on with no contracts (the rules may come from the rules API), but
+	// this one-shot provisioner writes the contracts itself: on with none here sponsors nothing.
+	if (parsed.data.enabled && (parsed.data.allowlist?.length ?? 0) === 0) {
+		return fail(
+			"SPONSORSHIP_CONFIG has enabled: true but no allowlist entry, so it would sponsor nothing",
+		);
+	}
 	return parsed.data;
 })();
 
@@ -207,16 +214,26 @@ for (const chainId of chainIds) {
 		const stored = (await readBack.json()) as {
 			configured: boolean;
 			valid: boolean;
-			config: { enabled?: boolean };
+			config: { enabled?: boolean; allowlist?: { contract: string }[] };
 		};
+		// Every contract asked for must read back: a rule refused or dropped is a silent gap.
+		const storedContracts = new Set(
+			(stored.config.allowlist ?? []).map((entry) =>
+				entry.contract.toLowerCase(),
+			),
+		);
+		const missing = (config.allowlist ?? [])
+			.map((entry) => entry.contract.toLowerCase())
+			.filter((contract) => !storedContracts.has(contract));
 		if (
 			!stored.configured ||
 			!stored.valid ||
-			stored.config.enabled !== config.enabled
+			stored.config.enabled !== config.enabled ||
+			missing.length > 0
 		) {
 			failChain(
 				chainId,
-				`read-back says configured=${stored.configured} valid=${stored.valid} enabled=${stored.config.enabled}`,
+				`read-back says configured=${stored.configured} valid=${stored.valid} enabled=${stored.config.enabled}${missing.length > 0 ? ` missing=${missing.join(",")}` : ""}`,
 			);
 			continue;
 		}

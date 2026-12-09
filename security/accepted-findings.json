@@ -162,6 +162,46 @@
 			"owner": "Rui Sereno",
 			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
 			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043."
+		},
+		{
+			"id": "AF-047",
+			"tool": "gitleaks",
+			"match": { "allowlist": ".gitleaks.toml" },
+			"severity": "informational",
+			"location": ".gitleaks.toml (allowlist AF-047). The table of known passkey providers in services/wallet-api/src/services/passkey-providers.ts.",
+			"accepted": "2026-11-26",
+			"expires": "2027-05-25",
+			"owner": "Diogo Palhais",
+			"reason": "False positive. gitleaks rule generic-api-key flags these values as keys. They are AAGUIDs: the public identifiers passkey providers publish for their authenticators (Google Password Manager, Apple Passwords, 1Password and others), which every authenticator of that provider reports in its registration data. The wallet maps them to a provider name for display only. Each regex matches one whole AAGUID from the table, so any other value still fails the scan.",
+			"followUp": "Update the allowlist with the table: add an AAGUID when the table gains one, remove it when the table drops it."
+		},
+		{
+			"id": "AF-048",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "ec3fe0b882517ec28e3b6c290e309401ea5df7fa:openspec/changes/self-hosted-tee-install/proposal.md:generic-api-key:14"
+			},
+			"severity": "informational",
+			"location": "openspec/changes/self-hosted-tee-install/proposal.md:14, commit ec3fe0b8 (PR #382).",
+			"accepted": "2026-12-02",
+			"expires": "2027-03-02",
+			"owner": "Rui Sereno",
+			"reason": "False positive. The line is a bullet that starts with the service name wallet-api and a colon, then the setting GIANO_KEY_CUSTODY with its documented value tee, in backticks. Rule generic-api-key reads the service name as a key name (it contains api) and the setting with its value as the secret. Nothing secret is in the file. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
+			"followUp": "Only PR #382 scans this commit. Remove the entry once #382 is merged."
+		},
+		{
+			"id": "AF-049",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "df360c4eaa669aa0231fe47d959334358e688ef6:security/accepted-findings.json:generic-api-key:189"
+			},
+			"severity": "informational",
+			"location": "security/accepted-findings.json:189, commit df360c4e (PR #382): the first reason text of AF-048.",
+			"accepted": "2026-12-02",
+			"expires": "2027-03-02",
+			"owner": "Rui Sereno",
+			"reason": "False positive, the same one as AF-048. The first reason text of AF-048 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range, and needs a new fingerprint after each rebase, for the same reason as AF-048.",
+			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-048, once #382 is merged."
 		}
 	]
 }

@@ -2,7 +2,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
-import { credentials, sessions, users } from "../db/schema.js";
+import {
+	credentials,
+	pendingAdditions,
+	sessions,
+	users,
+} from "../db/schema.js";
+import { closeMemberInvites } from "./member-invites.js";
 import { appendTenantHistory, type Tx } from "./tenants.js";
 
 const sha256hex = (value: string) =>
@@ -125,6 +131,27 @@ export function createSessionService(db: Db, options: SessionServiceOptions) {
 			.set({ revokedAt: sql`now()` })
 			.where(and(scope, live()))
 			.returning({ id: sessions.id });
+		// Whoever held those sessions may have opened member invites: they close with them.
+		await closeMemberInvites(
+			executor,
+			tenantId,
+			"walletAddress" in selector
+				? and(
+						sql`lower(${pendingAdditions.walletAddress}) = ${selector.walletAddress.toLowerCase()}`,
+						inArray(pendingAdditions.userId, usersOfTenant(executor, tenantId)),
+					)
+				: inArray(
+						pendingAdditions.userId,
+						usersOfTenant(
+							executor,
+							tenantId,
+							"userId" in selector
+								? eq(users.id, selector.userId)
+								: eq(users.externalId, selector.externalUserId),
+						),
+					),
+			"sessions-revoked",
+		);
 		return revoked.length;
 	};
 

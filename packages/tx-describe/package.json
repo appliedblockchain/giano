@@ -1,6 +1,6 @@
 {
 	"name": "@appliedblockchain/giano-tx-describe",
-	"version": "7.2.2",
+	"version": "8.0.0",
 	"description": "Human-readable transaction descriptions from ERC-7730 clear-signing mappings — depends on nothing else in Giano",
 	"license": "MIT",
 	"repository": {
@@ -29,6 +29,7 @@
 		"dist"
 	],
 	"publishConfig": {
+		"@appliedblockchain:registry": "https://npm.pkg.github.com",
 		"registry": "https://npm.pkg.github.com",
 		"access": "restricted"
 	},

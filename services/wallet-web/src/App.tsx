@@ -9,6 +9,7 @@ import {
 } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useState } from "react";
 import { Connect } from "./views/Connect";
+import { InviteMember } from "./views/InviteMember";
 import { Manage } from "./views/Manage";
 import { PasskeyDeviceGuidance } from "./views/PasskeyDeviceGuidance";
 import { ReviewTransaction } from "./views/ReviewTransaction";
@@ -32,20 +33,39 @@ export function App({ config }: { config: WalletConfig }) {
 function Popup({ config }: { config: WalletConfig }) {
 	const { host } = useWalletKit();
 	const pending = usePendingRequest();
-	const [processing, setProcessing] = useState(false);
+	// What the approved request was: an invite needs no passkey, so it says so instead.
+	const [processing, setProcessing] = useState<PendingRequest["kind"] | null>(
+		null,
+	);
 
-	const isPopup = typeof window !== "undefined" && !!window.opener;
+	// A window an application opened is a popup, unless it was opened on an invite or pairing link:
+	// that page is the member's or the new device's, whatever opened it. Read once, before Manage
+	// takes the link out of the address bar.
+	const [isPopup] = useState(
+		() =>
+			typeof window !== "undefined" &&
+			!!window.opener &&
+			!/[#&](invite|claim)=/.test(window.location.hash),
+	);
 
 	useEffect(() => {
-		if (pending) setProcessing(false);
+		if (pending) setProcessing(null);
 	}, [pending]);
 
 	const withProcessing = (request: PendingRequest): PendingRequest => ({
 		...request,
 		approve: () => {
-			setProcessing(true);
+			setProcessing(request.kind);
 			request.approve();
 		},
+		...(request.approveAlternative
+			? {
+					approveAlternative: () => {
+						setProcessing(request.kind);
+						request.approveAlternative?.();
+					},
+				}
+			: {}),
 	});
 
 	return (
@@ -57,7 +77,7 @@ function Popup({ config }: { config: WalletConfig }) {
 			{pending?.kind === "connect" ||
 			pending?.kind === "transaction" ||
 			pending?.kind === "sign" ||
-			processing ? (
+			(processing && processing !== "invite") ? (
 				<PasskeyDeviceGuidance />
 			) : null}
 
@@ -77,11 +97,17 @@ function Popup({ config }: { config: WalletConfig }) {
           the transport request with nothing (WM-40); the same view serves the standalone
           entry below, so the two entry points share one set of capabilities (WM-56). */}
 			{pending?.kind === "manage" ? <Manage onClose={pending.approve} /> : null}
+			{/* A member invite asked for by the application (openspec member-invites). */}
+			{pending?.kind === "invite" ? (
+				<InviteMember request={withProcessing(pending)} />
+			) : null}
 
 			{!pending && processing ? (
 				<div className="status">
-					<span className="spinner" /> Follow your browser's passkey prompt,
-					then return to the app…
+					<span className="spinner" />{" "}
+					{processing === "invite"
+						? "Creating the invite, then returning to the app…"
+						: "Follow your browser's passkey prompt, then return to the app…"}
 				</div>
 			) : null}
 

@@ -27,6 +27,11 @@
 //                              paymaster implementation read from the proxy's Upgraded logs, with a
 //                              warning (`core --accept-unverified-implementation`). Without it, `core`
 //                              refuses that implementation, because it is not verified.
+//   SELF_HOSTED=true           DEPLOYER_PRIVATE_KEY is this chain's own deployer, for a self-hosted
+//                              install that serves only this chain (`core --self-hosted`). Its own
+//                              CREATE3 addresses are then the expected ones, on a testnet or a mainnet,
+//                              without the guided wizard. Overrides and contracts recorded elsewhere
+//                              are still refused on a mainnet. Never with a Giano canonical deployer.
 //   RELEASE                    optional; the latest release by default
 //   DEPLOY_TESTING=true        also deploy PrivateERC20 + PermissivePaymaster (never on 8453/84532/11155111),
 //                              and the private test token (fixtures/private-test-erc20.json) on a
@@ -126,6 +131,7 @@ cli([
 	...(env.ACCEPT_UNVERIFIED_IMPLEMENTATION === "true"
 		? ["--accept-unverified-implementation"]
 		: []),
+	...(env.SELF_HOSTED === "true" ? ["--self-hosted"] : []),
 	...common,
 ]);
 

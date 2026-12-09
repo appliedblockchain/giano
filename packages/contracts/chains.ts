@@ -126,6 +126,7 @@ export type WalletApiChainSection = z.infer<typeof walletApiChainSectionSchema>;
 type BundlerChainSectionShape = {
 	enabled: z.ZodDefault<z.ZodBoolean>;
 	rpcUrl: z.ZodOptional<z.ZodString>;
+	lookupRpcUrl: z.ZodOptional<z.ZodString>;
 	chainType: z.ZodDefault<
 		z.ZodEnum<{ auto: "auto"; default: "default"; "op-stack": "op-stack" }>
 	>;
@@ -142,6 +143,17 @@ export const bundlerChainSectionSchema: z.ZodObject<
 		enabled: z.boolean().default(true),
 		/** Overrides the shared `rpcUrl` for submission and simulation only. */
 		rpcUrl: z.string().url().optional(),
+		/**
+		 * Where `eth_getUserOperationReceipt` and `eth_getUserOperationByHash` read the chain. Unset:
+		 * the same RPC as submission (`rpcUrl` above, else the shared one).
+		 *
+		 * Set it when submission needs an RPC that users must not read through. These two methods
+		 * return chain data to whoever asks, so on Silent Data they read through the public RPC, which
+		 * hides what an unsigned reader may not see. There `eth_getUserOperationByHash` answers null,
+		 * because the public RPC returns no calldata. The bundler keeps the chain waiting while this
+		 * RPC is unreachable or reports another chain ID.
+		 */
+		lookupRpcUrl: z.string().url().optional(),
 		/** `auto` detects an OP-stack chain from its GasPriceOracle predeploy. */
 		chainType: z.enum(["auto", "default", "op-stack"]).default("auto"),
 		/** Receipt lookback, in blocks, for operations this process did not submit. */

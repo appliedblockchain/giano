@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 
-# Runs in the DHI nginx runtime, which carries exactly sh, envsubst and jq (docs/abip-compliance.md,
-# SPA tool allow-list). Shell built-ins and those three only — no awk, sed, cat or grep exists here.
+# Runs in the DHI nginx Alpine runtime with envsubst and jq added (docs/abip-compliance.md, SPA
+# start-up tools). Shell built-ins, sh, envsubst and jq only: the base's busybox has awk, sed, cat and
+# grep, but this script does not use them, and scripts/spa-parity runs it with nothing else on PATH.
 
 # Runtime config injection: one published image serves every deployment (MC-41).
 #

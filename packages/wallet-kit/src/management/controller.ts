@@ -6,20 +6,40 @@ import {
 	encodeAddOwnerPublicKey,
 	encodeRemoveOwnerAtIndex,
 	isSessionEndedError,
+	type MemberInvite,
+	type MemberInviteState,
 	type OwnerSet,
 	ownerFingerprint,
 	ownerSetsDiverge,
+	type PasskeyAddedFrom,
+	type PasskeyStorage,
 	publicKeyOwnerBytes,
 	type RegistryCredential,
 	readOwnerSet,
 	type SponsorshipRefusalReason,
+	type UnsavedAddition,
 	type WalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
+import { inviteUrl, isInviteToken } from "../invites";
+import { pairingUrl } from "../pairing";
+import {
+	forgetInviteJoin,
+	INVITE_JOIN_WINDOW_MS,
+	inviteJoinOnDevice,
+	markJoiningPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+	recordInviteJoin,
+} from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
-import { applyOwnerChange, type ChainProgress } from "./apply-owner-change";
-import { preflightManagement } from "./preflight";
+import {
+	applyOwnerChange,
+	type ChainProgress,
+	clearAccount,
+} from "./apply-owner-change";
+import { type ManagementPreflight, preflightManagement } from "./preflight";
 
 /**
  * The headless wallet-management controller (WK-16): drives the whole of
@@ -57,9 +77,46 @@ export type OwnerRow = {
 	isCurrent: boolean;
 	createdAt: string | null;
 	transports: string[] | null;
+	/** Where the passkey is stored, from its registry row (PS-1). Null without a row. */
+	storage: PasskeyStorage | null;
+	/** The device and browser it was added from, from its registry row (PS-1). Null without a row. */
+	addedFrom: PasskeyAddedFrom | null;
 	/** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
 	removedAt: string | null;
+	/**
+	 * True for an owner on-chain whose save failed: this wallet holds its deposited key but never
+	 * bound it, so it cannot sign in yet. `saveUnsaved(row, name)` saves it. Its `name` is the one
+	 * typed before the save failed, when this controller still knows it.
+	 */
+	unsaved: boolean;
 };
+
+/**
+ * A member invite as the admin's wallet shows it (openspec member-invites): open, or waiting for
+ * the admin's approval once the member set up a passkey.
+ */
+export type PendingInviteRow = {
+	id: string;
+	/** What the tenant's app called the member, e.g. "Maria (maria@example.com)". Display only. */
+	label: string;
+	status: "open" | "filled";
+	createdAt: string;
+	expiresAt: string;
+	/** When the member's passkey arrived; null while open. */
+	filledAt: string | null;
+	/** The fingerprint of the member's passkey, to compare with them by another channel. */
+	fingerprint: string | null;
+	/** The member's public key; null while open. */
+	publicKey: { x: Hex; y: Hex } | null;
+	addedFrom: PasskeyAddedFrom | null;
+	provider: string | null;
+};
+
+/** What the admin is told before approving a member: it is the whole of the decision. */
+export const INVITE_APPROVAL_WARNING: string =
+	"Approving makes this passkey an owner with full control of the wallet: it can sign anything and " +
+	"remove other owners. You were not shown its fingerprint live, so confirm it with the member by " +
+	"another channel before you approve.";
 
 export type ManagementChainStatus = {
 	chainId: number;
@@ -80,6 +137,11 @@ export type ManagementState = {
 	strays: OwnerRow[];
 	/** True when served chains disagree on the owner set — a problem, not a list (WM-06). */
 	divergent: boolean;
+	/**
+	 * True when wallet-api could not say which owners are passkeys whose save failed: an owner with
+	 * no registry row may then be one, with no Save offered. A client says so.
+	 */
+	unsavedUnknown: boolean;
 	/** Per-chain deployment/readability, so the client can say "unreachable" vs "one credential". */
 	chains: ManagementChainStatus[];
 	/** The chain the rendered set was read from — named when more than one chain is served. */
@@ -88,6 +150,10 @@ export type ManagementState = {
 	deployed: boolean;
 	busy: boolean;
 	error: string | null;
+	/** What the session's tenant allows for member invites; null before load or from an older wallet-api. */
+	memberInvites: { enabled: boolean; ttlSeconds: number } | null;
+	/** The admin's member invites that are open or waiting for approval, newest first. */
+	pendingInvites: PendingInviteRow[];
 	/**
 	 * Why the user is signed out, when there is something to say (G5): wallet-api ended the
 	 * session, or the user signed out of every device (confirmed, or not, by wallet-api).
@@ -104,7 +170,8 @@ export type ManagementNotice =
 export type AddressInputError =
 	| "invalid-address"
 	| "not-checksummed"
-	| "own-wallet";
+	| "own-wallet"
+	| "already-owner";
 
 export type ManagementFlow =
 	// add on this device / from a second device
@@ -113,6 +180,11 @@ export type ManagementFlow =
 			type: "add";
 			step: "claim-code";
 			claimCode: string;
+			/**
+			 * The link the new device opens, with the claim code in its fragment (PS-2): render it as a
+			 * QR code for a phone to scan. Typing the code on the wallet origin still works.
+			 */
+			pairingUrl: string | null;
 			expiresAt: string;
 			cancel: () => void;
 	  } // show on device A
@@ -120,6 +192,8 @@ export type ManagementFlow =
 			type: "add";
 			step: "confirm-fingerprint"; // compare on both screens
 			fingerprint: string;
+			/** The device and browser the new passkey was created on, when wallet-api reports it. */
+			addedFrom: PasskeyAddedFrom | null;
 			name: string;
 			setName: (name: string) => void;
 			approve: () => void;
@@ -130,6 +204,14 @@ export type ManagementFlow =
 			type: "add";
 			step: "done";
 			ok: boolean;
+			/**
+			 * The owner was added on-chain but wallet-api did not record the passkey, so the new
+			 * device cannot sign in yet. `retrySave` tries again; it is absent once saved, and does
+			 * nothing while a retry is running, which `retrying` reports.
+			 */
+			saveFailed?: boolean;
+			retrySave?: () => void;
+			retrying?: boolean;
 			chains: ChainProgress[];
 			appliedChainIds: number[];
 			refusal?: SponsorshipRefusal;
@@ -199,7 +281,13 @@ export type ManagementFlow =
 			submit: () => void;
 	  }
 	| { type: "claim"; step: "depositing" }
-	| { type: "claim"; step: "deposited"; fingerprint: string } // now compare on device A
+	| {
+			type: "claim";
+			step: "deposited";
+			fingerprint: string;
+			/** The wallet being joined, when wallet-api reports it. */
+			walletAddress: Hex | null;
+	  } // now compare on device A
 	| {
 			type: "claim";
 			step: "error";
@@ -207,6 +295,79 @@ export type ManagementFlow =
 			message: string;
 			retry: () => void;
 	  } // actionable, distinct from a network error
+
+	// approving a member invite (openspec member-invites)
+	| {
+			type: "invite";
+			step: "confirm";
+			invite: PendingInviteRow;
+			fingerprint: string;
+			/** INVITE_APPROVAL_WARNING, or the tenant's own wording. */
+			warning: string;
+			approve: () => void;
+			/** Refuses the member's passkey: the invite closes and nothing is added. */
+			decline: () => void;
+			back: () => void;
+	  }
+	/** Approve or Decline was chosen: checking before anything is signed, or declining. */
+	| { type: "invite"; step: "preparing" }
+	| { type: "invite"; step: "applying"; chains: ChainProgress[] }
+	| {
+			type: "invite";
+			step: "done";
+			ok: boolean;
+			/** As the add flow's: one retry at a time, which `retrying` reports. */
+			saveFailed?: boolean;
+			retrySave?: () => void;
+			retrying?: boolean;
+			chains: ChainProgress[];
+			appliedChainIds: number[];
+			refusal?: SponsorshipRefusal;
+	  }
+	| { type: "invite"; step: "declined" }
+	| { type: "invite"; step: "error"; message: string }
+
+	// a member joining from an invite link (needs no session — the token routes)
+	| { type: "join"; step: "checking" }
+	| {
+			type: "join";
+			step: "ready";
+			/** Creates the passkey; call it from a user gesture, as WebAuthn requires. */
+			start: () => void;
+	  }
+	| { type: "join"; step: "creating" }
+	| {
+			type: "join";
+			step: "waiting";
+			/** The fingerprint of the passkey this device created; null when it was created earlier. */
+			fingerprint: string | null;
+			label: string | null;
+			walletAddress: Hex | null;
+	  }
+	| {
+			type: "join";
+			step: "approved";
+			/**
+			 * True when this device set up the approved passkey, so it can sign in here. False when it
+			 * was set up elsewhere: the member signs in on that device.
+			 */
+			onThisDevice: boolean;
+	  }
+	| { type: "join"; step: "declined" }
+	| { type: "join"; step: "expired" }
+	| {
+			type: "join";
+			step: "error";
+			code: string;
+			message: string;
+			/**
+			 * Checks the invite again. Absent when the answer is final and a retry could only repeat
+			 * it (`FINAL_JOIN_CODES`): a link that is not valid or unknown, one someone else used, an
+			 * invite declined, expired or already approved, or invites turned off. A wallet can show
+			 * "Try again" exactly when it is present.
+			 */
+			retry?: () => void;
+	  }
 
 	// a sponsorship refusal met before any passkey prompt (WM-48, WM-49, WK-13)
 	| {
@@ -223,21 +384,61 @@ export type ManagementController = {
 	load: () => Promise<void>;
 
 	// ── sign-in (WM-57) ──
-	signIn: () => Promise<void>; // create-or-use a passkey on this device
-	signInWithExistingPasskey: () => Promise<void>; // discoverable: a device handed a credential via handoff
+	/**
+	 * Signs in with whichever passkey this device holds for the wallet origin (discoverable): one
+	 * that made its wallet or one added to a wallet from another device alike. Every passkey the
+	 * kit creates is discoverable (WK-20), so the browser can always list it.
+	 */
+	signIn: () => Promise<void>;
+	/** @deprecated The same as {@link signIn}, which is now discoverable. Kept for existing callers. */
+	signInWithExistingPasskey: () => Promise<void>;
+	/**
+	 * Creates a passkey and a new wallet on this device. `signIn` only signs in with a passkey the
+	 * device already holds, so a user with no wallet yet needs this.
+	 */
+	createWallet: () => Promise<void>;
 	logout: () => Promise<void>;
 	/** Signs out of every device holding a session for this user (G5 R2). */
 	logoutAll: () => Promise<void>;
 
 	// ── the set ──
-	rename: (credentialId: string, name: string | null) => Promise<void>;
+	/** Renames a passkey; resolves true when wallet-api saved it, false when it failed. */
+	rename: (credentialId: string, name: string | null) => Promise<boolean>;
+	/**
+	 * Saves a passkey added on-chain whose save failed (`OwnerRow.unsaved`), on the chains that list
+	 * it, under `name` (the name typed before, when omitted; none for null), then reloads. Resolves
+	 * whether it was saved. It sets no `error`: the row that offered it says so.
+	 */
+	saveUnsaved: (row: OwnerRow, name?: string | null) => Promise<boolean>;
 
 	// ── start a flow (each drives its own sub-state through `flow`) ──
 	startAddThisDevice: () => void; // WM-14
 	startAddSecondDevice: () => void; // WM-18…WM-23
 	startAddAddress: () => void; // WM-24…WM-26
 	startRemove: (owner: OwnerRow) => void; // WM-27…WM-32
-	startClaimOnThisDevice: () => void; // the NEW device's side of a handoff
+	/**
+	 * The NEW device's side of a handoff. `code` fills the claim code in, as when the device opened a
+	 * pairing link (PS-2, see claimCodeFromUrl); the user still confirms before the passkey is created.
+	 */
+	startClaimOnThisDevice: (code?: string) => void;
+
+	// ── member invites (openspec member-invites) ──
+	/**
+	 * Opens a member invite for the signed-in wallet and returns the link to send the member.
+	 * Refused unless a platform admin turned member invites on for the tenant.
+	 */
+	createInvite: (
+		label: string,
+	) => Promise<{ inviteUrl: string; expiresAt: string }>;
+	/** Shows a waiting invite for approval, with its fingerprint and the warning. */
+	startApproveInvite: (id: string) => void;
+	/** Cancels an invite no one has used, or refuses one waiting; resolves true when wallet-api did. */
+	cancelInvite: (id: string) => Promise<boolean>;
+	/**
+	 * The member's side: joins from an invite link's token (see inviteTokenFromUrl). Checks the
+	 * invite, creates the passkey when the user starts, then waits for the admin's approval.
+	 */
+	joinFromInvite: (inviteToken: string) => void;
 
 	/** Leaves the active flow: declines an abandoned slot, reloads when the flow changed the set. */
 	dismissFlow: () => void;
@@ -250,6 +451,8 @@ export type CreateManagementControllerOptions = {
 	config: Pick<WalletConfig, "walletApiUrl" | "branding">;
 	/** How often the authorising device polls an open handoff slot (D8 phase 5). */
 	pollIntervalMs?: number;
+	/** The origin invite links point at. Defaults to this page's origin, the wallet origin. */
+	walletOrigin?: string;
 	/** Testing seams only — never set in production code. */
 	internals?: {
 		api?: WalletManagementApi;
@@ -257,7 +460,31 @@ export type CreateManagementControllerOptions = {
 	};
 };
 
-type Me = { externalUserId: string; walletAddress: Hex; credentialId: string };
+type Me = {
+	externalUserId: string;
+	walletAddress: Hex;
+	credentialId: string;
+	tenant?: { memberInvites: { enabled: boolean; ttlSeconds: number } };
+};
+
+function inviteRow(invite: MemberInvite): PendingInviteRow {
+	return {
+		id: invite.id,
+		label: invite.label,
+		status: invite.status === "filled" ? "filled" : "open",
+		createdAt: invite.createdAt,
+		expiresAt: invite.expiresAt,
+		filledAt: invite.filledAt,
+		fingerprint: invite.publicKey
+			? ownerFingerprint(
+					publicKeyOwnerBytes(invite.publicKey.x, invite.publicKey.y),
+				)
+			: null,
+		publicKey: invite.publicKey,
+		addedFrom: invite.addedFrom ?? null,
+		provider: invite.provider,
+	};
+}
 
 type ChainOwnerSet = {
 	chainId: number;
@@ -270,16 +497,57 @@ type ChainOwnerSet = {
 const log = (label: string, data?: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data ?? "");
 
+/** True for a flow that works without a session, so the end of one must not interrupt it. */
+function flowNeedsNoSession(flow: ManagementFlow): boolean {
+	// A new device claiming a code, and a member joining from an invite link.
+	return flow.type === "claim" || flow.type === "join";
+}
+
 /** WM-26: what an added account is granted, stated plainly. Tenants may word their own. */
 const GRANT_NOTICE =
 	"This account gains full and equal control of your wallet — no threshold, no limit. " +
 	"It can also act directly on-chain, outside the app's relay: those transactions are not covered by the relay's " +
 	"policy checks or its audit trail, and it pays its own gas for them.";
 
+/**
+ * The join flow's error code: wallet-api's own code when it answered with one, else what kind of
+ * failure it was, so a wallet can offer "try again" for those that may pass: "cancelled" (the passkey
+ * prompt), "rate-limited" (429), "unavailable" (5xx) and "network".
+ */
+function joinErrorCode(err: unknown): string {
+	const { code, status, name } = (err ?? {}) as {
+		code?: unknown;
+		status?: unknown;
+		name?: unknown;
+	};
+	if (name === "NotAllowedError" || name === "AbortError") return "cancelled";
+	if (status === 429) return "rate-limited";
+	if (typeof status === "number" && status >= 500) return "unavailable";
+	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
+	return "network";
+}
+
+/**
+ * The join error codes that are final answers about the invite: checking it again can only repeat
+ * them, so their error step carries no `retry`.
+ */
+export const FINAL_JOIN_CODES: ReadonlySet<string> = new Set([
+	"invite-invalid",
+	"invite-already-used",
+	"invite-unknown",
+	"invites-not-enabled",
+	"pending-unknown",
+	"pending-declined",
+	"pending-expired",
+	"pending-consumed",
+	"pending-already-filled",
+]);
+
 export function createManagementController({
 	runtimes,
 	config,
 	pollIntervalMs = 2000,
+	walletOrigin,
 	internals,
 }: CreateManagementControllerOptions): ManagementController {
 	const runtime = runtimes.runtimeFor(runtimes.servedChainIds[0]);
@@ -295,10 +563,18 @@ export function createManagementController({
 
 	let me: Me | null = null;
 	let credentials: RegistryCredential[] = [];
+	let invites: PendingInviteRow[] = [];
 	let chainSets: ChainOwnerSet[] = [];
 	let signedOut = !runtime.injection.getSessionToken();
 	let loadedOnce = false;
 	let loading = false;
+	/** The keys this wallet deposited and never bound, which owner rows are matched to. */
+	let unsaved: UnsavedAddition[] = [];
+	let unsavedUnknown = false;
+	/** The name typed for a passkey whose save failed, by slot id, for a later save from the list. */
+	const unsavedNames = new Map<string, string>();
+	/** Counts loads, so only the latest one clears `loading` when it ends. */
+	let loadGeneration = 0;
 	let busy = false;
 	let error: string | null = null;
 	let notice: ManagementNotice | null = null;
@@ -309,7 +585,10 @@ export function createManagementController({
 	let pendingEndedSession = false;
 	/** The open pending-addition slot, declined if the flow is abandoned before it settles. */
 	let activeSlot: { id: string; settled: boolean } | null = null;
-	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let pollTimer:
+		| ReturnType<typeof setInterval>
+		| ReturnType<typeof setTimeout>
+		| null = null;
 
 	const listeners = new Set<(state: ManagementState) => void>();
 	let state = computeState();
@@ -341,9 +620,16 @@ export function createManagementController({
 			(row): row is ChainOwnerSet & { set: OwnerSet } => row.set !== null,
 		);
 		// The set shown is the set ON THE CHAIN IT WAS READ FROM (WM-06): the first served
-		// chain where the account is deployed and readable, else the first readable one.
+		// chain where the account is deployed and readable. When no readable chain has it and
+		// another chain could not be read, nobody knows the set: that is "unreadable" (WM-05),
+		// never an empty list. When every chain was read and none has it, the wallet is simply
+		// not deployed yet.
+		const deployedSet = readable.find((row) => row.set.deployed);
+		const unknownSet =
+			!deployedSet && chainSets.some((row) => row.set === null);
 		const referenceSet =
-			readable.find((row) => row.set.deployed) ?? readable[0] ?? null;
+			deployedSet ?? (unknownSet ? null : (readable[0] ?? null));
+		const undeployed = !!referenceSet && !referenceSet.set.deployed;
 		const divergent = readable.some((a) =>
 			readable.some((b) => ownerSetsDiverge(a.set, b.set)),
 		);
@@ -357,8 +643,20 @@ export function createManagementController({
 				credential,
 			]),
 		);
+		const unsavedByOwnerBytes = new Map(
+			unsaved.map((addition) => [
+				publicKeyOwnerBytes(
+					addition.publicKey.x,
+					addition.publicKey.y,
+				).toLowerCase(),
+				addition,
+			]),
+		);
 		const owners: OwnerRow[] = (referenceSet?.set.owners ?? []).map((owner) => {
 			const credential = byOwnerBytes.get(owner.ownerBytes.toLowerCase());
+			const pending = credential
+				? undefined
+				: unsavedByOwnerBytes.get(owner.ownerBytes.toLowerCase());
 			return {
 				kind: owner.kind,
 				fingerprint: owner.fingerprint,
@@ -371,7 +669,11 @@ export function createManagementController({
 					!!credential && !!me && credential.credentialId === me.credentialId,
 				createdAt: credential?.createdAt ?? null,
 				transports: credential?.transports ?? null,
+				storage: credential?.storage ?? null,
+				addedFrom: credential?.addedFrom ?? pending?.addedFrom ?? null,
 				removedAt: credential?.removedAt ?? null,
+				unsaved: !!pending,
+				...(pending ? { name: unsavedNames.get(pending.id) ?? null } : {}),
 			};
 		});
 
@@ -381,7 +683,7 @@ export function createManagementController({
 				owner.ownerBytes.toLowerCase(),
 			),
 		);
-		const strays: OwnerRow[] = referenceSet
+		const registryRows: OwnerRow[] = referenceSet
 			? credentials
 					.filter(
 						(credential) =>
@@ -406,7 +708,10 @@ export function createManagementController({
 							isCurrent: !!me && credential.credentialId === me.credentialId,
 							createdAt: credential.createdAt,
 							transports: credential.transports,
+							storage: credential.storage ?? null,
+							addedFrom: credential.addedFrom ?? null,
 							removedAt: credential.removedAt,
+							unsaved: false,
 						};
 					})
 			: [];
@@ -417,16 +722,26 @@ export function createManagementController({
 				? "signed-out"
 				: loading && !loadedOnce
 					? "loading"
-					: loadedOnce && chainSets.length > 0 && readable.length === 0
-						? "unreadable" // WM-05: the set could not be read anywhere — its own state, never an empty list
+					: loadedOnce &&
+							chainSets.length > 0 &&
+							(readable.length === 0 || unknownSet)
+						? "unreadable" // WM-05: the set could not be read — its own state, never an empty list
 						: "set";
+
+		// A wallet deployed nowhere yet has exactly the owners in its factory salt: the passkey it
+		// was made from. Its registry rows are its owners-to-be, not passkeys that own nothing.
+		const shownOwners = undeployed
+			? registryRows.filter((row) => !row.removedAt)
+			: owners;
+		const strays = undeployed ? [] : registryRows;
 
 		return {
 			view,
 			walletAddress: me?.walletAddress ?? null,
-			owners,
+			owners: shownOwners,
 			strays,
 			divergent,
+			unsavedUnknown,
 			chains: chainSets.map((row) => ({
 				chainId: row.chainId,
 				chainName: row.chainName,
@@ -438,12 +753,15 @@ export function createManagementController({
 			deployed: readable.some((row) => row.set.deployed),
 			busy,
 			error,
+			memberInvites: me?.tenant?.memberInvites ?? null,
+			pendingInvites: invites,
 			notice,
 		};
 	}
 
 	function stopPolling() {
 		if (pollTimer) {
+			// One timer at a time, from setInterval or setTimeout: clearInterval clears either.
 			clearInterval(pollTimer);
 			pollTimer = null;
 		}
@@ -453,6 +771,7 @@ export function createManagementController({
 		me = null;
 		signedOut = true;
 		credentials = [];
+		invites = [];
 		chainSets = [];
 		loadedOnce = false;
 	}
@@ -468,17 +787,32 @@ export function createManagementController({
 		unwatchSession = runtime.injection.onSessionEnded((reason) => {
 			if (reason !== "unauthorized") return;
 			log("session ended by wallet-api");
+			endRefusedSession();
+		});
+	}
+
+	/**
+	 * What follows wallet-api's refusal of the session, however it was learned: the watcher above,
+	 * or a pre-flight that met it while nobody listened.
+	 */
+	function endRefusedSession() {
+		void clearAccounts();
+		// A flow that needs no session survives the end of one: a new device claiming a code
+		// (opened from a pairing link on a device whose stored session had expired) keeps its
+		// code, which the link no longer carries.
+		const keep = flow !== null && flowNeedsNoSession(flow);
+		if (!keep) {
 			flowGeneration++;
 			stopPolling();
 			activeSlot = null;
 			flow = null;
-			flowDirty = false;
-			pendingEndedSession = false;
-			resetToSignedOut();
-			error = null;
-			notice = "session-ended";
-			notify();
-		});
+		}
+		flowDirty = false;
+		pendingEndedSession = false;
+		resetToSignedOut();
+		error = null;
+		notice = "session-ended";
+		notify();
 	}
 
 	async function load(): Promise<void> {
@@ -487,6 +821,7 @@ export function createManagementController({
 			notify();
 			return;
 		}
+		const generation = ++loadGeneration;
 		loading = true;
 		error = null;
 		notify();
@@ -496,6 +831,11 @@ export function createManagementController({
 			signedOut = false;
 			notice = null;
 			credentials = await api.listCredentials();
+			// Best effort: an invite list that fails to load must not hide the owners, nor empty the
+			// list shown before.
+			invites = current.tenant?.memberInvites.enabled
+				? await refreshedInvites()
+				: [];
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -518,6 +858,7 @@ export function createManagementController({
 					}
 				}),
 			);
+			await loadUnsaved();
 			loadedOnce = true;
 			log(
 				"owner sets loaded",
@@ -550,35 +891,60 @@ export function createManagementController({
 		} catch (err) {
 			const message = (err as Error).message;
 			const status = (err as { status?: number }).status;
-			if (status === 401 || /401|session/i.test(message)) {
+			const code = (err as { code?: unknown }).code;
+			// Only wallet-api's refusal of the session signs the user out, not any message that
+			// happens to mention a session. A sign-in that replaced the session while this load
+			// was in flight is not a refusal: the new session's own load fills the view.
+			if (code === "session-replaced") {
+				log("load superseded by a new session", message);
+			} else if (status === 401 || isSessionEndedError(err)) {
 				resetToSignedOut();
 			} else {
 				error = message;
 				log("load failed", message);
 			}
 		} finally {
-			loading = false;
+			if (generation === loadGeneration) loading = false;
 			notify();
 		}
 	}
 
 	async function withBusy(action: () => Promise<void>): Promise<void> {
+		await attempt(action);
+	}
+
+	/** Runs an action with the busy flag; resolves true when it succeeded. */
+	async function attempt(action: () => Promise<void>): Promise<boolean> {
 		busy = true;
 		error = null;
 		notify();
 		try {
 			await action();
+			return true;
 		} catch (err) {
 			// a refused session already moved the user to sign-in with its own notice
 			if (!isSessionEndedError(err)) {
 				error = (err as Error).message;
 				log("action failed", error);
 			}
+			return false;
 		} finally {
 			busy = false;
 			notify();
 		}
 	}
+
+	/**
+	 * Why a change must stop before any passkey prompt, beyond a refusal: sponsorship could not be
+	 * checked, or this device could not load the wallet's account. Null when the change can go on.
+	 * A session that ended is not here: it signs the user out (`endRefusedSession`).
+	 */
+	const preflightStop = (preflight: ManagementPreflight) =>
+		preflight.state === "unavailable"
+			? `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`
+			: preflight.state === "no-account"
+				? "This device could not load your wallet, so nothing was sent and no passkey was used. Sign out, sign in again, then retry."
+				: null;
 
 	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlow => ({
 		type: "refused",
@@ -602,15 +968,30 @@ export function createManagementController({
 					walletAddress: wallet,
 				});
 				if (generation !== flowGeneration) return; // the flow was dismissed while checking
+				if (preflight.state === "session-ended") {
+					endRefusedSession();
+					return;
+				}
 				if (preflight.state === "refused") {
 					log(`add(${mode}): sponsorship refused before consent`, preflight);
 					setFlowIf(generation, refusedFlow(preflight));
 					return;
 				}
+				// Stopped before any passkey prompt: a ceremony now could only end in every chain
+				// failing (WM-68).
+				const stop = preflightStop(preflight);
+				if (stop) {
+					log(`add(${mode}): stopped before consent`, preflight);
+					setFlowIf(generation, { type: "add", step: "error", message: stop });
+					return;
+				}
 				const slot = await api.openPendingAddition();
 				if (generation !== flowGeneration) {
-					// Dismissed while opening: the slot must not stay claimable (WM-52).
-					void api.declinePendingAddition(slot.id).catch(() => undefined);
+					// Dismissed while opening: the slot must not stay claimable. A cancel, not a
+					// refused fingerprint, so it raises no WM-52 alert.
+					void api
+						.declinePendingAddition(slot.id, "cancelled")
+						.catch(() => undefined);
 					return;
 				}
 				activeSlot = { id: slot.id, settled: false };
@@ -627,17 +1008,25 @@ export function createManagementController({
 						api,
 						claimCode: slot.claimCode,
 						userId,
-						userName: config.branding.name,
+						// Named after the wallet it joins, so the picker tells it from the others.
+						userName: passkeyName(config.branding.name, wallet),
 					});
 					log("add(this-device): credential created and deposited", {
 						fingerprint: deposited.fingerprint,
 					});
+					// The device it was created on, as wallet-api recorded it at the deposit: the
+					// default name. Best effort; the flow goes on without it.
+					const addedFrom = await api
+						.getPendingAddition(slot.id)
+						.then((pending) => pending.addedFrom ?? null)
+						.catch(() => null);
 					toConfirmFingerprint(
 						generation,
 						slot.id,
 						deposited.publicKey,
 						deposited.fingerprint,
 						mode,
+						addedFrom,
 					);
 				} else {
 					log("add(second-device): pending addition opened", {
@@ -648,8 +1037,14 @@ export function createManagementController({
 						type: "add",
 						step: "claim-code",
 						claimCode: slot.claimCode,
+						// This controller runs on the wallet origin, which is what the new device opens.
+						// None on an opaque origin ("null"): typing the code still works.
+						pairingUrl:
+							globalThis.location.origin === "null"
+								? null
+								: pairingUrl(globalThis.location.origin, slot.claimCode),
 						expiresAt: slot.expiresAt,
-						cancel: () => void declineAdd(generation, slot.id, false),
+						cancel: () => void declineAdd(generation, slot.id, "cancelled"),
 					});
 					startPolling(generation, slot.id);
 				}
@@ -686,11 +1081,24 @@ export function createManagementController({
 							slot.publicKey,
 							fingerprint,
 							"second-device",
+							slot.addedFrom ?? null,
 						);
 					} else if (slot.status === "expired") {
 						stopPolling();
 						activeSlot = null;
 						setFlowIf(generation, { type: "add", step: "expired" }); // WM-23: distinct from a network failure
+					} else if (slot.status === "declined" || slot.status === "consumed") {
+						// Settled elsewhere (another tab, or a retry): nothing more can arrive.
+						stopPolling();
+						activeSlot = null;
+						setFlowIf(generation, {
+							type: "add",
+							step: "error",
+							message:
+								slot.status === "declined"
+									? "This pending addition was declined. Start again for a new code."
+									: "This pending addition was already used. Start again for a new code.",
+						});
 					}
 				} catch (err) {
 					if ((err as { code?: string }).code === "pending-expired") {
@@ -709,6 +1117,7 @@ export function createManagementController({
 		publicKey: { x: Hex; y: Hex },
 		fingerprint: string,
 		mode: "this-device" | "second-device",
+		addedFrom: PasskeyAddedFrom | null,
 	) {
 		let name = "";
 		const emit = () =>
@@ -716,6 +1125,7 @@ export function createManagementController({
 				type: "add",
 				step: "confirm-fingerprint",
 				fingerprint,
+				addedFrom,
 				name,
 				setName: (value: string) => {
 					name = value;
@@ -726,7 +1136,11 @@ export function createManagementController({
 				// WM-21/WM-52: a mismatch is declined, counted, and nothing is added. On the
 				// same-device flow a decline is simply a cancel back to the list.
 				decline: () =>
-					void declineAdd(generation, slotId, mode === "second-device"),
+					void declineAdd(
+						generation,
+						slotId,
+						mode === "second-device" ? "fingerprint-mismatch" : "cancelled",
+					),
 			});
 		emit();
 	}
@@ -749,43 +1163,95 @@ export function createManagementController({
 					setFlowIf(generation, { ...flow, chains: rows });
 			},
 		});
+		let saved = true;
 		if (outcome.appliedChainIds.length > 0) {
 			flowDirty = true;
 			activeSlot = { id: slotId, settled: true };
-			try {
-				// The chain confirmed FIRST; only now does the registry bind (WM-15, WK-18) — and
-				// only the chains that actually confirmed.
-				const name = nameOf().trim();
-				await api.completePendingAddition(slotId, {
-					chainIds: outcome.appliedChainIds,
-					name: name || undefined,
-				});
-			} catch (err) {
-				log(
-					"add: binding failed after on-chain success — the owner will show as added outside this deployment (WM-04)",
-					(err as Error).message,
-				);
-			}
+			saved = await bindAdded(slotId, outcome.appliedChainIds, nameOf);
+			// Kept for a save from the owner list, should the user leave this screen unsaved.
+			const typed = nameOf().trim();
+			if (!saved && typed) unsavedNames.set(slotId, typed);
 		}
-		setFlowIf(generation, {
+		// One retry at a time: a second click while one runs is ignored, so a slow failure can
+		// never replace the success screen of a retry that finished first.
+		let retrying = false;
+		const done = (saveFailed: boolean): ManagementFlow => ({
 			type: "add",
 			step: "done",
-			ok: outcome.ok,
+			// Not done until the new passkey can sign in: the registry must know it too.
+			ok: outcome.ok && !saveFailed,
 			chains: outcome.progress,
 			appliedChainIds: outcome.appliedChainIds,
 			refusal: outcome.refusal,
+			...(saveFailed
+				? {
+						saveFailed: true,
+						retrying,
+						retrySave: () => {
+							if (retrying) return;
+							retrying = true;
+							setFlowIf(generation, done(true));
+							void (async () => {
+								const retried = await bindAdded(
+									slotId,
+									outcome.appliedChainIds,
+									nameOf,
+								);
+								retrying = false;
+								setFlowIf(generation, done(!retried));
+							})();
+						},
+					}
+				: {}),
 		});
+		setFlowIf(generation, done(!saved));
 	}
 
+	/**
+	 * Records the new passkey in wallet-api, AFTER the chain confirmed it (WM-15, WK-18), for the
+	 * chains that confirmed. False when it failed: the owner is on-chain, but the new device cannot
+	 * sign in until the registry knows the passkey, so the caller says so and offers a retry.
+	 */
+	async function bindAdded(
+		slotId: string,
+		chainIds: number[],
+		nameOf: () => string,
+	): Promise<boolean> {
+		try {
+			const name = nameOf().trim();
+			await api.completePendingAddition(slotId, {
+				chainIds,
+				name: name || undefined,
+			});
+			return true;
+		} catch (err) {
+			// Only this session binds its own slot, so "already used" means an earlier attempt
+			// saved it and its answer was lost on the way back.
+			if ((err as { code?: unknown }).code === "pending-consumed") {
+				log("add: the passkey was already saved by an earlier attempt", slotId);
+				return true;
+			}
+			log(
+				"add: saving the passkey failed after on-chain success — offering a retry",
+				(err as Error).message,
+			);
+			return false;
+		}
+	}
+
+	/**
+	 * Declines the slot. "fingerprint-mismatch" is the user saying the keys differ, the alertable
+	 * WM-52 event, and shows the declined screen; "cancelled" is the user leaving the flow.
+	 */
 	async function declineAdd(
 		generation: number,
 		slotId: string,
-		showDeclined: boolean,
+		reason: "fingerprint-mismatch" | "cancelled",
 	) {
 		stopPolling();
-		await api.declinePendingAddition(slotId).catch(() => undefined);
+		await api.declinePendingAddition(slotId, reason).catch(() => undefined);
 		activeSlot = null;
-		if (showDeclined) {
+		if (reason === "fingerprint-mismatch") {
 			log("add: fingerprint declined — nothing added");
 			setFlowIf(generation, { type: "add", step: "declined" });
 		} else {
@@ -806,9 +1272,23 @@ export function createManagementController({
 				walletAddress: wallet,
 			});
 			if (generation !== flowGeneration) return;
+			if (preflight.state === "session-ended") {
+				endRefusedSession();
+				return;
+			}
 			if (preflight.state === "refused") {
 				log("add-address: sponsorship refused before consent", preflight);
 				setFlowIf(generation, refusedFlow(preflight));
+				return;
+			}
+			const stop = preflightStop(preflight);
+			if (stop) {
+				log("add-address: stopped before consent", preflight);
+				setFlowIf(generation, {
+					type: "address",
+					step: "error",
+					message: stop,
+				});
 				return;
 			}
 			toAddressInput(generation, "", null);
@@ -852,6 +1332,23 @@ export function createManagementController({
 						inputError = "own-wallet";
 						return emit();
 					}
+					// Refused here, not by the contract after a passkey prompt (AlreadyOwner), but only
+					// when there is nothing to add: an owner on some chains only can be added again to
+					// repair the others, and the chains that already list it are skipped.
+					const reachable = chainSets.filter((row) => row.set?.deployed);
+					if (
+						reachable.length > 0 &&
+						reachable.every((row) =>
+							row.set?.owners.some(
+								(owner) =>
+									owner.kind === "address" &&
+									owner.address?.toLowerCase() === candidate.toLowerCase(),
+							),
+						)
+					) {
+						inputError = "already-owner";
+						return emit();
+					}
 					toAddressConfirm(generation, candidate, current);
 				},
 			});
@@ -887,12 +1384,25 @@ export function createManagementController({
 
 	async function approveAddress(generation: number, address: Address) {
 		if (!me || generation !== flowGeneration) return;
+		// The wallet the change is for, fixed now: the owner set read below is this wallet's, never
+		// the address being added.
+		const wallet = me.walletAddress;
 		setFlow({ type: "address", step: "applying", chains: [] });
 		const outcome = await applyOwnerChange({
 			runtimes,
-			walletAddress: me.walletAddress,
+			walletAddress: wallet,
 			label: "add-address",
-			buildData: async () => encodeAddOwnerAddress(address),
+			buildData: async (chainRuntime) => {
+				// Read from THIS chain, now: a chain that already lists the address is skipped, so a
+				// repair of the other chains does not revert with AlreadyOwner here.
+				const set = await readOwnerSet(chainRuntime.publicClient, wallet);
+				const listed = set.owners.some(
+					(owner) =>
+						owner.kind === "address" &&
+						owner.address?.toLowerCase() === address.toLowerCase(),
+				);
+				return listed ? null : encodeAddOwnerAddress(address);
+			},
 			onProgress: (rows) => {
 				if (flow?.type === "address" && flow.step === "applying")
 					setFlowIf(generation, { ...flow, chains: rows });
@@ -997,6 +1507,9 @@ export function createManagementController({
 						"remove-owner: registry mark failed — the chain change stands; the registry will show the divergence",
 						(err as Error).message,
 					);
+					// The passkey in use can no longer sign: end the session here even though
+					// wallet-api did not confirm it (WM-30), rather than keep a session that fails.
+					if (owner.isCurrent) endedSession = true;
 				}
 			} else {
 				await api
@@ -1032,9 +1545,11 @@ export function createManagementController({
 
 	// ── the claim flow: the NEW device's half of a handoff (D8 phase 4, WM-19) ──────
 
-	function startClaimOnThisDevice() {
+	function startClaimOnThisDevice(code?: string) {
+		// A click handler passed straight in hands over its event: that is no code.
+		if (typeof code !== "string") code = undefined;
 		if (flow) return;
-		toClaimInput(++flowGeneration, "");
+		toClaimInput(++flowGeneration, code ?? "");
 	}
 
 	function toClaimInput(generation: number, code: string) {
@@ -1066,10 +1581,18 @@ export function createManagementController({
 				api,
 				claimCode: code,
 				userId,
-				userName: config.branding.name,
+				// Named after the wallet it joins, so the picker tells it from the others.
+				userName: (walletAddress) =>
+					passkeyName(config.branding.name, walletAddress),
 			});
+			// This device now holds a passkey: once the other device approves it, the next connect
+			// signs in with it, even straight from the app (WM-33). If the other device declines it or
+			// the claim expires, that sign-in fails with unknown-credential and the mark is removed
+			// (runtimes: onUnknownCredential), so it misleads one connect at most.
+			markJoiningPasskeyOnDevice();
 			log("claim: passkey created and deposited", {
 				fingerprint: deposited.fingerprint,
+				walletAddress: deposited.walletAddress,
 			});
 			// The fingerprint this device displays is computed from the key IT created (WM-20);
 			// the user compares it on the authorising device's screen.
@@ -1077,6 +1600,7 @@ export function createManagementController({
 				type: "claim",
 				step: "deposited",
 				fingerprint: deposited.fingerprint,
+				walletAddress: deposited.walletAddress ?? null,
 			});
 		} catch (err) {
 			const apiCode = (err as { code?: string }).code ?? "network";
@@ -1088,19 +1612,554 @@ export function createManagementController({
 				step: "error",
 				code: apiCode,
 				message: (err as Error).message,
-				retry: () => toClaimInput(generation, ""),
+				// A network failure keeps the code to try again; a refused code needs a new one.
+				retry: () =>
+					toClaimInput(generation, apiCode === "network" ? code : ""),
 			});
 		}
 	}
 
+	/**
+	 * The one sign-in on the wallet origin: discoverable, so the browser lists every passkey this
+	 * device holds, and the one the user picks names its own user and wallet. Asking only for the
+	 * passkeys of the user this device last knew would hide a passkey added from another device.
+	 */
+	function signInWithHeldPasskey() {
+		return withBusy(async () => {
+			const result = await runtime.injection.signInWithExistingPasskey();
+			log("signed in", { walletAddress: result.walletAddress });
+			// The passkey may belong to another wallet than the account a provider still holds.
+			await clearAccounts();
+			await load();
+		});
+	}
+
+	/**
+	 * Creates a passkey and a new wallet: the connect a device with no wallet makes. The sign-in is
+	 * for a passkey the device holds, so a new user needs this path.
+	 */
+	function createWallet() {
+		return withBusy(async () => {
+			await clearAccounts();
+			await runtime.provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "new" }],
+			} as never);
+			await load();
+		});
+	}
+
+	/**
+	 * Drops every runtime's in-memory account, so the next owner change restores the account of the
+	 * session in force (ensureAccount) instead of signing from one left over from another wallet.
+	 */
+	async function clearAccounts() {
+		await Promise.all(
+			runtimes.servedChainIds.map((chainId) =>
+				clearAccount(runtimes.runtimeFor(chainId)),
+			),
+		);
+	}
+
+	// ── member invites (openspec member-invites) ─────────────────────────────────────
+
+	/** The invite list from wallet-api, or the one shown before when it cannot be read. */
+	async function refreshedInvites(): Promise<PendingInviteRow[]> {
+		try {
+			return (await api.listInvites()).map(inviteRow);
+		} catch (err) {
+			if (isSessionEndedError(err)) throw err;
+			log("invites could not be listed", (err as Error).message);
+			return invites;
+		}
+	}
+
+	async function createInvite(
+		label: string,
+	): Promise<{ inviteUrl: string; expiresAt: string }> {
+		// This controller runs on the wallet origin, which is what the member opens. Checked before
+		// the invite opens: on an opaque origin there is no link to give, and the token would be lost.
+		const origin = walletOrigin ?? globalThis.location.origin;
+		if (!origin || origin === "null") {
+			throw new Error(
+				"member invites need the wallet's own origin, and this page has none",
+			);
+		}
+		const created = await api.openInvite(label);
+		log("invite: opened", { id: created.id, expiresAt: created.expiresAt });
+		invites = await refreshedInvites();
+		notify();
+		return {
+			inviteUrl: inviteUrl(origin, created.inviteToken),
+			expiresAt: created.expiresAt,
+		};
+	}
+
+	function startApproveInvite(id: string) {
+		if (!me || flow) return;
+		const invite = invites.find((row) => row.id === id);
+		if (invite?.status !== "filled" || !invite.publicKey || !invite.fingerprint)
+			return;
+		const generation = ++flowGeneration;
+		const publicKey = invite.publicKey;
+		setFlow({
+			type: "invite",
+			step: "confirm",
+			invite,
+			fingerprint: invite.fingerprint,
+			warning: INVITE_APPROVAL_WARNING,
+			approve: () => void approveInvite(generation, invite, publicKey),
+			decline: () => {
+				// Only from the confirm screen: once Approve or Decline was pressed, a second press
+				// does nothing. Declining ends any approval this screen started.
+				if (generation !== flowGeneration) return;
+				if (flow?.type !== "invite" || flow.step !== "confirm") return;
+				const declining = ++flowGeneration;
+				setFlow({ type: "invite", step: "preparing" });
+				void declineInvite(declining, invite.id);
+			},
+			back: () => {
+				if (generation === flowGeneration) dismissFlow();
+			},
+		});
+	}
+
+	async function approveInvite(
+		generation: number,
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+	) {
+		if (!me || generation !== flowGeneration) return;
+		// One approval per screen: the first press moves past the buttons, so a second does nothing.
+		if (flow?.type !== "invite" || flow.step !== "confirm") return;
+		setFlow({ type: "invite", step: "preparing" });
+		const wallet = me.walletAddress;
+		const preflight = await preflightManagement({
+			runtime,
+			walletAddress: wallet,
+		});
+		if (generation !== flowGeneration) return;
+		if (preflight.state === "session-ended") {
+			endRefusedSession();
+			return;
+		}
+		if (preflight.state === "refused") {
+			setFlowIf(generation, refusedFlow(preflight));
+			return;
+		}
+		const stop = preflightStop(preflight);
+		if (stop) {
+			setFlowIf(generation, { type: "invite", step: "error", message: stop });
+			return;
+		}
+		// The list may be old: read the invite again, and sign only for the key on screen, still
+		// waiting. Cancelled, declined or expired since, it is never written on-chain.
+		const changed = await inviteChangedSince(invite, publicKey);
+		if (generation !== flowGeneration) return;
+		if (changed === "session-ended") {
+			endRefusedSession();
+			return;
+		}
+		if (changed) {
+			flowDirty = true;
+			setFlowIf(generation, {
+				type: "invite",
+				step: "error",
+				message: changed,
+			});
+			return;
+		}
+		setFlow({ type: "invite", step: "applying", chains: [] });
+		// The same add-owner step as a second device: the admin's passkey signs, on every chain.
+		const outcome = await applyOwnerChange({
+			runtimes,
+			walletAddress: wallet,
+			label: "add-owner",
+			buildData: async () => encodeAddOwnerPublicKey(publicKey.x, publicKey.y),
+			onProgress: (rows) => {
+				if (flow?.type === "invite" && flow.step === "applying")
+					setFlowIf(generation, { ...flow, chains: rows });
+			},
+		});
+		let saved = true;
+		if (outcome.appliedChainIds.length > 0) {
+			flowDirty = true;
+			// The label names the passkey (wallet-api's default for an invite).
+			saved = await bindAdded(invite.id, outcome.appliedChainIds, () => "");
+		}
+		let retrying = false;
+		const done = (saveFailed: boolean): ManagementFlow => ({
+			type: "invite",
+			step: "done",
+			ok: outcome.ok && !saveFailed,
+			chains: outcome.progress,
+			appliedChainIds: outcome.appliedChainIds,
+			refusal: outcome.refusal,
+			...(saveFailed
+				? {
+						saveFailed: true,
+						retrying,
+						retrySave: () => {
+							if (retrying) return;
+							retrying = true;
+							setFlowIf(generation, done(true));
+							void (async () => {
+								const retried = await bindAdded(
+									invite.id,
+									outcome.appliedChainIds,
+									() => "",
+								);
+								retrying = false;
+								setFlowIf(generation, done(!retried));
+							})();
+						},
+					}
+				: {}),
+		});
+		setFlowIf(generation, done(!saved));
+	}
+
+	/**
+	 * Why an invite can no longer be approved as listed, or null when it still waits with the same
+	 * key: read from wallet-api now, never from the list.
+	 */
+	async function inviteChangedSince(
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+	): Promise<string | "session-ended" | null> {
+		try {
+			const current = await api.getPendingAddition(invite.id);
+			const sameKey =
+				current.publicKey?.x.toLowerCase() === publicKey.x.toLowerCase() &&
+				current.publicKey?.y.toLowerCase() === publicKey.y.toLowerCase();
+			if (current.status === "filled" && sameKey) return null;
+			return "This invite changed since it was listed: it was cancelled, declined or expired. Nothing was added.";
+		} catch (err) {
+			if (isSessionEndedError(err)) return "session-ended";
+			const code = (err as { code?: unknown }).code;
+			if (code === "invites-not-enabled")
+				return "Member invites were turned off for this wallet. Nothing was added.";
+			return "The invite could not be checked, so nothing was added. Try again.";
+		}
+	}
+
+	async function declineInvite(generation: number, id: string) {
+		// The admin refuses the member's key: the alertable decline, as for a fingerprint mismatch.
+		try {
+			await api.declinePendingAddition(id, "fingerprint-mismatch");
+		} catch (err) {
+			if (isSessionEndedError(err)) {
+				endRefusedSession();
+				return;
+			}
+			log("invite: decline failed", (err as Error).message);
+			flowDirty = true;
+			setFlowIf(generation, {
+				type: "invite",
+				step: "error",
+				message:
+					"The invite could not be declined, so it can still be approved. Try again.",
+			});
+			return;
+		}
+		log("invite: declined — nothing added", { id });
+		flowDirty = true;
+		setFlowIf(generation, { type: "invite", step: "declined" });
+	}
+
+	async function cancelInvite(id: string): Promise<boolean> {
+		const ok = await api
+			.declinePendingAddition(id, "cancelled")
+			.then(() => true)
+			.catch(() => false);
+		invites = await refreshedInvites().catch(() => invites);
+		notify();
+		return ok;
+	}
+
+	function joinFromInvite(inviteToken: string) {
+		if (flow) return;
+		const generation = ++flowGeneration;
+		// A link a mail client broke (a character added or cut): nothing to ask wallet-api about.
+		if (!isInviteToken(inviteToken)) {
+			setFlow({
+				type: "join",
+				step: "error",
+				code: "invite-invalid",
+				message: "the invite link is not valid",
+			});
+			return;
+		}
+		setFlow({ type: "join", step: "checking" });
+		void (async () => {
+			try {
+				const state = await api.inviteStatus(inviteToken);
+				if (generation !== flowGeneration) return;
+				if (state === "open") {
+					setFlowIf(generation, {
+						type: "join",
+						step: "ready",
+						start: () => void createForInvite(generation, inviteToken),
+					});
+					return;
+				}
+				// A passkey was set up from this link earlier. Only the device that set it up waits for
+				// the approval; anywhere else, the link was used by someone else, which the member must
+				// tell the admin before it is approved (member-invites design D2). With storage blocked,
+				// nothing can be told, and the device waits as before.
+				const here = await inviteJoinOnDevice(inviteToken);
+				if (generation !== flowGeneration) return;
+				if (state === "waiting") {
+					if (here === null) {
+						setFlowIf(generation, {
+							type: "join",
+							step: "error",
+							code: "invite-already-used",
+							message:
+								"This invite link was already used to set up a passkey. If that was not you, tell your wallet's admin not to approve it.",
+						});
+						return;
+					}
+					setFlowIf(generation, {
+						type: "join",
+						step: "waiting",
+						fingerprint: here === "unknown" ? null : here.fingerprint,
+						// The label the claim gave when the passkey was set up, remembered with it.
+						label: here === "unknown" ? null : here.label,
+						walletAddress: null,
+					});
+					pollInvite(generation, inviteToken);
+					return;
+				}
+				if (state === "approved") {
+					await settleApprovedJoin(inviteToken, here);
+					setFlowIf(generation, {
+						type: "join",
+						step: "approved",
+						onThisDevice: here !== null && here !== "unknown",
+					});
+					return;
+				}
+				if (here !== null && here !== "unknown")
+					await forgetInviteJoin(inviteToken);
+				setFlowIf(generation, { type: "join", step: state });
+			} catch (err) {
+				joinError(generation, inviteToken, err);
+			}
+		})();
+	}
+
+	async function createForInvite(generation: number, inviteToken: string) {
+		if (generation !== flowGeneration) return;
+		setFlow({ type: "join", step: "creating" });
+		try {
+			const userId = await runtime.injection.encodeUserId(
+				crypto.randomUUID().replace(/-/g, ""),
+				runtime.factoryAddress,
+				ChainType.EVM,
+			);
+			const deposited = await deposit({
+				api,
+				inviteToken,
+				userId,
+				userName: (walletAddress) =>
+					passkeyName(config.branding.name, walletAddress),
+			});
+			log("join: passkey created and waiting for approval", {
+				fingerprint: deposited.fingerprint,
+			});
+			// This device holds the passkey: what lets it wait, and be marked once approved, even if
+			// the member comes back days later (member-invites).
+			await recordInviteJoin(
+				inviteToken,
+				deposited.fingerprint,
+				deposited.label,
+			);
+			markJoiningPasskeyOnDevice(Date.now(), INVITE_JOIN_WINDOW_MS);
+			setFlowIf(generation, {
+				type: "join",
+				step: "waiting",
+				fingerprint: deposited.fingerprint,
+				label: deposited.label,
+				walletAddress: deposited.walletAddress ?? null,
+			});
+			pollInvite(generation, inviteToken);
+		} catch (err) {
+			joinError(generation, inviteToken, err);
+		}
+	}
+
+	/** Marks this device once the passkey it set up was approved, and drops the invite record. */
+	async function settleApprovedJoin(
+		inviteToken: string,
+		here: { fingerprint: string } | null | "unknown",
+	) {
+		if (here === null) return; // set up elsewhere: this device holds no passkey of the wallet
+		markPasskeyOnDevice();
+		await forgetInviteJoin(inviteToken);
+	}
+
+	/**
+	 * Waits for the admin's decision on the passkey this device set up. An invite can wait days, and
+	 * the status endpoint shares the per-IP ceremony rate limit, so the interval doubles up to 15
+	 * times the first; a refusal that will not change (unknown, or invites turned off) stops it.
+	 */
+	function pollInvite(generation: number, inviteToken: string) {
+		stopPolling();
+		let delay = pollIntervalMs;
+		const next = () => {
+			pollTimer = setTimeout(() => void tick(), delay);
+			delay = Math.min(delay * 2, pollIntervalMs * 15);
+		};
+		const tick = async () => {
+			if (generation !== flowGeneration) return stopPolling();
+			let state: MemberInviteState | null = null;
+			try {
+				state = await api.inviteStatus(inviteToken);
+			} catch (err) {
+				if (generation !== flowGeneration) return stopPolling();
+				const code = (err as { code?: unknown }).code;
+				const status = (err as { status?: unknown }).status;
+				if (status === 404 || code === "invites-not-enabled") {
+					stopPolling();
+					joinError(generation, inviteToken, err);
+					return;
+				}
+				return next(); // a network failure or a 429: try again, later
+			}
+			if (generation !== flowGeneration) return stopPolling();
+			if (state === "approved") {
+				stopPolling();
+				// This device set up the passkey: its next connect signs in with it.
+				await settleApprovedJoin(inviteToken, { fingerprint: "" });
+				setFlowIf(generation, {
+					type: "join",
+					step: "approved",
+					onThisDevice: true,
+				});
+			} else if (state === "declined" || state === "expired") {
+				stopPolling();
+				await forgetInviteJoin(inviteToken);
+				setFlowIf(generation, { type: "join", step: state });
+			} else {
+				next();
+			}
+		};
+		next();
+	}
+
+	function joinError(generation: number, inviteToken: string, err: unknown) {
+		const code = joinErrorCode(err);
+		log("join: failed", { code, message: (err as Error).message });
+		setFlowIf(generation, {
+			type: "join",
+			step: "error",
+			code,
+			message: (err as Error).message,
+			...(FINAL_JOIN_CODES.has(code)
+				? {}
+				: {
+						retry: () => {
+							flow = null;
+							joinFromInvite(inviteToken);
+						},
+					}),
+		});
+	}
+
 	// ── lifecycle ───────────────────────────────────────────────────────────────────
+
+	/**
+	 * Asks wallet-api which on-chain passkey owners with no registry row are passkeys whose save
+	 * failed. Only what the owner list offers to save: when it fails, the list still renders, and
+	 * says it could not check.
+	 */
+	async function loadUnsaved() {
+		const registered = new Set(
+			credentials.map((credential) =>
+				publicKeyOwnerBytes(
+					credential.publicKeyX,
+					credential.publicKeyY,
+				).toLowerCase(),
+			),
+		);
+		const keys = new Map<string, { x: Hex; y: Hex }>();
+		for (const chain of chainSets)
+			for (const owner of chain.set?.owners ?? [])
+				if (
+					owner.kind === "passkey" &&
+					owner.publicKey &&
+					!registered.has(owner.ownerBytes.toLowerCase())
+				)
+					keys.set(owner.ownerBytes.toLowerCase(), owner.publicKey);
+		unsavedUnknown = false;
+		if (keys.size === 0) {
+			unsaved = [];
+			return;
+		}
+		try {
+			unsaved = await api.listUnsavedAdditions([...keys.values()].slice(0, 50));
+		} catch (err) {
+			if (isSessionEndedError(err)) throw err;
+			log("unsaved passkeys could not be listed", (err as Error).message);
+			unsaved = [];
+			unsavedUnknown = true;
+		}
+	}
+
+	async function saveUnsaved(
+		row: OwnerRow,
+		name?: string | null,
+	): Promise<boolean> {
+		const addition = unsaved.find(
+			(candidate) =>
+				publicKeyOwnerBytes(
+					candidate.publicKey.x,
+					candidate.publicKey.y,
+				).toLowerCase() === row.ownerBytes.toLowerCase(),
+		);
+		if (!me || !addition) return false;
+		// The chains that list it now: wallet-api binds only what a named chain confirms.
+		const chainIds = chainSets
+			.filter((chain) =>
+				chain.set?.owners.some(
+					(owner) =>
+						owner.ownerBytes.toLowerCase() === row.ownerBytes.toLowerCase(),
+				),
+			)
+			.map((chain) => chain.chainId);
+		if (chainIds.length === 0) return false;
+		const chosen = (
+			name === undefined ? (unsavedNames.get(addition.id) ?? "") : (name ?? "")
+		).trim();
+		try {
+			await api.completePendingAddition(addition.id, {
+				chainIds,
+				name: chosen || undefined,
+			});
+		} catch (err) {
+			// Only this session binds its own slot: "already used" means an earlier attempt saved it.
+			if ((err as { code?: unknown }).code !== "pending-consumed") {
+				// A refused session already moved the user to sign-in with its own notice.
+				if (!isSessionEndedError(err))
+					log("saving an unsaved passkey failed", (err as Error).message);
+				return false;
+			}
+		}
+		unsavedNames.delete(addition.id);
+		await load();
+		return true;
+	}
 
 	function dismissFlow() {
 		flowGeneration++; // invalidate any in-flight continuation of the dismissed flow
 		stopPolling();
 		if (activeSlot && !activeSlot.settled) {
-			// An abandoned slot is declined so it cannot be consumed later (WM-52).
-			void api.declinePendingAddition(activeSlot.id).catch(() => undefined);
+			// An abandoned slot is declined so it cannot be consumed later; a cancel, not a
+			// refused fingerprint, so it raises no WM-52 alert.
+			void api
+				.declinePendingAddition(activeSlot.id, "cancelled")
+				.catch(() => undefined);
 		}
 		activeSlot = null;
 		flow = null;
@@ -1132,26 +2191,14 @@ export function createManagementController({
 		},
 		load,
 
-		signIn: () =>
-			withBusy(async () => {
-				await runtime.provider.request({ method: "eth_requestAccounts" });
-				await load();
-			}),
-
-		signInWithExistingPasskey: () =>
-			withBusy(async () => {
-				// Discoverable sign-in: how a device uses a passkey it gained through a handoff —
-				// possible because every credential the kit creates is discoverable (WK-20).
-				const result = await runtime.injection.signInWithExistingPasskey();
-				log("signed in with existing passkey", {
-					walletAddress: result.walletAddress,
-				});
-				await load();
-			}),
+		signIn: () => signInWithHeldPasskey(),
+		signInWithExistingPasskey: () => signInWithHeldPasskey(),
+		createWallet,
 
 		logout: () =>
 			withBusy(async () => {
 				await runtime.injection.logout();
+				await clearAccounts();
 				resetToSignedOut();
 				notice = null;
 			}),
@@ -1160,6 +2207,7 @@ export function createManagementController({
 			withBusy(async () => {
 				notice = null;
 				const confirmed = await runtime.injection.logoutAll();
+				await clearAccounts();
 				resetToSignedOut();
 				// A session wallet-api had already ended was refused, not unreachable: "Your session
 				// ended" stays, rather than "try again once you're back online".
@@ -1169,8 +2217,9 @@ export function createManagementController({
 						: "signed-out-everywhere-unconfirmed";
 			}),
 
+		saveUnsaved,
 		rename: (credentialId, name) =>
-			withBusy(async () => {
+			attempt(async () => {
 				await api.renameCredential(credentialId, name);
 				log("credential renamed", { credentialId, name });
 				await load();
@@ -1181,6 +2230,10 @@ export function createManagementController({
 		startAddAddress,
 		startRemove,
 		startClaimOnThisDevice,
+		createInvite,
+		startApproveInvite,
+		cancelInvite,
+		joinFromInvite,
 		dismissFlow,
 
 		destroy() {

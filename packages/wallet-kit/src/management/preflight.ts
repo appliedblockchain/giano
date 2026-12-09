@@ -17,16 +17,23 @@ import { ensureAccount } from "./apply-owner-change";
  * preflight reports it as sponsored, and the rules engine refuses it after the passkey
  * prompt, which WM-68 forbids.
  */
+/**
+ * The pre-flight's answer: the sponsorship answer, or `no-account` when this device could not
+ * load the wallet's account, where a retry does not help and signing in again does.
+ */
+export type ManagementPreflight =
+	| SponsorshipPreflight
+	| { state: "no-account" };
+
 export async function preflightManagement({
 	runtime,
 	walletAddress,
 }: {
 	runtime: WalletRuntime;
 	walletAddress: `0x${string}`;
-}): Promise<SponsorshipPreflight> {
-	if (!(await ensureAccount(runtime))) {
-		return { state: "unavailable", message: "the wallet is not connected yet" };
-	}
+}): Promise<ManagementPreflight> {
+	if (!(await ensureAccount(runtime, walletAddress)))
+		return { state: "no-account" };
 	const zero = pad("0x00", { size: 32 });
 	return runtime.checkSponsorship({
 		to: walletAddress,

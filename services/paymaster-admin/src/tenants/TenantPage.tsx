@@ -439,6 +439,13 @@ function RegistryCard({ detail }: { detail: TenantDetail }) {
 				<Item label="Registration">
 					{tenant.openRegistration ? "open" : "closed: needs an admin key"}
 				</Item>
+				<Item label="Member invites">
+					<span data-testid="tenant-member-invites">
+						{tenant.memberInvites?.enabled
+							? `on: invites live ${formatDays(tenant.memberInvites.ttlSeconds)}, approved without a live fingerprint check`
+							: "off"}
+					</span>
+				</Item>
 				<Item label="Users">
 					{detail.users} users · {detail.credentials} credentials
 				</Item>
@@ -602,4 +609,17 @@ function TenantUsage({ tenantId }: { tenantId: string }) {
 			subtitle="This tenant's sponsorship decisions and settlements on this chain, from wallet-api. Refusals are split by whose they are to fix."
 		/>
 	);
+}
+
+/**
+ * An invite lifetime in seconds, as people say it: whole days when it is one, else hours, with the
+ * plural of the number shown.
+ */
+function formatDays(seconds: number): string {
+	if (seconds >= 86400 && seconds % 86400 === 0) {
+		const days = seconds / 86400;
+		return `${days} day${days === 1 ? "" : "s"}`;
+	}
+	const hours = Math.round(seconds / 3600);
+	return `${hours} hour${hours === 1 ? "" : "s"}`;
 }

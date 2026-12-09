@@ -25,6 +25,11 @@ import {
 } from "viem/account-abstraction";
 import type { WalletChainConfig, WalletConfig } from "./config";
 import { createTransactionDescriber } from "./describe";
+import {
+	forgetPasskeyOnDevice,
+	markPasskeyOnDevice,
+	passkeyName,
+} from "./passkey-on-device";
 
 const USER_ID_KEY = "giano:external-user-id";
 const SESSION_KEY = "giano:session-token";
@@ -83,8 +88,8 @@ export type WalletRuntime = {
 	/** Read client for THIS chain — what the management view enumerates the owner set with (WM-01). */
 	publicClient: PublicClient;
 	factoryAddress: `0x${string}`;
-	/** True when the smart account has code on THIS chain (deployment is lazy and per chain, MC-29/MC-30). */
-	isAccountDeployed: (address: `0x${string}`) => Promise<boolean>;
+	/** Whether the account has code on this chain; null when the chain could not be read. */
+	isAccountDeployed: (address: `0x${string}`) => Promise<boolean | null>;
 	/**
 	 * Asks the rules engine whether this transaction would be sponsored — *before* the user is
 	 * offered an approve button, and therefore before any passkey prompt (WK-13, WM-68). Evaluated
@@ -237,11 +242,19 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		apiUrl: config.walletApiUrl,
 		passkeyDevicePreference: config.passkeyDevicePreference,
 		externalUserId,
-		credentialName: config.branding.name,
+		// A first passkey's wallet is derived from it afterwards, so its name carries the day: the
+		// day it is created, in the user's time zone, whenever that is.
+		credentialName: () => passkeyName(config.branding.name),
 		sessionToken: localStorage.getItem(SESSION_KEY),
+		// A passkey wallet-api does not know (a joining passkey that was declined or expired) is
+		// not this device's passkey after all: stop offering it as the way to connect.
+		onUnknownCredential: forgetPasskeyOnDevice,
 		onSessionChanged: (token) => {
-			if (token) localStorage.setItem(SESSION_KEY, token);
-			else localStorage.removeItem(SESSION_KEY);
+			if (token) {
+				localStorage.setItem(SESSION_KEY, token);
+				// A session comes from a sign-in or a registration: this device holds a passkey.
+				markPasskeyOnDevice();
+			} else localStorage.removeItem(SESSION_KEY);
 		},
 		// A discoverable sign-in can reveal the credential's canonical external user id (its
 		// passkey was added through a cross-device handoff) — persist it so later ceremonies
@@ -417,11 +430,17 @@ function buildRuntime(
 		}
 	};
 
+	// null, not false, when the chain cannot be read: "not deployed" would let an owner change
+	// skip a chain it never reached and report itself complete.
 	const isAccountDeployed = async (
 		address: `0x${string}`,
-	): Promise<boolean> => {
-		const code = await publicClient.getCode({ address }).catch(() => undefined);
-		return !!code && code !== "0x";
+	): Promise<boolean | null> => {
+		try {
+			const code = await publicClient.getCode({ address });
+			return !!code && code !== "0x";
+		} catch {
+			return null;
+		}
 	};
 
 	const describeTransaction = createTransactionDescriber({
