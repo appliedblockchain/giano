@@ -38,5 +38,5 @@
 		"typescript": "7.0.2",
 		"vite": "8.4.0"
 	},
-	"packageManager": "pnpm@12.25.1+sha256.afbe1c8fc39c80df66d6ae92fb7454ef4849b51396dbdc0d21fd9c09680d6369"
+	"packageManager": "pnpm@12.26.0+sha256.4eff4ee4b144497f0df99d822e7aa0d3a546fd5880bad155a87365bc7617ed64"
 }
