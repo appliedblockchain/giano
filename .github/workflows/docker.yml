@@ -28,6 +28,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    # Not `labeled`: the pipeline adds labels, and each would start a run that cancels the real one.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -58,6 +60,9 @@ jobs:
   # drift the first time an image is added.
   setup:
     name: Enumerate images
+    # Drafts skip this workflow (openspec pr-pipeline-guardrails, D4): it runs when the PR is opened
+    # or marked ready, on every push to a non-draft PR, on a draft labelled `ci:full`, and on main.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-26.04
     outputs:
       images: ${{ steps.list.outputs.images }}

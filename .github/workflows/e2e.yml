@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Not `labeled`: the pipeline adds labels, and each would start a run that cancels the real one.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # Nothing in this workflow writes with the token. No permissions by default; each job grants its own.
@@ -26,6 +28,9 @@ jobs:
   # own, without data an earlier test in its file created, since that test may run on the other leg.
   playwright:
     name: E2E (${{ matrix.leg.name }})
+    # Drafts skip this workflow (openspec pr-pipeline-guardrails, D4): it runs when the PR is opened
+    # or marked ready, on every push to a non-draft PR, on a draft labelled `ci:full`, and on main.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-26.04
     # contents: read for the checkout. packages: read for the reference dApp, which installs the
     # published connector from GitHub Packages.
@@ -240,7 +245,8 @@ jobs:
   result:
     name: Two-tenant Playwright suite (Chromium + virtual authenticator)
     needs: playwright
-    if: always()
+    # A skipped draft run is skipped here too, not failed.
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     runs-on: ubuntu-26.04
     # Reads only the result of the other job.
     permissions: {}
