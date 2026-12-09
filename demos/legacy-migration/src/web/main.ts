@@ -175,8 +175,9 @@ async function startMove(button: HTMLButtonElement) {
 }
 
 /**
- * Only a filled import can still complete: Giano keeps the key of an expired one but would refuse
- * to bind it, so the page never asks the user to sign the upgrade for it.
+ * The page asks for the irreversible upgrade only while the import is `filled`. Giano would still
+ * complete an expired one after the upgrade (so a late confirmation never strands the user), but a
+ * stale move is better started again than signed.
  */
 function dropUnconfirmableMove(status: string) {
 	state.pendingKey = null;

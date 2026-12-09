@@ -48,9 +48,12 @@ The owner change is signed by the account's existing owner, outside Giano.
    only.
 5. **Complete the import (the tenant's backend, admin key).**
    `POST /v1/admin/wallet-imports/:id/complete`. wallet-api reads the chain, then creates the user if
-   needed and a credential bound to the imported address. It issues no session. A filled slot stays
-   completable for `WALLET_IMPORT_COMPLETE_WINDOW_SECONDS` (default 24 hours), and a retried
-   completion answers with the same credential.
+   needed and a credential bound to the imported address. It issues no session. A filled slot reads
+   as completable for `WALLET_IMPORT_COMPLETE_WINDOW_SECONDS` (default 24 hours) and as `expired`
+   after it, but it still completes once the chain shows the key as an owner: a late upgrade never
+   strands the user. A retried completion answers with the same credential. Until completion, the
+   wallet origin refuses to register a new passkey for the user (`409 import-in-progress`), so the
+   user must not be asked to connect before this step.
 6. **Sign in (the wallet origin).** The user signs in with the new passkey through the ordinary
    ceremony; for a dApp, that is `eth_requestAccounts` through the connector SDK. The session, the
    relay, the paymaster and sponsorship all act for the imported address.
@@ -68,7 +71,8 @@ The owner change is signed by the account's existing owner, outside Giano.
 | `409 import-already-filled`, `409 import-consumed` | The code was already used |
 | `409 import-not-filled` | Completion before the wallet origin deposited a key |
 | `409 import-not-upgraded`, `409 import-wrong-entry-point`, `409 import-key-not-owner` | Completion before the upgrade, or the owner addition, landed; the slot stays filled, so try again later |
-| `410 import-expired` | The slot expired; open a new import |
+| `410 import-expired` | Claim or fill of an expired slot, or completion of a slot that expired before a key was deposited; open a new import. A filled slot past its window still completes |
+| `409 import-in-progress` | Registration on the wallet origin (options or verify) for a user whose import is open, or filled and inside its window: complete the import first |
 | `503 chain-unavailable` | The chain could not be read; nothing changed |
 
 ## 3. What to know

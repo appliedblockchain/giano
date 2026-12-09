@@ -119,15 +119,56 @@ Binding creates the user if needed and a credential for the slot's address, cons
 - **THEN** the response is `409` `import-already-bound` and nothing is bound
 
 ### Requirement: Slots expire
-An open slot SHALL expire after a configurable time, by default 10 minutes and at most 30. A filled slot SHALL stay completable for a configurable time, by default 24 hours, so a slow upgrade transaction does not strand the user. An expired slot SHALL refuse claim, fill and complete with `410`.
+An open slot SHALL expire after a configurable time, by default 10 minutes and at most 30. A filled slot SHALL read as completable for a configurable time, by default 24 hours, and as expired after it. An expired slot SHALL refuse claim and fill with `410`, and SHALL refuse completion with `410` only if it was never filled. Expiry SHALL keep a slot's deposited key.
 
 #### Scenario: Open slot expires
 - **WHEN** a slot is not filled within its open lifetime and is then claimed
 - **THEN** the response is `410` `import-expired`
 
+#### Scenario: Expired before the fill
+- **WHEN** a slot that expired while still open is completed
+- **THEN** the response is `410` `import-expired`
+
+#### Scenario: Filled slot past its window
+- **WHEN** a filled slot's completion window has passed and its claim code is presented again
+- **THEN** the response is `410` `import-expired`, and the slot still holds its key
+
 #### Scenario: Completed late
 - **WHEN** a slot filled 2 hours ago is completed after the upgrade lands
 - **THEN** the import completes
+
+### Requirement: A filled slot stays completable after its window
+Completion of a filled slot whose completion window has passed SHALL run the same chain checks and bind on the same terms as within the window. The chain check, not the window, authorises the binding: by then the account's owner may already have signed the irreversible upgrade, and the deposited key is the user's only way back into Giano.
+
+#### Scenario: Completed after the window
+- **WHEN** a filled slot's completion window has passed, so it reads as `expired`, and the backend completes it after the upgrade and the owner addition landed
+- **THEN** the import completes as within the window, and its `import-completed` entry records that it completed after the window
+
+#### Scenario: Completed after the window, before the upgrade
+- **WHEN** a filled slot's completion window has passed and the account still runs the legacy implementation
+- **THEN** the response is `409` `import-not-upgraded` and nothing is bound
+
+### Requirement: The imported credential records where its passkey is stored
+A fill SHALL record the passkey's AAGUID, device type and backup flag, and the device and browser it was created on, and completion SHALL copy them to the credential, as for a passkey added from another device (PS-1).
+
+#### Scenario: Where the passkey is stored
+- **WHEN** a slot is filled from an iPhone in Safari with a synced passkey whose AAGUID names its provider, and the import later completes
+- **THEN** the credential carries that AAGUID, device type `multiDevice`, backed up, and "added from" iPhone and Safari
+
+### Requirement: Registration waits for an import in progress
+While a user has an import slot that is open and not past its expiry, or filled and inside its completion window, wallet-api SHALL refuse to register a passkey for that user with `409` `import-in-progress`, both when registration options are requested and when a registration is verified. Otherwise a connect during the move would give the user a new, derived wallet, and completion would then be refused with `import-user-has-credential` after the account's owner signed the upgrade.
+
+#### Scenario: Connect before the import completes
+- **WHEN** the user's passkey was deposited into an import, and before completion the wallet origin requests registration options for that user
+- **THEN** the response is `409` `import-in-progress`, and no challenge is issued
+
+#### Scenario: Options requested before the import was opened
+- **WHEN** registration options were issued for a user, an import is then opened and filled for that user, and the registration is verified
+- **THEN** the response is `409` `import-in-progress`, no credential is created, and the import still completes
+
+#### Scenario: Import expired unfilled
+- **WHEN** a user's only import slot expired before it was filled
+- **THEN** registration for that user proceeds as usual
 
 ### Requirement: An imported credential signs in and transacts like any other
 After completion, the user SHALL sign in on the wallet origin with the imported passkey through the ordinary authentication ceremony. The session SHALL be scoped to the imported address. The relay, the paymaster and sponsorship SHALL apply to that address exactly as they do to a derived wallet.
