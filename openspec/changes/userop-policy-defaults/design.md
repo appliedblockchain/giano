@@ -75,6 +75,8 @@ The rate limiter reads only the relay limit from the policy; with a broken polic
 
 - **A fee cap below a real spike refuses operations.** The caps are 100× to 1000× normal fees. A refusal is counted per chain and rule; the README names the alert to set.
 - **The PVG default is loose on L1.** 10M gas is far above what an L1 operation needs. A per-chain PVG table would fix it but needs measurement first; the cap is still a bound.
+- **The PVG default can be too tight on OP Stack chains.** The bundler adds the L1 data fee to `preVerificationGas` as `l1Fee / min(maxFeePerGas, baseFee + tip)` (`services/bundler/src/pvg.ts`), so it grows without bound as L2 gas gets cheaper. At an L2 price of a few thousand wei and an L1 fee around 1e10 wei it passes 10M, and the relay refuses, at send time, an operation the bundler estimated. The 10M default stays until PVG is measured on OP Mainnet, Base and Base Sepolia; per-chain defaults are a follow-up. Meanwhile the README asks operators to alert on `giano_userop_policy_rejections_total{rule="pre-verification-gas-cap"}` on those chains and to raise the chain descriptor's cap if it fires.
+- **The bundler's paymaster verification estimate must fit the 1M cap.** A client that gives no `paymasterVerificationGasLimit` used to get 130% of `preOpGas`, which also counts the account's validation and deployment and could exceed 1M on a chain without the P-256 precompile. The bundler now caps that fallback at the 1M its simulation ran the paymaster with, which is always enough for the paymaster's validation.
 - **Admin API clients that send `[]`** now get a 400. The only known client is the paymaster console, updated here.
 
 ## Open Questions

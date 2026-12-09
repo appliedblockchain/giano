@@ -106,7 +106,16 @@ tenant fails closed instead, `tenant-policy`).
 
 **Suggested alerts:** any increase of `giano_userop_policy_rejections_total{rule="tenant-policy"}`
 (a tenant's relay is down); `{rule=~"max-fee-cap|priority-fee-cap"}` by chain (a cap below the
-market, or a client bug); a spike of any other rule (probing).
+market, or a client bug); `{rule="pre-verification-gas-cap"}` by chain on OP Stack chains (see
+below); a spike of any other rule (probing).
+
+**The 10M `pre-verification-gas-cap` is not measured on OP Stack chains.** There the bundler adds
+the L1 data fee to `preVerificationGas` as `l1Fee / L2 gas price`, so the value rises without bound as
+L2 gas gets cheaper: at an L2 price of a few thousand wei and an L1 fee around 1e10 wei it passes
+10M. The relay then refuses an operation the bundler estimated, at send time. Alert on any
+`giano_userop_policy_rejections_total{rule="pre-verification-gas-cap"}` on OP Mainnet, Base or Base
+Sepolia; if it fires, raise the cap for that chain in its descriptor (`walletApi.policy`) until
+per-chain defaults are measured.
 
 ## API
 
