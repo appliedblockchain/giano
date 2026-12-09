@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local CI runner (openspec: local-ci, pr-pipeline-guardrails design D1–D3).
 //
-//   node scripts/ci-local.mjs [--base <branch>] [--jobs N] [--keep-going] [--verbose]
+//   node scripts/ci-local.mjs [--base <branch>] [--full] [--jobs N] [--keep-going] [--verbose]
 //   node scripts/ci-local.mjs --list [--base <branch>]
 //   node scripts/ci-local.mjs --preflight [--base <branch>]
 //   node scripts/ci-local.mjs verify [--rev <rev>] [--json]
@@ -12,6 +12,11 @@
 // the open PR's base branch (`gh pr view`), else main. There are no tiers: local CI runs only the
 // checks that catch bugs and broken builds (lint, types, builds, tests, images, E2E); policy,
 // security-scan and release-integrity checks run on GitHub (openspec slim-local-ci).
+//
+// The `full` jobs (image builds and E2E, the slow ones) are selected by the files changed since the
+// last green run on this branch: the nearest first-parent commit since the merge base whose tree
+// has a passing stamp, or the merge base when there is none. A fix pushed after a green run then
+// rebuilds no image it does not touch. --full selects them by the branch's changes, like the rest.
 //
 // Before any job runs, the preflight checks what the selected jobs need (tools and their pinned
 // versions, a reachable Docker, registry logins, free ports, node_modules matching the lockfile,
@@ -152,7 +157,10 @@ export const usesDocker = (job) => !!job.needs?.docker;
  * The jobs that the changed files select, jobs without Docker first, each group in manifest order,
  * each with why it was selected: "always", or the changed files that match its paths.
  */
-export function selectJobs(jobs, { files = [] } = {}) {
+export function selectJobs(
+	jobs,
+	{ files = [], sinceGreen = files, full = false } = {},
+) {
 	const selected = [];
 	for (const docker of [false, true])
 		for (const job of jobs.filter(
@@ -162,11 +170,16 @@ export function selectJobs(jobs, { files = [] } = {}) {
 				selected.push({ job, reason: "always" });
 				continue;
 			}
-			const matched = files.filter((f) =>
+			const byGreen = job.full && !full;
+			const matched = (byGreen ? sinceGreen : files).filter((f) =>
 				(job.paths ?? []).some((p) => matchesPath(f, p)),
 			);
 			if (matched.length > 0)
-				selected.push({ job, reason: "changed", matched });
+				selected.push({
+					job,
+					reason: byGreen ? "changed since the last green run" : "changed",
+					matched,
+				});
 		}
 	return selected;
 }
@@ -592,6 +605,25 @@ export function stampSatisfies(stamp, tree) {
 	);
 }
 
+/**
+ * The last green run on this branch: the nearest first-parent commit after `mergeBase` (HEAD
+ * included) whose tree has a passing stamp, as `{ sha, tree }`, or null.
+ */
+export function lastGreen(cwd, common, mergeBase) {
+	const log =
+		tryGit(cwd, [
+			"log",
+			"--first-parent",
+			"--format=%H %T",
+			`${mergeBase}..HEAD`,
+		]) ?? "";
+	for (const line of log.split("\n").filter(Boolean)) {
+		const [sha, tree] = line.split(" ");
+		if (stampSatisfies(readStamp(common, tree), tree)) return { sha, tree };
+	}
+	return null;
+}
+
 /** Writes the stamp, replacing any earlier one for the tree. Returns it. */
 export function writeStamp(common, stamp) {
 	const file = stampPath(common, stamp.tree);
@@ -809,6 +841,7 @@ export function parseArgs(argv) {
 		keepGoing: false,
 		verbose: false,
 		json: false,
+		full: false,
 	};
 	const args = [...argv];
 	if (args[0] === "verify") {
@@ -831,6 +864,7 @@ export function parseArgs(argv) {
 		else if (a === "--rev") opts.rev = value(a);
 		else if (a === "--jobs" || a === "-j") opts.parallel = Number(value(a));
 		else if (a === "--keep-going") opts.keepGoing = true;
+		else if (a === "--full") opts.full = true;
 		else if (a === "--verbose" || a === "-v") opts.verbose = true;
 		else if (a === "--json") opts.json = true;
 		else if (a === "--list") opts.command = "list";
@@ -844,10 +878,12 @@ export function parseArgs(argv) {
 		throw new Error("--json is for verify");
 	if (opts.command !== "verify" && opts.rev !== "HEAD")
 		throw new Error("--rev is for verify");
+	if (opts.command === "verify" && opts.full)
+		throw new Error("--full is for a run, --list or --preflight");
 	return opts;
 }
 
-function formatList(selection, jobs, print) {
+function formatList(selection, jobs, print, deferred = []) {
 	const selected = new Map(selection.map((s) => [s.job.id, s]));
 	print("Selected:");
 	if (selection.length === 0) print("  (none)");
@@ -855,10 +891,16 @@ function formatList(selection, jobs, print) {
 		const why =
 			reason === "always"
 				? "always"
-				: `${matched[0]}${matched.length > 1 ? ` (+${matched.length - 1} more)` : ""}`;
+				: `${matched[0]}${matched.length > 1 ? ` (+${matched.length - 1} more)` : ""}${reason === "changed" ? "" : `, ${reason}`}`;
 		print(`  ${job.id.padEnd(26)}  ${why}`);
 	}
-	const idle = jobs.filter((j) => isRunnable(j) && !selected.has(j.id));
+	const idle = jobs.filter(
+		(j) => isRunnable(j) && !selected.has(j.id) && !deferred.includes(j.id),
+	);
+	if (deferred.length > 0)
+		print(
+			`Not selected (unchanged since the last green run; --full runs them): ${deferred.join(", ")}`,
+		);
 	if (idle.length > 0)
 		print(
 			`Not selected (no changed file under their paths): ${idle.map((j) => j.id).join(", ")}`,
@@ -871,8 +913,8 @@ function formatList(selection, jobs, print) {
 }
 
 const HELP = `Usage:
-  ${SCRIPT} [--base <branch>] [--jobs N] [--keep-going] [--verbose]
-  ${SCRIPT} --list | --preflight [--base <branch>]
+  ${SCRIPT} [--base <branch>] [--full] [--jobs N] [--keep-going] [--verbose]
+  ${SCRIPT} --list | --preflight [--base <branch>] [--full]
   ${SCRIPT} verify [--rev <rev>] [--json]`;
 
 /**
@@ -941,13 +983,46 @@ export async function main(argv, deps = {}) {
 		printErr(`local CI: ${err.message}`);
 		return 2;
 	}
-	const selection = selectJobs(jobs, { files: change.files });
+	// The image builds and E2E go by the changes since the last green run, unless --full.
+	const green = opts.full ? null : lastGreen(root, common, change.mergeBase);
+	const sinceGreen = green
+		? (
+				tryGit(root, [
+					"diff",
+					"--no-renames",
+					"--name-only",
+					green.sha,
+					"HEAD",
+				]) ?? ""
+			)
+				.split("\n")
+				.filter(Boolean)
+		: change.files;
+	const selection = selectJobs(jobs, {
+		files: change.files,
+		sinceGreen,
+		full: opts.full,
+	});
+	const chosen = new Set(selection.map((s) => s.job.id));
+	const deferred = selectJobs(
+		jobs.filter((j) => j.full),
+		{ files: change.files, full: true },
+	)
+		.map((s) => s.job.id)
+		.filter((id) => !chosen.has(id));
 	print(
 		`local CI: ${change.files.length} files changed since ${change.ref} (${change.mergeBase.slice(0, 12)}), ${selection.length} jobs selected.`,
 	);
+	print(
+		opts.full
+			? "local CI: --full: image builds and E2E go by the branch's changes."
+			: green
+				? `local CI: image builds and E2E go by the ${sinceGreen.length} files changed since the last green run (${green.sha.slice(0, 12)})${deferred.length ? `; not run: ${deferred.join(", ")} (--full runs them)` : ""}.`
+				: "local CI: no green run on this branch yet, so image builds and E2E go by the branch's changes.",
+	);
 
 	if (opts.command === "list") {
-		formatList(selection, jobs, print);
+		formatList(selection, jobs, print, deferred);
 		return 0;
 	}
 
@@ -1063,6 +1138,8 @@ export async function main(argv, deps = {}) {
 		head,
 		base: change.ref,
 		jobs: results.map((r) => ({ id: r.id, status: r.status })),
+		full: opts.full,
+		...(green ? { since: green.sha } : {}),
 		at: new Date().toISOString(),
 		version: STAMP_VERSION,
 	});

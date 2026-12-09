@@ -18,7 +18,9 @@ import {
 	detectDockerHost,
 	evaluatePreflight,
 	formatPreflight,
+	isRunnable,
 	isUpstream,
+	lastGreen,
 	lockfileFresh,
 	main,
 	matchesPath,
@@ -157,6 +159,52 @@ test("selection: always jobs, path matches, jobs without Docker first, GitHub-on
 			["image-a", "changed", ["a/x.ts"]],
 		],
 	);
+});
+
+test("selection: a full job goes by the changes since the last green run, unless --full", () => {
+	const jobs = [
+		job("lint"),
+		job("test-a", { always: false, paths: ["a/"] }),
+		job("image-a", {
+			always: false,
+			full: true,
+			paths: ["a/"],
+			needs: { docker: true },
+		}),
+	];
+	const files = ["a/x.ts", "b/y.ts"];
+	const ids = (opts) => selectJobs(jobs, opts).map((s) => s.job.id);
+	// Unchanged since the green run: the image is left out, the fast jobs still go by the branch.
+	assert.deepEqual(ids({ files, sinceGreen: ["b/y.ts"] }), ["lint", "test-a"]);
+	assert.deepEqual(
+		selectJobs(jobs, { files, sinceGreen: ["a/z.ts"] }).map((s) => [
+			s.job.id,
+			s.reason,
+		]),
+		[
+			["lint", "always"],
+			["test-a", "changed"],
+			["image-a", "changed since the last green run"],
+		],
+	);
+	assert.deepEqual(ids({ files, sinceGreen: [], full: true }), [
+		"lint",
+		"test-a",
+		"image-a",
+	]);
+	// No green run: sinceGreen defaults to the branch's changes.
+	assert.deepEqual(ids({ files }), ["lint", "test-a", "image-a"]);
+});
+
+test("the real manifest marks the image builds and E2E full, and nothing else", () => {
+	const full = JOBS.filter((j) => j.full).map((j) => j.id);
+	assert.ok(full.includes("e2e"));
+	for (const id of full)
+		assert.ok(id === "e2e" || id.startsWith("docker-"), id);
+	for (const j of JOBS.filter(
+		(j) => isRunnable(j) && j.id.startsWith("docker-"),
+	))
+		assert.ok(j.full, j.id);
 });
 
 test("the real manifest: a bundler-only change runs the always jobs, bundler and its image, not wallet-api, contracts or E2E", () => {
@@ -636,6 +684,71 @@ test("a stale variable in the shell does not reach a running job", async () => {
 
 // --- runs and stamps -----------------------------------------------------------------------------
 
+test("after a green run, a fix that does not touch an image skips its build; --full runs it", async () => {
+	const { repo } = tempRepo();
+	const jobs = [
+		job("lint"),
+		job("image-a", {
+			always: false,
+			full: true,
+			paths: ["a/"],
+			needs: { docker: true },
+		}),
+	];
+	commitFile(repo, "a/x.txt", "a\n");
+	const first = await runMain(repo, [], { jobs });
+	assert.equal(first.code, 0, first.err);
+	assert.match(first.out, /no green run on this branch yet/);
+	assert.match(first.out, /pass\s+image-a/);
+	const common = git(
+		repo,
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-common-dir",
+	);
+	const green = git(repo, "rev-parse", "HEAD");
+	assert.deepEqual(
+		lastGreen(repo, common, git(repo, "merge-base", "origin/main", "HEAD")),
+		{
+			sha: green,
+			tree: git(repo, "rev-parse", "HEAD^{tree}"),
+		},
+	);
+
+	commitFile(repo, "b.txt", "fix\n");
+	const fix = await runMain(repo, [], { jobs });
+	assert.equal(fix.code, 0, fix.err);
+	assert.match(
+		fix.out,
+		new RegExp(
+			`since the last green run \\(${green.slice(0, 12)}\\); not run: image-a \\(--full runs them\\)`,
+		),
+	);
+	assert.doesNotMatch(fix.out, /pass\s+image-a/);
+	const stamp = readStamp(common, git(repo, "rev-parse", "HEAD^{tree}"));
+	assert.equal(stamp.full, false);
+	assert.equal(stamp.since, green);
+
+	const list = await runMain(repo, ["--list"], { jobs });
+	assert.match(
+		list.out,
+		/Not selected \(unchanged since the last green run; --full runs them\): image-a/,
+	);
+
+	const full = await runMain(repo, ["--full"], { jobs });
+	assert.equal(full.code, 0, full.err);
+	assert.match(full.out, /pass\s+image-a/);
+	assert.equal(
+		readStamp(common, git(repo, "rev-parse", "HEAD^{tree}")).full,
+		true,
+	);
+
+	// A change under the image's paths since the green run selects it again.
+	commitFile(repo, "a/y.txt", "y\n");
+	const touched = await runMain(repo, [], { jobs });
+	assert.match(touched.out, /pass\s+image-a/);
+});
+
 test("a passing run stamps the tree; verify accepts it, also after an amended message", async () => {
 	const { repo } = tempRepo();
 	commitFile(repo, "a.txt", "a\n");
@@ -982,7 +1095,11 @@ test("arguments", () => {
 		keepGoing: false,
 		verbose: false,
 		json: true,
+		full: false,
 	});
+	assert.equal(parseArgs(["--full"]).full, true);
+	assert.equal(parseArgs(["--list", "--full"]).full, true);
+	assert.throws(() => parseArgs(["verify", "--full"]), /--full is for a run/);
 	assert.throws(() => parseArgs(["--tier", "full"]), /--tier is gone/);
 	assert.throws(() => parseArgs(["--tier=quick"]), /--tier is gone/);
 	assert.throws(() => parseArgs(["--jobs", "0"]), /positive/);

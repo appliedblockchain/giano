@@ -11,11 +11,18 @@ is never stopped for lack of a local run.
 ### Requirement: A local runner runs the CI jobs that the branch's changes touch
 `node scripts/ci-local.mjs` SHALL run, for each selected job, the same commands that the matching GitHub CI job runs.
 A job SHALL be selected when it is marked `always`, or when a file changed since the merge base with the PR's base
-branch matches one of its paths. There SHALL be one run: no tiers.
+branch matches one of its paths. There SHALL be one run: no tiers. The image builds and E2E SHALL instead be selected by
+the files changed since the last green run on the branch (the nearest first-parent commit whose tree has a passing stamp,
+else the merge base), and `--full` SHALL select them by the branch's changes like the other jobs.
 
 #### Scenario: Change to one service
 - **WHEN** a branch changes only files under `services/bundler/`
 - **THEN** lint, the bundler job and the bundler image build run, and the wallet-api, contracts and E2E jobs do not
+
+#### Scenario: Fix after a green run
+- **WHEN** a local run passed on a branch that changes `services/bundler/`, and the next commit changes only a test under
+  `packages/wallet-core/`
+- **THEN** the next run does not build the bundler image or run E2E, and `--full` runs them
 
 #### Scenario: Failing check
 - **WHEN** Biome reports an error in a changed file

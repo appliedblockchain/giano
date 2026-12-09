@@ -27,6 +27,8 @@
 //   run         steps: { name, cmd: [file, ...args], cwd? }, run in order, stopping at the first
 //               failure
 //   after       steps that run after `run`, pass or fail (tear down what the job started)
+//   full        slow (image builds, E2E): selected by the files changed since the last green run
+//               on the branch, not since the merge base, unless --full (ci-local.mjs)
 //   exclusive   writes build outputs that another job also writes (the contracts' dist/, forge's
 //               out/ and cache/): with --jobs N it does not run beside other jobs
 //   githubOnly  why the job cannot run locally; such an entry has no `run`
@@ -123,6 +125,7 @@ function image({ name, dockerfile, paths, secret }) {
 	return {
 		id: `docker-${name.replace(/^giano-/, "")}`,
 		ci: ["docker.yml#build"],
+		full: true,
 		paths: [...paths, ...IMAGE_INPUTS],
 		needs: {
 			tools: [docker, bash],
@@ -466,6 +469,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 		// so it does not need a fresh chain.
 		id: "e2e",
 		ci: ["e2e.yml#playwright"],
+		full: true,
 		// The stack also builds the bundler image, but a bundler-only change is covered by the
 		// bundler job's anvil integration suite and its image build (spec: "Change to one
 		// service"); GitHub runs E2E when the PR leaves draft.

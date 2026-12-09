@@ -22,7 +22,9 @@ finalize (developer confirms) ── merge-danger: door label + PR description
 
 **Local CI.** Before every push, run `node scripts/ci-local.mjs`. It runs the lint, typecheck, build, unit-test, image-build
 and E2E jobs that the change touches, with GitHub CI's commands, so a failure shows up before the push instead of after a
-CI wait. Policy, security-scan and release-integrity checks run on GitHub only. Push when it passes; if it fails, fix it
+CI wait. Image builds and E2E go by the files changed since the last green local run, so a fix that touches none of
+their paths skips them; `node scripts/ci-local.mjs --full` runs them by the branch's changes, when the developer asks for
+the full suite. Policy, security-scan and release-integrity checks run on GitHub only. Push when it passes; if it fails, fix it
 first. Nothing blocks a push, and no gate needs a local run: this is for speed. If the runner stops at
 its preflight (exit 3), fix what it lists (tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts
 skip Docker, E2E and CodeQL on GitHub (`ci.yml` and the path-filtered determinism and Terraform checks still run);
