@@ -1248,6 +1248,12 @@ describe("pre-bash ready gate", () => {
 			d.permissionDecisionReason,
 			/internal review: no internal \(effort high\) review/,
 		);
+		assert.match(d.permissionDecisionReason, /stays a draft; not covered yet/);
+		// The model is never told how to switch the gate off.
+		assert.doesNotMatch(
+			d.permissionDecisionReason,
+			/ai-pipeline:off|skip the pipeline/,
+		);
 	});
 
 	it("denies when the head is not classified", () => {
@@ -1798,6 +1804,13 @@ describe("lock, unlock and arm", () => {
 		assert.match(other.stdout, /locked by stage ci/);
 		assert.equal(cli(work, "unlock", "7", "ci").status, 0);
 		assert.equal(cli(work, "lock", "7", "internal").status, 0);
+	});
+	it("exits non-zero when lock fails, so no caller thinks it holds the lock", () => {
+		const outside = mkdtempSync(join(tmpdir(), "no-repo-"));
+		const r = cli(outside, "lock", "9", "ci");
+		assert.equal(r.status, 2);
+		assert.match(r.stderr, /lock failed/);
+		assert.doesNotMatch(r.stdout, /locked/);
 	});
 	it("shares the lock across worktrees", () => {
 		const { root, work } = repoWithRemote();

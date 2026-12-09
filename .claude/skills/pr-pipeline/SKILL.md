@@ -177,12 +177,12 @@ git submodule update --init --recursive
 Before you change the branch, take the lock; release it when you are done, also on failure:
 
 ```sh
-node .claude/hooks/pr-pipeline.mjs lock <PR#> <ci|internal|security|copilot>    # exit 1: another stage holds it → report, stop
+node .claude/hooks/pr-pipeline.mjs lock <PR#> <ci|internal|security|copilot>    # exit 0: you hold it; any other exit (1: another stage holds it) → report, stop
 node .claude/hooks/pr-pipeline.mjs unlock <PR#> <ci|internal|security|copilot>
 ```
 
 A lock is stale after 90 minutes, and another stage may then take it. Run the `lock` command again right before
-each push: it refreshes your lock. If it exits 1, another stage took the PR meanwhile: do not push; report and stop.
+each push: it refreshes your lock. If it exits non-zero, another stage took the PR meanwhile or the lock failed: do not push; report and stop.
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
 `Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before

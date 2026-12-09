@@ -1495,7 +1495,7 @@ function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS, repo = null) {
 	} catch (err) {
 		if (/no pull requests? found/i.test(err.stderr ?? ""))
 			return `[pr-pipeline] Found no PR for ${selector ? `\`${selector}\`` : "the current branch"}, so the ready gate cannot check it. Run \`gh pr ready <PR number>\`.`;
-		return `[pr-pipeline] Could not look up the PR to check that it may be marked ready: ${firstLine(err)}. Try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+		return `[pr-pipeline] Could not look up the PR to check that it may be marked ready: ${firstLine(err)}. Try again, or ask the developer.`;
 	}
 	if (pr.state !== "OPEN" || optedOut(pr)) return null;
 	const limit = Math.min(READY_CHECK_MS, left() - 1_000);
@@ -1511,13 +1511,13 @@ function readyGate(selector, cwd, budget = PRE_BASH_BUDGET_MS, repo = null) {
 	if (r.status === 0) return null;
 	if (r.status === 1) {
 		const missing = r.stdout.split("\n").filter((l) => l.startsWith("- "));
-		return `[pr-pipeline] PR #${pr.number} stays a draft until both reviews cover its head:\n${missing.join("\n")}\nRun /pr-pipeline finalize, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+		return `[pr-pipeline] PR #${pr.number} stays a draft; not covered yet:\n${missing.join("\n")}\nRun /pr-pipeline finalize, or ask the developer.`;
 	}
 	const why =
 		r.error?.code === "ETIMEDOUT" || r.signal
 			? `the check did not finish within ${Math.round(limit / 1000)} s`
 			: (r.stderr || r.stdout || `exit ${r.status}`).trim();
-	return `[pr-pipeline] PR #${pr.number} stays a draft: the review ledger could not be checked (${why}). Run \`node scripts/pr-ledger.mjs ready ${pr.number}\` to see why, fix it, and try again, or add the label ${OPT_OUT_LABEL} to skip the pipeline.`;
+	return `[pr-pipeline] PR #${pr.number} stays a draft: the review ledger could not be checked (${why}). Run \`node scripts/pr-ledger.mjs ready ${pr.number}\` to see why, fix it, and try again, or ask the developer.`;
 }
 
 const firstLine = (err) =>
@@ -1599,17 +1599,18 @@ function lockCommand(action, pr, stage, cwd, now = Date.now()) {
 // ---------------------------------------------------------------------------------------------
 // Entry point
 
+/** The commands a person or an agent runs, as opposed to the hook events Claude Code sends. */
+export const CLI_COMMANDS = [
+	"arm",
+	"lock",
+	"unlock",
+	"declined",
+	"finalizing",
+	"publish-local-ci",
+];
+
 async function main([event, ...rest]) {
-	if (
-		[
-			"arm",
-			"lock",
-			"unlock",
-			"declined",
-			"finalizing",
-			"publish-local-ci",
-		].includes(event)
-	) {
+	if (CLI_COMMANDS.includes(event)) {
 		const cwd = process.cwd();
 		if (event === "publish-local-ci") {
 			// Post local-ci for a pushed commit whose tree has a stamp (default HEAD), e.g. after a
@@ -1748,15 +1749,20 @@ if (
 	process.argv[1] &&
 	resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
+	const event = process.argv[2];
 	main(process.argv.slice(2)).then(
 		(code) => {
 			process.exitCode = code;
 		},
 		(err) => {
 			// A broken hook must never block work: report and stay silent. (The ready gate catches
-			// its own errors and denies.)
-			process.stderr.write(`[pr-pipeline] hook error: ${err.message}\n`);
-			process.exitCode = 0;
+			// its own errors and denies.) A command (`lock`, `arm`, ...) fails instead: its caller
+			// reads the exit code, and `lock` exiting 0 would mean "you hold the lock".
+			const command = CLI_COMMANDS.includes(event);
+			process.stderr.write(
+				`[pr-pipeline] ${command ? `${event} failed` : "hook error"}: ${err.message}\n`,
+			);
+			process.exitCode = command ? 2 : 0;
 		},
 	);
 }
