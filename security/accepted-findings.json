@@ -202,6 +202,38 @@
 			"owner": "Rui Sereno",
 			"reason": "False positive, the same one as AF-048. The first reason text of AF-048 quoted the flagged bullet word for word, so gitleaks flagged the quote too. A later commit rewords that reason. The commit stays in the PR's scan range, and needs a new fingerprint after each rebase, for the same reason as AF-048.",
 			"followUp": "Only PR #382 scans this commit. Remove the entry, together with AF-048, once #382 is merged."
+		},
+		{
+			"id": "AF-050",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-devnet",
+				"package": "libc-bin",
+				"vulnerability": "CVE-2026-136270"
+			},
+			"severity": "high",
+			"location": "giano-devnet, both arches: libc-bin 2.35-0ubuntu3.13 in the Foundry v1.7.1 base (Ubuntu 22.04). Fixed in 2.35-0ubuntu3.19.",
+			"accepted": "2026-12-09",
+			"expires": "2027-03-09",
+			"owner": "Giovanni Pinto",
+			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
+			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043, AF-050 and AF-051."
+		},
+		{
+			"id": "AF-051",
+			"tool": "trivy",
+			"match": {
+				"image": "giano-devnet",
+				"package": "libc6",
+				"vulnerability": "CVE-2026-136270"
+			},
+			"severity": "high",
+			"location": "giano-devnet, both arches: libc6 2.35-0ubuntu3.13 in the Foundry v1.7.1 base (Ubuntu 22.04). Fixed in 2.35-0ubuntu3.19.",
+			"accepted": "2026-12-09",
+			"expires": "2027-03-09",
+			"owner": "Giovanni Pinto",
+			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
+			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043, AF-050 and AF-051."
 		}
 	]
 }
