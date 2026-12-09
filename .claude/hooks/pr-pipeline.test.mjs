@@ -1111,13 +1111,15 @@ function repoWithRemote() {
 }
 
 /** A fake `gh` answering `pr view` with `prJson` and the comments API with `comments`. */
-function fakeGh(prJson, comments = []) {
+const GREEN = [{ name: "CI", bucket: "pass", workflow: "CI", link: "l" }];
+function fakeGh(prJson, comments = [], checks = GREEN) {
 	const dir = mkdtempSync(join(tmpdir(), "fake-gh-"));
 	writeFileSync(
 		join(dir, "gh"),
 		`#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a[0] === "pr" && a[1] === "view") process.stdout.write(${JSON.stringify(JSON.stringify(prJson))});
+else if (a[0] === "pr" && a[1] === "checks") process.stdout.write(${JSON.stringify(JSON.stringify(checks))});
 else if (a[0] === "repo" && a[1] === "view") process.stdout.write("o/r\\n");
 else if (a[0] === "api" && a.join(" ").includes("/statuses")) process.stdout.write("{}");
 else if (a[0] === "api" && a.join(" ").includes("/comments")) process.stdout.write(${JSON.stringify(JSON.stringify([comments]))});
@@ -1200,7 +1202,7 @@ describe("pre-bash ready gate", () => {
 		...over,
 	});
 
-	function setup(entries, prOver = {}) {
+	function setup(entries, prOver = {}, checks = GREEN) {
 		const { work } = repoWithRemote();
 		const head = git(work, "rev-parse", "HEAD");
 		const prJson = {
@@ -1215,7 +1217,11 @@ describe("pre-bash ready gate", () => {
 			changedFiles: 1,
 			...prOver,
 		};
-		return { work, head, path: fakeGh(prJson, [ledgerComment(entries(head))]) };
+		return {
+			work,
+			head,
+			path: fakeGh(prJson, [ledgerComment(entries(head))], checks),
+		};
 	}
 
 	it("denies without a Copilot review and says so", () => {
@@ -1280,6 +1286,61 @@ describe("pre-bash ready gate", () => {
 			entry("security", h),
 			entry("copilot", h),
 			entry("classify", h, { outcome: "two-way" }),
+		]);
+		assert.equal(
+			decision(
+				hook(
+					"pre-bash",
+					{ cwd: work, tool_input: { command: "gh pr ready" } },
+					{ path },
+				),
+			),
+			null,
+		);
+	});
+
+	it("denies while the head's CI is not green", () => {
+		const covered = (h) => [
+			entry("internal", h),
+			entry("security", h),
+			entry("copilot", h),
+			entry("classify", h, { outcome: "two-way" }),
+		];
+		for (const [checks, reason] of [
+			[
+				[{ name: "lint", bucket: "fail", workflow: "CI", link: "l" }],
+				/CI: failing on the head: CI \/ lint/,
+			],
+			[
+				[{ name: "lint", bucket: "pending", workflow: "CI", link: "l" }],
+				/CI: still running/,
+			],
+			[[], /CI: no checks reported/],
+			[
+				[{ name: "local-ci", bucket: "pass", link: "l" }],
+				/CI: no checks reported/,
+			],
+		]) {
+			const { work, path } = setup(covered, {}, checks);
+			const d = decision(
+				hook(
+					"pre-bash",
+					{ cwd: work, tool_input: { command: "gh pr ready" } },
+					{ path },
+				),
+			);
+			assert.equal(d?.permissionDecision, "deny", String(reason));
+			assert.match(d.permissionDecisionReason, reason);
+		}
+		// Skipped checks (a draft's Docker, E2E, CodeQL) beside green ones are green.
+		const { work, path } = setup(covered, {}, [
+			...GREEN,
+			{
+				name: "Build",
+				bucket: "skipping",
+				workflow: "Docker images",
+				link: "l",
+			},
 		]);
 		assert.equal(
 			decision(

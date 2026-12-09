@@ -207,12 +207,23 @@ any condition fails, it SHALL leave the PR a draft and report what is missing.
 
 ### Requirement: Marking ready is gated on both reviews
 When Claude runs `gh pr ready`, the pipeline SHALL deny it unless the ledger shows an internal review at level `high`
-and a security review that cover the head commit, and finished Copilot rounds. The denial SHALL name what is missing.
-The opt-out (label `ai-pipeline:off` or `GIANO_PR_PIPELINE=off`) lifts the gate.
+and a security review that cover the head commit, and finished Copilot rounds, and the head's GitHub CI is green (skipped
+checks and the informational `local-ci` status do not count either way). The denial SHALL name what is missing, and
+SHALL NOT tell the model how to opt out. The opt-out (label `ai-pipeline:off` or `GIANO_PR_PIPELINE=off`) lifts the
+gate. The gate SHALL also deny a `gh pr ready` it cannot check: one that a shell reads from a pipe, a here-string or a
+script.
 
 #### Scenario: Ready without Copilot
 - **WHEN** Claude runs `gh pr ready` on a draft whose ledger has only an internal review
 - **THEN** the command is denied, and the reason says the Copilot review is missing
+
+#### Scenario: Ready with red CI
+- **WHEN** Claude runs `gh pr ready` on a draft whose reviews cover the head but whose CI has a failing check
+- **THEN** the command is denied, and the reason names the failing check
+
+#### Scenario: Ready through a shell
+- **WHEN** Claude runs `echo 'gh pr ready 7' | bash`
+- **THEN** the command is denied as one the gate cannot check
 
 #### Scenario: Ready without the security review
 - **WHEN** Claude runs `gh pr ready` on a draft whose ledger has internal and Copilot entries but no security entry

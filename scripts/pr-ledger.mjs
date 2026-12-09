@@ -7,6 +7,7 @@
 //        [--change NAME] [--notes TEXT]
 //   node scripts/pr-ledger.mjs covers <PR> <internal|copilot> [--effort high]   exit 0 covered, 1 not
 //   node scripts/pr-ledger.mjs ready <PR>                                      exit 0 ready to mark, 1 not
+//        (the reviews, merge danger and decisions cover the head, and its GitHub CI is green)
 //   node scripts/pr-ledger.mjs copilot-next <PR>     prints "<action> <round>: <reason>", action is
 //                                                    request | done | wait | exhausted
 //
@@ -190,6 +191,59 @@ export function isSubstantial(change) {
 }
 
 /**
+ * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
+ * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
+ * without a result, so it is `cancelled`, not green. The `local-ci` status that a push posts itself
+ * (and the `local-ci/quick` and `local-ci/full` of the earlier tiered runner) is not GitHub CI and
+ * never counts: right after a push it may be the only check. A skipped check is no result either: on
+ * a draft, Docker, E2E and CodeQL report as skipped at once, before `ci.yml` may be queued, so a
+ * list of skipped checks only is `none`.
+ */
+export function ciState(all) {
+	const checks = all.filter(
+		(c) =>
+			!(!c.workflow && /^local-ci(\/|$)/.test(c.name ?? "")) &&
+			c.bucket !== "skipping",
+	);
+	if (!checks.length) return { state: "none" };
+	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
+	const failed = checks.filter((c) => c.bucket === "fail");
+	if (failed.length) return { state: "fail", failed };
+	// A cancelled check is a duplicate run's only when the same job passed (same workflow and
+	// name), or when its name is an unexpanded matrix template (a run cancelled before it
+	// started) beside a passing check of the same workflow.
+	const pass = checks.filter((c) => c.bucket === "pass");
+	const duplicate = (c) =>
+		pass.some(
+			(p) =>
+				(p.workflow ?? "") === (c.workflow ?? "") &&
+				(p.name === c.name || /\$\{\{/.test(c.name ?? "")),
+		);
+	const cancelled = checks.filter(
+		(c) => c.bucket === "cancel" && !duplicate(c),
+	);
+	return cancelled.length
+		? { state: "cancelled", cancelled }
+		: { state: "pass" };
+}
+
+/** One line on CI that is not green, for the readiness list. */
+function ciMissing(ci) {
+	const names = (cs) =>
+		cs
+			.map((c) => `${c.workflow ? `${c.workflow} / ` : ""}${c.name}`)
+			.join(", ");
+	if (ci.state === "none") return "CI: no checks reported on the head yet";
+	if (ci.state === "pending") return "CI: still running on the head";
+	if (ci.state === "fail")
+		return `CI: failing on the head: ${names(ci.failed)}`;
+	if (ci.state === "cancelled")
+		return `CI: cancelled on the head, so not green: ${names(ci.cancelled)}`;
+	if (ci.state === "unknown") return `CI: could not be read (${ci.error})`;
+	return null;
+}
+
+/**
  * Decide whether `stage` is covered on `head`. `measure(sha)` returns the change from `sha` to
  * head without the pipeline's own commits: `{ lines, paths }` or `{ unknown: reason }`.
  */
@@ -326,9 +380,12 @@ export function readiness(
 		measure,
 		door = { door: "two-way", reasons: [] },
 		humanReviewer = false,
+		ci, // ciState of the head's checks; leave out to skip the CI condition
 	},
 ) {
 	const missing = [];
+	const red = ci ? ciMissing(ci) : null;
+	if (red) missing.push(red);
 	const internal = coverage(entries, "internal", {
 		effort: "high",
 		head,
@@ -713,6 +770,25 @@ export function appendEntry(pr, build, attempts = 5) {
 	);
 }
 
+/** The PR head's checks (`gh pr checks`), as ciState reads them. */
+function prChecks(pr) {
+	try {
+		return ghJson([
+			"pr",
+			"checks",
+			String(pr),
+			"--json",
+			"name,bucket,link,workflow",
+		]);
+	} catch (err) {
+		// `gh pr checks` exits non-zero for failing or pending checks, with the JSON on stdout.
+		if (err.stdout?.trim()) return JSON.parse(err.stdout);
+		if (/no checks reported/.test(`${err.stderr ?? ""}${err.stdout ?? ""}`))
+			return [];
+		throw err;
+	}
+}
+
 function prInfo(pr) {
 	return ghJson([
 		"pr",
@@ -908,6 +984,18 @@ function main(argv) {
 				]) ?? {},
 				canWrite,
 			),
+			ci: (() => {
+				try {
+					return ciState(prChecks(pr) ?? []);
+				} catch (err) {
+					return {
+						state: "unknown",
+						error: String(err.stderr || err.message)
+							.trim()
+							.split("\n")[0],
+					};
+				}
+			})(),
 		});
 		console.log(
 			result.ready

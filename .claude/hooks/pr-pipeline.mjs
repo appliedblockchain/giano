@@ -36,7 +36,9 @@ import {
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readLedger } from "../../scripts/pr-ledger.mjs";
+import { ciState, readLedger } from "../../scripts/pr-ledger.mjs";
+
+export { ciState };
 
 export const OPT_OUT_LABEL = "ai-pipeline:off";
 export const COPILOT_BOT = "copilot-pull-request-reviewer[bot]";
@@ -720,43 +722,6 @@ export function pushTargets(args) {
 
 // ---------------------------------------------------------------------------------------------
 // Decisions over GitHub state (pure)
-
-/**
- * CI state from `gh pr checks --json name,bucket,link,workflow`. Cancelled runs are not failures,
- * and a cancelled duplicate of a job that passed is ignored; any other cancelled check leaves CI
- * without a result, so it is `cancelled`, not green. The `local-ci` status that a push posts itself
- * (and the `local-ci/quick` and `local-ci/full` of the earlier tiered runner) is not GitHub CI and
- * never counts: right after a push it may be the only check. A skipped check is no result either: on
- * a draft, Docker, E2E and CodeQL report as skipped at once, before `ci.yml` may be queued, so a
- * list of skipped checks only is `none`.
- */
-export function ciState(all) {
-	const checks = all.filter(
-		(c) =>
-			!(!c.workflow && /^local-ci(\/|$)/.test(c.name ?? "")) &&
-			c.bucket !== "skipping",
-	);
-	if (!checks.length) return { state: "none" };
-	if (checks.some((c) => c.bucket === "pending")) return { state: "pending" };
-	const failed = checks.filter((c) => c.bucket === "fail");
-	if (failed.length) return { state: "fail", failed };
-	// A cancelled check is a duplicate run's only when the same job passed (same workflow and
-	// name), or when its name is an unexpanded matrix template (a run cancelled before it
-	// started) beside a passing check of the same workflow.
-	const pass = checks.filter((c) => c.bucket === "pass");
-	const duplicate = (c) =>
-		pass.some(
-			(p) =>
-				(p.workflow ?? "") === (c.workflow ?? "") &&
-				(p.name === c.name || /\$\{\{/.test(c.name ?? "")),
-		);
-	const cancelled = checks.filter(
-		(c) => c.bucket === "cancel" && !duplicate(c),
-	);
-	return cancelled.length
-		? { state: "cancelled", cancelled }
-		: { state: "pass" };
-}
 
 /**
  * Copilot's review of the PR submitted at or after `since` (ms), the time of the request, or

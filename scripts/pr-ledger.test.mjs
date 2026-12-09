@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	CONTRACTS_PREFIX,
+	ciState,
 	copilotNext,
 	copilotRounds,
 	coverage,
@@ -260,6 +261,41 @@ describe("readiness", () => {
 		effort: undefined,
 		outcome: "clean",
 	});
+	it("needs green CI on the head when given its checks", () => {
+		const covered = [
+			entry(),
+			{
+				stage: "security",
+				sha: A,
+				at: "2026-12-01T10:00:00Z",
+				outcome: "clean",
+			},
+			copilot,
+		];
+		const small = () => ({ lines: 0, paths: [] });
+		const missing = (ci) =>
+			readiness(covered, { head: A, measure: small, ci }).missing;
+		assert.deepEqual(
+			missing(ciState([{ name: "lint", bucket: "pass", workflow: "CI" }])),
+			[],
+		);
+		assert.deepEqual(
+			missing(undefined),
+			[],
+			"no checks given: no CI condition",
+		);
+		assert.deepEqual(
+			missing(ciState([{ name: "lint", bucket: "fail", workflow: "CI" }])),
+			["CI: failing on the head: CI / lint"],
+		);
+		assert.deepEqual(missing(ciState([])), [
+			"CI: no checks reported on the head yet",
+		]);
+		assert.deepEqual(missing({ state: "unknown", error: "HTTP 502" }), [
+			"CI: could not be read (HTTP 502)",
+		]);
+	});
+
 	it("is ready with both reviews on the head and nothing pending", () =>
 		assert.deepEqual(
 			readiness(
@@ -632,6 +668,7 @@ else if (a[0] === "api" && a.length === 2 && a[1].includes("/issues/comments/"))
   process.stdout.write(JSON.stringify(c));
 }
 else if (a[0] === "pr" && a[1] === "view") { process.stdout.write(JSON.stringify({ number: 7, headRefOid: ${JSON.stringify(head)}, headRefName: "feat", baseRefName: "main", isDraft: true, labels: [], url: "u", changedFiles: 1 })); }
+else if (a[0] === "pr" && a[1] === "checks") { process.stdout.write(JSON.stringify([{ name: "CI", bucket: "pass", workflow: "CI", link: "l" }])); }
 else if (a[0] === "pr" && a[1] === "edit") { s.labels.push(a[a.indexOf("--add-label") + 1]); save(); }
 else { process.stderr.write("unexpected gh " + a.join(" ")); process.exit(1); }
 `,
