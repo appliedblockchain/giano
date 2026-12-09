@@ -144,6 +144,9 @@ export async function buildApp({
 				.then((allowed) => cb(null, allowed))
 				.catch((error) => cb(error as Error, false));
 		},
+		// @fastify/cors 11 allows only the CORS-safelisted methods by default. The wallets and the
+		// paymaster console also call PUT, PATCH and DELETE routes, so list the methods the API serves.
+		methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
 	});
 
 	await app.register(swagger, {

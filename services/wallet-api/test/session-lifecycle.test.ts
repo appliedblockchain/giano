@@ -443,6 +443,24 @@ describe("CORS carries no credentials", () => {
 		expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
 	});
 
+	it("a preflight allows the PUT, PATCH and DELETE routes, not only the safelisted methods", async () => {
+		const res = await ctx.app.inject({
+			method: "OPTIONS",
+			url: "/v1/sessions/logout-all",
+			headers: {
+				origin: TENANT_A.walletOrigin,
+				"access-control-request-method": "DELETE",
+			},
+		});
+		expect(res.statusCode).toBe(204);
+		const allowed = String(res.headers["access-control-allow-methods"])
+			.split(",")
+			.map((m) => m.trim());
+		expect(allowed).toEqual(
+			expect.arrayContaining(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+		);
+	});
+
 	it("an actual response carries no Allow-Credentials either", async () => {
 		const { token } = await register("g5-cors");
 		const res = await ctx.app.inject({
