@@ -12,6 +12,12 @@ overrides:
   # optional zod peer accepts only zod 3, so pnpm keeps a zod 3 copy for it. 1.2.3 accepts zod 4.
   # Drop this once no parent resolves abitype 1.0.8.
   "abitype@1.0.8": "1.2.3"
+  # GHSA-mrhx-c7xc-m3w5 — wagmi 2.19's Base Account connector brings @coinbase/cdp-sdk 1.62, which
+  # asks for zod ^3.25 and pins abitype 1.0.6 (zod 3 peer). cdp-sdk uses zod only for its policy
+  # schemas (object, literal, enum, discriminatedUnion, string min/max/regex, refine, passthrough),
+  # which behave the same in zod 4. Drop both once cdp-sdk moves to zod 4.
+  "@coinbase/cdp-sdk>zod": "4.6.7"
+  "abitype@1.0.6": "1.2.3"
   # Security floors for transitive deps (dependency audit, 2026-09). Each selector lifts only the
   # vulnerable range of one version line; drop an entry once its parents resolve past it.
   # GHSA-qr28-fpjm-wq7f (high), GHSA-vcc3-ghjq-m6fr — query-string 7.1.3 (via @walletconnect/utils)
