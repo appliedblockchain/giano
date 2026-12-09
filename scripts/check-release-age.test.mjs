@@ -143,7 +143,7 @@ describe("check-release-age: frozen installs", () => {
 
 	it("accepts the lockfile refresh after changeset version in release.yml only", () => {
 		const line =
-			"          version: sh -c \"pnpm changeset version && pnpm install --lockfile-only\"\n";
+			'          version: sh -c "pnpm changeset version && pnpm install --lockfile-only"\n';
 		assert.deepEqual(
 			findUnfrozenInstalls(line, ".github/workflows/release.yml"),
 			[],
