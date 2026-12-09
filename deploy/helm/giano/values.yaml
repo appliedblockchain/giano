@@ -41,6 +41,11 @@ config:
   # optional explicit addresses; default from the contracts registry for chainId
   entryPointAddress: ""
   factoryAddress: ""
+  # paymasterAddress names the permissive TEST paymaster and switches wallet-web to its
+  # `test-paymaster` mode. wallet-api's relay policy is seeded to allow only the chain's own Giano
+  # paymaster, so operations carrying this one are refused (`paymaster-allowlist`) until it is added
+  # to the chain's allowedPaymasters in the console (Relay policy) or USEROP_ALLOWED_PAYMASTERS is
+  # set in walletApi.existingSecret. Leave it empty to sponsor through wallet-api's service.
   paymasterAddress: ""
   openRegistration: false
 
