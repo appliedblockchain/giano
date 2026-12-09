@@ -18,6 +18,7 @@ import {
 	detectDockerHost,
 	evaluatePreflight,
 	formatPreflight,
+	isUpstream,
 	lockfileFresh,
 	main,
 	matchesPath,
@@ -98,6 +99,9 @@ const okProbes = (over = {}) => ({
 		installed: "lockfileVersion: '9.0'\n",
 	}),
 	submodules: () => [{ state: " ", path: "lib/a" }],
+	remotes: () => [
+		{ name: "origin", url: "git@github.com:appliedblockchain/giano.git" },
+	],
 	env: () => undefined,
 	...over,
 });
@@ -420,6 +424,119 @@ test("preflight lists every problem at once", () => {
 	assert.deepEqual(
 		fails(r).map((x) => x.check),
 		["tool", "docker", "port", "deps", "env"],
+	);
+});
+
+test("isUpstream matches the repository's https, ssh and scp-like URLs only", () => {
+	for (const url of [
+		"git@github.com:appliedblockchain/giano.git",
+		"https://github.com/appliedblockchain/giano",
+		"https://github.com/appliedblockchain/giano.git/",
+		"ssh://git@github.com/AppliedBlockchain/giano.git",
+	])
+		assert.ok(isUpstream(url), url);
+	for (const url of [
+		"https://github.com/someone/giano.git",
+		"https://github.com/appliedblockchain/giano-x.git",
+		"",
+		undefined,
+	])
+		assert.ok(!isUpstream(url), String(url));
+});
+
+test("preflight: origin pointing at the repository passes", () => {
+	const r = evaluatePreflight(needsOf({}), okProbes());
+	assert.ok(r.ok, formatPreflight(r));
+	assert.ok(r.rows.some((x) => x.check === "remote" && x.level === "ok"));
+});
+
+test("preflight: the repository under another remote name fails with the rename", () => {
+	const only = evaluatePreflight(
+		needsOf({}),
+		okProbes({
+			remotes: () => [
+				{ name: "upstream", url: "https://github.com/appliedblockchain/giano" },
+			],
+		}),
+	);
+	assert.deepEqual(
+		fails(only).map((x) => x.check),
+		["remote"],
+	);
+	assert.match(formatPreflight(only), /git remote rename upstream origin/);
+
+	const fork = evaluatePreflight(
+		needsOf({}),
+		okProbes({
+			remotes: () => [
+				{ name: "origin", url: "git@github.com:someone/giano.git" },
+				{ name: "upstream", url: "git@github.com:appliedblockchain/giano.git" },
+			],
+		}),
+	);
+	assert.equal(fork.ok, false);
+	assert.match(
+		formatPreflight(fork),
+		/git remote rename origin old-origin && git remote rename upstream origin/,
+	);
+});
+
+test("preflight: no remote for the repository fails with how to add it", () => {
+	const other = evaluatePreflight(
+		needsOf({}),
+		okProbes({
+			remotes: () => [
+				{ name: "origin", url: "git@github.com:someone/giano.git" },
+			],
+		}),
+	);
+	assert.equal(other.ok, false);
+	assert.match(
+		formatPreflight(other),
+		/git remote add origin https:\/\/github\.com\/appliedblockchain\/giano\.git/,
+	);
+
+	const none = evaluatePreflight(needsOf({}), okProbes({ remotes: () => [] }));
+	assert.equal(none.ok, false);
+	assert.match(formatPreflight(none), /no remote origin/);
+});
+
+test("systemProbes reads each remote's fetch URL", () => {
+	const repo = mkdtempSync(join(tmpdir(), "ci-local-remotes-"));
+	spawnSync("git", ["init", "-q", repo]);
+	spawnSync("git", [
+		"-C",
+		repo,
+		"remote",
+		"add",
+		"origin",
+		"git@github.com:appliedblockchain/giano.git",
+	]);
+	spawnSync("git", [
+		"-C",
+		repo,
+		"remote",
+		"add",
+		"fork",
+		"https://github.com/someone/giano.git",
+	]);
+	spawnSync("git", [
+		"-C",
+		repo,
+		"remote",
+		"set-url",
+		"--push",
+		"fork",
+		"https://example.invalid/push.git",
+	]);
+	assert.deepEqual(
+		systemProbes(repo, { PATH: process.env.PATH, HOME: repo })
+			.remotes()
+			.sort((a, b) => a.name.localeCompare(b.name)),
+		[
+			{ name: "fork", url: "https://github.com/someone/giano.git" },
+			{ name: "origin", url: "git@github.com:appliedblockchain/giano.git" },
+		],
 	);
 });
 

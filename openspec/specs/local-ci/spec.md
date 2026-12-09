@@ -61,7 +61,9 @@ fail when a job is neither, or when the manifest names a job that does not exist
 
 ### Requirement: The environment is checked before anything runs
 Before running any job, the runner SHALL check every selected job's needs: required tools and versions, a reachable
-Docker, free ports, installed dependencies matching the lockfile, and declared variables. When any check fails, it
+Docker, free ports, installed dependencies matching the lockfile, and declared variables. It SHALL also check that the
+remote `origin` is `appliedblockchain/giano`, since the base comparison and some jobs read `origin/<base>` as GitHub's
+checkout names it. When any check fails, it
 SHALL list every problem with its fix, run no job, and write no stamp.
 
 #### Scenario: Port held by a leftover process
@@ -71,6 +73,10 @@ SHALL list every problem with its fix, run no job, and write no stamp.
 #### Scenario: Docker not reachable
 - **WHEN** the wallet-api job is selected and Docker does not answer
 - **THEN** the runner stops before any job, and shows how to start OrbStack or set `DOCKER_HOST`
+
+#### Scenario: The repository is not the remote origin
+- **WHEN** the clone's `origin` is a fork and `appliedblockchain/giano` is the remote `upstream`
+- **THEN** the runner stops before any job, and prints `git remote rename origin old-origin && git remote rename upstream origin`
 
 ### Requirement: Jobs run with a minimal environment
 Jobs SHALL run with only `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, the detected `DOCKER_HOST`, `CI=true`, and the

@@ -57,6 +57,13 @@ export const ORBSTACK_SOCKET = join(".orbstack", "run", "docker.sock");
 const DOCKER_TIMEOUT_MS = 10_000;
 
 const SCRIPT = "node scripts/ci-local.mjs";
+/** The repository CI runs for. Jobs and the base comparison read `origin/<base>`, as GitHub's checkout names it. */
+export const UPSTREAM = "appliedblockchain/giano";
+export const UPSTREAM_URL = `https://github.com/${UPSTREAM}.git`;
+
+/** Whether a remote URL (https, ssh or scp-like) points at UPSTREAM on GitHub. */
+export const isUpstream = (url) =>
+	/github\.com[:/]appliedblockchain\/giano(\.git)?\/?$/i.test(url ?? "");
 
 // --- git -----------------------------------------------------------------------------------------
 
@@ -316,6 +323,15 @@ export function systemProbes(root, shellEnv = process.env) {
 				.filter(Boolean)
 				.map((l) => ({ state: l[0], path: l.slice(1).trim().split(/\s+/)[1] }));
 		},
+		remotes() {
+			const out = tryGit(root, ["remote", "-v"]) ?? "";
+			const seen = new Map();
+			for (const l of out.split("\n")) {
+				const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(l);
+				if (m && !seen.has(m[1])) seen.set(m[1], m[2]);
+			}
+			return [...seen].map(([name, url]) => ({ name, url }));
+		},
 		env: (name) => shellEnv[name],
 	};
 }
@@ -465,6 +481,38 @@ export function evaluatePreflight(needs, probes) {
 			ok("env", name, "default from the manifest");
 		else fail("env", name, "not set", e.hint);
 	}
+
+	// Every run compares against origin/<base>, and some jobs read origin/$BASE_REF: origin must be
+	// the repository CI runs for, as it is in GitHub's checkout.
+	const remotes = probes.remotes();
+	const origin = remotes.find((r) => r.name === "origin");
+	const upstream = remotes.find((r) => isUpstream(r.url));
+	if (origin && isUpstream(origin.url)) ok("remote", "origin", UPSTREAM);
+	else if (upstream)
+		fail(
+			"remote",
+			"origin",
+			origin
+				? `origin is ${origin.url}; ${UPSTREAM} is the remote ${upstream.name}`
+				: `no remote origin; ${UPSTREAM} is the remote ${upstream.name}`,
+			origin
+				? `git remote rename origin old-origin && git remote rename ${upstream.name} origin`
+				: `git remote rename ${upstream.name} origin`,
+		);
+	else if (origin)
+		fail(
+			"remote",
+			"origin",
+			`origin is ${origin.url}, not ${UPSTREAM}`,
+			`git remote rename origin old-origin && git remote add origin ${UPSTREAM_URL} && git fetch origin`,
+		);
+	else
+		fail(
+			"remote",
+			"origin",
+			"no remote origin",
+			`git remote add origin ${UPSTREAM_URL} && git fetch origin`,
+		);
 
 	return { rows, dockerHost, ok: !rows.some((r) => r.level === "fail") };
 }
