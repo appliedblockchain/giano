@@ -457,8 +457,11 @@ test.describe("admin console", () => {
 			if (!(await signInAgain.isVisible()))
 				await tab(second, /Admins/)
 					.click({ timeout: 10_000 })
-					// the refresh signed it out between the check and the click: the tab is gone
-					.catch(() => {});
+					.catch(async (error) => {
+						// the refresh signed it out between the check and the click: the tab is
+						// gone. Any other failure is the test's to report.
+						if (!(await signInAgain.isVisible())) throw error;
+					});
 			await expect(signInAgain).toBeVisible({ timeout: 30_000 });
 			await page.getByRole("button", { name: "Refresh admins" }).click();
 			await expect(me).toBeVisible();
