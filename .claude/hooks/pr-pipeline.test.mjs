@@ -46,6 +46,10 @@ const ENTRY = join(
 	dirname(fileURLToPath(import.meta.url)),
 	"pr-pipeline-entry.mjs",
 );
+const SH_ENTRY = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"pr-pipeline-entry.sh",
+);
 const SHA = "a".repeat(40);
 const NEW = "b".repeat(40);
 
@@ -2046,29 +2050,145 @@ describe("waitHome", () => {
 	});
 });
 
+/** Every double-quoted command these tests classify, and forms that hide the words. */
+function concerningCommands() {
+	const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+	const literals = [
+		...source.matchAll(/classify\(\s*("(?:[^"\\\n]|\\.)*")/g),
+	].map((m) => JSON.parse(m[1]));
+	assert.ok(literals.length > 20, `found ${literals.length} literals`);
+	return [...literals, ...TRICKY].filter((c) => classify(c).length > 0);
+}
+
+const TRICKY = [
+	'g""h pr ready 7',
+	"'g'h pr ready 7",
+	"g\\\nh pr ready 7",
+	"/opt/homebrew/bin/gh pr ready 7",
+	"cd x && env A=1 timeout 60 gh pr ready 7",
+	'bash -c "gh pr ready 7"',
+	"cat <<EOF | bash\ngh pr ready 7\nEOF",
+	"echo 'gh pr ready 7' | bash",
+	"echo x\tbash <<< 'gh pr ready 7'",
+	"echo 7 | xargs gh pr ready",
+	"gi''t push origin HEAD",
+	"gi\\\nt push origin HEAD",
+	"node .claude/hooks/pr-pipeline.mjs arm ci 7",
+	"gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+];
+
+const UNRELATED = [
+	"ls -la",
+	"grep -rn foo src",
+	"pnpm test",
+	"cat a.txt | wc -l",
+];
+
+/** A `node` for the shell entry's PATH that only records its input and reports that it ran. */
+const nodeStubs = new Map();
+function nodeStub(exit) {
+	if (!nodeStubs.has(exit)) {
+		const bin = mkdtempSync(join(tmpdir(), "entry-sh-"));
+		writeFileSync(
+			join(bin, "node"),
+			`#!/bin/sh\ncat > "${bin}/stdin"\necho "RAN $*"\nexit ${exit}\n`,
+		);
+		chmodSync(join(bin, "node"), 0o755);
+		nodeStubs.set(exit, bin);
+	}
+	return nodeStubs.get(exit);
+}
+
+/** Run the shell entry on a hook input: whether it handed the input to Node, and what came through. */
+function shellEntry(input, { nodeExit = 0 } = {}) {
+	const bin = nodeStub(nodeExit);
+	const r = spawnSync("sh", [SH_ENTRY, "pre-bash"], {
+		input: typeof input === "string" ? input : JSON.stringify(input),
+		encoding: "utf8",
+		env: { PATH: `${bin}:/usr/bin:/bin` },
+	});
+	const ran = r.stdout.startsWith("RAN ");
+	return {
+		ran,
+		status: r.status,
+		stdout: r.stdout,
+		stdin: ran ? readFileSync(join(bin, "stdin"), "utf8") : null,
+	};
+}
+
+describe("the shell entry", () => {
+	const bash = (command, extra = {}) => ({
+		session_id: "s",
+		cwd: "/work/git/sh/repo",
+		hook_event_name: "PreToolUse",
+		tool_name: "Bash",
+		tool_input: { command, description: "Push the branch with git" },
+		...extra,
+	});
+
+	it("hands Node every command that mayConcern passes", () => {
+		for (const command of [
+			...concerningCommands(),
+			"bash /tmp/mark.sh",
+			"sh ./mark.sh 7",
+		])
+			assert.ok(shellEntry(bash(command)).ran, command);
+	});
+
+	it("skips commands without the pipeline's words, whatever the other fields hold", () => {
+		for (const command of [...UNRELATED, "ssh host uptime"]) {
+			const r = shellEntry(
+				bash(command, {
+					tool_response: {
+						stdout: 'git push; gh pr ready 7; "command":"gh pr ready 7"',
+					},
+				}),
+			);
+			assert.equal(r.ran, false, command);
+			assert.equal(r.status, 0, command);
+			assert.equal(r.stdout, "", command);
+		}
+	});
+
+	it("passes the input, the event and Node's exit code through", () => {
+		const input = bash("git push origin HEAD");
+		const r = shellEntry(input, { nodeExit: 2 });
+		assert.equal(r.stdout.trim(), `RAN ${ENTRY} pre-bash`);
+		assert.deepEqual(JSON.parse(r.stdin), input);
+		assert.equal(r.status, 2);
+	});
+
+	it("hands Node any input it cannot read", () => {
+		assert.ok(shellEntry("not json").ran);
+		assert.ok(shellEntry({ tool_name: "Bash", tool_input: {} }).ran);
+	});
+
+	it("reads indented JSON too", () => {
+		const input = JSON.stringify(bash("ls -la"), null, 2);
+		assert.equal(shellEntry(input).ran, false);
+		assert.ok(shellEntry(JSON.stringify(bash("gh pr ready 7"), null, 2)).ran);
+	});
+
+	it("is what settings.json runs for every pipeline hook", () => {
+		const settings = JSON.parse(
+			readFileSync(join(dirname(SH_ENTRY), "..", "settings.json"), "utf8"),
+		);
+		const commands = Object.values(settings.hooks)
+			.flat()
+			.flatMap((g) => g.hooks.map((h) => h.command));
+		assert.equal(commands.length, 4);
+		for (const command of commands)
+			assert.match(
+				command,
+				/^sh "\$CLAUDE_PROJECT_DIR\/\.claude\/hooks\/pr-pipeline-entry\.sh" /,
+			);
+	});
+});
+
 describe("the entry file", () => {
 	it("passes every command that classify finds an event in", () => {
-		// Every double-quoted command these tests classify, and forms that hide the words.
-		const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
-		const literals = [
-			...source.matchAll(/classify\(\s*("(?:[^"\\\n]|\\.)*")/g),
-		].map((m) => JSON.parse(m[1]));
-		const tricky = [
-			'g""h pr ready 7',
-			"'g'h pr ready 7",
-			"g\\\nh pr ready 7",
-			"/opt/homebrew/bin/gh pr ready 7",
-			"cd x && env A=1 timeout 60 gh pr ready 7",
-			'bash -c "gh pr ready 7"',
-			"cat <<EOF | bash\ngh pr ready 7\nEOF",
-			"echo 7 | xargs gh pr ready",
-			"gi''t push origin HEAD",
-			"node .claude/hooks/pr-pipeline.mjs arm ci 7",
-			"gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{pullRequestId:\"x\"}){clientMutationId}}'",
-		];
-		assert.ok(literals.length > 20, `found ${literals.length} literals`);
-		for (const command of [...literals, ...tricky])
-			if (classify(command).length > 0) assert.ok(mayConcern(command), command);
+		for (const command of concerningCommands())
+			assert.ok(mayConcern(command), command);
 	});
 
 	it("passes a shell that runs a script, which the gate reads", () => {
@@ -2083,12 +2203,7 @@ describe("the entry file", () => {
 	});
 
 	it("skips commands without the pipeline's words", () => {
-		for (const command of [
-			"ls -la",
-			"grep -rn foo src",
-			"pnpm test",
-			"cat a.txt | wc -l",
-		])
+		for (const command of UNRELATED)
 			assert.equal(mayConcern(command), false, command);
 	});
 

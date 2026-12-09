@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // PR pipeline hooks (openspec: pr-automation, design D1, D3, D7, D9, D11).
 //
-// Claude Code runs this script from .claude/settings.json:
+// Claude Code runs this script from .claude/settings.json, through pr-pipeline-entry.sh and
+// pr-pipeline-entry.mjs, which skip commands that cannot concern the pipeline:
 //   post-bash  PostToolUse, sync         `gh pr create` without --draft: tell the model to open a draft;
 //                                        a push: post the local-ci commit status from the stamp
 //   wait       PostToolUse, asyncRewake  `git push` / `arm ci`: wait for CI on the pushed commit
@@ -1771,7 +1772,7 @@ async function main([event, ...rest]) {
 
 /**
  * Handle one hook event (pre-bash, post-bash, post-bash-failure, wait) for the hook input. The
- * entry file (pr-pipeline-entry.mjs) calls it after reading stdin; `main` calls it when this file
+ * entry files (pr-pipeline-entry.sh, then pr-pipeline-entry.mjs) call it after reading stdin; `main` calls it when this file
  * runs as the hook itself.
  */
 export async function hook(event, input) {

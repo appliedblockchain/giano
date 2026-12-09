@@ -1,6 +1,7 @@
-// The hooks' entry point (.claude/settings.json): it reads the hook input and loads pr-pipeline.mjs
-// only for a command that may concern the pipeline. Every Bash call starts a hook, so a plain
-// `ls` or `grep` must not pay for loading the pipeline. No imports here: they are what costs.
+// The hooks' Node entry point. pr-pipeline-entry.sh, which .claude/settings.json runs, hands it
+// the hook input only for a command that may concern the pipeline, with the same test as
+// mayConcern() below, so that a plain `ls` or `grep` starts no Node at all. This file checks again
+// and loads pr-pipeline.mjs only when needed. No imports here: they are what costs.
 
 /**
  * Whether a command line may hold something the pipeline acts on: a push (`git`), `gh pr ready`,
