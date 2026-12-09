@@ -14,6 +14,8 @@ The app shows how such a client moves its users to **Next Gen Giano** without ch
 | Passkeys | Real WebAuthn. The embedded wallet's passkeys belong to `escrow.localhost`; the Giano passkey belongs to `wallet.localhost`. |
 | Escrow Market | **Invented for this example**: the marketplace, its backend (`src/server`), and its escrow and demo-dollar contracts. |
 
+The backend has **no sign-in**: any caller can act for any user id. A real client gates its user and move routes on its own session, and hands the import's claim code only to the page that started the move, because whoever holds the code can deposit a passkey into the import. This backend already never stores or returns the code after it opens the import.
+
 ## The move, step by step
 
 1. **Use the embedded wallet.** Create an account. The backend registers it through the first-generation factory, gives it test ETH for gas and 1,000 demo dollars (dUSD). Then send some, open an escrow and fund it. Every operation is signed by your Escrow Market passkey and goes through EntryPoint v0.7.

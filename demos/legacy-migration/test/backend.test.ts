@@ -224,6 +224,14 @@ describe.skipIf(!stackUp)("Escrow Market backend on the e2e stack", () => {
 		expect(opened.status).toBe(200);
 		expect(opened.body.claimCode).toMatch(/^[0-9A-Z]{8}$/);
 		expect(opened.body.walletUrl).toBe(settings.walletUrl);
+		// Only the page that started the move gets the claim code: the user record never carries it.
+		for (const stored of [
+			await call("GET", `/api/users/${user.id}`),
+			await call("POST", "/api/users/lookup", {
+				credentialId: user.credentialId,
+			}),
+		])
+			expect(JSON.stringify(stored.body)).not.toContain(opened.body.claimCode);
 		const status = await call<{ status: string }>(
 			"GET",
 			`/api/users/${user.id}/migration`,

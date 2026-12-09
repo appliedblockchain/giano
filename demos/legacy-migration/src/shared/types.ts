@@ -31,7 +31,6 @@ export type User = {
 	createdAt: string;
 	migration?: {
 		importId: string;
-		claimCode: string;
 		/** The Giano passkey's public key, once Giano reports it deposited. */
 		gianoKey?: { x: Hex; y: Hex; fingerprint: string };
 		completedAt?: string;

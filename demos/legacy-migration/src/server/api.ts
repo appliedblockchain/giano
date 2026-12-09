@@ -344,8 +344,10 @@ export function createApi() {
 				externalUserId: `escrow-market:${user.id}`,
 				walletAddress: user.address,
 			});
+			// The claim code goes to this page only, never into the stored user: whoever holds it can
+			// deposit a passkey into the import.
 			store.updateUser(id, (u) => {
-				u.migration = { importId: opened.id, claimCode: opened.claimCode };
+				u.migration = { importId: opened.id };
 			});
 			return { ...opened, walletUrl: settings.walletUrl };
 		},
