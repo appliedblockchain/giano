@@ -174,6 +174,21 @@ async function startMove(button: HTMLButtonElement) {
 	});
 }
 
+/**
+ * Only a filled import can still complete: Giano keeps the key of an expired one but would refuse
+ * to bind it, so the page never asks the user to sign the upgrade for it.
+ */
+function dropUnconfirmableMove(status: string) {
+	state.pendingKey = null;
+	logActivity(
+		"error",
+		status === "expired"
+			? "The move expired before it was confirmed. Nothing was signed; open Giano again to restart it."
+			: `The move can't be confirmed (it is ${status}). Nothing was signed.`,
+	);
+	render();
+}
+
 async function checkDeposit(fromMessage?: {
 	x: Hex;
 	y: Hex;
@@ -181,9 +196,24 @@ async function checkDeposit(fromMessage?: {
 }) {
 	const user = state.user;
 	if (!user) return;
-	const status = await api.moveStatus(user.id);
-	if (!status.publicKey) return;
+	let status: Awaited<ReturnType<typeof api.moveStatus>>;
+	try {
+		status = await api.moveStatus(user.id);
+	} catch (error) {
+		window.clearInterval(pollTimer);
+		logActivity(
+			"error",
+			"Could not read the move's status. Open Giano again to restart it.",
+			(error as Error).message,
+		);
+		return;
+	}
+	if (status.status === "open") return;
 	window.clearInterval(pollTimer);
+	if (status.status !== "filled" || !status.publicKey) {
+		dropUnconfirmableMove(status.status);
+		return;
+	}
 	if (
 		fromMessage &&
 		(BigInt(fromMessage.x) !== BigInt(status.publicKey.x) ||
@@ -228,6 +258,17 @@ async function confirmMove(button: HTMLButtonElement) {
 		const user = state.user as User;
 		const key = state.pendingKey;
 		if (!key) return;
+		// The upgrade can't be undone: sign it only while Giano can still bind this same key.
+		const status = await api.moveStatus(user.id);
+		if (
+			status.status !== "filled" ||
+			!status.publicKey ||
+			BigInt(status.publicKey.x) !== BigInt(key.x) ||
+			BigInt(status.publicKey.y) !== BigInt(key.y)
+		) {
+			dropUnconfirmableMove(status.status);
+			return;
+		}
 		const result = await firstGen(
 			"Move to Giano (add the Giano passkey, switch to Next Gen)",
 			migrationCalls({
@@ -237,15 +278,35 @@ async function confirmMove(button: HTMLButtonElement) {
 			}),
 		);
 		if (!result.ok) return;
-		const done = await api.completeMove(user.id);
-		logActivity(
-			"ok",
-			"Giano now recognises your wallet",
-			short(done.walletAddress),
-		);
+		// The account runs Next Gen now. Whatever completion does, refresh, so the page offers
+		// to finish the move rather than to sign the upgrade again.
 		state.pendingKey = null;
-		state.user = await api.lookup(user.credentialId);
-		await refresh();
+		try {
+			await completeMove(user);
+		} finally {
+			await refresh();
+		}
+	});
+}
+
+/** Has Giano bind the new passkey to the account. Idempotent, so it is safe to retry. */
+async function completeMove(user: User) {
+	const done = await api.completeMove(user.id);
+	logActivity(
+		"ok",
+		"Giano now recognises your wallet",
+		short(done.walletAddress),
+	);
+	state.user = await api.lookup(user.credentialId);
+}
+
+async function finishMove(button: HTMLButtonElement) {
+	await guarded(button, async () => {
+		try {
+			await completeMove(state.user as User);
+		} finally {
+			await refresh();
+		}
 	});
 }
 
@@ -664,6 +725,28 @@ function moveCard() {
 	);
 }
 
+/** The upgrade landed but Giano has not bound the passkey yet, for example after a failed completion. */
+function finishMoveCard() {
+	return h(
+		"section",
+		{ className: "card move", "data-testid": "finish-move" },
+		h("h2", {}, "Finish moving your wallet to Giano"),
+		h(
+			"p",
+			{},
+			"Your wallet already runs Next Gen Giano, but Giano does not recognise your Giano passkey yet. Finishing the move signs nothing.",
+		),
+		h(
+			"button",
+			{
+				"data-testid": "finish-move-button",
+				onclick: (e: Event) => finishMove(e.currentTarget as HTMLButtonElement),
+			},
+			"Finish the move",
+		),
+	);
+}
+
 function gianoCard(account: AccountView) {
 	const connected = state.gianoAddress;
 	return h(
@@ -805,6 +888,9 @@ function render() {
 			!account.migrated &&
 			account.generation === "first-generation"
 			? moveCard()
+			: null,
+		user && account && !account.migrated && account.generation === "next-gen"
+			? finishMoveCard()
 			: null,
 		user &&
 			account &&
