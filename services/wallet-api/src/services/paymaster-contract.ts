@@ -150,21 +150,21 @@ export function createPaymasterReader(
 		},
 
 		async tenant(tenantId) {
-			// Live reads, in parallel: the record, and the default fee. The fee follows
-			// GianoPaymaster.feeFor's own rule (the record's override, else the default). The default is
-			// read live rather than from the params cache, so a setDefaultFee holds on the next decision,
-			// as it did when this read feeFor.
-			const [state, defaultFeeWei] = await Promise.all([
+			// One live read per decision: the record, so a disable holds on the next decision. The fee
+			// follows GianoPaymaster.feeFor's own rule: the record's override, else the default fee from
+			// the cached params. A timelocked setDefaultFee therefore applies up to the cache TTL late,
+			// which is accepted, as for the other parameters.
+			const [state, { defaultFeeWei }] = await Promise.all([
 				client.readContract({
 					...contract,
 					functionName: "getTenant",
 					args: [tenantId],
 				}) as Promise<OnChainTenant>,
-				client.readContract({ ...contract, functionName: "defaultFeeWei" }),
+				params(),
 			]);
 			const fee = state.hasFeeOverride
 				? BigInt(state.feeWeiOverride)
-				: BigInt(defaultFeeWei);
+				: defaultFeeWei;
 			feeCache.set(tenantId, { value: fee, at: Date.now() });
 			return {
 				registered: state.registered,
