@@ -18,16 +18,16 @@
 # runtime has no shell, no tini and no curl; it runs as node (1000:1000), and serve.mjs handles
 # SIGTERM itself — which is all tini was for.
 
-# esbuild, compiled from source with a current Go (G25). The prebuilt esbuild 0.25.4 binary on npm
-# is built with Go 1.23.8, whose standard library has High and Critical advisories that fail the
-# image scan. Newer esbuild releases are no help: their Go is still behind, and Trivy cannot read
-# their Go version, so they hide findings rather than fix them. The version is the e2e workspace's
-# esbuild, because the JS API refuses a binary whose --version differs. `go install` fetches the
+# esbuild, compiled from source with a current Go (G25). The prebuilt esbuild binaries on npm are
+# built with an older Go (0.25.4 with Go 1.23.8), whose standard library has High and Critical
+# advisories that fail the image scan, and Trivy cannot read the Go version of newer ones, so they
+# hide findings rather than fix them. The version, 0.28.2, must match the e2e workspace's esbuild
+# (e2e/package.json), because the JS API refuses a binary whose --version differs. `go install` fetches the
 # module through the Go module proxy and checks it against the Go checksum database, so a tampered
 # source fails the build. CGO is off, so the binary is static and runs on the musl runtime.
 FROM dhi.io/golang:1.27.4-alpine3.23-dev@sha256:2b2a66be9b985f883ea4b660062897ca8d59aa0412c3f4cf8338caa846de6ac6 AS esbuild
 ENV CGO_ENABLED=0
-RUN go install -trimpath github.com/evanw/esbuild/cmd/esbuild@v0.25.4 \
+RUN go install -trimpath github.com/evanw/esbuild/cmd/esbuild@v0.28.2 \
  && /go/bin/esbuild --version
 
 FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
