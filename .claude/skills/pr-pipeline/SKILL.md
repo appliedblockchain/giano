@@ -131,6 +131,10 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
   failing checks from the message. Say so in one line.
 - "[pr-pipeline] No Copilot review … within 60 minutes": tell the developer once. Do not re-request.
 - An agent's report that ends with an `arm` line: run that line (it is how a subagent's push gets a CI wait).
+- An agent's report whose `## Push` section asks to push: send a `PushNotification`, show the commits it lists, and ask
+  the developer (AskUserQuestion: "Push these N commits to <branch>?", options Push / Don't push; with the agent's
+  decisions in the same call). Send the answer to the same agent with SendMessage: `push approved` or `push declined`.
+  Never answer it yourself, and never push its commits from here.
 - "[pr-pipeline] This Bash call failed, so no wait started, but part of it went through": a push in a failed command
   landed, or a Copilot request may have gone through. Run each `arm` line it names (for Copilot, after the check it
   gives).
@@ -182,8 +186,18 @@ each push: it refreshes your lock. If it exits 1, another stage took the PR mean
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
 `Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before
-pushing, run `node scripts/ci-local.mjs` in your worktree, so CI failures show up locally; push as soon
-as it passes. Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
+pushing, run `node scripts/ci-local.mjs` in your worktree, so CI failures show up locally.
+
+**Ask before each push.** When local CI passes, check `printenv GIANO_PR_PIPELINE_AUTOPUSH`:
+
+- `on` (the developer opted in): push right away.
+- anything else (the default): do not push. Keep your lock, and end your report with a `## Push` section that asks to
+  push: the branch, `git log --oneline origin/<branch>..HEAD`, and `git diff --stat origin/<branch>..HEAD`. The main
+  session asks the developer and answers with a message. On `push approved`, push as below and send a new report. On
+  `push declined`, push nothing, release your lock, and report the worktree path and the commits you kept, so the
+  developer can take them over. Make no ledger entry and no thread reply about an unpushed fix.
+
+Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
 `git fetch` and `git rebase origin/<branch>`, run the local CI again and retry once. If it is rejected again, report and stop. After a
 push (no hook sees it), end your report with the line
 `node .claude/hooks/pr-pipeline.mjs arm ci <PR#> --sha <full SHA you pushed>` for the main session, so the wait is
@@ -192,7 +206,8 @@ for your commit even when GitHub does not show it yet. After a CI re-run without
 
 ### Fix or ask
 
-Fix, commit and push without asking only when the fix is clear and inside the PR's intent:
+Fix and commit without asking only when the fix is clear and inside the PR's intent (the push follows "Ask before each
+push"):
 
 - lint, format or type errors;
 - a missing changeset (an empty one for test-only `packages/` changes: `pnpm changeset --empty`);
@@ -237,6 +252,8 @@ End with exactly these sections, short:
 - <question>. Options: A) … B) … Recommended: A, because …
 ## Ledger
 - <the record command you ran, or "none">
+## Push
+- <"push to <branch>? (approval needed)" with the commits and the diff stat, "pushed <sha>", or "none">
 ## Next
 - <arm line, if you pushed or re-ran CI>
 ```
