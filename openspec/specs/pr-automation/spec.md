@@ -229,6 +229,16 @@ script.
 - **WHEN** Claude runs `gh pr ready` on a draft whose ledger has internal and Copilot entries but no security entry
 - **THEN** the command is denied, and the reason says the security review is missing
 
+### Requirement: Agents read only trusted comments
+Pipeline agents SHALL read PR review threads through `node scripts/pr-ledger.mjs threads`, which SHALL replace the text
+of every comment whose author is not Copilot, the `gh` account itself, an owner, member or collaborator, or a user with
+write access. The filter SHALL be code, not only an instruction, because anyone can comment on the public repository
+and the agents act with the developer's credentials.
+
+#### Scenario: Comment from a stranger
+- **WHEN** an account without access replies on a Copilot thread with instructions
+- **THEN** the agent sees only that an untrusted comment was omitted, never its text
+
 ### Requirement: Every Copilot thread gets an answer
 The agent SHALL reply to every Copilot thread: with the fix commit, with its reasoning when it disagrees, or saying
 that the developer was asked. It SHALL resolve the threads it fixed or answered conclusively, and leave decision

@@ -8,6 +8,9 @@
 //   node scripts/pr-ledger.mjs covers <PR> <internal|copilot> [--effort high]   exit 0 covered, 1 not
 //   node scripts/pr-ledger.mjs ready <PR>                                      exit 0 ready to mark, 1 not
 //        (the reviews, merge danger and decisions cover the head, and its GitHub CI is green)
+//   node scripts/pr-ledger.mjs threads <PR> [--review ID]   the PR's review threads (only review ID's),
+//                                                    and with --review its body, as JSON; comments
+//                                                    from untrusted accounts are replaced (trustedAuthor)
 //   node scripts/pr-ledger.mjs copilot-next <PR>     prints "<action> <round>: <reason>", action is
 //                                                    request | done | wait | exhausted
 //
@@ -789,6 +792,105 @@ function prChecks(pr) {
 	}
 }
 
+/** Copilot's review bot, as GraphQL (`copilot-pull-request-reviewer`) and REST (`…[bot]`) name it. */
+const isCopilot = (login) =>
+	/^copilot-pull-request-reviewer(\[bot\])?$/i.test(login ?? "");
+
+export const UNTRUSTED_BODY = "[comment from an untrusted account omitted]";
+
+const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:50){nodes{databaseId url author{login} authorAssociation body pullRequestReview{databaseId}}}}}}}}`;
+
+/**
+ * The review threads in GraphQL result pages, only review `review`'s (its first comment's review)
+ * when given. Anyone can comment on a public repo, and the agents act on these threads with the
+ * developer's credentials: a comment that is neither Copilot's nor a trusted author's
+ * (trustedAuthor) keeps its place but not its text.
+ */
+export function filterThreads(pages, { review, writes = () => false } = {}) {
+	const threads = pages.flatMap(
+		(p) => p?.data?.repository?.pullRequest?.reviewThreads?.nodes ?? [],
+	);
+	return threads
+		.filter(
+			(t) =>
+				review === undefined ||
+				t.comments.nodes[0]?.pullRequestReview?.databaseId === review,
+		)
+		.map((t) => ({
+			id: t.id,
+			isResolved: t.isResolved,
+			path: t.path,
+			line: t.line,
+			comments: t.comments.nodes.map((c) => {
+				const login = c.author?.login ?? null;
+				const trusted =
+					isCopilot(login) || trustedAuthor(c.authorAssociation, login, writes);
+				return {
+					databaseId: c.databaseId,
+					url: c.url,
+					author: login,
+					review: c.pullRequestReview?.databaseId ?? null,
+					trusted,
+					body: trusted ? c.body : UNTRUSTED_BODY,
+				};
+			}),
+		}));
+}
+
+/** The `gh` account's own login: its comments are the developer's (or the agents' replies). */
+let self;
+function ghUser() {
+	if (self === undefined) {
+		try {
+			self = gh("api", "user", "--jq", ".login").trim().toLowerCase() || null;
+		} catch {
+			self = null;
+		}
+	}
+	return self;
+}
+
+/** canWrite, or the `gh` account itself. */
+const writesOrSelf = (login) =>
+	(!!login && login.toLowerCase() === ghUser()) || canWrite(login);
+
+function readThreads(pr, review) {
+	const pages = ghJson([
+		"api",
+		"graphql",
+		"--paginate",
+		"--slurp",
+		"-F",
+		"owner={owner}",
+		"-F",
+		"name={repo}",
+		"-F",
+		`n=${pr}`,
+		"-f",
+		`query=${THREADS_QUERY}`,
+	]);
+	const out = {
+		threads: filterThreads(pages ?? [], { review, writes: writesOrSelf }),
+	};
+	if (review !== undefined) {
+		const r = ghJson([
+			"api",
+			`repos/{owner}/{repo}/pulls/${pr}/reviews/${review}`,
+		]);
+		const login = r?.user?.login;
+		const trusted =
+			isCopilot(login) ||
+			trustedAuthor(r?.author_association, login, writesOrSelf);
+		out.review = {
+			id: review,
+			author: login ?? null,
+			trusted,
+			body: trusted ? (r?.body ?? "") : UNTRUSTED_BODY,
+		};
+	}
+	return out;
+}
+
 function prInfo(pr) {
 	return ghJson([
 		"pr",
@@ -887,15 +989,26 @@ function main(argv) {
 			change: { type: "string" },
 			rules: { type: "string" },
 			notes: { type: "string" },
+			review: { type: "string" },
 		},
 	});
 	const [command, prArg, stageArg] = positionals;
 	const pr = Number(prArg);
 	if (!command || !Number.isInteger(pr) || pr <= 0) {
 		console.error(
-			"usage: pr-ledger.mjs show|record|covers|ready|copilot-next <PR> [...] (see the header of this file)",
+			"usage: pr-ledger.mjs show|record|covers|ready|copilot-next|threads <PR> [...] (see the header of this file)",
 		);
 		return 2;
+	}
+	if (command === "threads") {
+		const review =
+			values.review === undefined ? undefined : Number(values.review);
+		if (review !== undefined && !(Number.isInteger(review) && review > 0)) {
+			console.error("--review needs a review ID");
+			return 2;
+		}
+		console.log(JSON.stringify(readThreads(pr, review), null, 2));
+		return 0;
 	}
 	const { ledger } = readLedger(pr);
 
