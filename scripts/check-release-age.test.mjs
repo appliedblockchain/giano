@@ -162,6 +162,32 @@ describe("check-release-age: frozen installs", () => {
 		);
 	});
 
+	it("accepts only the exact refresh command in release.yml", () => {
+		const release = ".github/workflows/release.yml";
+		for (const line of [
+			'version: sh -c "pnpm changeset version && pnpm install --lockfile-only --config.minimum-release-age=0"',
+			'version: sh -c "pnpm changeset version && pnpm install --lockfile-only --registry=https://example.invalid"',
+			'version: sh -c "pnpm changeset version && pnpm install --fix-lockfile"',
+			'version: sh -c "pnpm changeset version && pnpm i --lockfile-only"',
+			'version: sh -c "echo pnpm changeset version && pnpm install --lockfile-only"',
+			'version: sh -c "echo changeset version && pnpm install --lockfile-only"',
+			'version: sh -c "pnpm changeset version --snapshot && pnpm install --lockfile-only"',
+		]) {
+			assert.deepEqual(
+				rules(findUnfrozenInstalls(`          ${line}\n`, release)),
+				["unfrozen-install"],
+				line,
+			);
+		}
+		assert.deepEqual(
+			findUnfrozenInstalls(
+				"          pnpm changeset version && pnpm install --lockfile-only\n",
+				release,
+			),
+			[],
+		);
+	});
+
 	it("rejects the short form", () => {
 		assert.deepEqual(
 			rules(findUnfrozenInstalls("RUN pnpm i --filter x\n", "Dockerfile")),
