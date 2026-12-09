@@ -363,11 +363,18 @@ export function createApi() {
 			const user = store.user(id);
 			if (!user.migration) throw new HttpError(404, "no move in progress");
 			const done = await giano.completeImport(user.migration.importId);
-			// From now on the user transacts through Giano, sponsored by the tenant.
-			await allowSponsoredContracts(user.address);
+			// Giano bound the passkey: record it before anything else can fail, so the page shows the
+			// Giano wallet. Completion is idempotent, so a retry after a failure above is safe.
 			store.updateUser(id, (u) => {
-				if (u.migration) u.migration.completedAt = new Date().toISOString();
+				if (u.migration) u.migration.completedAt ??= new Date().toISOString();
 			});
+			// From now on the user transacts through Giano, sponsored by the tenant. Best effort: the
+			// move is done either way, and the allowlist is updated again at start and whenever an escrow opens.
+			await allowSponsoredContracts(user.address).catch((error: Error) =>
+				console.error(
+					`[escrow] could not update the tenant's sponsorship allowlist: ${error.message}`,
+				),
+			);
 			return done;
 		},
 	};
