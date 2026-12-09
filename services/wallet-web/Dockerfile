@@ -7,7 +7,7 @@
 # the start-up script renders /config.json and the server block from GIANO_* variables, so exactly
 # envsubst and jq are copied in from the nginx -dev image and the script uses nothing else.
 
-FROM dhi.io/node:24-alpine3.23-dev@sha256:93960e52ba08d91ed90a09d26c112752fa6b1ee64e5471716923d125c61c509f AS build
+FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
 RUN corepack enable
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./

@@ -30,7 +30,7 @@ ENV CGO_ENABLED=0
 RUN go install -trimpath github.com/evanw/esbuild/cmd/esbuild@v0.25.4 \
  && /go/bin/esbuild --version
 
-FROM dhi.io/node:24-alpine3.23-dev@sha256:93960e52ba08d91ed90a09d26c112752fa6b1ee64e5471716923d125c61c509f AS build
+FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
 RUN corepack enable
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
@@ -70,7 +70,7 @@ RUN pnpm --filter @appliedblockchain/giano-contracts build:ts \
  && rm -rf /repo/node_modules/.pnpm/typescript@* /repo/node_modules/.pnpm/@typescript+* \
    /repo/node_modules/.pnpm/@esbuild+*
 
-FROM dhi.io/node:24-alpine3.23@sha256:ea44fbd46a8e11a9ffb9b2bd5c6e4722fa507fb86fef0ee8d92a020ce7c850a5
+FROM dhi.io/node:26-alpine3.23@sha256:d4b4f027e4dee26945c063042686fe57c522340a1fa5f08f9ab7453954ac22f5
 # The whole tree, so pnpm's symlinks into node_modules/.pnpm stay internally consistent, apart
 # from the links to the removed TypeScript. The pnpm store itself lives outside /repo and is left
 # behind here.
