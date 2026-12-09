@@ -14,9 +14,10 @@
 // security-scan and release-integrity checks run on GitHub (openspec slim-local-ci).
 //
 // The `full` jobs (image builds and E2E, the slow ones) are selected by the files changed since the
-// last green run on this branch: the nearest first-parent commit since the merge base whose tree
-// has a passing stamp, or the merge base when there is none. A fix pushed after a green run then
-// rebuilds no image it does not touch. --full selects them by the branch's changes, like the rest.
+// last green run on this branch (the nearest first-parent commit since the merge base whose tree
+// has a passing stamp, or the merge base when there is none) that the branch itself changes, so a
+// merge of the base brings none. A fix pushed after a green run then rebuilds no image it does
+// not touch. --full selects them by the branch's changes, like the rest.
 //
 // Before any job runs, the preflight checks what the selected jobs need (tools and their pinned
 // versions, a reachable Docker, registry logins, free ports, node_modules matching the lockfile,
@@ -983,8 +984,10 @@ export async function main(argv, deps = {}) {
 		printErr(`local CI: ${err.message}`);
 		return 2;
 	}
-	// The image builds and E2E go by the changes since the last green run, unless --full.
+	// The image builds and E2E go by the changes since the last green run, unless --full. Only the
+	// branch's own: a merge of the base brings files that the base's CI already tested.
 	const green = opts.full ? null : lastGreen(root, common, change.mergeBase);
+	const own = new Set(change.files);
 	const sinceGreen = green
 		? (
 				tryGit(root, [
@@ -996,7 +999,7 @@ export async function main(argv, deps = {}) {
 				]) ?? ""
 			)
 				.split("\n")
-				.filter(Boolean)
+				.filter((f) => f && own.has(f))
 		: change.files;
 	const selection = selectJobs(jobs, {
 		files: change.files,

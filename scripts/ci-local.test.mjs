@@ -743,6 +743,16 @@ test("after a green run, a fix that does not touch an image skips its build; --f
 		true,
 	);
 
+	// A merge of main since the green run selects nothing that only main changed.
+	git(repo, "switch", "-q", "main");
+	commitFile(repo, "a/from-main.txt", "main\n");
+	git(repo, "push", "-q", "origin", "main");
+	git(repo, "switch", "-q", "feature");
+	git(repo, "merge", "-q", "--no-edit", "main");
+	const merged = await runMain(repo, [], { jobs });
+	assert.equal(merged.code, 0, merged.err);
+	assert.doesNotMatch(merged.out, /pass\s+image-a/);
+
 	// A change under the image's paths since the green run selects it again.
 	commitFile(repo, "a/y.txt", "y\n");
 	const touched = await runMain(repo, [], { jobs });
