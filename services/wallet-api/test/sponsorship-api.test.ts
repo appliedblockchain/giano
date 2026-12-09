@@ -17,6 +17,7 @@ import {
 	onTestFinished,
 } from "vitest";
 import {
+	chainRelayPolicy,
 	paymasterTenants,
 	sponsorshipDecisions,
 	sponsorshipReservations,
@@ -962,6 +963,57 @@ describe("availability", () => {
 			)?.detail,
 		).toBe("paymaster read failed");
 		expect(JSON.stringify(body)).not.toContain("chain unreachable");
+	});
+
+	it("reserves and signs nothing while the chain's relay policy would refuse the operation", async () => {
+		const session = await newSession(`chain-policy-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		const [stored] = await ctx.db
+			.select()
+			.from(chainRelayPolicy)
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		assert(stored, "the test chain's policy was seeded at boot");
+		// a hand edit the relay refuses in every deployment class
+		await ctx.db
+			.update(chainRelayPolicy)
+			.set({ policy: { maxCallGas: 5 } })
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		try {
+			for (const method of [
+				"pm_getPaymasterStubData",
+				"pm_getPaymasterData",
+			] as const) {
+				const body = await rpc(
+					session.token,
+					method,
+					candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+				);
+				expect(body.result).toBeUndefined();
+				expect(body.error?.data?.reason).toBe("temporarily-unavailable");
+				expect(body.error?.data?.ruleResults).toEqual([
+					expect.objectContaining({ rule: "chain-policy", passed: false }),
+				]);
+				// the caller is not told how the deployment is configured
+				expect(JSON.stringify(body)).not.toMatch(
+					/maxCallGas|GIANO_CHAINS|USEROP_/,
+				);
+			}
+			expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+		} finally {
+			await ctx.db
+				.update(chainRelayPolicy)
+				.set({ policy: stored.policy })
+				.where(eq(chainRelayPolicy.chainId, 31337));
+		}
+
+		// fixed: sponsored again on the next decision
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.result?.paymaster).toBeTruthy();
 	});
 });
 

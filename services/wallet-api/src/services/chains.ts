@@ -6,6 +6,7 @@ import { createPublicClient, http, type PublicClient } from "viem";
 import type { AppConfig, ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { type BundlerService, createBundlerService } from "./bundler.js";
+import type { ChainPolicyService } from "./chain-policy.js";
 import type {
 	ChainProbeRecord,
 	ChainVerificationRecord,
@@ -125,6 +126,11 @@ export type BuildChainRegistryOptions = {
 	) => Parameters<typeof createSponsorshipService>[0]["onDecision"];
 	/** Receives the raw errors behind sponsorship outages; see `SponsorshipServiceOptions.log`. */
 	log?: Parameters<typeof createSponsorshipService>[0]["log"];
+	/**
+	 * Each chain's relay policy, so sponsorship refuses what the relay would refuse under
+	 * `chain-policy` before it reserves or signs; see `SponsorshipServiceOptions.chainPolicy`.
+	 */
+	chainPolicies?: Pick<ChainPolicyService, "resolveFor">;
 };
 
 export function buildChainRegistry(
@@ -139,6 +145,7 @@ export function buildChainRegistry(
 		paymasterReader,
 		onDecision,
 		log,
+		chainPolicies,
 	} = options;
 
 	const entries = new Map<number, ChainServices>();
@@ -189,6 +196,9 @@ export function buildChainRegistry(
 				isEmergencyStopped: () => config.SPONSORSHIP_EMERGENCY_STOP,
 				onDecision: onDecision?.(descriptor.chainId),
 				log,
+				chainPolicy: chainPolicies
+					? () => chainPolicies.resolveFor(descriptor)
+					: undefined,
 			});
 		}
 

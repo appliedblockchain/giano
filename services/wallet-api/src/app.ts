@@ -204,6 +204,14 @@ export async function buildApp({
 	const signer = config.SPONSORSHIP_ENABLED
 		? createSigner(config, hsmSignerAdapter)
 		: undefined;
+	// Each chain's relay policy lives in the database (openspec chain-relay-policy-console). Built
+	// here so that sponsorship refuses what the relay would refuse under `chain-policy`; it is seeded
+	// below, before the relay can take an operation.
+	const chainPolicies = createChainPolicyService({
+		db,
+		chains: config.CHAINS,
+		production: config.GIANO_DEPLOYMENT_CLASS === "production",
+	});
 	const registry: ChainRegistry = buildChainRegistry({
 		config,
 		db,
@@ -211,6 +219,7 @@ export async function buildApp({
 		fetchImpl,
 		signer,
 		paymasterReader,
+		chainPolicies,
 		log: app.log,
 		onDecision: (chainId) => (event) => {
 			// Slugs, not uuids, as metric labels: bounded cardinality and readable on a dashboard.
@@ -310,15 +319,9 @@ export async function buildApp({
 		challenges,
 		registry,
 	});
-	// Each chain's relay policy lives in the database (openspec chain-relay-policy-console). A chain
-	// without one is seeded with safe defaults before the relay can take an operation; a database
-	// error here stops the boot, because a relay must not run without its policy. Every chain's
-	// remaining problems are logged at error level.
-	const chainPolicies = createChainPolicyService({
-		db,
-		chains: config.CHAINS,
-		production: config.GIANO_DEPLOYMENT_CLASS === "production",
-	});
+	// A chain without a relay policy is seeded with safe defaults before the relay can take an
+	// operation; a database error here stops the boot, because a relay must not run without its
+	// policy. Every chain's remaining problems are logged at error level.
 	if (seedChainPolicies) await chainPolicies.seed(app.log);
 
 	// One relay pipeline behind two doors: the REST endpoint and the JSON-RPC bundler facade

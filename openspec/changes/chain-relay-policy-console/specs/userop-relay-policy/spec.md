@@ -29,6 +29,13 @@ For each field, the chain descriptor's `walletApi.policy` SHALL win, then the ma
 - **WHEN** chain 8453's descriptor sets `allowedPaymasters` and the stored policy sets a different list
 - **THEN** the relay applies the descriptor's list, and the platform API reports the field as overridden by `GIANO_CHAINS`
 
+### Requirement: Sponsorship refuses what the chain's policy would refuse
+When a chain's policy has a problem that would refuse an operation carrying a paymaster under `chain-policy`, the sponsorship service SHALL refuse every request for that chain, stub or data, as `temporarily-unavailable` under the rule `chain-policy`, before it reserves or signs anything. The refusal SHALL carry a fixed detail that does not name the deployment's configuration.
+
+#### Scenario: A hand-edited row
+- **WHEN** chain 31337's stored policy does not parse and a funded tenant asks for paymaster data
+- **THEN** the request is refused as `temporarily-unavailable` under `chain-policy`, and no reservation is made
+
 ## MODIFIED Requirements
 
 ### Requirement: Fee caps are meaningful on every served chain

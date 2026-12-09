@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Address, Hex } from "viem";
 import type { Db } from "../db/index.js";
 import { sponsorshipDecisions, tenantSponsorship } from "../db/schema.js";
+import type { ResolvedChainPolicy } from "./chain-policy.js";
 import {
 	computeUserOpHash,
 	encodePaymasterAndData,
@@ -106,6 +107,14 @@ export type SponsorshipServiceOptions = {
 	/** Flips issuance off immediately, without a restart. The first response to a suspected compromise. */
 	isEmergencyStopped: () => boolean;
 	/**
+	 * The chain's relay policy as the relay applies it (chain-policy.ts), read for each decision. When
+	 * it has a problem, the relay refuses every sponsored operation on the chain under `chain-policy`,
+	 * so nothing is reserved or signed for one. Without it, the check is skipped.
+	 */
+	chainPolicy?: () => Promise<
+		Pick<ResolvedChainPolicy, "problems" | "paymasterProblems">
+	>;
+	/**
 	 * Receives the raw error behind a "temporarily-unavailable" refusal. The refusal itself carries
 	 * only a fixed detail string: an internal error message can name hosts, RPC URLs or signer
 	 * internals, and the refusal reaches the API client and the tenant's decision log.
@@ -139,11 +148,16 @@ const CHAIN_SCOPED_REASONS: ReadonlySet<SponsorshipRefusalReason> = new Set([
 	"tenant-in-deficit",
 ]);
 
+/** How often a chain's relay-policy problem is logged at error level, as the relay does. */
+const CHAIN_POLICY_LOG_INTERVAL_MS = 5 * 60_000;
+
 export function createSponsorshipService(
 	options: SponsorshipServiceOptions,
 ): SponsorshipService {
 	const { db, chainId, paymaster, ledger, signer } = options;
 	const now = options.now ?? (() => Date.now());
+	/** When a chain-policy refusal was last logged at error level (once per interval). */
+	let chainPolicyLoggedAt: number | undefined;
 
 	async function getConfig(
 		tenantId: string,
@@ -254,6 +268,48 @@ export function createSponsorshipService(
 						},
 					],
 				});
+			}
+
+			// The chain's relay policy next: when it is broken, or undecided in production, the relay
+			// refuses every sponsored operation on the chain under `chain-policy`. Signing one would hold
+			// a reservation against the tenant's balance until its TTL ran out, for an operation that can
+			// never be relayed. Every sponsored operation carries a paymaster, so the problems that
+			// refuse only those count too. The platform fixes this, not the tenant: an outage to it.
+			// The problems name env vars, GIANO_CHAINS paths and validation errors, so they go to the
+			// server log, at error level at most once per interval, and the refusal carries a fixed
+			// detail, as the relay's does.
+			if (options.chainPolicy) {
+				const { problems, paymasterProblems } = await options.chainPolicy();
+				const chainProblems = [...problems, ...paymasterProblems];
+				if (chainProblems.length > 0) {
+					const at = Date.now();
+					if (
+						chainPolicyLoggedAt === undefined ||
+						at - chainPolicyLoggedAt >= CHAIN_POLICY_LOG_INTERVAL_MS
+					) {
+						chainPolicyLoggedAt = at;
+						options.log?.error(
+							{ chainId, problems: chainProblems.join("; ") },
+							"sponsorship refused: the chain's relay policy has a problem",
+						);
+					}
+					return refuse({
+						session,
+						method,
+						sender: candidate.sender,
+						reason: "temporarily-unavailable",
+						message:
+							"sponsorship is temporarily unavailable: this chain's relay policy is not usable",
+						ruleResults: [
+							{
+								rule: "chain-policy",
+								passed: false,
+								detail:
+									"this chain's relay policy is not usable, so its sponsored operations are refused. The operator has been told",
+							},
+						],
+					});
+				}
 			}
 
 			// Anything read from the chain can fail, and a chain read failing is an outage — never a

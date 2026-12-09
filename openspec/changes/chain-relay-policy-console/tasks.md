@@ -32,6 +32,7 @@
 - [x] 6.1 wallet-api: seed, precedence, production and non-production undecided fields, broken row, API validation and versioning, relay applying an edit.
 - [x] 6.2 paymaster-admin: form conversion.
 - [x] 6.3 README "Relay policy", `specs/MULTICHAIN_SPECS.md` §9.5, `deploy/docker-compose.reference.yml`.
+- [x] 6.4 Sponsorship refuses, before reserving or signing, a request the chain's policy would refuse under `chain-policy` (D4).
 
 ## 7. Archive
 
