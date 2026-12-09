@@ -544,8 +544,8 @@ const WEBAUTHN_AUTH = [
 const CI_ASSERTION = {
 	publicKey: {
 		prefix: 4,
-		x: 0xccfe4b964a95af006a41b2e4c2e2e97d7426804ff6d976d83ec08b8071bd0e98n,
-		y: 0x94f7e191c80ac744305cbcddb843021d299f25eb2e4dec2f05973d2cc95b8ac9n,
+		x: "0xccfe4b964a95af006a41b2e4c2e2e97d7426804ff6d976d83ec08b8071bd0e98",
+		y: "0x94f7e191c80ac744305cbcddb843021d299f25eb2e4dec2f05973d2cc95b8ac9",
 	},
 	challenge:
 		"0x45e5f8a0c5c479242055ec52cbf8fc8f88aa315848cc610f8d2b82dd8d558536",
@@ -565,12 +565,14 @@ const CI_ASSERTION = {
 } as const;
 
 describe("parseDerSignature", () => {
+	// ox 1 takes the coordinates as 32-byte hex strings.
+	const hex32 = (n: bigint) => `0x${n.toString(16).padStart(64, "0")}` as const;
 	const verifies = (r: bigint, s: bigint) =>
 		WebAuthnP256.verify({
 			challenge: CI_ASSERTION.challenge,
 			metadata: CI_ASSERTION.metadata,
 			publicKey: CI_ASSERTION.publicKey,
-			signature: { r, s },
+			signature: { r: hex32(r), s: hex32(s) },
 		});
 
 	it("decodes a 31-byte r that ox misreads, into a signature that verifies", () => {

@@ -514,6 +514,12 @@ export function parseDerSignature(der: Uint8Array): { r: bigint; s: bigint } {
 	return { r, s: s > P256_N / 2n ? P256_N - s : s };
 }
 
+/** `r` and `s` of a 64-byte signature; ox 1 returns them as 32-byte hex strings. */
+function fromSignatureHex(signature: Hex): { r: bigint; s: bigint } {
+	const { r, s } = Signature.fromHex(signature);
+	return { r: BigInt(r), s: BigInt(s) };
+}
+
 /**
  * ABI-encodes a passkey signature as webauthn-sol's `WebAuthnAuth`. When the authenticator's
  * assertion (`raw`) is available, `r` and `s` are decoded from its DER bytes rather than taken from
@@ -534,7 +540,7 @@ export function toWebAuthnSignature({
 		?.signature;
 	const { r, s } = der
 		? parseDerSignature(new Uint8Array(der))
-		: Signature.fromHex(signature);
+		: fromSignatureHex(signature);
 	return encodeAbiParameters(
 		[
 			{
