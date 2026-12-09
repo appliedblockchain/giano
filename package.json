@@ -32,5 +32,5 @@
 		"typescript": "7.0.2",
 		"yaml": "2.9.1"
 	},
-	"packageManager": "pnpm@12.17.0+sha256.6d776e285187f9e334d8826cc5a88e82e41606345f196a5a93f4403bd332553e"
+	"packageManager": "pnpm@12.25.1+sha256.afbe1c8fc39c80df66d6ae92fb7454ef4849b51396dbdc0d21fd9c09680d6369"
 }
