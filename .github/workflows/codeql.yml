@@ -5,11 +5,13 @@ name: CodeQL
 # fails on a new high or critical security alert. CodeQL does not support Solidity: ci.yml, job
 # "Solidity static analysis (Slither)", covers the contracts. A dismissed alert needs a
 # register entry with tool `codeql` (security/README.md). The weekly security scan (openspec task
-# 3.5, not added yet) will report any dismissal without one. No paths filter, so the check reports
-# on every pull request.
+# 3.5, not added yet) will report any dismissal without one. No paths filter. Drafts skip it
+# (openspec pr-pipeline-guardrails, D4): it reports on every non-draft PR, on `ci:full` drafts and on main.
 
 on:
   pull_request:
+    # Not `labeled`: the pipeline adds labels, and each would start a run that cancels the real one.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
@@ -26,6 +28,7 @@ concurrency:
 jobs:
   analyze:
     name: CodeQL analysis (${{ matrix.language }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-26.04
     permissions:
       contents: read
