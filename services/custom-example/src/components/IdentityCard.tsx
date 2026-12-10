@@ -18,9 +18,10 @@ export function IdentityCard() {
 		recordViolation,
 		isChainDisabled,
 	} = useDemo();
+	// The failure lab's unserved probe chain is not one of the wallet's chains: leave it out.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: registryVersion bumps when the registry gains a chain; registry.list() alone is not reactive
 	const chains = useMemo(
-		() => registry.list(),
+		() => registry.list().filter((chain) => !chain.probe),
 		[registry, state.registryVersion],
 	);
 	/** Mismatches already reported, keyed by chain + the exact account pair, so a later, different mismatch is reported again. */

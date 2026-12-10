@@ -210,9 +210,8 @@ export function HomeTab() {
 					exposes, provokes every failure path on purpose, and keeps a
 					persistent record of what happened. For developers, each card names
 					the SDK calls it uses and folds the raw payloads behind{" "}
-					<i>Technical details</i>. The full write-up is in{" "}
-					<code>specs/DEMO-REQUIREMENTS.md</code> and{" "}
-					<code>specs/DEMO-SPECS.md</code>.
+					<i>Technical details</i>. Every outcome is kept in the ledger on the
+					Ledger tab, and can be exported for a bug report.
 				</Text>
 			</Stack>
 		</Stack>

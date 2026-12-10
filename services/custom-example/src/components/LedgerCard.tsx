@@ -16,7 +16,12 @@ import {
 	LuTrash2,
 } from "react-icons/lu";
 import { CONNECTOR_VERSION } from "../config";
-import { formatDuration, formatTime, shortHex, toJson } from "../lib/format";
+import {
+	formatDateTime,
+	formatDuration,
+	shortHex,
+	toJson,
+} from "../lib/format";
 import { exportLedger, LEDGER_CAP, type LedgerEntry } from "../lib/ledger";
 import { useDemo } from "../state/store";
 import { EntryDetails, EntryStatusText, Mono, SectionCard } from "./primitives";
@@ -182,7 +187,7 @@ export function LedgerCard() {
 														<LuChevronRight />
 													)}
 												</IconButton>
-												<Mono muted>{formatTime(entry.at)}</Mono>
+												<Mono muted>{formatDateTime(entry.at)}</Mono>
 											</HStack>
 										</Table.Cell>
 										<Table.Cell>{entry.section}</Table.Cell>
@@ -233,11 +238,11 @@ export function LedgerCard() {
 			)}
 			<Text fontSize="xs" color="fg.muted">
 				Export includes the runtime configuration, the connector version and the
-				user agent, so an entry is reportable as-is.{" "}
-				{toJson(
-					config.chains.map((chain) => chain.chainId),
-					0,
-				)}
+				user agent, so an entry is reportable as-is. Configured chains:{" "}
+				{config.chains
+					.map((chain) => `${chain.name} (${chain.chainId})`)
+					.join(", ")}
+				.
 			</Text>
 		</SectionCard>
 	);
@@ -272,7 +277,7 @@ export function EventsCard() {
 				<Stack gap="1" data-testid="events">
 					{events.map((event) => (
 						<HStack key={event.id} gap="3" flexWrap="wrap">
-							<Mono muted>{formatTime(event.at)}</Mono>
+							<Mono muted>{formatDateTime(event.at)}</Mono>
 							<Mono muted>{event.chainId}</Mono>
 							<Text fontSize="sm" fontWeight="medium">
 								{event.event}
