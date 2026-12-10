@@ -1993,6 +1993,39 @@ describe("request routing & events", () => {
 		);
 	});
 
+	it("rethrows a failed fee read instead of pricing an EIP-1559 chain at the gas price", async () => {
+		const methods: string[] = [];
+		const { provider } = buildProvider(mock.authenticator, {
+			transportOptions: {
+				onRequest: (method: string) => {
+					methods.push(method);
+					// connect reads no block; the fee estimate's block read fails, as a rate-limited
+					// RPC would (a non-retried code, so viem does not retry it)
+					if (method === "eth_getBlockByNumber")
+						throw Object.assign(new Error("block read failed"), {
+							code: -32000,
+						});
+				},
+			},
+		});
+		await connect(provider);
+		await expect(
+			provider.request({
+				method: "eth_prepareUserOperation",
+				params: [
+					[
+						{
+							to: "0x1111111111111111111111111111111111111111",
+							value: 0n,
+							data: "0x",
+						},
+					],
+				] as never,
+			}),
+		).rejects.toThrow(/block read failed/);
+		expect(methods).not.toContain("eth_gasPrice");
+	});
+
 	it("does not estimate fees for a request that carries both", async () => {
 		const estimateFeesPerGas = vi.fn(async () => {
 			throw new Error("fee estimate unavailable");

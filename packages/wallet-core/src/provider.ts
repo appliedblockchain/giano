@@ -14,6 +14,7 @@ import {
 	concatHex,
 	createPublicClient,
 	type EIP1193Provider,
+	Eip1559FeesNotSupportedError,
 	type ExactPartial,
 	type Hash,
 	type Hex,
@@ -320,7 +321,11 @@ export const createGianoProvider = (
 				const { maxFeePerGas, maxPriorityFeePerGas } =
 					await readClient.estimateFeesPerGas();
 				return { maxFeePerGas, maxPriorityFeePerGas };
-			} catch {
+			} catch (error) {
+				// Only a chain without EIP-1559 fees falls back. Any other failure (a rate-limited or
+				// failed block read) is rethrown: on an EIP-1559 chain the legacy price as the
+				// priority fee would trip the relay's max-priority-fee cap, where a retry would pass.
+				if (!(error instanceof Eip1559FeesNotSupportedError)) throw error;
 				// A chain without EIP-1559 fees: both fields are the legacy gas price. The bundler sends
 				// a legacy transaction at maxFeePerGas, and the EntryPoint pays back maxFeePerGas only
 				// when the two are equal (otherwise min(maxFee, basefee + priority), about the gas
