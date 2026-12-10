@@ -1203,6 +1203,45 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		}
 	});
 
+	it("a dismissed claim's late answer leaves a newer claim's polling alone", async () => {
+		const h = harness({ session: null });
+		const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
+		const filled = () =>
+			Object.assign(new Error("filled"), {
+				code: "pending-already-filled",
+				status: 409,
+			});
+		let answerFirst: (error: Error) => void = () => undefined;
+		claim
+			.mockImplementationOnce(
+				() =>
+					new Promise((_resolve, reject) => {
+						answerFirst = reject;
+					}),
+			)
+			.mockRejectedValue(filled());
+		const submit = (code: string) => {
+			h.controller.startClaimOnThisDevice(code);
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "claim"; step: "input" }
+				>
+			).submit();
+		};
+		submit("AB3D9KFM");
+		await settle(() => claim.mock.calls.length === 1);
+		h.controller.dismissFlow();
+		submit("ZX7Q2WPL");
+		await settle(() => claim.mock.calls.some(([code]) => code === "ZX7Q2WPL"));
+		// The first flow's answer arrives now: it must not stop the second flow's timer.
+		answerFirst(filled());
+		const before = claim.mock.calls.length;
+		await settle(() => claim.mock.calls.length > before + 1);
+		expect(claim.mock.calls.at(-1)?.[0]).toBe("ZX7Q2WPL");
+		h.controller.destroy();
+	});
+
 	it("stops waiting when the flow is dismissed", async () => {
 		const h = harness({ session: null });
 		const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
@@ -2835,6 +2874,74 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		).toEqual(["cred-b"]);
 		h.controller.startRepairOwners();
 		expect(h.controller.flow).toBeNull();
+	});
+
+	it("reads the registry again before each addition: a passkey removed while the plan was shown is not added back", async () => {
+		const h = harness({ chains: divergentChains() });
+		await h.controller.load();
+		expect(h.controller.state.repair?.steps).toHaveLength(2);
+		// Another device removes passkey B while the plan is on screen.
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockResolvedValue([
+			credentialA,
+			{
+				...credentialA,
+				credentialId: "cred-b",
+				name: "Old phone",
+				publicKeyX: keyB.x,
+				publicKeyY: keyB.y,
+				removedAt: "2026-02-01T00:00:00Z",
+			},
+		]);
+		h.controller.startRepairOwners();
+		await settle(flowIs(h, "repair", "confirm"));
+		const confirm = () =>
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "repair"; step: "confirm" }
+			>;
+		confirm().acknowledge(true);
+		confirm().approve();
+		await settle(flowIs(h, "repair", "done"));
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "repair"; step: "done" }
+		>;
+		expect(done.ok).toBe(false);
+		expect(
+			done.results[0].chains.find((row) => row.chainId === 31338),
+		).toMatchObject({
+			state: "failed",
+			detail: expect.stringContaining("removed"),
+		});
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+		expect(h.api.recordOwnerEvent).not.toHaveBeenCalled();
+	});
+
+	it("adds nothing for a passkey when the registry cannot be read again", async () => {
+		const h = harness({ chains: divergentChains() });
+		await h.controller.load();
+		(h.api.listCredentials as ReturnType<typeof vi.fn>).mockRejectedValue(
+			new Error("network"),
+		);
+		h.controller.startRepairOwners();
+		await settle(flowIs(h, "repair", "confirm"));
+		const confirm = () =>
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "repair"; step: "confirm" }
+			>;
+		confirm().acknowledge(true);
+		confirm().approve();
+		await settle(flowIs(h, "repair", "done"));
+		expect(
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "repair"; step: "done" }
+				>
+			).ok,
+		).toBe(false);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
 	});
 
 	it("blocks a network where the signed-in passkey is not an owner itself", async () => {

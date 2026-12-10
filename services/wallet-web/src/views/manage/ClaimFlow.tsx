@@ -114,6 +114,8 @@ export function ClaimFlow({
 	}
 
 	if (flow.step === "approved") {
+		// The other device saves the passkey once one network confirms, even if another failed, and
+		// this device is not told which: it names no network and points to the other device's list.
 		return (
 			<FlowShell title="This device was added">
 				<p data-testid="manage-claim-approved">
@@ -125,9 +127,10 @@ export function ClaimFlow({
 							<b className="url">{flow.walletAddress}</b>
 						</>
 					) : null}
-					. It works on the networks where the wallet is deployed, which your
-					other device lists. To use it, choose <b>Continue with passkey</b> in
-					the app, or <b>Sign in with passkey</b> here.
+					. It works only on the networks where your other device added it,
+					which that device lists; on any other network, it is not an owner yet.
+					To use it, choose <b>Continue with passkey</b> in the app, or{" "}
+					<b>Sign in with passkey</b> here.
 				</p>
 				<div className="actions">
 					<button

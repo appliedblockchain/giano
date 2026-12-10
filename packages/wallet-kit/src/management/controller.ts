@@ -1612,6 +1612,33 @@ export function createManagementController({
 		emit();
 	}
 
+	/**
+	 * Throws when the registry now shows the passkey with these owner bytes as removed, or cannot
+	 * be read. The repair calls it right before each addition; the error fails that network.
+	 */
+	async function assertPasskeyNotRemoved(ownerBytes: Hex) {
+		let rows: RegistryCredential[];
+		try {
+			rows = await api.listCredentials();
+		} catch {
+			throw new Error(
+				"the wallet's passkey list could not be checked, so this passkey was not added",
+			);
+		}
+		const wanted = ownerBytes.toLowerCase();
+		const row = rows.find(
+			(credential) =>
+				publicKeyOwnerBytes(
+					credential.publicKeyX,
+					credential.publicKeyY,
+				).toLowerCase() === wanted,
+		);
+		if (row?.removedAt)
+			throw new Error(
+				"this passkey was removed from the wallet after the plan was shown, so it is not added back",
+			);
+	}
+
 	async function approveRepair(generation: number, plan: RepairPlan) {
 		if (!me || generation !== flowGeneration) return;
 		const wallet = me.walletAddress;
@@ -1657,6 +1684,12 @@ export function createManagementController({
 							step.owner.ownerBytes.toLowerCase(),
 					);
 					if (listed) return null;
+					// The plan's registry state is from the last load. Another device may have removed
+					// this passkey while the plan was on screen, so the registry is read again right
+					// before signing: a removed passkey is never added back, and a registry that
+					// cannot be read adds nothing.
+					if (step.owner.kind === "passkey")
+						await assertPasskeyNotRemoved(step.owner.ownerBytes);
 					if (step.owner.kind === "passkey" && step.owner.publicKey)
 						return encodeAddOwnerPublicKey(
 							step.owner.publicKey.x,
@@ -1934,6 +1967,10 @@ export function createManagementController({
 		code: string,
 		walletAddress: Hex | null,
 	) {
+		// The timer is the controller's, shared by every flow. A deposit that lands after its flow
+		// was dismissed starts nothing, and an obsolete tick returns without touching the timer:
+		// it may be a newer flow's by then.
+		if (generation !== flowGeneration) return;
 		stopPolling();
 		let delay = pollIntervalMs;
 		let expiredAt: number | null = null;
@@ -1949,12 +1986,12 @@ export function createManagementController({
 			setFlowIf(generation, { type: "claim", step, walletAddress });
 		};
 		const tick = async () => {
-			if (generation !== flowGeneration) return stopPolling();
+			if (generation !== flowGeneration) return;
 			try {
 				await api.claimPendingAddition(code);
 				// Open again cannot happen once filled; treat it as still waiting.
 			} catch (err) {
-				if (generation !== flowGeneration) return stopPolling();
+				if (generation !== flowGeneration) return;
 				const apiCode = (err as { code?: unknown }).code;
 				if (apiCode === "pending-consumed") return settle("approved");
 				if (apiCode === "pending-declined") return settle("declined");
@@ -1980,6 +2017,7 @@ export function createManagementController({
 				}
 				// pending-already-filled is "still waiting"; a network failure or a 429 retries later.
 			}
+			if (generation !== flowGeneration) return;
 			next();
 		};
 		next();
