@@ -40,7 +40,7 @@ Every integration runs in two browser contexts: the dApp's own origin and a Wall
 _Avoid_: Embedded mode (the retired 0.x model, where the dApp was the wallet)
 
 **Wallet Origin**:
-The dedicated web origin of one Tenant. Every passkey prompt, signature, consent and Wallet Management action happens there, in a popup.
+The dedicated web origin of one Tenant. Every passkey prompt, signature, consent and Wallet Management action happens there. A dApp opens it in a popup. Wallet Management, invite links and pairing links can also open it as a page of its own.
 _Avoid_: Wallet domain, Wallet (too vague)
 
 ### Packages
@@ -84,7 +84,7 @@ The demo dApp, `services/custom-example`. Run it to see Giano working.
 _Avoid_: Example app, Demo (too vague), dApp Fixture (the end-to-end test page)
 
 **devnet**:
-A local anvil chain state with Giano's contracts already deployed at their Deterministic Addresses. `e2e/devnet` generates the state, and `services/devnet` packages it as an image. The E2E Stack runs on it; local development deploys onto an empty anvil instead.
+Local anvil chain states with Giano's contracts already deployed at their Deterministic Addresses, one each for chains 31337, 31338 and 31339. `e2e/devnet` generates them, and `services/devnet` packages the 31337 state as an image. The E2E Stack and `deploy/docker-compose.infrastructure.yml` load them; `deploy/docker-compose.dev.yml` deploys onto an empty anvil instead.
 _Avoid_: Local chain, Anvil (the tool), dev (that is an Environment)
 
 **paymaster-admin**:
@@ -106,7 +106,7 @@ wallet-api's routes for one Tenant, authorised by a Tenant Admin Key.
 _Avoid_: Tenant API, Platform API (that is for Platform Admins)
 
 **Allowed dApp Origins**:
-The dApp origins that a Tenant's Wallet Origin accepts requests from. The Wallet Origin app enforces its own configured list. wallet-api also stores a list per Tenant, but nothing reads it yet. An empty list refuses all; `*` allows all, for development only.
+The dApp origins that a Tenant's Wallet Origin accepts requests from. Platform Admins set them on the Tenant in wallet-api. The Stock Wallet reads them from wallet-api's `/v1/tenant-config` and enforces them in the browser; wallet-api itself does not enforce them. An empty list, or a tenant config that fails to load, refuses all. wallet-api stores only exact origins; only a BYO Wallet that sets its own list can use `*` to allow all, for development only.
 _Avoid_: CORS Origins (a separate list), Whitelist
 
 **CORS Origins**:
@@ -118,37 +118,37 @@ The origins where wallet-api accepts a Ceremony for a Tenant, usually just the W
 _Avoid_: Related Origins (other domains, published for the browser), Allowed dApp Origins
 
 **Open Registration**:
-A Tenant setting. When it is on, any user can register a Passkey. When it is off, registration needs the Tenant Admin Key, so the Tenant authorises each new user.
+A Tenant setting. When it is on, any new user can register a Passkey. When it is off, every Ceremony start, sign-in included, needs the Tenant Admin Key, so the Tenant's backend authorises each user.
 _Avoid_: Public sign-up, Self-registration
 
 **Related Origins**:
 Other domains that the browser lets use a Tenant's Passkeys, through the WebAuthn feature Related Origin Requests. The Tenant Admin Key sets them, and wallet-api publishes them. wallet-api does not yet accept a Ceremony from them.
-_Avoid_: ROR origins, Allowed dApp Origins (those can only send requests), Expected Origins (where wallet-api accepts a Ceremony)
+_Avoid_: ROR origins (the code's name, `ror_origins`; not in prose), Allowed dApp Origins (those can only send requests), Expected Origins (where wallet-api accepts a Ceremony)
 
 **Relay Policy**:
-A Tenant's limits on the User Operations the Relay accepts: gas and fee caps, rate limit, and allowed targets and paymasters per chain. Platform Admins edit it.
-_Avoid_: Sponsorship policy (paymaster-admin's label for it), Policy (too vague)
+The limits on the User Operations the Relay accepts: gas and fee caps, a rate limit, and allowed targets and paymasters. Each Served Chain has its own Relay Policy; deployment variables can override its fields. A Tenant's own policy replaces the chain's values field by field. Platform Admins edit both.
+_Avoid_: Sponsorship policy (paymaster-admin's label for a Tenant's own policy), Policy (too vague)
 
 **Tenant**:
-One customer of a Giano deployment. It has exactly one Wallet Origin and one RP ID, equal to the Wallet Origin's host. These never change; a Tenant that needs a new origin is a new Tenant. It also has Tenant Admin Keys and a Tenant Balance.
+One customer of a Giano deployment. It has exactly one Wallet Origin and one RP ID, equal to the Wallet Origin's host. These never change; a Tenant that needs a new origin is a new Tenant. It also has a Tenant Balance, and Tenant Admin Keys: at least one when Open Registration is off.
 _Avoid_: Client, Customer app, Application, Organisation
 
 **Tenant Admin Key**:
 A Tenant's own credential for the Admin API. With it the Tenant manages its Sponsorship Rules, Transaction Mappings and Related Origins, and can end its users' Wallet Sessions. It never authorises platform work.
-_Avoid_: Admin key (too vague), API key
+_Avoid_: Admin key, API key (the code and its messages use both; too vague in prose)
 
 **Tenant State**:
 `active`, `suspended` or `deleted`. Only an active Tenant serves traffic. Suspending is reversible; the Tenant Balance stays on chain and the Ledger keeps recording it. Only a suspended Tenant with no funds can be deleted, and deleting is permanent.
-_Avoid_: Disabled (that is the on-chain flag), Paused (that is the Paymaster), Tenant status
+_Avoid_: Disabled (that is the on-chain flag), Paused (that is the Paymaster), Tenant status (the code's column name, `status`; not in prose)
 
 **Transaction Mapping**:
 An ERC-7730 descriptor a Tenant publishes for one of its contracts, so the Consent Screen can describe calls to it in plain words.
-_Avoid_: Tx mapping, ABI mapping
+_Avoid_: Tx mapping (the code's route name, `tx-mappings`; not in prose), ABI mapping
 
 ### Accounts
 
 **Account Factory**:
-The contract that creates each Smart Account, `GianoSmartWalletFactory`. The address depends only on the Owners and a nonce, so it is known before the account exists.
+The contract that creates each Smart Account, `GianoSmartWalletFactory`. The address depends on the Owners, a nonce, the factory's own address and the Implementation, so it is known before the account exists.
 _Avoid_: Factory (too vague), Deployer (that is the Canonical Deployer)
 
 **Address Identity**:
@@ -199,7 +199,7 @@ _Avoid_: Relayer, Submitter, Timelock executor (a separate thing)
 
 **Relay**:
 The wallet-api step that checks a signed User Operation against the Relay Policy, records it, and only then sends it to the bundler.
-_Avoid_: User Operation Relay, Policied relay, Policy gate
+_Avoid_: User Operation Relay (the code's name, `UseropRelay`; not in prose), Policied relay, Policy gate
 
 **User Operation**:
 The ERC-4337 equivalent of a transaction. The Wallet Origin turns each transaction request into one.
@@ -212,7 +212,7 @@ Giano's paymaster contract. It checks each sponsorship approval, records the Ten
 _Avoid_: Paymaster service (that is the Sponsorship Service)
 
 **Sponsorship**:
-Giano pays a User Operation's gas from a Tenant Balance, only for operations the Tenant's Sponsorship Rules allow.
+Giano pays a User Operation's gas from a Tenant Balance. It does so only for operations the Tenant's Sponsorship Rules allow, and only when the Tenant is registered and enabled on that chain's Paymaster.
 _Avoid_: Gasless (the user's view, not the mechanism), Gas subsidy
 
 **Sponsorship Approval**:
@@ -220,11 +220,11 @@ The Sponsorship Signer's signature that lets the Paymaster sponsor one User Oper
 _Avoid_: Authorisation (the code's name for it), Paymaster signature
 
 **Sponsorship Rules**:
-A Tenant's per-chain sponsorship settings: on or off, a cost cap per operation, and an allowlist of contracts and functions. Deny by default; only the Tenant Admin Key can write them. Wallet Management operations need no allowlist entry, up to a cost cap that Giano sets, but only while sponsorship is on for that chain and its allowlist is not empty. A Tenant can turn that off or lower the cap, but cannot raise it.
+A Tenant's per-chain sponsorship settings: on or off, a cost cap per operation, and an allowlist of contracts and functions. Deny by default; only the Tenant Admin Key can write them. Wallet Management operations need no allowlist entry, up to a cost cap that Giano sets, but only while sponsorship is on for that chain and at least one of its rules is still active (rules can expire). A Tenant can turn that off or lower the cap, but cannot raise it.
 _Avoid_: Sponsorship policy, Sponsorship config, Policy (too vague), Wallet-Management Sponsorship
 
 **Sponsorship Service**:
-wallet-api's ERC-7677 endpoint. It checks the Sponsorship Rules, sets funds aside, and has the Sponsorship Signer approve the User Operation.
+wallet-api's ERC-7677 endpoint. It checks the Sponsorship Rules, that the Tenant is registered and enabled on the chain's Paymaster, and that the chain's Relay Policy is usable. Then it sets funds aside and has the Sponsorship Signer approve the User Operation.
 _Avoid_: Paymaster service, Paymaster API
 
 **Sponsorship Signer**:
@@ -258,7 +258,7 @@ A fixed fee per sponsored User Operation, paid into the Treasury. Each chain's P
 _Avoid_: Service fee, Margin
 
 **Reservation**:
-Funds the Ledger sets aside when a Sponsorship Approval is signed. Released when the operation settles or the approval expires.
+Funds the Ledger sets aside just before a Sponsorship Approval is signed. Released when the operation settles or signing fails. Otherwise it expires after its own time limit, which is always longer than the approval's window.
 _Avoid_: Hold, Lock, In-flight reservation (the Paymaster's own hold during one bundle)
 
 **Settlement**:
@@ -282,7 +282,7 @@ The Platform Fees collected and not yet withdrawn.
 _Avoid_: Fees balance, Revenue
 
 **Watcher**:
-The wallet-api process, one per chain, that reads Paymaster events into the Ledger and settles Reservations.
+The wallet-api loop, one per chain, that reads Paymaster events into the Ledger and settles Reservations. Only one wallet-api replica runs a chain's loop at a time.
 _Avoid_: Indexer, Listener
 
 **Withdrawal Address**:
@@ -296,7 +296,7 @@ The key that holds every Timelocked Role, role admin included, during Provisioni
 _Avoid_: Bootstrap operator, Bootstrap admin (the first Platform Admins of a deployment)
 
 **Handoff**:
-Giving the Timelocked Roles to the Timelock and removing them from the Bootstrap Key, role admin last.
+Giving the Timelocked Roles to the Timelock and removing them from every other holder. The Bootstrap Key gives up role admin last.
 _Avoid_: Transfer, Migration
 
 **Immediate Role**:
@@ -334,11 +334,11 @@ The command-line check of a chain's whole Giano deployment: contract code, Stake
 _Avoid_: Health check, Verifier
 
 **Drift**:
-A difference between wallet-api's records and the Paymaster on one chain. paymaster-admin shows it in Health as a warning, and the Doctor reports it when given wallet-api's address.
+A difference between wallet-api's records and the Paymaster on one chain. paymaster-admin shows it in Health as a warning. The Doctor checks it when given wallet-api's address and a Platform Admin session token; drift in the deployment's own records fails the run.
 _Avoid_: Mismatch, Desync
 
 **Health**:
-The verdict on one chain's deployment: `ok`, `warn` or `fail` for each check. paymaster-admin and the Doctor give the same verdicts for the checks they share.
+The verdict on one chain's deployment: `ok`, `warn` or `fail` for each check. paymaster-admin and the Doctor give the same verdicts for the checks they share, except Drift.
 _Avoid_: Status (too vague), `/healthz` (that is wallet-api's liveness route)
 
 **Platform Admin**:
@@ -368,7 +368,7 @@ A frozen contract build. Deployments always use a Contract Release, never a fres
 _Avoid_: Release (too vague), Contract version
 
 **Deployment Class**:
-`development`, `testnet` or `production`: how strict one wallet-api deployment must be. `GIANO_DEPLOYMENT_CLASS` sets it. `production` requires the Sponsorship Signer to be in an HSM.
+`development`, `testnet` or `production`: how strict one wallet-api deployment must be. `GIANO_DEPLOYMENT_CLASS` sets it. `production` requires the Sponsorship Signer to be in an HSM, unless a self-hosted `reference` install runs wallet-api in a TEE (`GIANO_KEY_CUSTODY=tee`).
 _Avoid_: Network Class (that is per chain), Environment (that names the copy)
 
 **Deployment Record**:
@@ -426,11 +426,11 @@ The mock Tenants that show the two ways to integrate. One uses the Stock Wallet:
 _Avoid_: Test tenants, Fixture tenants, Mock companies
 
 **E2E Stack**:
-The Local Stack for end-to-end tests and demos, `deploy/docker-compose.e2e.yml`, with the tests and the apps that run on the host in `e2e/`. It runs two Tenants, `stock` and `byo`, against one wallet-api and two devnet chains.
-_Avoid_: Local Stack (any local Compose setup), Stack (that is a set of PRs)
+The Local Stack for end-to-end tests and demos, `deploy/docker-compose.e2e.yml`, with the tests and the apps that run on the host in `e2e/`. It runs two Tenants, `stock` and `byo`, against one wallet-api and three devnet chains: Devnet A and Devnet B on plain anvil, and Devnet SD behind Silent Data's gateway.
+_Avoid_: Local Stack (the wider group it belongs to), Stack (that is a set of PRs)
 
 **Local Stack**:
-Any Docker Compose setup of Giano on a developer machine or in CI, such as the E2E Stack. Only a Local Stack may load Tenant fixtures.
+A Docker Compose setup of Giano on a developer machine or in CI whose Environment wallet-api treats as local: `e2e`, `local-infra`, `local-dev` or `local-sepolia`. The E2E Stack is one; the `reference` setup is not. Only a Local Stack may load Tenant fixtures.
 _Avoid_: Local environment, Stack (that is a set of PRs)
 
 **OpenSpec Change**:
