@@ -388,7 +388,7 @@ One running copy of Giano's services: `dev`, `stg` or `prd` on AWS, `reference` 
 _Avoid_: Stage, Network Class (that is per chain), devnet (that is a chain)
 
 **Key Ceremony**:
-The ABIP-8 procedure in which DevOps creates a sensitive key on a clean machine and records only its public address.
+The ABIP-8 procedure in which DevOps creates a production key with `multichain-keygen` on a clean, dedicated VM. The key goes straight into the secret store; the ceremony record holds its public address, never the private key. It applies to every key that can move mainnet value or hold a privileged role.
 _Avoid_: Key generation (too vague), Ceremony (alone, that is WebAuthn)
 
 **Network Class**:
@@ -410,7 +410,7 @@ _Avoid_: Supported chain, Enabled chain, Default chain (retired)
 ### Engineering
 
 **ABIP**:
-An Applied Blockchain Improvement Proposal: a company-wide engineering rule that Giano applies, such as ABIP-8 for key generation.
+An Applied Blockchain Improvement Proposal. Once adopted, it is a company-wide engineering rule that Giano applies, such as ABIP-8 for key generation.
 _Avoid_: Policy (too vague), Standard
 
 **Changeset**:
@@ -442,7 +442,7 @@ A chain of pull requests, each built on the one below. `gh stack` manages it, an
 _Avoid_: Dependent PRs, PR chain, E2E Stack (the test setup)
 
 **Ticket Code**:
-The code of a ticket in the Giano Notion tickets database, such as `G10`. It goes in the PR title.
+The prefix of a ticket's name in the Giano Notion tickets database, such as `G10` or `PS-1`. It goes in the PR title. Not every ticket has one.
 _Avoid_: Ticket number, Ticket ID
 
 **wallet-byo**:
