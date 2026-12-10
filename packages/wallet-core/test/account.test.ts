@@ -644,7 +644,10 @@ describe("parseDerSignature", () => {
 			i < 4096 && (i < 256 || shortR === 0 || shortS === 0);
 			i++
 		) {
-			const { r, s } = P256.sign({ payload: keccak256(toHex(i)), privateKey });
+			// ox 1 returns r and s as hex.
+			const signed = P256.sign({ payload: keccak256(toHex(i)), privateKey });
+			const r = BigInt(signed.r);
+			const s = BigInt(signed.s);
 			if (r < 2n ** 248n) shortR++;
 			if (s < 2n ** 248n) shortS++;
 			// The low s as signed, and its high twin n - s (always 33 bytes with the sign byte).
@@ -676,7 +679,7 @@ describe("passkey signatures against webauthn-sol's checks", () => {
 	it("every sign() over many random hashes passes WebAuthn.verify(requireUV: true)", async () => {
 		const { owner, rawId } = await createWebAuthnOwner(mock.authenticator);
 		const { x, y } = mock.authenticator.getPublicKeyXY(rawId);
-		const publicKey = { prefix: 4, x: BigInt(x), y: BigInt(y) } as const;
+		const publicKey = { prefix: 4, x, y } as const;
 		const type = '"type":"webauthn.get"';
 
 		// The mock signs with WebCrypto: a random nonce and no low-s, like a real authenticator.
@@ -717,7 +720,10 @@ describe("passkey signatures against webauthn-sol's checks", () => {
 				P256.verify({
 					payload: message,
 					publicKey,
-					signature: { r: auth.r, s: auth.s },
+					signature: {
+						r: numberToHex(auth.r, { size: 32 }),
+						s: numberToHex(auth.s, { size: 32 }),
+					},
 				}),
 				`P-256 verify for ${detail}`,
 			).toBe(true);

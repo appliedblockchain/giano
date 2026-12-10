@@ -116,6 +116,10 @@ export function createMockTransport(options: MockClientOptions = {}) {
 				return `0x${TEST_CHAIN_ID.toString(16)}`;
 			case "eth_gasPrice":
 				return "0x3b9aca00"; // 1 gwei
+			// Answered as a real RPC does: viem 2.58 estimates the priority fee alongside the block read,
+			// and without this it falls back to eth_gasPrice itself.
+			case "eth_maxPriorityFeePerGas":
+				return "0x3b9aca00"; // 1 gwei
 			case "eth_getBlockByNumber":
 				return {
 					number: "0x1",
