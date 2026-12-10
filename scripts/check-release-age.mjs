@@ -94,13 +94,33 @@ export function checkWorkspace(text, file) {
 	return errs;
 }
 
-/** `pnpm install` (or `pnpm i`) without --frozen-lockfile, outside comments. */
+/** The one place a lockfile is regenerated: the version PR's `changeset version` step in the release workflow. */
+const LOCKFILE_REFRESH_FILE = ".github/workflows/release.yml";
+
+/**
+ * The exact refresh command: `pnpm changeset version && pnpm install --lockfile-only`, as a whole command (at the start
+ * of the line, after a quote or after the action's `version:` key), with no other flag on the install.
+ */
+const REFRESH_PREFIX =
+	/(?:^\s*|["']|\bversion:\s+)pnpm\s+changeset\s+version\s+&&\s+$/;
+
+/**
+ * `pnpm install` (or `pnpm i`) without --frozen-lockfile, outside comments. The one exception is
+ * `pnpm install --lockfile-only`, exactly, chained after `pnpm changeset version` in release.yml: it resolves nothing
+ * new (the version bump only rewrites `workspace:` ranges) and installs nothing, and the lockfile it writes is checked
+ * against the policy by the frozen install every job runs on the version PR. Any other flag on it fails the check.
+ */
 export function findUnfrozenInstalls(text, file) {
 	const errs = [];
 	text.split("\n").forEach((line, i) => {
 		const code = line.trimStart().startsWith("#") ? "" : line;
 		for (const m of code.matchAll(/\bpnpm\s+(install|i)\b([^;&|\n]*)/g)) {
-			if (!/--frozen-lockfile\b/.test(m[2])) {
+			const refresh =
+				file === LOCKFILE_REFRESH_FILE &&
+				m[1] === "install" &&
+				m[2].trim().replace(/["']$/, "") === "--lockfile-only" &&
+				REFRESH_PREFIX.test(code.slice(0, m.index));
+			if (!/--frozen-lockfile\b/.test(m[2]) && !refresh) {
 				errs.push({
 					file,
 					line: i + 1,

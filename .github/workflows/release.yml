@@ -75,6 +75,12 @@ jobs:
         # is what merging that PR leaves behind — it publishes instead.
         uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
+          # `changeset version` bumps the workspace: ranges in the manifests but leaves
+          # pnpm-lock.yaml alone, which would fail every `--frozen-lockfile` install on the version
+          # PR. The action commits the whole working tree, so the refreshed lockfile lands with it.
+          # The one unfrozen install ABIP-6 allows, see docs/abip-compliance.md. Double quotes: the action
+          # runs this with @actions/exec, which splits the string itself and honours only those.
+          version: sh -c "pnpm changeset version && pnpm install --lockfile-only"
           publish: pnpm changeset publish
           title: "chore: version packages"
           commit: "chore: version packages"
