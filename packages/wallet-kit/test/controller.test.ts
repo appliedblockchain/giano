@@ -15,6 +15,7 @@ import { getAddress, type Hex, pad } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { ensureAccount } from "../src/management/apply-owner-change";
 import {
+	CLAIM_EXPIRED_GRACE_MS,
 	createManagementController,
 	type ManagementFlow,
 	type OwnerRow,
@@ -1124,6 +1125,83 @@ describe("the claim flow (WM-19, WM-23)", () => {
 			h.controller.destroy();
 		},
 	);
+
+	it("keeps checking after the code expired, and turns to approved when the other device still binds it", async () => {
+		localStorage.removeItem("giano:passkey-on-device");
+		const h = harness({ session: null });
+		const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
+		const expired = Object.assign(new Error("expired"), {
+			code: "pending-expired",
+			status: 409,
+		});
+		// The slot reads as expired, then the authorising device's late bind consumes it.
+		claim
+			.mockRejectedValueOnce(expired)
+			.mockRejectedValueOnce(expired)
+			.mockRejectedValue(
+				Object.assign(new Error("consumed"), {
+					code: "pending-consumed",
+					status: 409,
+				}),
+			);
+		const steps: string[] = [];
+		h.controller.subscribe(() => {
+			const step = (h.controller.flow as { step?: string } | null)?.step;
+			if (step && steps.at(-1) !== step) steps.push(step);
+		});
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "approved"));
+		expect(steps).toContain("expired");
+		expect(steps.indexOf("expired")).toBeLessThan(steps.indexOf("approved"));
+		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
+		localStorage.removeItem("giano:passkey-on-device");
+		h.controller.destroy();
+	});
+
+	it("stops checking once the grace period after expiry has passed", async () => {
+		const h = harness({ session: null });
+		const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
+		claim.mockRejectedValue(
+			Object.assign(new Error("expired"), {
+				code: "pending-expired",
+				status: 409,
+			}),
+		);
+		const start = Date.now();
+		const now = vi.spyOn(Date, "now").mockReturnValue(start);
+		try {
+			h.controller.startClaimOnThisDevice("AB3D9KFM");
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "claim"; step: "input" }
+				>
+			).submit();
+			await settle(flowIs(h, "claim", "expired"));
+			// Still checking within the grace period.
+			const before = claim.mock.calls.length;
+			await settle(() => claim.mock.calls.length > before);
+			now.mockReturnValue(start + CLAIM_EXPIRED_GRACE_MS);
+			// The next answer past the deadline stops the poll (the backoff caps at 75 ms here).
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			const after = claim.mock.calls.length;
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(claim.mock.calls.length).toBe(after);
+			expect(h.controller.flow).toMatchObject({
+				type: "claim",
+				step: "expired",
+			});
+		} finally {
+			now.mockRestore();
+			h.controller.destroy();
+		}
+	});
 
 	it("stops waiting when the flow is dismissed", async () => {
 		const h = harness({ session: null });

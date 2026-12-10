@@ -143,22 +143,42 @@ export function ClaimFlow({
 		);
 	}
 
-	if (flow.step === "declined" || flow.step === "expired") {
+	if (flow.step === "declined") {
 		return (
-			<FlowShell
-				title={
-					flow.step === "declined"
-						? "Declined — nothing was added"
-						: "The code expired — nothing was added"
-				}
-			>
-				<p data-testid={`manage-claim-${flow.step}`}>
-					{flow.step === "declined"
-						? "Your other device declined this passkey, so it was not added to the wallet."
-						: "Your other device did not approve this passkey before the code expired, so it was not added to the wallet."}{" "}
-					The passkey this device created belongs to no wallet: you can delete
-					it from your password manager. To try again, ask your other device for
-					a fresh code.
+			<FlowShell title="Declined — nothing was added">
+				<p data-testid="manage-claim-declined">
+					Your other device declined this passkey, so it was not added to the
+					wallet. The passkey this device created belongs to no wallet: you can
+					delete it from your password manager. To try again, ask your other
+					device for a fresh code.
+				</p>
+				<div className="actions">
+					<button
+						type="button"
+						className="primary"
+						onClick={() => actions.dismissFlow()}
+						data-testid="manage-flow-done"
+					>
+						Done
+					</button>
+				</div>
+			</FlowShell>
+		);
+	}
+
+	if (flow.step === "expired") {
+		// Not final: the other device may have approved just before the deadline and still add this
+		// passkey once the chain confirms. The controller keeps checking, and this screen turns to
+		// "This device was added" if it does.
+		return (
+			<FlowShell title="The code expired">
+				<p data-testid="manage-claim-expired">
+					The code expired before this passkey was added to the wallet. If your
+					other device approved it just as the code expired, it may still be
+					added: this screen keeps checking for a few minutes and says so if it
+					is. Before you delete this passkey from your password manager, check
+					in <b>Manage wallet</b> on your other device that it is not listed as
+					an owner. To try again, ask your other device for a fresh code.
 				</p>
 				<div className="actions">
 					<button

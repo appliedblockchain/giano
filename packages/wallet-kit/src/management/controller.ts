@@ -319,11 +319,13 @@ export type ManagementFlow =
 	  } // now compare on device A; the flow waits here for the other device's decision
 	/** The other device approved: the owner is on-chain and this passkey can sign in. */
 	| { type: "claim"; step: "approved"; walletAddress: Hex | null }
-	/**
-	 * The other device declined, or the code expired before it decided: nothing was added, and the
-	 * passkey this device created belongs to no wallet.
-	 */
+	/** The other device declined: nothing was added, and the passkey this device created belongs to no wallet. */
 	| { type: "claim"; step: "declined"; walletAddress: Hex | null }
+	/**
+	 * The code expired. The other device may have approved just before and still add the passkey
+	 * once the chain confirms (wallet-api binds an expired slot), so the flow keeps checking for
+	 * `CLAIM_EXPIRED_GRACE_MS` and turns to `approved` if it does.
+	 */
 	| { type: "claim"; step: "expired"; walletAddress: Hex | null }
 	| {
 			type: "claim";
@@ -633,6 +635,13 @@ export const FINAL_JOIN_CODES: ReadonlySet<string> = new Set([
 	"pending-consumed",
 	"pending-already-filled",
 ]);
+
+/**
+ * How long a joining device keeps checking after its claim code expired, for an approval made just
+ * before the deadline whose on-chain owner change confirms after it (wallet-api binds an expired
+ * slot). Long enough for the owner change to confirm on every served chain.
+ */
+export const CLAIM_EXPIRED_GRACE_MS: number = 10 * 60_000;
 
 export function createManagementController({
 	runtimes,
@@ -1914,6 +1923,11 @@ export function createManagementController({
 	 * state (filled: still waiting; consumed: approved and saved; declined; expired) without issuing
 	 * a challenge. It shares the per-IP ceremony rate limit, so the interval doubles up to 15 times
 	 * the first; a code it no longer knows stops it.
+	 *
+	 * Expired is not final: a filled slot past its deadline reads as expired, yet the authorising
+	 * device may have approved it just before and still binds it once the chain confirms (wallet-api
+	 * binds an expired slot). So the expired screen shows, and the poll goes on for
+	 * `CLAIM_EXPIRED_GRACE_MS`; a bind meanwhile turns the screen to approved.
 	 */
 	function pollClaim(
 		generation: number,
@@ -1922,11 +1936,12 @@ export function createManagementController({
 	) {
 		stopPolling();
 		let delay = pollIntervalMs;
+		let expiredAt: number | null = null;
 		const next = () => {
 			pollTimer = setTimeout(() => void tick(), delay);
 			delay = Math.min(delay * 2, pollIntervalMs * 15);
 		};
-		const settle = (step: "approved" | "declined" | "expired") => {
+		const settle = (step: "approved" | "declined") => {
 			stopPolling();
 			log(`claim: the other device's decision: ${step}`);
 			// Approved and saved: wallet-api knows this passkey, so the next connect signs in with it.
@@ -1943,7 +1958,21 @@ export function createManagementController({
 				const apiCode = (err as { code?: unknown }).code;
 				if (apiCode === "pending-consumed") return settle("approved");
 				if (apiCode === "pending-declined") return settle("declined");
-				if (apiCode === "pending-expired") return settle("expired");
+				if (apiCode === "pending-expired") {
+					if (expiredAt === null) {
+						expiredAt = Date.now();
+						log("claim: the code expired; still checking for a late approval");
+						setFlowIf(generation, {
+							type: "claim",
+							step: "expired",
+							walletAddress,
+						});
+					}
+					if (Date.now() - expiredAt >= CLAIM_EXPIRED_GRACE_MS) {
+						log("claim: no approval after the code expired");
+						return stopPolling();
+					}
+				}
 				if (apiCode === "pending-unknown") {
 					// Nothing more can be learnt: leave the waiting screen as it is.
 					stopPolling();
