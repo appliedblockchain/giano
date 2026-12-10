@@ -31,6 +31,15 @@ export const originNotAllowed: ExpectedError = (error) =>
  */
 export const userRejected: ExpectedError = (error) => error.code === 4001;
 
+/**
+ * The wallet refused sponsorship before approval and the user closed it: 4001 when the wallet
+ * answers the close, or POPUP_CLOSED when the window was closed before it could answer. Either
+ * way nothing was signed.
+ */
+export const refusedThenClosed: ExpectedError = (error) =>
+	userRejected(error) ||
+	(error.name === "TransportError" && error.code === "POPUP_CLOSED");
+
 /** AA21: the EntryPoint refused a self-paid operation from an account with no balance. */
 export const selfPaidNoFunds: ExpectedError = (error) =>
 	/AA21/.test(error.message);
