@@ -17,6 +17,12 @@ overrides:
   # optional zod peer accepts only zod 3, so pnpm keeps a zod 3 copy for it. 1.2.3 accepts zod 4.
   # Drop this once no parent resolves abitype 1.0.8.
   "abitype@1.0.8": "1.2.3"
+  # GHSA-mrhx-c7xc-m3w5 — wagmi 2.19's Base Account connector brings @coinbase/cdp-sdk 1.62, which
+  # asks for zod ^3.25 and pins abitype 1.0.6 (zod 3 peer). cdp-sdk uses zod only for its policy
+  # schemas (object, literal, enum, discriminatedUnion, string min/max/regex, refine, passthrough),
+  # which behave the same in zod 4. Drop both once cdp-sdk moves to zod 4.
+  "@coinbase/cdp-sdk>zod": "4.6.7"
+  "abitype@1.0.6": "1.2.3"
   # Security floors for transitive deps (dependency audit, 2026-09). Each selector lifts only the
   # vulnerable range of one version line; drop an entry once its parents resolve past it.
   # GHSA-v6h2-p8h4-qcjw, GHSA-f886-m6hf-6m8v, GHSA-3jxr-9vmj-r5cp, GHSA-mh99-v99m-4gvg, GHSA-rgw5-rvv9-x895
@@ -71,7 +77,8 @@ overrides:
   # (testcontainers) asks for glob 10, @fastify/static 10.1.6 for glob 13; only 14.0.2+ is fixed.
   # glob 14 keeps the glob() and sync() exports both parents call, and brings minimatch 11.
   # Remove once @fastify/static is 10.1.9+ (glob ^14) and testcontainers no longer uses archiver 7.
-  "glob@>=9.0.0 <14.0.2": "14.0.3"
+  # GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g (moderate) — fixed in 14.0.6.
+  "glob@>=9.0.0 <14.0.6": "14.0.7"
   # High-severity lines (lowest advisory on each is high).
   # @grpc/grpc-js — dockerode via testcontainers (wallet-api tests)
   "@grpc/grpc-js@>=1.13.0 <1.13.5": "1.14.6"
@@ -82,7 +89,8 @@ overrides:
   "find-my-way@>=9.0.0 <9.7.0": "9.10.0"
   "minimatch@>=5.0.0 <5.1.8": "5.1.9"
   # CVE-2026-140008 (high), fixed in minimatch 11.0.7 — glob 14.0.3 (see the glob entry above)
-  "minimatch@>=11.0.0 <11.0.7": "11.0.8"
+  # GHSA-3924-r96c-gp9w (low) — fixed in 11.0.10.
+  "minimatch@>=11.0.0 <11.0.10": "11.0.10"
   # preact — @coinbase/wallet-sdk via wagmi connectors
   "preact@>=10.0.0 <10.26.10": "10.29.8"
   # socket.io-parser — @metamask/sdk via wagmi connectors

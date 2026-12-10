@@ -478,7 +478,7 @@ services:
   # rather than baked, and needs no dependencies beyond node's builtins.
   # ════════════════════════════════════════════════════════════════════════════════════════
   sponsorship-provisioner:
-    image: node:24-alpine
+    image: node:26-alpine
     restart: "no"
     depends_on:
       wallet-api:

@@ -52,12 +52,12 @@
 		"@appliedblockchain/giano-contracts": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.2",
-		"@vitest/coverage-v8": "4.1.12",
-		"tsdown": "0.23.1",
-		"tsx": "4.19.4",
+		"@types/node": "26.6.11",
+		"@vitest/coverage-v8": "5.1.2",
+		"tsdown": "0.23.8",
+		"tsx": "4.23.15",
 		"typescript": "7.0.2",
-		"viem": "2.57.10",
-		"vitest": "4.1.12"
+		"viem": "2.58.8",
+		"vitest": "5.1.2"
 	}
 }

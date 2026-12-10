@@ -149,6 +149,13 @@ for (const chain of [CHAINS.a, CHAINS.b]) {
 		);
 
 		await page.getByTestId("tab-advanced").click();
+		// The adapters card below is lazy-loaded. When it replaces its skeleton the page grows, and
+		// on a page scrolled to its end Chrome's scroll anchoring moves everything above it: a click
+		// on Prepare at that moment presses one element and releases on another, so no click fires.
+		// Wait for the card before clicking anything on the tab.
+		await expect(
+			page.getByRole("button", { name: "Connect via wagmi", exact: true }),
+		).toBeVisible({ timeout: 15_000 });
 		await openWalletPopup(page, '#raw-userop button:has-text("1 · Prepare")');
 		await expect(latest(page, "raw-userop")).toHaveAttribute(
 			"data-status",

@@ -69,7 +69,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 - **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
-- **Package manager.** pnpm 12.17.0, pinned through `packageManager` with its sha256 in both workspaces. ABIP-6
+- **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in both workspaces. ABIP-6
   requires at least pnpm 10.16, and 10.19 for version-specific exclusions. The pnpm version itself also respects the
   window: pick a release published at least 7 days before the PR that moves the pin.
 
@@ -155,8 +155,8 @@ each project's release page.
 |------|---------|----------|-----------------|--------------------|
 | Slither | 0.11.6 | 2026-07-28 | hash-locked pip requirements; every dependency also at least 7 days old (`uv pip compile --exclude-newer`) | `packages/contracts/requirements-ci.in` and `requirements-ci.txt` |
 | gitleaks | 8.30.1 | 2026-03-21 | sha256 of `gitleaks_8.30.1_linux_x64.tar.gz` | `ci.yml`, job `secret-scan` (`GITLEAKS_VERSION`, `GITLEAKS_SHA256`) |
-| CodeQL (`github/codeql-action`) | 4.39.1 | 2026-10-21 | the commit SHA of the release (`9b3254085494b55a0f7c4c2b3d2d52cc712ce370`), as #246 pins every action; the action downloads its own CodeQL bundle | `codeql.yml` (`init` and `analyze`) |
-| Trivy | 0.76.1 | 2026-10-21 | sha256 of `trivy_0.76.1_Linux-64bit.tar.gz` and `trivy_0.76.1_Linux-ARM64.tar.gz`. Both match the release's checksums file and GitHub's asset digests. | `docker.yml`, job `build`, and `security-scan.yml`, job `images` (`SCAN_TRIVY_VERSION`, `SCAN_TRIVY_SHA256_AMD64`, `SCAN_TRIVY_SHA256_ARM64`) |
+| CodeQL (`github/codeql-action`) | 4.39.5 | 2026-11-24 | the commit SHA of the release (`915412ff23e8b7659517e607487dbeae018f2934`), as #246 pins every action; the action downloads its own CodeQL bundle | `codeql.yml` (`init` and `analyze`) |
+| Trivy | 0.77.0 | 2026-12-01 | sha256 of `trivy_0.77.0_Linux-64bit.tar.gz` and `trivy_0.77.0_Linux-ARM64.tar.gz`. Both match the release's checksums file and GitHub's asset digests. | `docker.yml`, job `build`, and `security-scan.yml`, job `images` (`SCAN_TRIVY_VERSION`, `SCAN_TRIVY_SHA256_AMD64`, `SCAN_TRIVY_SHA256_ARM64`) |
 
 Aderyn 0.6.8 was also in this table. Cyfrin retired Aderyn on 2026-11-13 and withdrew every release
 binary, so CI could no longer install it. Slither is now the only Solidity static analyser (`ci-security-gates`).
@@ -291,7 +291,7 @@ beyond what these images need, and a final stage cannot remove what its base shi
 ### Refreshing a pinned digest
 
 Every `FROM` line keeps the human-readable tag next to the digest, for example
-`dhi.io/node:24-alpine3.23@sha256:…`. To refresh:
+`dhi.io/node:26-alpine3.23@sha256:…`. To refresh:
 
 1. Run `docker buildx imagetools inspect dhi.io/<repo>:<tag>` and take the **index** digest (the top-level `Digest:`
    line), not a per-platform manifest digest.

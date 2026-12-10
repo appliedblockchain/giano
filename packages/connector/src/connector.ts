@@ -55,12 +55,23 @@ export function createGianoConnector({
 			id: "giano",
 			name: "Giano Connector",
 			type: "custom",
-			connect: async () => {
+			// wagmi 2.16+ may ask for each account with its capabilities. Giano reports none, as the
+			// injected connector does for a wallet without EIP-5792 capabilities.
+			connect: async ({
+				withCapabilities,
+			}: {
+				withCapabilities?: boolean | undefined;
+			} = {}) => {
 				const accounts = (await request(
 					"eth_requestAccounts",
 				)) as readonly Address[];
 				const chainId = await connector.getChainId();
-				return { accounts, chainId };
+				return {
+					accounts: (withCapabilities
+						? accounts.map((address) => ({ address, capabilities: {} }))
+						: accounts) as never,
+					chainId,
+				};
 			},
 			disconnect: async () => {
 				await request("wallet_revokePermissions", [{ eth_accounts: [] }]);

@@ -709,7 +709,7 @@ Built and verified. This section is the evidence, plus two discrepancies.
 | The ECR tag is the full 40-character `$GITHUB_SHA`, which is what `infra/versions.json` and `terraform apply -var image_tag=…` consume verbatim | `merge` job |
 | The ECR push is gated on `github.ref == 'refs/heads/main'`, matching what `giano-dev-gha-deploy` trusts (`repo:appliedblockchain/giano:ref:refs/heads/main`) | `merge` job + `infra/iac/github_oidc.vars.tf` |
 | `giano-devnet` and `giano-contracts-deployer` carry `"ecr": ""` and reach GHCR only | `setup` job |
-| AWS access is OIDC — no long-lived keys | `id-token: write` + `aws-actions/configure-aws-credentials@v5` |
+| AWS access is OIDC — no long-lived keys | `id-token: write` + `aws-actions/configure-aws-credentials@v6` |
 
 ### 7.2 Discrepancy 1 — the retention comment is wrong, and the floor may be real
 

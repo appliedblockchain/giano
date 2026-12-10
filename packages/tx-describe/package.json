@@ -40,14 +40,14 @@
 		"prepublishOnly": "pnpm build"
 	},
 	"dependencies": {
-		"@ethereum-sourcify/clear-signing": "0.2.2",
-		"@noble/hashes": "1.8.0",
+		"@ethereum-sourcify/clear-signing": "0.4.1",
+		"@noble/hashes": "2.4.0",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@types/node": "24.19.2",
-		"tsdown": "0.23.1",
+		"@types/node": "26.6.11",
+		"tsdown": "0.23.8",
 		"typescript": "7.0.2",
-		"vitest": "4.1.12"
+		"vitest": "5.1.2"
 	}
 }
