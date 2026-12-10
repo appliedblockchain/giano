@@ -22,12 +22,15 @@ import { ensureAccount, isPaymasterTenantRefusal } from "./apply-owner-change";
  * prompt, which WM-68 forbids.
  */
 /**
- * The pre-flight's answer: the sponsorship answer, or `no-account` when this device could not
- * load the wallet's account, where a retry does not help and signing in again does.
+ * The pre-flight's answer: the sponsorship answer, `no-account` when this device could not load the
+ * wallet's account, where a retry does not help and signing in again does, or `not-deployed` when
+ * the account is deployed on no served chain, where neither helps: the change applies nowhere until
+ * the account is deployed (WM-46).
  */
 export type ManagementPreflight =
 	| SponsorshipPreflight
-	| { state: "no-account" };
+	| { state: "no-account" }
+	| { state: "not-deployed" };
 
 export async function preflightManagement({
 	runtime,
@@ -60,8 +63,8 @@ export async function preflightManagement({
  * The answers are ranked: `session-ended` from any chain first (the session is shared, so nothing
  * can be sent anywhere); then a go-ahead (`sponsored`, or `not-applicable`, where the user pays);
  * then a refusal, the answer the user can act on, over `unavailable` and `no-account` from the
- * other chains; then `unavailable`; then `no-account`, which is also the answer when the account is
- * deployed on no served chain. When every counted chain refuses, the reported refusal is one about
+ * other chains; then `unavailable`; then `no-account`; then `not-deployed`, the answer when the
+ * account is deployed on no served chain. When every counted chain refuses, the reported refusal is one about
  * the tenant's settings over one about a paymaster that has not registered the tenant, as
  * `applyOwnerChange` reports it.
  */
@@ -116,6 +119,6 @@ export async function preflightManagementOnAnyChain({
 		notApplicable ??
 		refusal ??
 		unavailable ??
-		noAccount ?? { state: "no-account" }
+		noAccount ?? { state: "not-deployed" }
 	);
 }

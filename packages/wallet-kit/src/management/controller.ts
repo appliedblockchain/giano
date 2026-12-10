@@ -941,15 +941,18 @@ export function createManagementController({
 
 	/**
 	 * Why a change must stop before any passkey prompt, beyond a refusal: sponsorship could not be
-	 * checked, or this device could not load the wallet's account. Null when the change can go on.
-	 * A session that ended is not here: it signs the user out (`endRefusedSession`).
+	 * checked, this device could not load the wallet's account, or the account is deployed on no
+	 * served chain (WM-46). Null when the change can go on. A session that ended is not here: it
+	 * signs the user out (`endRefusedSession`).
 	 */
 	const preflightStop = (preflight: ManagementPreflight) =>
 		preflight.state === "unavailable"
 			? `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`
 			: preflight.state === "no-account"
 				? "This device could not load your wallet, so nothing was sent and no passkey was used. Sign out, sign in again, then retry."
-				: null;
+				: preflight.state === "not-deployed"
+					? "Your wallet is not deployed on any network yet, so the change could not apply anywhere. Nothing was sent and no passkey was used. Retry once the wallet has been deployed on a network."
+					: null;
 
 	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlow => ({
 		type: "refused",

@@ -1751,13 +1751,17 @@ describe("the second review of the leftovers", () => {
 		const h = harness({
 			chains: {
 				31337: {
-					deployed: false,
+					deployed: true,
 					owners: [bytesA, bytesB],
 					addedOwner: true,
 				},
 			},
 		});
 		await h.controller.load();
+		// The account is deployed, but this device cannot restore it.
+		vi.mocked(h.runtimeFor(31337).provider.request).mockRejectedValue(
+			new Error("restore failed"),
+		);
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
 		const message = (
@@ -1767,6 +1771,27 @@ describe("the second review of the leftovers", () => {
 		expect(message).toMatch(/sign in again/);
 		expect(message).not.toMatch(/could not be checked/);
 		expect(h.runtimeFor(31337).checkSponsorship).not.toHaveBeenCalled();
+	});
+
+	it("says the wallet is not deployed, not to sign in again, when it is deployed on no served chain (WM-46)", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: false, owners: [] },
+				31338: { deployed: false, owners: [] },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "error"));
+		const message = (
+			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+		).message;
+		expect(message).toMatch(/not deployed on any network/);
+		expect(message).not.toMatch(/sign in again/);
+		expect(h.events).not.toContain("preflight:31337");
+		expect(h.events).not.toContain("preflight:31338");
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
 	});
 });
 
