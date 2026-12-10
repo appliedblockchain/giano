@@ -50,9 +50,9 @@ test("default token: load, mint, transfer, and the no-permit path", async ({
 	await expect(minted).toContainText("gas paid by the app");
 	await minted.click();
 	await expect(minted).toContainText("100000000000000000000"); // 100 PE2 in raw units, after the mint
-	await expect(page.getByText(/Balance/).locator("..")).toContainText(
-		"100 PE2",
-	);
+	await expect(
+		page.getByText("Balance", { exact: true }).locator(".."),
+	).toContainText("100 PE2");
 
 	// Transfer 100 PE2 to self: a plain ERC-20 call, sponsored, confirmed; balance unchanged.
 	await page.getByLabel("Action").selectOption("transfer");

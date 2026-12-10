@@ -187,15 +187,15 @@ for (const chain of [CHAINS.a, CHAINS.b]) {
 			"data-status",
 			"ok",
 		);
-		await approve(
-			page,
-			'#raw-userop button:has-text("Call without to/data")',
-			credentials,
-			"Sign",
-		);
+		// Malformed: refused with -32602 before any consent screen (QA-1 bug 2), so there is
+		// nothing to approve.
+		await page
+			.locator('#raw-userop button:has-text("Call without to/data")')
+			.click();
 		await expect(latest(page, "raw-userop")).toHaveAttribute(
 			"data-status",
 			"refused",
+			{ timeout: 15_000 },
 		);
 
 		await page.getByTestId("tab-wallet").click();
@@ -266,9 +266,11 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 		window.open = () => null;
 	});
 	await page.getByTestId("lab-popup").click();
+	// The control waits 6 s, past the click's transient user activation (QA-1 bug 4).
 	await expect(latest(page, "failure-lab")).toHaveAttribute(
 		"data-status",
 		"refused",
+		{ timeout: 15_000 },
 	);
 	await latest(page, "failure-lab").click();
 	await expect(latest(page, "failure-lab")).toContainText("POPUP_BLOCKED");
