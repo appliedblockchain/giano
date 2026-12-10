@@ -163,6 +163,7 @@ console at an arbitrary chain by typing into it.
 | `refreshSeconds` | poll interval; `0` disables polling |
 | `nativeCurrency` | optional, from the chain descriptor: `{ "symbol": "POL", "decimals": 18 }`. Amounts are shown and typed in it. Absent means ETH |
 | `explorerUrl` | optional: e.g. `https://sepolia.basescan.org`. Transaction hashes and addresses link to `<explorerUrl>/tx/<hash>` and `/address/<address>`. Must be `https:`, or `http:` on localhost. Unset, they are shown in full and copyable |
+| `writeGasLimit` | optional, Silent Data only: e.g. `1000000`. Writes use this gas limit and are not simulated, because Silent Data runs unsigned calls from a random address. A refused write then reverts on chain instead of failing before you sign |
 | `addresses` | optional: names for addresses the chain cannot name, `{ "0x…": { "label": "Safe", "kind": "safe" } }`. Shown wherever the address appears; a `safe` also shows its threshold, *Safe · 3 of 5*. A timelock cannot list its role holders, so this is how the console knows which Safe proposes |
 
 `name`, `chainId`, `rpcUrl` and `sponsorshipPaymaster` are the shared fields of the backend chain
@@ -171,7 +172,7 @@ So a deployment running them can hand `GIANO_DEPLOYMENTS` that same value and ha
 chain list instead of three.
 
 In that document the console's own settings sit in its section: `paymasterAdmin.walletRpcUrl`,
-`paymasterAdmin.timelockAddress`, `paymasterAdmin.timelockDelays`, `paymasterAdmin.explorerUrl`, `paymasterAdmin.addresses` and
+`paymasterAdmin.timelockAddress`, `paymasterAdmin.timelockDelays`, `paymasterAdmin.explorerUrl`, `paymasterAdmin.writeGasLimit`, `paymasterAdmin.addresses` and
 `paymasterAdmin.refreshSeconds`. A standalone list may spell
 them flat, as in the table above.
 
@@ -195,7 +196,7 @@ deployment now on screen. Reconnecting is one click.
 either `GIANO_DEPLOYMENTS` (a JSON array — the general form) or the single-deployment shorthand
 `GIANO_CHAIN_ID` / `GIANO_RPC_URL` / `GIANO_PAYMASTER_ADDRESS` / `GIANO_TIMELOCK_ADDRESS` /
 `GIANO_TIMELOCK_DELAYS` (a JSON object, as `timelockDelays`) / `GIANO_EXPLORER_URL` /
-`GIANO_ENVIRONMENT_LABEL` / `GIANO_REFRESH_SECONDS`. `addresses` needs `GIANO_DEPLOYMENTS`.
+`GIANO_ENVIRONMENT_LABEL` / `GIANO_REFRESH_SECONDS` / `GIANO_WRITE_GAS_LIMIT`. `addresses` needs `GIANO_DEPLOYMENTS`.
 
 `GIANO_WALLET_API_UPSTREAM` (e.g. `http://wallet-api:8080`) turns on the platform API (the registry, Admins and sign-in) and gates
 every read: the container proxies `/api/*` to wallet-api on its own origin, drops the browser's

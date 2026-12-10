@@ -45,6 +45,11 @@ if [ -z "${GIANO_DEPLOYMENTS:-}" ]; then
 
   GIANO_DEPLOYMENTS=$(printf '[{"name":"%s","chainId":%s,"rpcUrl":"%s","walletRpcUrl":"%s","sponsorshipPaymaster":"%s","timelockAddress":"%s","timelockDelays":%s,"explorerUrl":"%s","refreshSeconds":%s}]' \
     "$GIANO_ENVIRONMENT_LABEL" "$GIANO_CHAIN_ID" "$GIANO_RPC_URL" "$GIANO_WALLET_RPC_URL" "$GIANO_PAYMASTER_ADDRESS" "$GIANO_TIMELOCK_ADDRESS" "$GIANO_TIMELOCK_DELAYS" "$GIANO_EXPLORER_URL" "$GIANO_REFRESH_SECONDS")
+
+  # Optional. Silent Data only (README, `writeGasLimit`).
+  if [ -n "${GIANO_WRITE_GAS_LIMIT:-}" ]; then
+    GIANO_DEPLOYMENTS=$(printf '%s' "$GIANO_DEPLOYMENTS" | jq -c --arg limit "$GIANO_WRITE_GAS_LIMIT" '.[0].writeGasLimit = $limit')
+  fi
 fi
 
 # Keep the fields the console reads and drop the rest.
@@ -75,6 +80,7 @@ GIANO_DEPLOYMENTS=$(printf '%s' "$GIANO_DEPLOYMENTS" | jq -c '
         timelockAddress: (.paymasterAdmin.timelockAddress // .timelockAddress),
         timelockDelays: (.paymasterAdmin.timelockDelays // .timelockDelays),
         explorerUrl: (.paymasterAdmin.explorerUrl // .explorerUrl),
+        writeGasLimit: (.paymasterAdmin.writeGasLimit // .writeGasLimit),
         addresses: (.paymasterAdmin.addresses // .addresses),
         refreshSeconds: (.paymasterAdmin.refreshSeconds // .refreshSeconds // 15) }
     # Only the optional fields are dropped when empty. Every other field keeps an empty

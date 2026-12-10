@@ -88,6 +88,8 @@ export type Deployment = {
 	 * hash and address links to it; unset — a devnet has none — they are shown in full and copyable.
 	 */
 	explorerUrl?: string;
+	/** Silent Data only: the SDK's `writeGasLimit`. */
+	writeGasLimit?: bigint;
 	/**
 	 * Names for addresses the chain cannot name itself, keyed by lowercase address (openspec D9).
 	 *
@@ -130,6 +132,7 @@ type RawDeployment = {
 	refreshSeconds?: number | string | null;
 	nativeCurrency?: { symbol?: string; decimals?: number };
 	explorerUrl?: string;
+	writeGasLimit?: number | string;
 	addresses?: Record<string, { label?: string; kind?: string }>;
 };
 
@@ -184,6 +187,7 @@ function toDeployment(
 		refreshSeconds,
 		nativeCurrency: toNativeCurrency(raw.nativeCurrency, where),
 		explorerUrl: toExplorerUrl(raw.explorerUrl, where),
+		writeGasLimit: toWriteGasLimit(raw.writeGasLimit, where),
 		addresses: toAddresses(raw.addresses, where),
 	};
 }
@@ -266,6 +270,21 @@ export function toRefreshSeconds(
 			`${where} has a refreshSeconds that is not 0 or a whole number of seconds from 1 to ${MAX_REFRESH_SECONDS}: ${JSON.stringify(raw)}`,
 		);
 	return seconds;
+}
+
+export function toWriteGasLimit(
+	raw: number | string | undefined,
+	where: string,
+): bigint | undefined {
+	if (raw === undefined || raw === "") return undefined;
+	const valid =
+		(typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) ||
+		(typeof raw === "string" && /^[1-9][0-9]*$/.test(raw));
+	if (!valid)
+		throw new Error(
+			`${where} has a writeGasLimit that is not a whole number of gas units above 0: ${JSON.stringify(raw)}`,
+		);
+	return BigInt(raw);
 }
 
 /**

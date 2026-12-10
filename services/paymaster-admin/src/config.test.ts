@@ -4,6 +4,7 @@ import {
 	toExplorerUrl,
 	toRefreshSeconds,
 	toTimelockDelays,
+	toWriteGasLimit,
 } from "./config";
 
 const SAFE = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
@@ -38,6 +39,36 @@ describe("toExplorerUrl with a query or a fragment", () => {
 			"https://basescan.org/?",
 		])
 			expect(() => toExplorerUrl(raw, "d")).toThrow(/query or a fragment/);
+	});
+});
+
+describe("toWriteGasLimit", () => {
+	it("reads a whole number of gas units, as a number or a string of digits", () => {
+		expect(toWriteGasLimit(1_000_000, "d")).toBe(1_000_000n);
+		expect(toWriteGasLimit("2000000", "d")).toBe(2_000_000n);
+	});
+
+	it("leaves writes simulated when absent or empty", () => {
+		expect(toWriteGasLimit(undefined, "d")).toBeUndefined();
+		expect(toWriteGasLimit("", "d")).toBeUndefined();
+	});
+
+	it("refuses anything that is not a whole number above 0", () => {
+		for (const raw of [
+			0,
+			-1,
+			1.5,
+			Number.NaN,
+			2 ** 53,
+			"0",
+			"01",
+			"1e6",
+			" 1",
+			"1_000",
+		])
+			expect(() => toWriteGasLimit(raw, "deployment 1")).toThrow(
+				"deployment 1 has a writeGasLimit that is not a whole number of gas units above 0",
+			);
 	});
 });
 

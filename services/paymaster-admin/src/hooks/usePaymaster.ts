@@ -110,10 +110,12 @@ export function usePaymaster(
 							address: deployment.sponsorshipPaymaster,
 							publicClient,
 							walletClient: wallet?.walletClient,
+							writeGasLimit: deployment.writeGasLimit,
 						})
 					: await GianoPaymasterClient.fromRegistry({
 							publicClient,
 							walletClient: wallet?.walletClient,
+							writeGasLimit: deployment.writeGasLimit,
 						});
 				if (!cancelled) setClient(resolved);
 			} catch (cause) {
@@ -128,7 +130,12 @@ export function usePaymaster(
 		return () => {
 			cancelled = true;
 		};
-	}, [deployment.sponsorshipPaymaster, publicClient, wallet?.walletClient]);
+	}, [
+		deployment.sponsorshipPaymaster,
+		deployment.writeGasLimit,
+		publicClient,
+		wallet?.walletClient,
+	]);
 
 	// A refresh in flight when another is requested would race; the ref lets a later one win.
 	const generation = useRef(0);

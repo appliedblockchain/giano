@@ -36,7 +36,7 @@ import {
 	SignerRequiredError,
 	translateContractError,
 } from "./errors";
-import { withGasHeadroom } from "./gas";
+import { checkWriteGasLimit, prepareWrite } from "./gas";
 import {
 	type BlockRange,
 	DEFAULT_LOG_WINDOW,
@@ -234,6 +234,8 @@ export type TimelockClientConfig = {
 	walletClient?: PaymasterWalletClient;
 	/** As on `GianoPaymasterClient`: the span one log read covers, narrowed on refusal. */
 	logWindow?: bigint;
+	/** As on `GianoPaymasterClient`. */
+	writeGasLimit?: bigint;
 };
 
 export type TimelockOperationsOptions = {
@@ -276,6 +278,7 @@ export class GianoTimelockClient {
 	readonly walletClient?: PaymasterWalletClient;
 
 	private logWindow: bigint;
+	private readonly writeGasLimit?: bigint;
 
 	constructor(config: TimelockClientConfig) {
 		this.address = config.address;
@@ -283,6 +286,8 @@ export class GianoTimelockClient {
 		this.publicClient = config.publicClient;
 		this.walletClient = config.walletClient;
 		this.logWindow = config.logWindow ?? DEFAULT_LOG_WINDOW;
+		checkWriteGasLimit(config.writeGasLimit);
+		this.writeGasLimit = config.writeGasLimit;
 	}
 
 	/** A copy of this client bound to a different (or a newly connected) wallet. */
@@ -293,6 +298,7 @@ export class GianoTimelockClient {
 			publicClient: this.publicClient,
 			walletClient,
 			logWindow: this.logWindow,
+			writeGasLimit: this.writeGasLimit,
 		});
 	}
 
@@ -926,18 +932,20 @@ export class GianoTimelockClient {
 			);
 
 		try {
-			const { request } = await this.publicClient.simulateContract({
-				address: this.address,
-				abi: EXECUTION_ABI,
-				functionName,
-				args,
-				account,
-				value: value || undefined,
-				chain: walletClient.chain ?? this.publicClient.chain,
-			} as never);
-			const hash = await walletClient.writeContract(
-				(await withGasHeadroom(this.publicClient, request)) as never,
+			const request = await prepareWrite(
+				this.publicClient,
+				{
+					address: this.address,
+					abi: EXECUTION_ABI,
+					functionName,
+					args,
+					account,
+					value: value || undefined,
+					chain: walletClient.chain ?? this.publicClient.chain,
+				},
+				this.writeGasLimit,
 			);
+			const hash = await walletClient.writeContract(request as never);
 			return {
 				hash,
 				wait: (confirmations?: number) =>
