@@ -203,6 +203,11 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 				GIANO_ENVIRONMENT: "reference",
 				GIANO_DEPLOYMENT_CLASS: "production",
 				GIANO_KEY_CUSTODY: "tee",
+				// production requires a stated relay policy (G6); this test is about the key only
+				USEROP_ALLOWED_TARGETS: "any",
+				USEROP_ALLOWED_PAYMASTERS: "any",
+				USEROP_MAX_FEE_PER_GAS: "100000000000",
+				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
 			}),
 		);
 		expect(config.SPONSORSHIP_SIGNER_KIND).toBe("local");
