@@ -1,5 +1,7 @@
 # @appliedblockchain/giano-wallet-transport
 
+## 9.0.1
+
 ## 9.0.0
 
 ## 8.0.0
