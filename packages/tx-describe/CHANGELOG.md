@@ -1,5 +1,7 @@
 # @appliedblockchain/giano-tx-describe
 
+## 9.1.0
+
 ## 9.0.1
 
 ### Patch Changes
