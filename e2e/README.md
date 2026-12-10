@@ -241,9 +241,11 @@ catching up on, run it after the lag is down: settlement waits for the watcher.
 
 What a pass shows depends on the path it took. With a default token, the mint goes through the
 tenant's allowlist, so a pass also shows the sponsorship rules allow that token. Without one (stg,
-prd), the 0 ETH send to self is sponsored as wallet management, under platform policy, so a pass
-says nothing about the tenant's allowlist. That path has not yet run against a deployment: dev has a
-default token on both chains.
+prd), the 0 ETH send to self is sponsored as wallet management, under platform policy. It needs no
+rule for any contract, so a pass says nothing about the tenant's allowlist. It still needs the
+tenant set up for sponsorship on that chain: sponsorship switched on, and at least one active rule,
+for any contract. A tenant without both gets `no-sponsorship-config` or `sponsorship-disabled`. That
+path has not yet run against a deployment: dev has a default token on both chains.
 
 ## Where the names live
 
