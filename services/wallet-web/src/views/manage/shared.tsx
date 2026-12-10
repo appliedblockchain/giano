@@ -17,7 +17,7 @@ export function RefusalNotice({
 }: {
 	reason: SponsorshipRefusalReason;
 	message: string;
-	ruleResults?: readonly SponsorshipRuleResult[];
+	ruleResults: readonly SponsorshipRuleResult[];
 }) {
 	const copy = refusalCopy(reason, ruleResults);
 	return (
