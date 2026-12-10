@@ -184,7 +184,7 @@ Viewing, naming, adding and removing a Smart Account's Owners, on the Wallet Ori
 _Avoid_: Account settings, Key management
 
 **Wallet Session**:
-The token wallet-api gives the Wallet Origin after a Ceremony. It ends after 1 hour idle or 24 hours in total. It cannot sign.
+The token wallet-api gives the Wallet Origin after a Ceremony. It ends after 1 hour idle or 24 hours in total by default (`SESSION_IDLE_TIMEOUT_SECONDS`, `SESSION_TTL_SECONDS`). It cannot sign.
 _Avoid_: Session (too vague), Login, Auth token
 
 ### Transactions
