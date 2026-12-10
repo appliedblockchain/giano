@@ -126,7 +126,7 @@ Other domains that the browser lets use a Tenant's Passkeys, through the WebAuth
 _Avoid_: ROR origins (the code's name, `ror_origins`; not in prose), Allowed dApp Origins (those can only send requests), Expected Origins (where wallet-api accepts a Ceremony)
 
 **Relay Policy**:
-The limits on the User Operations the Relay accepts: gas and fee caps, a rate limit, and allowed targets and paymasters. Each Served Chain has its own Relay Policy; deployment variables can override its fields. A Tenant's own policy replaces the chain's values field by field. Platform Admins edit both.
+The limits on the User Operations the Relay accepts: gas and fee caps, allowed targets and paymasters, and a rate limit. Each Served Chain has its own caps and allowlists; deployment variables can override their fields. A Tenant's own policy replaces the chain's values field by field. The rate limit is per Tenant and shared across all chains: a deployment default (`USEROP_RATE_LIMIT_PER_MINUTE`) that a Tenant's policy can override. Platform Admins edit both.
 _Avoid_: Sponsorship policy (paymaster-admin's label for a Tenant's own policy), Policy (too vague)
 
 **Tenant**:
@@ -228,7 +228,7 @@ wallet-api's ERC-7677 endpoint. It checks the Sponsorship Rules, that the Tenant
 _Avoid_: Paymaster service, Paymaster API
 
 **Sponsorship Signer**:
-The key that approves each sponsored User Operation for the Paymaster. It holds no funds and lives in an HSM in production.
+The key that approves each sponsored User Operation for the Paymaster. It holds no funds. In production it lives in an HSM; a self-hosted `reference` install may keep it inside a TEE instead.
 _Avoid_: Paymaster signer, Signing key (too vague)
 
 ### Paymaster funds
