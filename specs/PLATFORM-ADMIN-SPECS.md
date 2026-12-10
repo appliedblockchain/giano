@@ -95,10 +95,10 @@ Delivery, in order:
 
 - **Making a new tenant's wallet origin reachable.** A runtime-created tenant exists in
   `wallet-api` immediately. Its `walletOrigin` still needs DNS, a certificate and a route to a
-  wallet UI. The stock `wallet-web` takes its dApp allowlist and brand from a per-container
-  `config.json` and safely serves one tenant ([`ARCHITECTURE.md`](./ARCHITECTURE.md), *Host-resolved
-  tenant config*). Until that lands, a tenant created at runtime brings its own UI (BYO) or gets
-  its own `wallet-web` task, which is an infra change. H5 removes the redeploy of `wallet-api`; it
+  wallet UI. The stock `wallet-web` reads each tenant's dApp allowlist, brand name and RP ID from
+  wallet-api by host ([`INFRASTRUCTURE.md` §16.4](./INFRASTRUCTURE.md#164-a-host-resolved-tenant-config-endpoint)),
+  so a tenant created at runtime can share the existing `wallet-web` task: it needs a certificate
+  and a route to that task, or brings its own UI (BYO). H5 removes the redeploy of `wallet-api`; it
   does not remove the infra work of serving a new hostname. Stated plainly in the console's create
   dialog.
 - **Tenant self-service** (BR-35's tenant-facing half). Tenants keep their admin key and the

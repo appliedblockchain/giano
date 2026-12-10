@@ -122,10 +122,10 @@ not observable at all with a single tenant.
 
 For the stock-UI shape, one wallet-web task serves every tenant, so adding such a tenant costs a DNS
 record, a certificate and a database row — not another container. What makes *that* safe rather than
-merely functional is [§16.4](#164-a-host-resolved-tenant-config-endpoint), which is a prerequisite of
-the second stock-UI tenant. `byoui` is deliberately not one: it brings its own SPA and therefore its
-own dApp allowlist, so it does not share wallet-web's `/config.json` and does not trip
-[R9](#19-risks-and-open-items). It is the one second tenant this environment can carry today.
+merely functional is [§16.4](#164-a-host-resolved-tenant-config-endpoint): the stock wallet reads each
+tenant's dApp allowlist, brand name and RP ID from wallet-api, by host, so tenants that share the task
+never share a list ([R9](#19-risks-and-open-items), closed). `byoui` is deliberately not a stock-UI
+tenant: it brings its own SPA and its own dApp allowlist, so dev runs both shapes.
 
 ### 2.2 What `dev` is not
 
@@ -157,8 +157,8 @@ nothing in the `dev` workspace values should be mistaken for a production postur
 | D20 | Log shipping | **FireLens / Fluent Bit → Datadog only** | `awslogs` to CloudWatch; dual-ship to both | The stock `aws-for-fluent-bit` image with inline options and no config file to maintain. One CloudWatch group survives — the log router's own stdout — so a broken router is still diagnosable. Dual-shipping would need a Giano-owned router image and a seventh ECR repository to protect logs nobody would read twice. |
 | D15 | Sponsorship signer | **`local` key in ASM, `GIANO_DEPLOYMENT_CLASS=testnet`** | `hsm` | The `hsm` path requires an `HsmSignerAdapter` passed to `buildApp`, which the published image does not wire ([§10.4](#104-the-sponsorship-signer-constraint)). `testnet` is the honest deployment class and it is what makes `local` legal. |
 | D16 | Registry & CI | **ECR + GitHub Actions OIDC** | GHCR with a pull secret | Same-region pulls, no egress, no long-lived AWS credentials and no PAT to rotate. |
-| D17 | Tenant roster | **Two: `example` on the stock UI, `byoui` bringing its own** | One tenant; two stock-UI tenants | The two supported wallet-UI topologies (`DEVELOPER-GUIDE.md` §5.5a) are the thing most likely to be got wrong by an integrator, and only a deployment that runs both proves both. A second *stock-UI* tenant is blocked by [R9](#19-risks-and-open-items) until [§16.4](#164-a-host-resolved-tenant-config-endpoint); a BYO tenant is not, because it serves its own SPA and its own allowlist. It also makes cross-tenant isolation observable, which one tenant cannot. |
-| D18 | Tenant wallet hostnames | **One shared wallet-web; tenants `CNAME` to it, one SNI certificate per tenant host** | One wallet-web container per tenant (`DEVELOPER-GUIDE.md` §5.5) | Onboarding a tenant should cost a DNS record and a certificate, not a container, a task definition, a target group and a listener rule. wallet-web already derives its RP ID from `window.location.hostname` when `GIANO_RP_ID` is unset, and wallet-api resolves tenants per request from `Origin`/`Host` — so the shared path needs no new tenancy concept. It does need [§16.4](#164-a-host-resolved-tenant-config-endpoint) before it is safe: today the dApp allowlist is per *container*, which across tenants would become a union ([R9](#19-risks-and-open-items)). |
+| D17 | Tenant roster | **Two: `example` on the stock UI, `byoui` bringing its own** | One tenant; two stock-UI tenants | The two supported wallet-UI topologies (`DEVELOPER-GUIDE.md` §5.5a) are the thing most likely to be got wrong by an integrator, and only a deployment that runs both proves both. A second *stock-UI* tenant needs only a DNS record, a certificate and a tenant row, because the stock wallet reads each tenant's allowlist from wallet-api ([§16.4](#164-a-host-resolved-tenant-config-endpoint)). It also makes cross-tenant isolation observable, which one tenant cannot. |
+| D18 | Tenant wallet hostnames | **One shared wallet-web; tenants `CNAME` to it, one SNI certificate per tenant host** | One wallet-web container per tenant (`DEVELOPER-GUIDE.md` §5.5) | Onboarding a tenant should cost a DNS record and a certificate, not a container, a task definition, a target group and a listener rule. wallet-api resolves tenants per request from `Origin`/`Host`, and the stock wallet reads its RP ID, dApp allowlist and brand name from wallet-api by `Host` ([§16.4](#164-a-host-resolved-tenant-config-endpoint)) — so the shared path needs no new tenancy concept, and no tenant value is per container. |
 | D19 | No JSON templating | **`jsonencode()` and `aws_iam_policy_document` for every policy** | `templatefile("*.json.tpl", …)` | A `.json.tpl` is unvalidated string interpolation: a missing comma or an unquoted ARN is a runtime failure with no plan-time signal. HCL-native policy construction is type-checked, greppable and refactorable. No `templates/` directory exists in this tree. |
 
 ---
@@ -272,7 +272,7 @@ subgraph VPCX["VPC giano-dev · 10.40.0.0/16 · eu-west-2 · two AZs"]
   end
 
   subgraph PRIVSUB["private subnets — 10.40.32.0/20 (AZ a) · 10.40.48.0/20 (AZ b) — no public IPs, ever"]
-    SWEB["wallet-web · nginx :8080<br/>0.25 vCPU / 512 MB<br/>GIANO_RP_ID unset — one task serves every STOCK-UI tenant host"]
+    SWEB["wallet-web · nginx :8080<br/>0.25 vCPU / 512 MB<br/>tenant values from wallet-api by Host — one task serves every STOCK-UI tenant host"]
     SBYO["wallet-byo · node :8080 · 0.25 / 512<br/>tenant byoui's OWN SPA (e2e/wallet-byo)<br/>esbuilds at container start · proxies /api<br/>bundler via wallet-api /v1/bundler — no /bundler route"]
     SEX["custom-example · nginx :8080<br/>0.25 / 512 — tenant example's dApp"]
     SEX2["custom-example-byoui · nginx :8080<br/>0.25 / 512 — tenant byoui's dApp<br/>same image, GIANO_WALLET_URL differs"]
@@ -338,8 +338,8 @@ flowchart TB
 B1["Browser on wallet.example.dev.giano.appliedblockchain.dev<br/>Host: wallet.example.dev.giano.appliedblockchain.dev<br/>Origin: https://wallet.example.dev.giano.appliedblockchain.dev"]
 B2["Browser on wallet.acme.com<br/>Host: wallet.acme.com<br/>Origin: https://wallet.acme.com"]
 
-NG["wallet-web — ONE nginx task, ONE image, ONE /config.json<br/>GIANO_RP_ID unset, so the SPA takes rpId from window.location.hostname<br/>proxy_set_header Host $host — Host and Origin reach wallet-api untouched"]
-BYO["wallet-byo — tenant byoui's OWN server and SPA<br/>same serving contract, written by the tenant<br/>its allowlist ships WITH it, so R9 cannot reach it"]
+NG["wallet-web — ONE nginx task, ONE image, ONE /config.json with no tenant values<br/>the SPA reads rpId, allowlist and brand name from /api/v1/tenant-config, by Host<br/>proxy_set_header Host $host — Host and Origin reach wallet-api untouched"]
+BYO["wallet-byo — tenant byoui's OWN server and SPA<br/>same serving contract, written by the tenant<br/>its allowlist ships WITH it"]
 
 API["wallet-api — ONE Fastify task<br/>resolves the tenant per request, never per container"]
 
@@ -355,7 +355,7 @@ B3 --> BYO
 NG --> API
 BYO --> API
 
-API -->|"getByOrigin(Origin) for ceremonies, sessions and the userop relay<br/>getByHost(Host) for /.well-known/webauthn"| T1
+API -->|"getByOrigin(Origin) for ceremonies, sessions and the userop relay<br/>getByHost(Host) for /.well-known/webauthn and /v1/tenant-config"| T1
 API -->|"the same two lookups, the other hostname"| T2
 API -->|"and again — wallet-api cannot tell who wrote the SPA"| T3
 
@@ -364,27 +364,24 @@ T1 -.- ISO
 T2 -.- ISO
 T3 -.- ISO
 
-GAP["R9 — applies to the STOCK-UI task only, until §16.4 lands<br/>allowedDappOrigins and the brand name come from /config.json, which is per CONTAINER.<br/>A SECOND stock-UI tenant here would make the SPA enforce the UNION of both allowlists on BOTH<br/>hostnames, so Acme's dApp could complete the popup handshake against example's wallet host.<br/>wallet-api stores allowed_dapp_origins per tenant but reads it nowhere — no server-side backstop.<br/>byoui is unaffected: its allowlist ships with its own SPA, which is why it can be tenant two today.<br/>Fix: a Host-resolved tenant-config endpoint beside /.well-known/webauthn."]
-NG -.-> GAP
 
 classDef browser fill:#eef7ff,stroke:#3b7cb8
 classDef svc fill:#f4f0fb,stroke:#7a5ea8
 classDef row fill:#f0f7ee,stroke:#5a8f4e
-classDef warn fill:#fdf0f0,stroke:#c0504d
 class B1,B2,B3 browser
 class NG,BYO,API svc
 class T1,T2,T3 row
-class GAP warn
 class ISO row
 ```
 
 ### 3.4 What is load-bearing
 
 **The RP ID is the tenant's hostname, never Giano's.** `wallet.dev.giano.appliedblockchain.dev` serves the
-wallet UI but is not a relying party: no passkey is ever created against it. `GIANO_RP_ID` is
-deliberately left **unset** so wallet-web derives its RP ID from the host the browser used —
-`services/wallet-web/src/config.ts` resolves `rpId: raw.rpId || window.location.hostname`, which is
-the mechanism the whole CNAME model rests on. Passkeys bind to
+wallet UI but is not a relying party: no passkey is ever created against it. wallet-web has no RP ID
+setting: the SPA reads the RP ID of the tenant that owns the host the browser used from
+`/api/v1/tenant-config` (wallet-kit's `loadWalletConfig`), which is the mechanism the whole CNAME
+model rests on. On a host that is no tenant it falls back to `window.location.hostname`, and
+wallet-api refuses every ceremony there. Passkeys bind to
 `wallet.example.dev.giano.appliedblockchain.dev`, the tenant's own hostname. Per-tenant `rpId` is irreversible —
 changing it later orphans every passkey created against it. This is the single choice in the whole
 document that cannot be undone by `terraform apply`.
@@ -1479,9 +1476,9 @@ unless the validation `CNAME` is left in place — ACM renews automatically only
 resolves. Tell tenants to leave it.
 
 No new container, task definition, target group or load balancer. That is the whole point of D18,
-and it is why [§16.4](#164-a-host-resolved-tenant-config-endpoint) has to land first: with the
-per-container dApp allowlist that ships today, step 5 would also mean editing every tenant's
-allowlist into one shared list.
+and [§16.4](#164-a-host-resolved-tenant-config-endpoint) is what makes it safe: the tenant row of
+step 5 holds the tenant's dApp allowlist and brand name, and the stock wallet reads them from
+wallet-api by host, so no shared list needs editing.
 
 **A BYO tenant skips steps 1 to 4 entirely.** It serves its own SPA on its own infrastructure, so
 Giano provisions no DNS record, no certificate and no listener rule for it — only step 5, the
@@ -3130,9 +3127,7 @@ rather than Giano's. Nothing in `wallet.dev.giano.appliedblockchain.dev` appears
 
 The two rows are indistinguishable to wallet-api, which is the point: it has no notion of who wrote
 the SPA behind a wallet origin. `byoui` differs only in what answers on its hostname
-([§14.5](#145-wallet-byo)) — and, because its allowlist travels with its own SPA rather than with
-wallet-web's `/config.json`, in being a second tenant that [R9](#19-risks-and-open-items) does not
-block.
+([§14.5](#145-wallet-byo)).
 
 Each tenant needs its own sponsorship rules, so [§9.7](#97-one-shot-tasks)'s `provision-sponsorship`
 runs once per tenant. A tenant with no rules is refused every transaction.
@@ -3160,10 +3155,7 @@ and this task proxies nothing but `/api` and `/.well-known/webauthn`.
 |---|---|
 | `GIANO_CHAINS` | both chain descriptors, below — a **literal**, not a secret: neither entry carries a key |
 | `GIANO_WALLET_API_UPSTREAM` | `http://wallet-api.giano-dev.local:8080` |
-| `GIANO_RP_ID` | **unset** — derived per request from the host the browser used |
-| `GIANO_ALLOWED_DAPP_ORIGINS` | `["https://example.dev.giano.appliedblockchain.dev"]` — only `example` is served here, so this is a set of one, not a union ([R9](#19-risks-and-open-items)) |
 | `GIANO_SPONSORSHIP_MODE` | `service` (the default when no `GIANO_PAYMASTER_ADDRESS` is set) |
-| `GIANO_BRAND_NAME` | `Giano Example` — likewise, one stock-UI tenant means no conflict yet |
 | `GIANO_CSP_CONNECT_SRC` | **unset** — everything the SPA dials is same-origin |
 
 The `GIANO_CHAINS` array:
@@ -3182,16 +3174,11 @@ address ever reaches the browser — R3, R11 closed for both chains at once), `f
 the contracts registry, and `sponsorship` to `'service'`. Supplying any of them explicitly is how a
 future edit re-opens R3/R11 one chain at a time without anyone noticing the other chain still closed.
 
-`GIANO_RP_ID` being unset is load-bearing, not an omission: it is what lets this one task serve every
-tenant hostname ([§3.3](#33-how-one-wallet-ui-serves-many-tenants)). Setting it would pin every
-tenant to one RP ID and break the model.
-
-The two rows flagged for §16.4 are the honest statement of what ships before that endpoint lands:
-`allowedDappOrigins` and the brand name come from `/config.json`, which is per *container*, so two
-tenants sharing this task would get the union of their values rather than their own. Dev has two
-tenants and still avoids that, because only `example` is served here — `byoui` brings its own SPA and
-its own allowlist. The constraint is therefore "one **stock-UI** tenant per wallet-web task", not
-"one tenant per deployment", and it binds the moment a second stock-UI tenant is added.
+No variable sets the RP ID, the dApp allowlist or the brand name. The SPA reads them from
+`/api/v1/tenant-config`, for the tenant that owns the host the browser used
+([§16.4](#164-a-host-resolved-tenant-config-endpoint)). That is what lets this one task serve every
+tenant hostname ([§3.3](#33-how-one-wallet-ui-serves-many-tenants)), each with its own values. For
+`example`, set them on the tenant row in the console.
 
 Neither chain descriptor needs a `bundlerUrl`, and the question R3 asked has its answer: the wallet
 origin *did* dial it directly, in every sponsorship mode — viem's bundler client estimates gas and
@@ -3255,7 +3242,7 @@ Blocked on [§16.5](#165-a-deployable-byo-wallet-reference).
 | `FACTORY_ADDRESS` | the factory from the contracts registry, `getGianoDeployment(chainId).factory` ([§13](#13-chain-prerequisites), the same testnet address on both chains), **required** — unlike `wallet-api`/`wallet-web`, this SPA has no contracts-registry dependency and passes the value straight to `createGianoProvider`; `serve.mjs` refuses to start without it |
 | `SPONSORSHIP_MODE` | `service` — the real sponsorship path, through `/api/v1/paymaster` |
 | `PAYMASTER_ADDRESS` | unset; `service` mode does not use the permissive fixture |
-| `BYO_ALLOWED_DAPP_ORIGINS` | `["https://byoui.dev.giano.appliedblockchain.dev"]` — this tenant's own allowlist, which is why R9 does not reach it |
+| `BYO_ALLOWED_DAPP_ORIGINS` | `["https://byoui.dev.giano.appliedblockchain.dev"]` — this tenant's own allowlist, baked into its own SPA |
 
 Because the SPA is bundled at container start from these variables, the image is already
 environment-independent in the way [§16.1](#161-a-dockerfile-and-runtime-config-for-custom-example)
@@ -3615,10 +3602,8 @@ GHCR pushes stay: they are the distribution channel ([§11](#11-ecr)).
 
 Six changes to this repository that are code, not infrastructure. None is large. §16.1 blocks
 bring-up (§16.2 has landed; §16.3's code has, and now waits on task-definition variables);
-§16.5 blocks tenant `byoui` specifically; §16.4 blocks the second
-*stock-UI* tenant, which is a different and more dangerous kind of deadline — it is the one that
-looks fine in dev and is a cross-tenant hole in staging; and §16.6 blocks nothing but is the
-cheapest thing on the list.
+§16.5 blocks tenant `byoui` specifically; §16.4 has landed, so a second *stock-UI* tenant is no
+longer blocked; and §16.6 blocks nothing but is the cheapest thing on the list.
 
 ### 16.1 A Dockerfile and runtime config for `custom-example`
 
@@ -3697,10 +3682,12 @@ and reads `e2e/devnet/addresses.json`, which is right for a stack whose addresse
 
 ### 16.4 A Host-resolved tenant-config endpoint
 
-> **Implemented** (openspec `tenant-config-endpoint`): `GET /v1/tenant-config` in
-> `services/wallet-api/src/routes/well-known.ts`, read by the stock wallet as
-> `/api/v1/tenant-config` through `loadWalletConfig({ tenantConfig: true })`. The text below is
-> the original analysis. The server-side check it proposes at the end is still open.
+> **Implemented** (openspec `tenant-config-endpoint` and `remove-file-tenant-config`):
+> `GET /v1/tenant-config` in `services/wallet-api/src/routes/well-known.ts`, read by the stock
+> wallet as `/api/v1/tenant-config` through `loadWalletConfig`. It is the only source of the three
+> values: `/config.json` and the deployment files no longer set them, so there is no env fallback.
+> The text below is the original analysis. The server-side check it proposes at the end is still
+> open.
 
 **This is what makes D18 safe.** Everything else in the CNAME model already works; this does not.
 
@@ -4823,7 +4810,7 @@ third is the guarantee everything else in §12 rests on.
 | R6 | **`secret_string_wo_version` is the only rotation signal.** Editing a value in 1Password without bumping its version leaves ASM on the old value, silently. | A rotated credential that never rotated | The version sits next to the value in the JSON. First thing to check when a rotation "did not take" ([§12.6](#126-known-weak-points)). |
 | R7 | **A malformed 1Password note breaks every secret at once.** | Total plan failure | Correct failure direction — loud and total. Validate with `jq` before saving. |
 | R8 | **Deleting a key from the note destroys the ASM secret.** | Secret loss | `recovery_window_in_days = 30`, and the removal appears in the plan as a named `destroy` — which is why step 5 says read it. |
-| R9 | **The dApp allowlist is per container, so across tenants it is a union.** One shared wallet-web enforces every tenant's `allowedDappOrigins` for all of them, and wallet-api never enforces the column at all. | Cross-tenant dApp handshake | [§16.4](#164-a-host-resolved-tenant-config-endpoint) is the fix and is a **prerequisite of the second stock-UI tenant**, not of bring-up. Dev has two tenants and still avoids it: only `example` is served by wallet-web, and `byoui` brings its own SPA and allowlist (D17). The rule to hold is one stock-UI tenant per wallet-web task. |
+| R9 | **The dApp allowlist is per container, so across tenants it is a union.** One shared wallet-web enforces every tenant's `allowedDappOrigins` for all of them, and wallet-api never enforces the column at all. | Cross-tenant dApp handshake | **Closed.** The stock wallet reads each tenant's allowlist from wallet-api by host ([§16.4](#164-a-host-resolved-tenant-config-endpoint)), and no deployment file sets a per-container list. wallet-api still does not enforce the column server-side; that is the separate change at the end of §16.4. |
 | R10 | **Tenant certificate renewal depends on the tenant.** ACM renews only while the validation `CNAME` still resolves in the tenant's DNS. | A tenant's wallet host goes dark at renewal, ~13 months in | **Closed.** §6.6 tells tenants to leave the record in place, and the `aws.acm.days_to_expiry` monitor ([§17.3.5](#1735-monitors)) catches it 30 days out. Needs the Datadog AWS integration enabled on the account for the metric to exist. Does not apply to either dev tenant — both hostnames are in our zone. |
 | R11 | **The BYO fixture proxies `/bundler` unconditionally.** `e2e/wallet-byo/serve.mjs` relays `/bundler` and `/bundler-b` to `BUNDLER_UPSTREAM`, and its task can reach the private bundler on 4337. | A public unauthenticated bundler relay on a wallet origin, bypassing every wallet-api policy check and draining the Alto executor | **Closed.** The proxy locations, `BUNDLER_UPSTREAM` and `BYO_BUNDLER_PROXY_ENABLED` are removed; the SPA's bundler client goes to wallet-api's `/v1/bundler/:chainId` relay through `/api` (first bullet of [§16.5](#165-a-deployable-byo-wallet-reference)). Runbook step 13 now guards against the route coming back. `wallet-byo` is deployable. |
 | R12 | **The RDS KMS key cannot be changed after creation.** Re-keying means snapshot, copy, restore — an outage and a new endpoint. | A wrong key at bring-up is expensive to correct | Get it right at step 5. The key is created in the same apply as the instance, so there is no window in which it can be got wrong quietly ([§8.2](#82-encryption)). |
@@ -4869,7 +4856,8 @@ What a production workspace changes, and nothing else:
 - `openRegistration: false` and server-to-server registration through tenant admin keys
 - `gha_allowed_refs = ["main"]`
 - its own DNS prefix, its own tenant hostnames, its own passkeys, its own 1Password note
-- **§16.4 resolved** — staging is where a second *stock-UI* tenant becomes real, and R9 with it
+- each stock-UI tenant's dApp allowlist and brand name set on its tenant row, because the stock
+  wallet reads them only from there ([§16.4](#164-a-host-resolved-tenant-config-endpoint))
 - no `wallet-byo` service: a real BYO tenant hosts its own UI, so staging carries the tenant row and
   nothing else. Dev hosting it (D17) is a demonstration, not a pattern to copy
 - a fuller monitor set and a dashboard worth the name — the five monitors in

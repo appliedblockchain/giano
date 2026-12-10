@@ -11,8 +11,8 @@ const root = createRoot(container);
 // Runtime config: fetched from /config.json (rendered in the container at boot, MC-41).
 // The kit validates it and fails fatally, naming the chain and field (WK-06); the
 // production flag arms the test-paymaster guard (WK-05). The dApp allowlist, branding
-// and rpId come from the tenant of this host when wallet-api has one (INFRASTRUCTURE §16.4).
-loadWalletConfig({ production: import.meta.env.PROD, tenantConfig: true })
+// and rpId come only from the tenant of this host, through wallet-api (INFRASTRUCTURE §16.4).
+loadWalletConfig({ production: import.meta.env.PROD })
 	.then((config) => {
 		root.render(
 			<StrictMode>

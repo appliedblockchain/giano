@@ -66,7 +66,7 @@ export function describeError(
 				? "The wallet origin refused the handshake because this dApp origin is not allow-listed. The served-chains list is deliberately withheld from a disallowed origin."
 				: "The wallet origin refused the handshake.",
 			action: originNotAllowed
-				? `Add ${window.location.origin} to the tenant's allowedDappOrigins and corsOrigins, then restart wallet-api / wallet-web.`
+				? `Add ${window.location.origin} to the tenant's allowedDappOrigins and corsOrigins (in the console, or in the tenant fixture before the tenant is created). The wallet uses the change the next time it loads.`
 				: undefined,
 		};
 	}

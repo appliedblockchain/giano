@@ -353,11 +353,8 @@ services:
         ]
       # wallet-api base URL nginx proxies /api and /.well-known/webauthn to
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080
-      # The e2e fixture AND the reference dApp (services/custom-example, on its own names).
-      GIANO_ALLOWED_DAPP_ORIGINS: '["http://app.localhost", "http://demo.localhost"]'
-      GIANO_RP_ID: wallet.localhost
-      GIANO_BRAND_NAME: Giano E2E
-
+      # No dApp allowlist, RP ID or brand name: the SPA reads them from the `stock` tenant in
+      # TENANT_FIXTURES, through wallet-api's /v1/tenant-config.
   # The operator's view of the same paymaster the wallet is sponsoring through. The Paymaster area is
   # read straight from the chain — only anvil and the paymaster address. The Platform area is
   # wallet-api's tenant registry, reached through the console's own /api proxy

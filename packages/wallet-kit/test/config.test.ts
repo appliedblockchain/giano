@@ -17,7 +17,7 @@ const chainEntry = {
 describe("resolveWalletConfig (WK-06)", () => {
 	it("accepts the multi-chain list", () => {
 		const config = resolveWalletConfig({
-			raw: { chains: [chainEntry], walletApiUrl: "/api", rpId: "wallet.test" },
+			raw: { chains: [chainEntry], walletApiUrl: "/api" },
 		});
 		expect(config.chains).toHaveLength(1);
 		expect(config.chains[0]).toMatchObject({
@@ -29,7 +29,7 @@ describe("resolveWalletConfig (WK-06)", () => {
 
 	it("accepts the single-chain top-level shorthand", () => {
 		const config = resolveWalletConfig({
-			raw: { ...chainEntry, rpId: "wallet.test" },
+			raw: chainEntry,
 		});
 		expect(config.chains).toHaveLength(1);
 		expect(config.chains[0].chainId).toBe(31337);
@@ -200,7 +200,8 @@ describe("passkey device preference", () => {
 });
 
 describe("loadWalletConfig with the tenant config (WK-07)", () => {
-	const fileRaw: RawWalletConfig = {
+	// An old file that still sets the tenant settings: the loader must ignore them.
+	const fileRaw = {
 		chains: [chainEntry],
 		walletApiUrl: "/api",
 		rpId: "wallet.test",
@@ -211,6 +212,12 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 		rpId: "wallet.tenant.test",
 		allowedDappOrigins: ["https://dapp.example.com"],
 		branding: { name: "Tenant Wallet" },
+	};
+	/** What the wallet uses when the tenant config does not load. */
+	const defaults = {
+		allowedDappOrigins: [],
+		branding: { name: "Giano Wallet" },
+		rpId: globalThis.location?.hostname ?? "",
 	};
 
 	type TenantAnswer = (init?: RequestInit) => Promise<Response>;
@@ -231,11 +238,7 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 	let n = 0;
 	const load = (tenant: TenantAnswer) => {
 		const { fetch, calls } = fakeFetch(tenant);
-		const config = loadWalletConfig({
-			url: `/config-${++n}.json`,
-			fetch,
-			tenantConfig: true,
-		});
+		const config = loadWalletConfig({ url: `/config-${++n}.json`, fetch });
 		return { config, calls };
 	};
 
@@ -244,7 +247,7 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("prefers the tenant's allowlist, branding and rpId", async () => {
+	it("takes the allowlist, branding and rpId from the tenant config", async () => {
 		const { config, calls } = load(async () => Response.json(tenantBody));
 		const loaded = await config;
 		expect(calls[1]).toBe("/api/v1/tenant-config");
@@ -261,21 +264,11 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 		expect((await config).allowedDappOrigins).toEqual([]);
 	});
 
-	it("keeps the file's values when the host is no tenant (404)", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const { config } = load(async () =>
-			Response.json({ error: "not-found" }, { status: 404 }),
-		);
-		const loaded = await config;
-		expect(loaded.allowedDappOrigins).toEqual([
-			"https://from-file.example.com",
-		]);
-		expect(loaded.branding).toEqual({ name: "File Wallet" });
-		expect(loaded.rpId).toBe("wallet.test");
-		expect(warn).not.toHaveBeenCalled();
-	});
-
 	it.each<[string, TenantAnswer]>([
+		[
+			"a 404 (the host is no tenant)",
+			async () => Response.json({ error: "not-found" }, { status: 404 }),
+		],
 		["a network error", async () => Promise.reject(new TypeError("offline"))],
 		["a 500", async () => Response.json({}, { status: 500 })],
 		[
@@ -287,18 +280,37 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 			async () => Response.json({ ...tenantBody, branding: {} }),
 		],
 	])(
-		"accepts no dApp after %s, and keeps the file's branding and rpId",
+		"uses the defaults, not the file's values, after %s",
 		async (_, tenant) => {
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 			const loaded = await load(tenant).config;
-			expect(loaded.allowedDappOrigins).toEqual([]);
-			expect(loaded.branding).toEqual({ name: "File Wallet" });
-			expect(loaded.rpId).toBe("wallet.test");
+			expect(loaded).toMatchObject(defaults);
 			expect(warn).toHaveBeenCalledOnce();
 		},
 	);
 
-	it("gives up on the tenant config after 5 seconds and accepts no dApp", async () => {
+	it("caches a load that got the tenant config", async () => {
+		const { fetch, calls } = fakeFetch(async () => Response.json(tenantBody));
+		const url = `/config-${++n}.json`;
+		const first = await loadWalletConfig({ url, fetch });
+		expect(await loadWalletConfig({ url, fetch })).toBe(first);
+		expect(calls).toHaveLength(2);
+	});
+
+	it("asks again after a failed tenant config, and then takes it", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		let up = false;
+		const { fetch } = fakeFetch(async () =>
+			up ? Response.json(tenantBody) : Promise.reject(new TypeError("offline")),
+		);
+		const url = `/config-${++n}.json`;
+		expect(await loadWalletConfig({ url, fetch })).toMatchObject(defaults);
+		up = true;
+		const again = await loadWalletConfig({ url, fetch });
+		expect(again.allowedDappOrigins).toEqual(["https://dapp.example.com"]);
+	});
+
+	it("gives up on the tenant config after 5 seconds and uses the defaults", async () => {
 		vi.useFakeTimers();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const { config } = load(
@@ -310,18 +322,6 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 				}),
 		);
 		await vi.advanceTimersByTimeAsync(5_000);
-		expect((await config).allowedDappOrigins).toEqual([]);
-	});
-
-	it("does not ask for the tenant config unless told to", async () => {
-		const { fetch, calls } = fakeFetch(async () => Response.json(tenantBody));
-		const config = await loadWalletConfig({
-			url: `/config-${++n}.json`,
-			fetch,
-		});
-		expect(calls).toHaveLength(1);
-		expect(config.allowedDappOrigins).toEqual([
-			"https://from-file.example.com",
-		]);
+		expect(await config).toMatchObject(defaults);
 	});
 });

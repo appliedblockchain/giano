@@ -23,8 +23,8 @@
  * another portless project that has claimed `app` or `api` will get a route conflict
  * reported by `portless alias`. Renaming here is the fix — but note that `wallet` and
  * `wallet-byo` are also WebAuthn RP IDs (a tenant's RP ID must equal its wallet origin's
- * host), so renaming those two means updating TENANT_FIXTURES and GIANO_RP_ID in
- * deploy/docker-compose.e2e.yml to match.
+ * host), so renaming those two means updating TENANT_FIXTURES in deploy/docker-compose.e2e.yml
+ * to match.
  */
 
 /** The suffix portless serves. Also the eTLD that makes these names a secure context. */

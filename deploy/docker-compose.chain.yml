@@ -82,7 +82,7 @@ services:
         "walletOrigin":"${WALLET_ORIGIN:-http://wallet.localhost:8081}",
         "rpId":"${RP_ID:-wallet.localhost}",
         "rpName":"${RP_NAME:-Giano Example}",
-        "allowedDappOrigins":${GIANO_ALLOWED_DAPP_ORIGINS:-["http://app.localhost:4400","http://localhost:4400","http://127.0.0.1:4400"]},
+        "allowedDappOrigins":${TENANT_ALLOWED_DAPP_ORIGINS:-["http://app.localhost:4400","http://localhost:4400","http://127.0.0.1:4400"]},
         "corsOrigins":${TENANT_CORS_ORIGINS:-["http://app.localhost:4400","http://localhost:4400","http://127.0.0.1:4400"]},
         "openRegistration":${OPEN_REGISTRATION:-true},
         "adminKeys":["${ADMIN_API_KEY:?set the tenant admin API key}"]}]
@@ -147,6 +147,5 @@ services:
       # names the permissive *test* paymaster and flips the mode to `test-paymaster`
       # (services/wallet-web/docker/entrypoint.sh), which is the path this stack moved off.
       GIANO_SPONSORSHIP_MODE: service
-      GIANO_ALLOWED_DAPP_ORIGINS: ${GIANO_ALLOWED_DAPP_ORIGINS:-["http://app.localhost:4400","http://localhost:4400","http://127.0.0.1:4400"]}
-      GIANO_RP_ID: ${RP_ID:-wallet.localhost}
-      GIANO_BRAND_NAME: ${BRAND_NAME:-Giano Example}
+      # No dApp allowlist, RP ID or brand name: the SPA reads them from the tenant above, through
+      # wallet-api's /v1/tenant-config.

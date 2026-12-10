@@ -234,7 +234,6 @@ describe("nativeCurrency in the wallet config", () => {
 		chainId: 31337,
 		factoryAddress: "0x1111111111111111111111111111111111111111" as const,
 		sponsorship: "off" as const,
-		rpId: "wallet.test",
 	};
 
 	it("defaults to ETH with 18 decimals", () => {
