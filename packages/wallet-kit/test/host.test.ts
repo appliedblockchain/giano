@@ -1,6 +1,8 @@
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
+import { GianoAccountOwnerError } from "@appliedblockchain/giano-wallet-core";
 import {
 	isNotConnectedError,
+	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
 } from "@appliedblockchain/giano-wallet-transport";
@@ -44,6 +46,8 @@ type FakeOptions = {
 	account?: boolean;
 	restore?: boolean;
 	connectResult?: unknown;
+	/** Thrown by eth_requestAccounts instead of answering, as a failed sign-in would. */
+	connectError?: Error;
 	/** The wallet-api session this device holds; none by default. */
 	session?: string | null;
 };
@@ -57,6 +61,7 @@ function fakeRuntime(
 		account = true,
 		restore = true,
 		connectResult = ["0xabc"],
+		connectError,
 		session = null,
 	}: FakeOptions = {},
 ) {
@@ -95,6 +100,7 @@ function fakeRuntime(
 					}
 					if (method === "eth_chainId") return `0x${chainId.toString(16)}`;
 					if (method === "eth_requestAccounts") {
+						if (connectError) throw connectError;
 						if (Array.isArray(connectResult) && connectResult.length > 0)
 							emit("accountsChanged", connectResult);
 						return connectResult;
@@ -208,16 +214,29 @@ describe("the host request handler (WK-08…WK-12)", () => {
 							.connectChoice,
 				);
 
-		it("continues a session with no alternative, and sends no choice", async () => {
+		it("continues a session, and sends no choice", async () => {
 			const { handler, requests, context, calls } = harness(31337, {
 				session: "tok",
 			});
 			const call = handler("eth_requestAccounts", [], context);
-			expect(requests.current?.connect).toEqual({ primary: "session" });
-			expect(requests.current?.approveAlternative).toBeUndefined();
+			expect(requests.current?.connect).toEqual({
+				primary: "session",
+				alternative: "other-passkey",
+			});
 			pendingOf(requests).approve();
 			await call;
 			expect(choicesSent(calls)).toEqual([null]);
+		});
+
+		it("under a session, offers another passkey and sends other-passkey when chosen (QA-1 bug 6)", async () => {
+			const { handler, requests, context, calls } = harness(31337, {
+				session: "tok",
+			});
+			const call = handler("eth_requestAccounts", [], context);
+			expect(requests.current?.approveAlternative).toBeDefined();
+			requests.current?.approveAlternative?.();
+			await call;
+			expect(choicesSent(calls)).toEqual(["other-passkey"]);
 		});
 
 		it("under a session, a device holding a passkey sends existing, for when the stored token is no longer valid", async () => {
@@ -226,7 +245,10 @@ describe("the host request handler (WK-08…WK-12)", () => {
 				session: "tok",
 			});
 			const call = handler("eth_requestAccounts", [], context);
-			expect(requests.current?.connect).toEqual({ primary: "session" });
+			expect(requests.current?.connect).toEqual({
+				primary: "session",
+				alternative: "other-passkey",
+			});
 			pendingOf(requests).approve();
 			await call;
 			expect(choicesSent(calls)).toEqual(["existing"]);
@@ -329,7 +351,11 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			const { handler, requests, calls, context } = harness(31337, {
 				account: false,
 			});
-			const call = handler(method, [dappUserOp()], context);
+			const params =
+				method === "signed_eth_call"
+					? [{ to: DAPP_CONTRACT, data: "0x12" }]
+					: [dappUserOp()];
+			const call = handler(method, params, context);
 			await vi.waitFor(() => expect(requests.current).not.toBeNull());
 			expect(calls[0]).toMatchObject({ method: "giano_restoreAccount" });
 			expect(requests.current).toMatchObject({ kind: "sign", method });
@@ -1124,5 +1150,58 @@ describe("giano_inviteMember (openspec member-invites)", () => {
 		).rejects.toMatchObject({ code: 4200 });
 		expect(requests.current).toBeNull();
 		expect(invites.open).not.toHaveBeenCalled();
+	});
+});
+
+describe("malformed requests (QA-1 bugs 1 and 2)", () => {
+	it.each([
+		["eth_sendTransaction", [{ to: "0x1234" }]],
+		["eth_sendTransaction", [{ to: DAPP_CONTRACT, data: "hello" }]],
+		["signed_eth_call", [{}]],
+		["signed_eth_call", [{ to: DAPP_CONTRACT }]],
+		["signed_eth_call", [{ to: "not-an-address", data: "0x12" }]],
+	])("refuses %s %j with -32602 before any consent", async (method, params) => {
+		const { handler, requests, context, calls } = harness();
+		await expect(handler(method, params, context)).rejects.toMatchObject({
+			code: RPC_ERRORS.INVALID_PARAMS,
+		});
+		expect(requests.current).toBeNull();
+		expect(calls).toEqual([]);
+	});
+
+	it("lets a well-formed transaction through to consent", async () => {
+		const { handler, requests, context } = harness();
+		const call = handler(
+			"eth_sendTransaction",
+			[{ to: DAPP_CONTRACT, data: "0xabcd" }],
+			context,
+		);
+		await vi.waitFor(() => expect(requests.current?.kind).toBe("transaction"));
+		pendingOf(requests).approve();
+		await expect(call).resolves.toBe("result:eth_sendTransaction");
+	});
+});
+
+describe("a passkey that is not an owner on the session's chain (QA-1 bug 5)", () => {
+	it("tells the user on the wallet's screen, then answers 4100 with a typed reason", async () => {
+		const { handler, requests, context, grants } = harness(31337, {
+			connected: false,
+			connectError: new GianoAccountOwnerError(
+				"This passkey is not an owner of the smart account 0x1111.",
+			),
+		});
+		const call = handler("eth_requestAccounts", [], context);
+		pendingOf(requests).approve();
+		await vi.waitFor(() => expect(requests.current?.kind).toBe("refusal"));
+		expect(requests.current).toMatchObject({
+			chainName: "Chain 31337",
+			params: { reason: NOT_AN_OWNER_REASON },
+		});
+		pendingOf(requests).approve();
+		await expect(call).rejects.toMatchObject({
+			code: RPC_ERRORS.UNAUTHORIZED,
+			data: { reason: NOT_AN_OWNER_REASON },
+		});
+		expect(grants.has(DAPP)).toBe(false);
 	});
 });

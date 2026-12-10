@@ -1,5 +1,6 @@
 import {
 	type DepositPasskeyParameters,
+	encodeAddOwnerPublicKey,
 	encodeRemoveOwnerAtIndex,
 	type MemberInvite,
 	type MemberInviteState,
@@ -752,6 +753,33 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		);
 	});
 
+	it("cancels a second-device addition without counting it as a mismatch (QA-1)", async () => {
+		const h = harness();
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+		});
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ step: "confirm-fingerprint" }
+		>;
+		expect(confirm.cancel).toBeTypeOf("function");
+		confirm.cancel?.();
+		await settle(() => h.controller.flow === null);
+		expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
+			"slot-1",
+			"cancelled",
+		);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
+			0,
+		);
+	});
+
 	it("surfaces an expired slot distinctly from a network failure (WM-23)", async () => {
 		const h = harness();
 		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1055,6 +1083,127 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		expect(input.code).toBe("AB3D9KFM");
 		// No passkey is created until the user continues.
 		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["pending-declined", "declined"],
+		["pending-expired", "expired"],
+		["pending-consumed", "approved"],
+	])(
+		"after the deposit, waits for the other device's decision: %s → %s (QA-1 bug 9)",
+		async (code, step) => {
+			localStorage.removeItem("giano:passkey-on-device");
+			const h = harness({ session: null });
+			const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
+			// Still waiting once, then the decision.
+			claim
+				.mockRejectedValueOnce(
+					Object.assign(new Error("filled"), {
+						code: "pending-already-filled",
+						status: 409,
+					}),
+				)
+				.mockRejectedValue(
+					Object.assign(new Error(code), { code, status: 409 }),
+				);
+			h.controller.startClaimOnThisDevice("AB3D9KFM");
+			(
+				h.controller.flow as Extract<
+					ManagementFlow,
+					{ type: "claim"; step: "input" }
+				>
+			).submit();
+			await settle(flowIs(h, "claim", step));
+			expect(h.controller.flow).toMatchObject({
+				type: "claim",
+				step,
+				walletAddress: WALLET,
+			});
+			expect(claim).toHaveBeenCalledWith("AB3D9KFM");
+			expect(claim.mock.calls.length).toBeGreaterThanOrEqual(2);
+			h.controller.destroy();
+		},
+	);
+
+	it("stops waiting when the flow is dismissed", async () => {
+		const h = harness({ session: null });
+		const claim = h.api.claimPendingAddition as ReturnType<typeof vi.fn>;
+		claim.mockRejectedValue(
+			Object.assign(new Error("filled"), {
+				code: "pending-already-filled",
+				status: 409,
+			}),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(() => claim.mock.calls.length > 0);
+		h.controller.dismissFlow();
+		const calls = claim.mock.calls.length;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(claim.mock.calls.length).toBe(calls);
+	});
+
+	it("reports a dismissed passkey prompt as cancelled, through ox's wrapping error (QA-1 bug 8)", async () => {
+		const h = harness({ session: null });
+		const notAllowed = Object.assign(new Error("The operation was aborted"), {
+			name: "NotAllowedError",
+		});
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("Failed to create credential."), {
+				name: "Registration.CreateFailedError",
+				cause: notAllowed,
+			}),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFM");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		const error = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "claim"; step: "error" }
+		>;
+		expect(error.code).toBe("cancelled");
+		// The code is kept, to try again.
+		error.retry();
+		expect(h.controller.flow).toMatchObject({
+			step: "input",
+			code: "AB3D9KFM",
+		});
+	});
+
+	it("keeps an unknown code to edit it, rather than to resubmit or retype it", async () => {
+		const h = harness({ session: null });
+		h.depositPasskey.mockRejectedValueOnce(
+			Object.assign(new Error("unknown"), { code: "pending-unknown" }),
+		);
+		h.controller.startClaimOnThisDevice("AB3D9KFX");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "input" }
+			>
+		).submit();
+		await settle(flowIs(h, "claim", "error"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "claim"; step: "error" }
+			>
+		).retry();
+		expect(h.controller.flow).toMatchObject({
+			step: "input",
+			code: "AB3D9KFX",
+		});
+		expect(h.depositPasskey).toHaveBeenCalledTimes(1);
 	});
 
 	it("keys the error on the machine-readable code, distinct from a network failure", async () => {
@@ -2488,5 +2637,169 @@ describe("member invites (openspec member-invites)", () => {
 			await settle(flowIs(h, "join", state));
 			expect(h.depositPasskey).not.toHaveBeenCalled();
 		}
+	});
+});
+
+describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
+	const keyC = {
+		x: pad("0x0c", { size: 32 }) as Hex,
+		y: pad("0x1c", { size: 32 }) as Hex,
+	};
+	const bytesC = publicKeyOwnerBytes(keyC.x, keyC.y);
+	const divergentChains = () => ({
+		31337: { deployed: true, owners: [bytesA, bytesB, bytesC] },
+		31338: { deployed: true, owners: [bytesA] },
+		31339: { deployed: false, owners: [] },
+	});
+
+	it("lists which owners are missing on which deployed network, never on an undeployed one", async () => {
+		const h = harness({ chains: divergentChains() });
+		await h.controller.load();
+		const { state } = h.controller;
+		expect(state.divergent).toBe(true);
+		const b = state.ownerPresence.find((row) => row.ownerBytes === bytesB);
+		expect(b?.listedOn.map((chain) => chain.chainId)).toEqual([31337]);
+		expect(b?.missingOn.map((chain) => chain.chainId)).toEqual([31338]);
+		const a = state.ownerPresence.find((row) => row.ownerBytes === bytesA);
+		expect(a?.missingOn).toEqual([]);
+		expect(a?.isCurrent).toBe(true);
+		expect(
+			state.repair?.steps.map((step) => [
+				step.owner.fingerprint,
+				step.addOn.map((chain) => chain.chainId),
+			]),
+		).toEqual([
+			[ownerFingerprint(bytesB), [31338]],
+			[ownerFingerprint(bytesC), [31338]],
+		]);
+	});
+
+	it("has no plan when the sets agree", async () => {
+		const h = harness();
+		await h.controller.load();
+		expect(h.controller.state.repair).toBeNull();
+		h.controller.startRepairOwners();
+		expect(h.controller.flow).toBeNull();
+	});
+
+	it("adds each missing owner only where it is missing, after the user acknowledges the plan", async () => {
+		const h = harness({ chains: divergentChains() });
+		await h.controller.load();
+		h.controller.startRepairOwners();
+		await settle(flowIs(h, "repair", "confirm"));
+		const confirm = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "repair"; step: "confirm" }
+		>;
+		expect(confirm.plan.steps).toHaveLength(2);
+		expect(confirm.notice).toContain("do not add it back");
+		// unacknowledged: nothing happens
+		confirm.approve();
+		expect(h.events.some((event) => event.startsWith("send:"))).toBe(false);
+		confirm.acknowledge(true);
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "repair"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "repair", "done"));
+		const sends = h.events.filter((event) => event.startsWith("send:"));
+		expect(sends).toEqual([
+			`send:31338:${encodeAddOwnerPublicKey(keyB.x, keyB.y)}`,
+			`send:31338:${encodeAddOwnerPublicKey(keyC.x, keyC.y)}`,
+		]);
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "repair"; step: "done" }
+		>;
+		expect(done.ok).toBe(true);
+		expect(done.results.map((result) => result.appliedChainIds)).toEqual([
+			[31338],
+			[31338],
+		]);
+		// the undeployed network is not part of the change, so nothing is restored or sent there
+		expect(
+			done.results[0].chains.find((row) => row.chainId === 31339)?.detail,
+		).toBe("not part of this change");
+		expect(h.api.recordOwnerEvent).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: "owner-added",
+				ownerKind: "passkey",
+				owner: bytesB,
+				chainIds: [31338],
+			}),
+		);
+		// no registry bind: registry rows are not per network
+		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("never adds back a passkey the registry shows removed", async () => {
+		const credentialB: RegistryCredential = {
+			...credentialA,
+			credentialId: "cred-b",
+			name: "Old phone",
+			publicKeyX: keyB.x,
+			publicKeyY: keyB.y,
+			removedAt: "2026-02-01T00:00:00Z",
+		};
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			credentials: [credentialA, credentialB],
+		});
+		await h.controller.load();
+		expect(h.controller.state.repair?.steps).toEqual([]);
+		expect(
+			h.controller.state.repair?.removed.map((row) => row.credentialId),
+		).toEqual(["cred-b"]);
+		h.controller.startRepairOwners();
+		expect(h.controller.flow).toBeNull();
+	});
+
+	it("blocks a network where the signed-in passkey is not an owner itself", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesB] },
+			},
+		});
+		await h.controller.load();
+		const plan = h.controller.state.repair;
+		expect(plan?.blockedChains.map((chain) => chain.chainId)).toEqual([31338]);
+		expect(plan?.steps).toEqual([]);
+	});
+
+	it("stops at the first owner whose addition failed; the rest are not attempted", async () => {
+		const h = harness({ chains: divergentChains() });
+		await h.controller.load();
+		const request = h.runtimeFor(31338).provider.request as ReturnType<
+			typeof vi.fn
+		>;
+		request.mockRejectedValueOnce(
+			new Error("The passkey prompt was dismissed"),
+		);
+		h.controller.startRepairOwners();
+		await settle(flowIs(h, "repair", "confirm"));
+		const confirm = () =>
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "repair"; step: "confirm" }
+			>;
+		confirm().acknowledge(true);
+		confirm().approve();
+		await settle(flowIs(h, "repair", "done"));
+		const done = h.controller.flow as Extract<
+			ManagementFlow,
+			{ type: "repair"; step: "done" }
+		>;
+		expect(done.ok).toBe(false);
+		expect(done.results.map((result) => result.attempted)).toEqual([
+			true,
+			false,
+		]);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
 	});
 });

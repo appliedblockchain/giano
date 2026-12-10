@@ -17,6 +17,7 @@ export { PopupManager, type PopupManagerOptions } from "./popup-manager";
 export {
 	type HandshakeNackMessage,
 	type HandshakeNackReason,
+	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
 	PROTOCOL_VERSION,
 	parseTransportMessage,
@@ -25,3 +26,4 @@ export {
 	type TransportMessage,
 	transportMessageSchema,
 } from "./protocol";
+export { invalidParamsReason } from "./validate-params";

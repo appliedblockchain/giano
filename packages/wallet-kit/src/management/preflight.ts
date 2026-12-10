@@ -28,7 +28,7 @@ import { ensureAccount, isPaymasterTenantRefusal } from "./apply-owner-change";
  * the account is deployed (WM-46).
  */
 export type ManagementPreflight =
-	| SponsorshipPreflight
+	| Exclude<SponsorshipPreflight, { state: "invalid" }>
 	| { state: "no-account" }
 	| { state: "not-deployed" };
 
@@ -42,10 +42,15 @@ export async function preflightManagement({
 	if (!(await ensureAccount(runtime, walletAddress)))
 		return { state: "no-account" };
 	const zero = pad("0x00", { size: 32 });
-	return runtime.checkSponsorship({
+	const result = await runtime.checkSponsorship({
 		to: walletAddress,
 		data: encodeAddOwnerPublicKey(zero, zero),
 	});
+	// The wallet builds this call itself, so it always encodes; if it ever does not, it is the
+	// wallet's failure to report, not the user's request to fix.
+	return result.state === "invalid"
+		? { state: "unavailable", message: result.message }
+		: result;
 }
 
 /**

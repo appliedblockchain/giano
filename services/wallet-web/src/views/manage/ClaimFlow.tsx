@@ -2,7 +2,7 @@ import type {
 	ManagementController,
 	ManagementFlow,
 } from "@appliedblockchain/giano-wallet-kit";
-import { FlowShell } from "./shared";
+import { FlowShell, formatClaimCode } from "./shared";
 
 /**
  * Renders the kit's `claim` flow — the NEW device's half of a cross-device addition (D8
@@ -27,9 +27,12 @@ export function ClaimFlow({
 					the wallet. Both devices need to stay open.
 				</p>
 				<input
-					value={flow.step === "input" ? flow.code : ""}
+					// Shown as the other device shows it ("3X8K-GVVG"), whether typed or filled in from
+					// the pairing link; wallet-api ignores the hyphen.
+					value={flow.step === "input" ? formatClaimCode(flow.code) : ""}
 					onChange={(event) =>
-						flow.step === "input" && flow.setCode(event.target.value)
+						flow.step === "input" &&
+						flow.setCode(formatClaimCode(event.target.value))
 					}
 					placeholder="e.g. AB3D-9KFM"
 					autoCapitalize="characters"
@@ -93,10 +96,69 @@ export function ClaimFlow({
 						</span>
 					</div>
 				) : null}
-				<p data-testid="manage-claim-next">
-					Once it is approved and confirmed on-chain, this passkey can sign in
-					to that wallet: choose <b>Continue with passkey</b> in the app, or{" "}
-					<b>Sign in with passkey</b> here.
+				<p data-testid="manage-claim-waiting">
+					<span className="spinner" /> Waiting for your other device to approve
+					or decline… Keep this screen open to see the outcome.
+				</p>
+				<div className="actions">
+					<button
+						type="button"
+						onClick={() => actions.dismissFlow()}
+						data-testid="manage-flow-done"
+					>
+						Close
+					</button>
+				</div>
+			</FlowShell>
+		);
+	}
+
+	if (flow.step === "approved") {
+		return (
+			<FlowShell title="This device was added">
+				<p data-testid="manage-claim-approved">
+					Your other device approved this passkey and it is now an owner of the
+					wallet
+					{flow.walletAddress ? (
+						<>
+							{" "}
+							<b className="url">{flow.walletAddress}</b>
+						</>
+					) : null}
+					. It works on the networks where the wallet is deployed, which your
+					other device lists. To use it, choose <b>Continue with passkey</b> in
+					the app, or <b>Sign in with passkey</b> here.
+				</p>
+				<div className="actions">
+					<button
+						type="button"
+						className="primary"
+						onClick={() => actions.dismissFlow()}
+						data-testid="manage-flow-done"
+					>
+						Done
+					</button>
+				</div>
+			</FlowShell>
+		);
+	}
+
+	if (flow.step === "declined" || flow.step === "expired") {
+		return (
+			<FlowShell
+				title={
+					flow.step === "declined"
+						? "Declined — nothing was added"
+						: "The code expired — nothing was added"
+				}
+			>
+				<p data-testid={`manage-claim-${flow.step}`}>
+					{flow.step === "declined"
+						? "Your other device declined this passkey, so it was not added to the wallet."
+						: "Your other device did not approve this passkey before the code expired, so it was not added to the wallet."}{" "}
+					The passkey this device created belongs to no wallet: you can delete
+					it from your password manager. To try again, ask your other device for
+					a fresh code.
 				</p>
 				<div className="actions">
 					<button
@@ -115,18 +177,20 @@ export function ClaimFlow({
 	// WM-23: an expired, unknown or already-used code is refused with a reason the user can
 	// act on — visibly different from a network failure. The code is the kit's; the copy is ours.
 	const explanation =
-		flow.code === "pending-expired"
-			? "The code expired. Ask your other device for a fresh one and try again — a new passkey will be created."
-			: flow.code === "pending-unknown"
-				? "No pending addition matches this code. Check it character by character on the other device."
-				: flow.code === "pending-consumed" ||
-						flow.code === "pending-already-filled"
-					? "This code was already used. Ask your other device for a fresh one."
-					: flow.code === "pending-declined"
-						? "This code was declined on your other device, so nothing was added. Ask it for a fresh code to try again."
-						: flow.code === "credential-already-registered"
-							? "This passkey is already registered. Try again: a new passkey will be created on this device."
-							: "Something went wrong talking to the wallet service — this may be a connection problem; try again.";
+		flow.code === "cancelled"
+			? "You cancelled the passkey — try again when ready."
+			: flow.code === "pending-expired"
+				? "The code expired. Ask your other device for a fresh one and try again — a new passkey will be created."
+				: flow.code === "pending-unknown"
+					? "No pending addition matches this code. Check it character by character on the other device."
+					: flow.code === "pending-consumed" ||
+							flow.code === "pending-already-filled"
+						? "This code was already used. Ask your other device for a fresh one."
+						: flow.code === "pending-declined"
+							? "This code was declined on your other device, so nothing was added. Ask it for a fresh code to try again."
+							: flow.code === "credential-already-registered"
+								? "This passkey is already registered. Try again: a new passkey will be created on this device."
+								: "Something went wrong talking to the wallet service — this may be a connection problem; try again.";
 
 	return (
 		<FlowShell title="That didn't work">
@@ -137,15 +201,39 @@ export function ClaimFlow({
 			>
 				{explanation}
 			</div>
-			<p style={{ fontSize: 12 }}>{flow.message}</p>
+			{/* The service's own message only when the copy above is the generic one: for a known
+			    code it repeats the same thing in other words. */}
+			{KNOWN_CLAIM_CODES.has(flow.code) ? null : (
+				<p style={{ fontSize: 12 }}>{flow.message}</p>
+			)}
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back
 				</button>
-				<button type="button" className="primary" onClick={flow.retry}>
-					Try again
+				<button
+					type="button"
+					className="primary"
+					onClick={flow.retry}
+					data-testid="manage-claim-retry"
+				>
+					{flow.code === "pending-unknown"
+						? "Edit code"
+						: flow.code === "cancelled" || flow.code === "network"
+							? "Try again"
+							: "Enter a new code"}
 				</button>
 			</div>
 		</FlowShell>
 	);
 }
+
+/** The claim error codes with copy of their own above. */
+const KNOWN_CLAIM_CODES: ReadonlySet<string> = new Set([
+	"cancelled",
+	"pending-expired",
+	"pending-unknown",
+	"pending-consumed",
+	"pending-already-filled",
+	"pending-declined",
+	"credential-already-registered",
+]);

@@ -24,6 +24,7 @@ import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
 import { inviteUrl, isInviteToken } from "../invites";
 import { pairingUrl } from "../pairing";
+import { isPasskeyPromptCancelled } from "../passkey-cancelled";
 import {
 	forgetInviteJoin,
 	INVITE_JOIN_WINDOW_MS,
@@ -43,6 +44,14 @@ import {
 	type ManagementPreflight,
 	preflightManagementOnAnyChain,
 } from "./preflight";
+import {
+	type OwnerPresence,
+	ownerPresence,
+	REPAIR_NOTICE,
+	type RepairPlan,
+	type RepairStep,
+	repairPlan,
+} from "./repair";
 
 /**
  * The headless wallet-management controller (WK-16): drives the whole of
@@ -141,6 +150,16 @@ export type ManagementState = {
 	/** True when served chains disagree on the owner set — a problem, not a list (WM-06). */
 	divergent: boolean;
 	/**
+	 * Every owner on any deployed, readable network, with the networks that list it and the deployed
+	 * networks that do not: which owners are missing where.
+	 */
+	ownerPresence: OwnerPresence[];
+	/**
+	 * What `startRepairOwners` would add where, when the owner sets differ; null when they do not.
+	 * Its `steps` can be empty: then nothing can be repaired from this session (see `blockedChains`).
+	 */
+	repair: RepairPlan | null;
+	/**
 	 * True when wallet-api could not say which owners are passkeys whose save failed: an owner with
 	 * no registry row may then be one, with no Save offered. A client says so.
 	 */
@@ -200,7 +219,14 @@ export type ManagementFlow =
 			name: string;
 			setName: (name: string) => void;
 			approve: () => void;
+			/** The fingerprints differ: declined, counted and alertable (WM-52). */
 			decline: () => void;
+			/**
+			 * Second device only: the user does not want this addition after all (not theirs, started
+			 * by mistake). Declines the slot as "cancelled", which is not counted as a mismatch, and
+			 * returns to the list. Absent on the same-device flow, where `decline` already cancels.
+			 */
+			cancel?: () => void;
 	  }
 	| { type: "add"; step: "applying"; chains: ChainProgress[] } // per-chain progress (WM-44)
 	| {
@@ -290,7 +316,15 @@ export type ManagementFlow =
 			fingerprint: string;
 			/** The wallet being joined, when wallet-api reports it. */
 			walletAddress: Hex | null;
-	  } // now compare on device A
+	  } // now compare on device A; the flow waits here for the other device's decision
+	/** The other device approved: the owner is on-chain and this passkey can sign in. */
+	| { type: "claim"; step: "approved"; walletAddress: Hex | null }
+	/**
+	 * The other device declined, or the code expired before it decided: nothing was added, and the
+	 * passkey this device created belongs to no wallet.
+	 */
+	| { type: "claim"; step: "declined"; walletAddress: Hex | null }
+	| { type: "claim"; step: "expired"; walletAddress: Hex | null }
 	| {
 			type: "claim";
 			step: "error";
@@ -380,7 +414,55 @@ export type ManagementFlow =
 			/** The rules wallet-api evaluated; a failed `paymaster-tenant` narrows the copy. */
 			ruleResults: SponsorshipRefusal["ruleResults"];
 			back: () => void;
-	  };
+	  }
+
+	// adding owners where they are missing (QA-1 bug 5): never removes one
+	| { type: "repair"; step: "preparing" }
+	| {
+			type: "repair";
+			step: "confirm";
+			/** Exactly which owner is added on which network. */
+			plan: RepairPlan;
+			/** REPAIR_NOTICE: what is granted, and when not to go on. */
+			notice: string;
+			acknowledged: boolean;
+			acknowledge: (value: boolean) => void;
+			/** A no-op until acknowledged. */
+			approve: () => void;
+			back: () => void;
+	  }
+	| {
+			type: "repair";
+			step: "applying";
+			/** The owner being added now, 0-based, of `total`. */
+			index: number;
+			total: number;
+			owner: OwnerPresence;
+			chains: ChainProgress[];
+			/** The owners already handled. */
+			results: RepairResult[];
+	  }
+	| {
+			type: "repair";
+			step: "done";
+			/** True when every owner was added on every network planned for it. */
+			ok: boolean;
+			results: RepairResult[];
+			refusal?: SponsorshipRefusal;
+	  }
+	| { type: "repair"; step: "error"; message: string };
+
+/** One owner of a repair, as it ended. */
+export type RepairResult = {
+	owner: OwnerPresence;
+	/** The networks planned for it. */
+	addOn: RepairStep["addOn"];
+	/** False when an earlier owner failed and the repair stopped before this one: nothing was signed. */
+	attempted: boolean;
+	ok: boolean;
+	chains: ChainProgress[];
+	appliedChainIds: number[];
+};
 
 export type ManagementController = {
 	readonly state: ManagementState;
@@ -421,6 +503,11 @@ export type ManagementController = {
 	startAddSecondDevice: () => void; // WM-18…WM-23
 	startAddAddress: () => void; // WM-24…WM-26
 	startRemove: (owner: OwnerRow) => void; // WM-27…WM-32
+	/**
+	 * Adds the owners missing on some deployed networks there (`state.repair`), after the user
+	 * confirms the exact plan. Never removes an owner. Does nothing when there is nothing to add.
+	 */
+	startRepairOwners: () => void;
 	/**
 	 * The NEW device's side of a handoff. `code` fills the claim code in, as when the device opened a
 	 * pairing link (PS-2, see claimCodeFromUrl); the user still confirms before the passkey is created.
@@ -520,12 +607,11 @@ const GRANT_NOTICE =
  * prompt), "rate-limited" (429), "unavailable" (5xx) and "network".
  */
 function joinErrorCode(err: unknown): string {
-	const { code, status, name } = (err ?? {}) as {
+	const { code, status } = (err ?? {}) as {
 		code?: unknown;
 		status?: unknown;
-		name?: unknown;
 	};
-	if (name === "NotAllowedError" || name === "AbortError") return "cancelled";
+	if (isPasskeyPromptCancelled(err)) return "cancelled";
 	if (status === 429) return "rate-limited";
 	if (typeof status === "number" && status >= 500) return "unavailable";
 	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
@@ -739,6 +825,11 @@ export function createManagementController({
 			? registryRows.filter((row) => !row.removedAt)
 			: owners;
 		const strays = undeployed ? [] : registryRows;
+		const presence = ownerPresence(
+			chainSets,
+			credentials,
+			me?.credentialId ?? null,
+		);
 
 		return {
 			view,
@@ -746,6 +837,8 @@ export function createManagementController({
 			owners: shownOwners,
 			strays,
 			divergent,
+			ownerPresence: presence,
+			repair: divergent ? repairPlan(presence) : null,
 			unsavedUnknown,
 			chains: chainSets.map((row) => ({
 				chainId: row.chainId,
@@ -1151,6 +1244,11 @@ export function createManagementController({
 						slotId,
 						mode === "second-device" ? "fingerprint-mismatch" : "cancelled",
 					),
+				...(mode === "second-device"
+					? {
+							cancel: () => void declineAdd(generation, slotId, "cancelled"),
+						}
+					: {}),
 			});
 		emit();
 	}
@@ -1444,6 +1542,173 @@ export function createManagementController({
 		});
 	}
 
+	// ── repair: add owners where they are missing (QA-1 bug 5) ──────────────────────
+
+	function startRepairOwners() {
+		if (!me || flow) return;
+		const plan = state.repair;
+		if (!plan || plan.steps.length === 0) return;
+		const wallet = me.walletAddress;
+		const generation = ++flowGeneration;
+		setFlow({ type: "repair", step: "preparing" });
+		void (async () => {
+			// The same pre-flight as every owner change, before any passkey prompt (WM-68).
+			const preflight = await preflightManagementOnAnyChain({
+				runtimes,
+				walletAddress: wallet,
+			});
+			if (generation !== flowGeneration) return;
+			if (preflight.state === "session-ended") {
+				endRefusedSession();
+				return;
+			}
+			if (preflight.state === "refused") {
+				log("repair: sponsorship refused before consent", preflight);
+				setFlowIf(generation, refusedFlow(preflight));
+				return;
+			}
+			const stop = preflightStop(preflight);
+			if (stop) {
+				log("repair: stopped before consent", preflight);
+				setFlowIf(generation, { type: "repair", step: "error", message: stop });
+				return;
+			}
+			toRepairConfirm(generation, plan);
+		})();
+	}
+
+	function toRepairConfirm(generation: number, plan: RepairPlan) {
+		let acknowledged = false;
+		const emit = () =>
+			setFlowIf(generation, {
+				type: "repair",
+				step: "confirm",
+				plan,
+				notice: REPAIR_NOTICE,
+				acknowledged,
+				acknowledge: (value: boolean) => {
+					acknowledged = value;
+					emit();
+				},
+				// Gated like the address flow's: a view cannot skip the notice by not rendering it.
+				approve: () => {
+					if (!acknowledged) return;
+					if (flow?.type !== "repair" || flow.step !== "confirm") return;
+					void approveRepair(generation, plan);
+				},
+				back: () => {
+					if (generation === flowGeneration) dismissFlow();
+				},
+			});
+		emit();
+	}
+
+	async function approveRepair(generation: number, plan: RepairPlan) {
+		if (!me || generation !== flowGeneration) return;
+		const wallet = me.walletAddress;
+		const results: RepairResult[] = [];
+		let refusal: SponsorshipRefusal | undefined;
+		let stopped = false;
+		for (const [index, step] of plan.steps.entries()) {
+			if (generation !== flowGeneration) return;
+			if (stopped) {
+				results.push({
+					owner: step.owner,
+					addOn: step.addOn,
+					attempted: false,
+					ok: false,
+					chains: [],
+					appliedChainIds: [],
+				});
+				continue;
+			}
+			const planned = new Set(step.addOn.map((chain) => chain.chainId));
+			setFlow({
+				type: "repair",
+				step: "applying",
+				index,
+				total: plan.steps.length,
+				owner: step.owner,
+				chains: [],
+				results: [...results],
+			});
+			const outcome = await applyOwnerChange({
+				runtimes,
+				walletAddress: wallet,
+				label: "repair-owner",
+				chainIds: [...planned],
+				buildData: async (chainRuntime) => {
+					// Only the networks the user confirmed, and only where the owner is still missing,
+					// read from THIS chain now: a network that lists it since is skipped (AlreadyOwner).
+					if (!planned.has(chainRuntime.chainId)) return null;
+					const set = await readOwnerSet(chainRuntime.publicClient, wallet);
+					const listed = set.owners.some(
+						(owner) =>
+							owner.ownerBytes.toLowerCase() ===
+							step.owner.ownerBytes.toLowerCase(),
+					);
+					if (listed) return null;
+					if (step.owner.kind === "passkey" && step.owner.publicKey)
+						return encodeAddOwnerPublicKey(
+							step.owner.publicKey.x,
+							step.owner.publicKey.y,
+						);
+					if (step.owner.kind === "address" && step.owner.address)
+						return encodeAddOwnerAddress(step.owner.address);
+					throw new Error(
+						"this owner's encoding is not one the wallet can add",
+					);
+				},
+				onProgress: (rows) => {
+					if (flow?.type === "repair" && flow.step === "applying")
+						setFlowIf(generation, { ...flow, chains: rows });
+				},
+			});
+			if (outcome.refusal && !refusal) refusal = outcome.refusal;
+			const ok = outcome.progress.every(
+				(row) => row.state === "confirmed" || row.state === "skipped",
+			);
+			results.push({
+				owner: step.owner,
+				addOn: step.addOn,
+				attempted: true,
+				ok,
+				chains: outcome.progress,
+				appliedChainIds: outcome.appliedChainIds,
+			});
+			if (outcome.appliedChainIds.length > 0) {
+				flowDirty = true;
+				// The registry's rows are not per network, so there is nothing to bind: the audit trail
+				// records the addition and who authorised it (WM-50).
+				await api
+					.recordOwnerEvent({
+						action: "owner-added",
+						ownerKind: step.owner.kind,
+						owner:
+							step.owner.kind === "address" && step.owner.address
+								? step.owner.address
+								: step.owner.ownerBytes,
+						chainIds: outcome.appliedChainIds,
+						detail: "repair: added on networks where it was missing",
+					})
+					.catch((err) =>
+						log("repair: audit write failed", (err as Error).message),
+					);
+			}
+			// A failed network (a dismissed passkey prompt, a revert) stops the run: the next owner
+			// would only ask for another prompt the user may not want. A refusal costs no prompt.
+			if (outcome.progress.some((row) => row.state === "failed"))
+				stopped = true;
+		}
+		setFlowIf(generation, {
+			type: "repair",
+			step: "done",
+			ok: results.every((result) => result.ok),
+			results,
+			refusal,
+		});
+	}
+
 	// ── removal (WM-27…WM-32) ───────────────────────────────────────────────────────
 
 	function startRemove(owner: OwnerRow) {
@@ -1613,8 +1878,13 @@ export function createManagementController({
 				fingerprint: deposited.fingerprint,
 				walletAddress: deposited.walletAddress ?? null,
 			});
+			// Wait for the other device's decision, so a decline is not left unsaid on this screen.
+			pollClaim(generation, code, deposited.walletAddress ?? null);
 		} catch (err) {
-			const apiCode = (err as { code?: string }).code ?? "network";
+			// The passkey prompt dismissed is the user's choice, not a connection problem.
+			const apiCode = isPasskeyPromptCancelled(err)
+				? "cancelled"
+				: ((err as { code?: string }).code ?? "network");
 			log("claim: failed", { code: apiCode, message: (err as Error).message });
 			// WM-23: an expired, unknown or already-used code is refused with a machine-readable
 			// reason the view keys its copy off — visibly different from a network failure.
@@ -1623,11 +1893,67 @@ export function createManagementController({
 				step: "error",
 				code: apiCode,
 				message: (err as Error).message,
-				// A network failure keeps the code to try again; a refused code needs a new one.
+				// A network failure, a cancelled prompt and an unknown code (likely a typo, to correct)
+				// keep the code; a code that was used, declined or expired needs a new one.
 				retry: () =>
-					toClaimInput(generation, apiCode === "network" ? code : ""),
+					toClaimInput(
+						generation,
+						apiCode === "network" ||
+							apiCode === "cancelled" ||
+							apiCode === "pending-unknown"
+							? code
+							: "",
+					),
 			});
 		}
+	}
+
+	/**
+	 * Waits for the authorising device's decision on the passkey this device deposited. The slot is
+	 * routed by its claim code, and the claim endpoint answers a slot that is no longer open with its
+	 * state (filled: still waiting; consumed: approved and saved; declined; expired) without issuing
+	 * a challenge. It shares the per-IP ceremony rate limit, so the interval doubles up to 15 times
+	 * the first; a code it no longer knows stops it.
+	 */
+	function pollClaim(
+		generation: number,
+		code: string,
+		walletAddress: Hex | null,
+	) {
+		stopPolling();
+		let delay = pollIntervalMs;
+		const next = () => {
+			pollTimer = setTimeout(() => void tick(), delay);
+			delay = Math.min(delay * 2, pollIntervalMs * 15);
+		};
+		const settle = (step: "approved" | "declined" | "expired") => {
+			stopPolling();
+			log(`claim: the other device's decision: ${step}`);
+			// Approved and saved: wallet-api knows this passkey, so the next connect signs in with it.
+			if (step === "approved") markPasskeyOnDevice();
+			setFlowIf(generation, { type: "claim", step, walletAddress });
+		};
+		const tick = async () => {
+			if (generation !== flowGeneration) return stopPolling();
+			try {
+				await api.claimPendingAddition(code);
+				// Open again cannot happen once filled; treat it as still waiting.
+			} catch (err) {
+				if (generation !== flowGeneration) return stopPolling();
+				const apiCode = (err as { code?: unknown }).code;
+				if (apiCode === "pending-consumed") return settle("approved");
+				if (apiCode === "pending-declined") return settle("declined");
+				if (apiCode === "pending-expired") return settle("expired");
+				if (apiCode === "pending-unknown") {
+					// Nothing more can be learnt: leave the waiting screen as it is.
+					stopPolling();
+					return;
+				}
+				// pending-already-filled is "still waiting"; a network failure or a 429 retries later.
+			}
+			next();
+		};
+		next();
 	}
 
 	/**
@@ -2241,6 +2567,7 @@ export function createManagementController({
 		startAddSecondDevice: () => startAdd("second-device"),
 		startAddAddress,
 		startRemove,
+		startRepairOwners,
 		startClaimOnThisDevice,
 		createInvite,
 		startApproveInvite,

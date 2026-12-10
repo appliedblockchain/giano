@@ -61,7 +61,7 @@ export class TransportClient {
 		{
 			resolve: (value: unknown) => void;
 			reject: (error: Error) => void;
-			timer: ReturnType<typeof setTimeout>;
+			timer: ReturnType<typeof setTimeout> | undefined;
 		}
 	>();
 	private readonly eventHandlers = new Map<string, Set<EventHandler>>();
@@ -123,8 +123,19 @@ export class TransportClient {
 		timer: ReturnType<typeof setTimeout>;
 	} | null = null;
 
-	/** EIP-1193-style request over the popup channel. */
-	async request<T = unknown>(method: string, params?: unknown): Promise<T> {
+	/**
+	 * EIP-1193-style request over the popup channel.
+	 *
+	 * `options.timeoutMs` overrides the client's request timeout for this request; `null` sets
+	 * none, for a view the user works in for as long as they need (wallet management, where
+	 * pairing a device alone may take the whole lifetime of its code). Closing the popup still
+	 * ends such a request.
+	 */
+	async request<T = unknown>(
+		method: string,
+		params?: unknown,
+		options?: { timeoutMs?: number | null },
+	): Promise<T> {
 		if (!this.isConnected) {
 			throw new TransportError(
 				"NOT_CONNECTED",
@@ -138,16 +149,23 @@ export class TransportClient {
 			type: "rpc" as const,
 			payload: { method, params },
 		};
+		const timeoutMs =
+			options?.timeoutMs === undefined
+				? this.options.requestTimeoutMs
+				: options.timeoutMs;
 		return new Promise<T>((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.pending.delete(id);
-				reject(
-					new TransportError(
-						"REQUEST_TIMEOUT",
-						`no response for ${method} within ${this.options.requestTimeoutMs}ms`,
-					),
-				);
-			}, this.options.requestTimeoutMs);
+			const timer =
+				timeoutMs === null
+					? undefined
+					: setTimeout(() => {
+							this.pending.delete(id);
+							reject(
+								new TransportError(
+									"REQUEST_TIMEOUT",
+									`no response for ${method} within ${timeoutMs}ms`,
+								),
+							);
+						}, timeoutMs);
 			this.pending.set(id, {
 				resolve: resolve as (value: unknown) => void,
 				reject,

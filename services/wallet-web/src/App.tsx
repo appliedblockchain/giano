@@ -9,6 +9,7 @@ import {
 } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useState } from "react";
 import { Connect } from "./views/Connect";
+import { ConnectRefused } from "./views/ConnectRefused";
 import { InviteMember } from "./views/InviteMember";
 import { Manage } from "./views/Manage";
 import { PasskeyDeviceGuidance } from "./views/PasskeyDeviceGuidance";
@@ -83,6 +84,10 @@ function Popup({ config }: { config: WalletConfig }) {
 
 			{pending?.kind === "connect" ? (
 				<Connect request={withProcessing(pending)} />
+			) : null}
+			{/* A connect the user approved, refused by the wallet: said here before the app hears it. */}
+			{pending?.kind === "refusal" ? (
+				<ConnectRefused request={pending} />
 			) : null}
 			{pending?.kind === "transaction" ? (
 				<ReviewTransaction
