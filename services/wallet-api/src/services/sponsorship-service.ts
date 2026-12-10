@@ -125,6 +125,8 @@ export type SponsorshipServiceOptions = {
 		method: SponsorshipMethod;
 		outcome: "allowed" | "refused";
 		reason?: string;
+		/** The rules the decision failed, so that an outage can be told apart by its cause. */
+		failedRules?: string[];
 		keyId?: string;
 	}) => void;
 	now?: () => number;
@@ -218,6 +220,7 @@ export function createSponsorshipService(
 			method: args.method,
 			outcome: args.outcome,
 			reason: args.reason,
+			failedRules: args.ruleResults.filter((r) => !r.passed).map((r) => r.rule),
 		});
 		return row.id;
 	}

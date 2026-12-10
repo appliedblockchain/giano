@@ -239,8 +239,14 @@ export async function buildApp({
 					key_id: event.keyId,
 					chain: String(chainId),
 				});
+			// A refusal because the chain's relay policy is not usable is its own cause: the platform
+			// fixes it in the console, not in the signer, and the chain-policy alert watches it.
 			if (event.reason === "temporarily-unavailable")
-				app.metrics.sponsorshipUnavailable.inc({ cause: "signer" });
+				app.metrics.sponsorshipUnavailable.inc({
+					cause: event.failedRules?.includes("chain-policy")
+						? "chain-policy"
+						: "signer",
+				});
 		},
 	});
 	app.decorate("chains", registry);

@@ -146,7 +146,8 @@ with a note. An override (`GIANO_CHAINS` or `USEROP_ALLOWED_PAYMASTERS`) is appl
 because of a chain policy or a tenant row: one chain's or tenant's gap must not stop the others.
 
 **Suggested alerts:** any increase of `giano_userop_policy_rejections_total{rule=~"chain-policy|tenant-policy"}`
-(a chain's or a tenant's relay is down); `{rule=~"max-fee-cap|priority-fee-cap"}` by chain (a cap below the
+or of `giano_sponsorship_unavailable_total{cause="chain-policy"}` (a chain's or a tenant's relay is down;
+while a chain's policy is not usable, sponsorship refuses its operations before they reach the relay); `{rule=~"max-fee-cap|priority-fee-cap"}` by chain (a cap below the
 market, or a client bug); `{rule="pre-verification-gas-cap"}` by chain on OP Stack chains (see
 below); a spike of any other rule (probing).
 

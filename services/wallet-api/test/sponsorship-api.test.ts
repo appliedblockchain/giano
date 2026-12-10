@@ -1000,6 +1000,12 @@ describe("availability", () => {
 				);
 			}
 			expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+			// counted as its own outage cause, which the chain-policy alert watches, not as the signer
+			const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+				.body;
+			expect(metrics).toMatch(
+				/giano_sponsorship_unavailable_total\{cause="chain-policy"\} [1-9]/,
+			);
 		} finally {
 			await ctx.db
 				.update(chainRelayPolicy)
