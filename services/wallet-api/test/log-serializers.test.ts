@@ -131,9 +131,10 @@ describe("wallet-api's logger", () => {
 			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
 			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
 		} as NodeJS.ProcessEnv);
-		// buildApp never connects: the pool opens a connection only for a query.
+		// buildApp never connects: the pool opens a connection only for a query, and the chain
+		// policy seed, the one query it runs at start, is off.
 		const { db, pool } = createDb(config.DATABASE_URL);
-		const app = await buildApp({ config, db });
+		const app = await buildApp({ config, db, seedChainPolicies: false });
 		try {
 			for (const logger of [app.log, app.log.child({ chainId: 31337 })]) {
 				const serializers = (

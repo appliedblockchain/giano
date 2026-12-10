@@ -70,8 +70,10 @@ describe("evaluatePolicy", () => {
 	it("accepts a compliant op and records every rule as an audit row", () => {
 		const decision = evaluatePolicy(baseOp, WALLET, baseConfig);
 		expect(decision.allowed).toBe(true);
-		// Twelve since G6 added tenant-policy and the pre-verification and paymaster gas caps.
+		// Thirteen: G6 added tenant-policy and the pre-verification and paymaster gas caps, and
+		// chain-relay-policy-console added chain-policy.
 		expect(decision.results.map((r) => r.rule)).toEqual([
+			"chain-policy",
 			"tenant-policy",
 			"sender-binding",
 			"call-gas-cap",
@@ -96,6 +98,23 @@ describe("evaluatePolicy", () => {
 		expect(decision.allowed).toBe(false);
 		expect(decision.rejectReason).toMatch(
 			/^tenant-policy: .*maxCallGas: expected a decimal string/,
+		);
+	});
+
+	it("refuses only an operation with a paymaster when a paymaster field of the chain is undecided", () => {
+		const config = {
+			...baseConfig,
+			chainPaymasterPolicyError: "chain 8453: allowedPaymasters is not set",
+		};
+		expect(evaluatePolicy(baseOp, WALLET, config).allowed).toBe(true);
+		const sponsored = evaluatePolicy(
+			{ ...baseOp, paymaster: PAYMASTER },
+			WALLET,
+			config,
+		);
+		expect(sponsored.allowed).toBe(false);
+		expect(sponsored.rejectReason).toBe(
+			"chain-policy: chain 8453: allowedPaymasters is not set",
 		);
 	});
 

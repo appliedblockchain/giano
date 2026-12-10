@@ -98,19 +98,61 @@ describe("applyOwnerChange: sponsorship refusals", () => {
 		expect(outcome.refusal).toEqual(notOnThisChain);
 	});
 
-	it("stops at a tenant-wide refusal: no later chain is asked", async () => {
+	it("still applies the change on a later chain when sponsorship is switched off on an earlier one", async () => {
+		// The tenant's sponsorship settings are stored per chain: off on chain 1 says nothing of chain 2.
 		const { set, sent } = runtimes({
 			1: switchedOff,
 			2: { state: "sponsored" },
 		});
 		const outcome = await apply(set);
 
-		expect(sent).toEqual([]);
-		expect(set.runtimeFor(2).checkSponsorship).not.toHaveBeenCalled();
+		expect(sent).toEqual([2]);
+		expect(set.runtimeFor(2).checkSponsorship).toHaveBeenCalled();
+		expect(outcome.appliedChainIds).toEqual([2]);
 		expect(outcome.progress.map((row) => row.state)).toEqual([
 			"refused",
-			"refused",
+			"confirmed",
 		]);
+		expect(outcome.ok).toBe(false);
 		expect(outcome.refusal).toEqual(switchedOff);
+	});
+
+	it("still applies the change on a later chain when an earlier one is out of credit", async () => {
+		const outOfCredit: SponsorshipPreflight = {
+			state: "refused",
+			reason: "insufficient-balance",
+			message: "the tenant's balance on this chain cannot cover the operation",
+			ruleResults: [{ rule: "sufficient-balance", passed: false }],
+		};
+		const { set, sent } = runtimes({
+			1: outOfCredit,
+			2: { state: "sponsored" },
+		});
+		const outcome = await apply(set);
+
+		expect(sent).toEqual([2]);
+		expect(outcome.refusal).toEqual(outOfCredit);
+	});
+
+	it("reports a later settings refusal over an earlier paymaster-tenant one", async () => {
+		const { set } = runtimes({
+			1: notOnThisChain,
+			2: switchedOff,
+		});
+		const outcome = await apply(set);
+
+		expect(outcome.refusal).toEqual(switchedOff);
+	});
+
+	it("keeps the first paymaster-tenant refusal when every refusal is one", async () => {
+		const disabledHere: SponsorshipPreflight = {
+			...notOnThisChain,
+			message:
+				"sponsorship is unavailable: this tenant is disabled on the paymaster",
+		};
+		const { set } = runtimes({ 1: notOnThisChain, 2: disabledHere });
+		const outcome = await apply(set);
+
+		expect(outcome.refusal).toEqual(notOnThisChain);
 	});
 });
