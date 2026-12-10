@@ -170,6 +170,32 @@ export type Demo = {
 
 const DemoContext = createContext<Demo | null>(null);
 
+/** What to call when this app ends a provider's session itself; the current store sets it. */
+const localEndHandlers = new WeakMap<GianoWalletProvider, () => void>();
+const wrappedProviders = new WeakSet<GianoWalletProvider>();
+
+/**
+ * Wraps a provider's `disconnect` and its `wallet_revokePermissions` once, so each calls the
+ * provider's local-end handler first. The connector answers both with a `disconnect` event carrying
+ * 4900, and the store must know it was this app, whichever path (the store, wagmi, RainbowKit, a
+ * provider rebuilt for new options) ended the session.
+ */
+function markLocalEnds(provider: GianoWalletProvider): void {
+	if (wrappedProviders.has(provider)) return;
+	wrappedProviders.add(provider);
+	const request = provider.request.bind(provider);
+	const disconnect = provider.disconnect.bind(provider);
+	provider.request = ((args: { method?: unknown }) => {
+		if (args?.method === "wallet_revokePermissions")
+			localEndHandlers.get(provider)?.();
+		return request(args as never);
+	}) as typeof provider.request;
+	provider.disconnect = () => {
+		localEndHandlers.get(provider)?.();
+		disconnect();
+	};
+}
+
 export function DemoProvider({
 	config,
 	children,
@@ -223,6 +249,11 @@ export function DemoProvider({
 		const attached: Array<() => void> = [];
 		const unsubscribe = registry.onProvider(
 			(chainId: number, provider: GianoWalletProvider) => {
+				// Every way this app ends its own session is marked at the provider, not only the
+				// store's helpers: wagmi's and RainbowKit's disconnect (createGianoConnector sends
+				// wallet_revokePermissions) and a provider rebuilt for new options (disconnect()).
+				localEndHandlers.set(provider, () => markAppEnded(chainId));
+				markLocalEnds(provider);
 				const record = (event: string) => (payload: unknown) => {
 					ledgerDispatch({
 						type: "event",
@@ -297,7 +328,7 @@ export function DemoProvider({
 			unsubscribe();
 			for (const detach of attached) detach();
 		};
-	}, [registry, ledgerDispatch]);
+	}, [registry, ledgerDispatch, markAppEnded]);
 
 	// Session resume: eth_accounts answers from the cached session without a popup.
 	useEffect(() => {
