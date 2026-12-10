@@ -56,7 +56,12 @@ declare module "fastify" {
 			paymasterTreasuryWei: Gauge<"chain">;
 			paymasterStakeWei: Gauge<"chain">;
 			paymasterWatcherLagBlocks: Gauge<"chain">;
+			/** ALERTABLE: grows while the watcher's passes keep failing, which the block lag does not show. */
 			paymasterWatcherLagSeconds: Gauge<"chain">;
+			/** The chain's watcher completed a pass, or took the chain lock: its lag in seconds counts from now. */
+			watcherPassed: (chain: string) => void;
+			/** The chain's watcher stopped on this replica: its lag in seconds is no longer reported. */
+			watcherStopped: (chain: string) => void;
 			/** ALERTABLE: summed across replicas, 0 means no replica is watching that chain. */
 			paymasterWatcherActive: Gauge<"chain">;
 			/** ALERTABLE: a drawdown the events do not explain is the signature of a leaked signing key. */
@@ -64,6 +69,8 @@ declare module "fastify" {
 			/** Tenants whose registry, ledger and paymaster disagree, per chain (B5); reported, not a health failure. */
 			paymasterDriftedTenants: Gauge<"chain">;
 			paymasterUnknownTenants: Gauge<"chain">;
+			/** Active tenants with sponsorship on for a chain, not registered on its paymaster: not yet sponsorable, not drift. */
+			paymasterUnregisteredTenants: Gauge<"chain">;
 			/** 0/1 per served chain — drives the chain-unavailable alert (MC-54, MC-103). */
 			chainAvailable: Gauge<"chain">;
 		};
@@ -94,6 +101,9 @@ export default fp(
 	async (app: FastifyInstance, opts: { bearerToken?: string }) => {
 		const registry = new Registry();
 		collectDefaultMetrics({ register: registry });
+		// Per chain, when its watcher last completed a pass. The lag in seconds is computed at each
+		// scrape, so it keeps growing while every pass fails.
+		const watcherPassedAt = new Map<string, number>();
 
 		const metrics = {
 			useropRelayed: new Counter({
@@ -238,10 +248,22 @@ export default fp(
 			}),
 			paymasterWatcherLagSeconds: new Gauge({
 				name: "giano_paymaster_watcher_lag_seconds",
-				help: "Seconds since the watcher last completed a pass",
+				help: "Seconds since the watcher last completed a pass, or took the chain lock; absent while this replica does not hold it",
 				labelNames: ["chain"] as const,
 				registers: [registry],
+				collect() {
+					for (const [chain, at] of watcherPassedAt) {
+						this.set({ chain }, (Date.now() - at) / 1000);
+					}
+				},
 			}),
+			watcherPassed(chain: string) {
+				watcherPassedAt.set(chain, Date.now());
+			},
+			watcherStopped(chain: string) {
+				watcherPassedAt.delete(chain);
+				metrics.paymasterWatcherLagSeconds.remove({ chain });
+			},
 			paymasterWatcherActive: new Gauge({
 				name: "giano_paymaster_watcher_active",
 				help: "1 while this replica holds the chain lock and runs the watcher. Alert when the sum across replicas is 0",
@@ -263,6 +285,12 @@ export default fp(
 			paymasterUnknownTenants: new Gauge({
 				name: "giano_paymaster_unknown_tenants",
 				help: "Tenants on the paymaster with no registry row (another deployment's, on a shared paymaster), from the watcher's last drift pass",
+				labelNames: ["chain"] as const,
+				registers: [registry],
+			}),
+			paymasterUnregisteredTenants: new Gauge({
+				name: "giano_paymaster_unregistered_tenants",
+				help: "Active tenants with sponsorship switched on for the chain that its paymaster has not registered, so not yet sponsorable, from the watcher's last drift pass; absent while no current pass stands",
 				labelNames: ["chain"] as const,
 				registers: [registry],
 			}),

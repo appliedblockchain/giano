@@ -53,6 +53,8 @@ const { db, pool } = createDb(config.DATABASE_URL);
 const app = await buildApp({
 	config,
 	db,
+	// No database behind `db`: generating the document touches no route handler and seeds nothing.
+	seedChainPolicies: false,
 	// Never called: generating the document touches no route handler.
 	hsmSignerAdapter: {
 		keyId: "openapi-codegen",

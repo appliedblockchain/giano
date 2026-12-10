@@ -1,5 +1,23 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 9.0.0
+
+### Major Changes
+
+- 8401fb6: `loadWalletConfig` reads the tenant's `allowedDappOrigins`, `branding` and `rpId` from wallet-api's `/v1/tenant-config`, and nowhere else (openspec `tenant-config-endpoint`, `remove-file-tenant-config`). wallet-api resolves the tenant by the page's host, so one wallet-web container can serve several tenants, each with its own dApp allowlist. The new `TenantWalletConfig` type names the three values.
+
+  **Breaking:** `RawWalletConfig`, the config file format, no longer has `allowedDappOrigins`, `rpId` or `branding`, and `resolveWalletConfig` ignores them in an old file. When the host is no tenant (404), or the request fails (a network error, more than 5 seconds, another status, a body of another shape), the wallet logs a warning and uses the defaults: it accepts no dApp, takes the page's host name as `rpId`, and shows "Giano Wallet". A wallet that builds its `WalletConfig` in code does not change.
+
+### Patch Changes
+
+- f661d5a: An owner change no longer stops at a sponsorship refusal: that chain is refused and the remaining chains are still asked and applied. Every refusal can differ between chains, because the tenant's sponsorship settings are stored per chain and its balance comes from each chain's ledger. When chains refuse for different reasons, the reported refusal is one about the tenant's settings over one about a paymaster that has not registered or has disabled the tenant. The `refused` management flow now carries the refusal's `ruleResults`. Adding a passkey or an address, and approving a member invite, is refused before the ceremony only when every served chain where the account is deployed refuses: a refusal on the first chain no longer blocks adding an owner on a later chain that sponsors it, and a chain where the account is not deployed (which the change skips) no longer lets the ceremony start. An ended session on any chain signs the user out, and a refusal is shown over another chain that was unavailable. When the account is deployed on no served chain, the flow stops before the ceremony and says so, instead of asking the user to sign in again.
+- Updated dependencies [853eabc]
+- Updated dependencies [619e9ee]
+  - @appliedblockchain/giano-contracts@9.0.0
+  - @appliedblockchain/giano-wallet-core@9.0.0
+  - @appliedblockchain/giano-wallet-transport@9.0.0
+  - @appliedblockchain/giano-tx-describe@9.0.0
+
 ## 8.0.0
 
 ### Major Changes

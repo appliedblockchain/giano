@@ -73,13 +73,20 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
   requires at least pnpm 10.16, and 10.19 for version-specific exclusions. The pnpm version itself also respects the
   window: pick a release published at least 7 days before the PR that moves the pin.
 
+- **Deviation: lockfile refresh on the version PR (recorded 2026-12-04).** `changeset version` bumps the `workspace:`
+  ranges in the manifests and leaves `pnpm-lock.yaml` behind, so every frozen install on the version PR failed with
+  `ERR_PNPM_OUTDATED_LOCKFILE`. `release.yml` therefore runs `pnpm install --lockfile-only` right after it. It installs
+  nothing and resolves no new version, and the resulting lockfile still passes the frozen install and the supply-chain
+  check in each job on the PR. No other workflow or Dockerfile may do this.
+
 ### Enforcement
 
 `scripts/check-release-age.mjs` runs in CI (`ci.yml`, job "Release-age policy (ABIP-6)"). It fails on any of the
 following:
 - either workspace with `minimumReleaseAge` below 10080, or unset;
 - an exclusion that is not one exact version, other than `@appliedblockchain/*`;
-- a `pnpm install` without `--frozen-lockfile` in a workflow or a Dockerfile;
+- a `pnpm install` without `--frozen-lockfile` in a workflow or a Dockerfile, except `pnpm install --lockfile-only`
+  chained after `changeset version` in `release.yml` (deviation below);
 - with `--registry`, which CI passes: an excluded version older than the window, or one that does not exist.
 
 The dependency audit runs in CI too (`ci.yml`, job "Dependency audit (pnpm audit)"), on every pull request and in the

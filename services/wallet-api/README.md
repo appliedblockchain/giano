@@ -37,15 +37,127 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
   concurrency — and a challenge issued for one tenant cannot be redeemed on another.
 - **The EntryPoint is never taken from a request.** The relay computes the userop hash itself
   against the configured EntryPoint/chain and submits only to the configured bundler.
-- **Every relayed op passes a policy pipeline** — sender must match the session credential's
-  wallet, gas/fee caps, optional target allowlist (decoded from `execute`/`executeBatch`
-  calldata), optional paymaster allowlist — and every rule's verdict is persisted as an audit
-  row, accepted or rejected. The `USEROP_*` env values are deployment defaults; each tenant's
-  `policy` jsonb overrides them per field, and each tenant has its own relay rate limit.
+- **Every relayed op passes a policy pipeline** (see [Relay policy](#relay-policy)) — sender
+  must match the session credential's wallet, gas/fee caps, target and paymaster allowlists —
+  and every rule's verdict is persisted as an audit row, accepted or rejected. Each chain's caps and
+  allowlists live in the database and are edited in the console; `GIANO_CHAINS` and the `USEROP_*`
+  env vars override them per field; each tenant's `policy` jsonb applies on top, and each tenant has
+  its own relay rate limit.
 - **Registration is closed by default** (per-tenant `openRegistration: false`): the client
   project's backend requests ceremony options server-to-server with one of the TENANT'S OWN
   `adminKeys` bearers (stored sha256-hashed), binding wallet registration to its own
   authentication. Admin keys resolve to their tenant — no key can touch another tenant's data.
+
+## Relay policy
+
+Before an operation sent to `POST /v1/userops` or `eth_sendUserOperation` on `/v1/bundler/:chainId`
+reaches the bundler, `evaluatePolicy` (`src/services/userop-policy.ts`) runs every rule below and
+records each verdict on the operation's `userop_log` row. The first failed rule is the refusal
+reason; each failure is counted in `giano_userop_policy_rejections_total{rule,tenant,chain}`.
+
+It protects three things: **the shared bundler and its executor balance** (every tenant's operations
+go through one bundler, which simulates each and fronts the gas), **each tenant** (its users must not
+spend through paymasters or at targets it did not choose, or bill another tenant), and **Giano as an
+operator** (it must be able to show what it relayed and why, and never relay for a wallet other than
+the session's). It is not there to restrict what a wallet does with its own funds; a tenant that
+wants that sets allowlists. It is also not the sponsorship check (`src/services/sponsorship-rules.ts`),
+which decides whether a tenant pays.
+
+| Rule | Threat it addresses |
+| --- | --- |
+| `chain-policy` | A chain whose stored policy no longer parses, or (production) has a field nothing decides, would otherwise be relayed under fallbacks nobody chose. Fails closed: every operation on that chain is refused, and the relay logs an error, until a platform admin fixes it in the console (*Relay policy*). Other chains are unaffected |
+| `tenant-policy` | A stored tenant policy that no longer parses would otherwise fall back to the deployment defaults and open the tenant's allowlists. Fails closed: every operation of that tenant is refused, and the relay logs an error, until the row is fixed |
+| `sender-binding` | Operator liability: relaying, under a session, an operation for a wallet that is not the session's |
+| `call-gas-cap` | Bundler griefing and tenant cost: an execution limit large enough to tie up an executor or be charged the unused-gas penalty |
+| `verification-gas-cap` | Bundler griefing: expensive validation, which the bundler simulates before it knows it will be paid |
+| `pre-verification-gas-cap` | Tenant and user cost: overpaying the bundler for calldata (on OP Stack chains it also carries the L1 data fee, hence the generous 10M default) |
+| `paymaster-verification-gas-cap` | Bundler griefing: the paymaster's validation is simulated too. Passes when the op has no paymaster |
+| `paymaster-post-op-gas-cap` | Tenant cost: the postOp limit is reserved from the paymaster's deposit at the op's fee. Passes when the op has no paymaster |
+| `max-fee-cap` | Tenant and user cost: a fee far above the chain's market price. Per chain (below), so it can fire on an L2 |
+| `priority-fee-cap` | Tenant and user cost: a tip far above the chain's market, paid to the bundler |
+| `target-allowlist` | Tenant: its users calling contracts it did not choose. Decoded from `execute`/`executeBatch`; undecodable calldata is refused when a list is set |
+| `paymaster-allowlist` | Tenant and operator: an operation paid by a paymaster the tenant did not choose |
+| `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the paymaster signature already binds the tenant) |
+
+**Not checked: `factory` / `factoryData`.** A mismatched factory can do nothing an attacker gains
+from. `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode` that
+does not deploy exactly `sender` (AA14) or that targets a sender that already has code (AA10), and
+the Giano wallet address is a CREATE2 address of the Giano factory, so no other factory produces it.
+The bundler simulates validation before it includes an operation, so the refusal costs a simulation
+and no gas, bounded by `verification-gas-cap`; `factoryData`'s size is bounded by
+`pre-verification-gas-cap` and the request body limit. EIP-7702 initCode (`0x7702…`) is refused by
+the request schema.
+
+**Each chain's policy is in the database.** The table `chain_relay_policy` holds one row per chain:
+its caps and allowlists, a version and who changed it last. Platform admins edit it in the console's
+*Relay policy* tab, or with `PUT /v1/platform/chain-policies/:chainId` (`If-Match` on the version);
+every write is in `chain_relay_policy_history`. The relay reads the row for each operation, so an
+edit applies at once on every replica.
+
+**Seeded with safe defaults.** When wallet-api starts it writes a row for every served chain that has
+none, and never touches an existing one:
+
+| Field | Seed |
+| --- | --- |
+| `maxCallGas`, `maxVerificationGas` | 5,000,000 |
+| `maxPreVerificationGas` | 10,000,000 (on OP Stack chains it also carries the L1 data fee) |
+| `maxPaymasterVerificationGas`, `maxPaymasterPostOpGas` | 1,000,000 (`maxPaymasterPostOpGas` is refused below 100,000, the paymaster's own post-op minimum) |
+| `maxFeePerGas`, `maxPriorityFeePerGas` | wallet-api's value for the chain (`src/services/chain-fee-caps.ts`: 300/20 gwei on Ethereum, 500/50 on Sepolia, 10/1 on OP Mainnet, Base and Base Sepolia); not set for any other chain |
+| `allowedTargets` | `"any"` |
+| `allowedPaymasters` | the chain's own Giano sponsorship paymaster; not set for a chain without one. An operation with no paymaster always passes this rule |
+
+If the seed cannot be written, wallet-api does not start.
+
+**The paymaster seed is stricter than before, in every deployment class.** An unset
+`USEROP_ALLOWED_PAYMASTERS` used to allow any paymaster outside production; now the seed allows only
+the chain's own Giano paymaster, which in the single-chain shorthand comes from the contracts registry
+even when `SPONSORSHIP_PAYMASTER_ADDRESS` is unset. A deployment that sends operations through any
+other paymaster has them refused under `paymaster-allowlist` after the upgrade. That includes the
+permissive test paymaster: wallet-web's `test-paymaster` mode (selected by `GIANO_PAYMASTER_ADDRESS`,
+the Helm chart's `config.paymasterAddress`) and `e2e/wallet-byo` with `SPONSORSHIP_MODE=test-paymaster`.
+To keep such a deployment working, add the paymaster to the chain's list in the console (Relay
+policy), or set `USEROP_ALLOWED_PAYMASTERS` / `walletApi.policy.allowedPaymasters`.
+
+**Where each value comes from.** Per chain and field: the chain descriptor's `walletApi.policy`
+(`GIANO_CHAINS`), else the matching `USEROP_*` env var when set, else the stored row. Then the
+tenant's `policy`, then its `policy.perChain[chainId]`; later wins. Allowlists are per chain only
+(MC-61): a tenant with no `perChain` entry for a chain inherits the chain's.
+A tenant's value replaces the chain's rather than narrowing it, so it can widen the chain's policy:
+a tenant `perChain` allowlist of `"any"` lets that tenant's operations through to any target or
+paymaster on that chain, even where the chain lists only some. This is intended, and the same as an
+empty tenant list did before `"any"`: only a platform admin can write a tenant's policy.
+
+**Allowlists are decisions.** Each is `"any"` or a non-empty list of addresses. The tenant and chain
+policy APIs refuse an empty list (it reads as "none" but meant "any"); a list stored before that,
+or written in a `GIANO_CHAINS` descriptor, reads as `"any"`.
+
+**A field nothing decides.** Outside production it falls back to what wallet-api did before: the
+seed's gas caps, a 500 gwei fee cap, any address. The console shows it as a fallback. In production
+every operation on that chain is refused under `chain-policy`, naming the field and where to set it,
+and wallet-api logs the problem at error level when it starts. A field only an operation with a
+paymaster is checked against (`allowedPaymasters` and the paymaster gas caps) refuses only the
+operations that carry a paymaster, so a chain seeded without a paymaster keeps relaying unsponsored
+operations. A production chain wallet-api has no fee caps for (any chain not listed above) has its
+operations refused until a platform admin sets them: check the chain list before a rollout.
+
+**The chain's own paymaster is always allowed** by a stored `allowedPaymasters` list, so a move to a
+new paymaster proxy does not refuse sponsored operations. The console shows it in the effective value,
+with a note. An override (`GIANO_CHAINS` or `USEROP_ALLOWED_PAYMASTERS`) is applied exactly as set. wallet-api never refuses to start
+because of a chain policy or a tenant row: one chain's or tenant's gap must not stop the others.
+
+**Suggested alerts:** any increase of `giano_userop_policy_rejections_total{rule=~"chain-policy|tenant-policy"}`
+or of `giano_sponsorship_unavailable_total{cause="chain-policy"}` (a chain's or a tenant's relay is down;
+while a chain's policy is not usable, sponsorship refuses its operations before they reach the relay); `{rule=~"max-fee-cap|priority-fee-cap"}` by chain (a cap below the
+market, or a client bug); `{rule="pre-verification-gas-cap"}` by chain on OP Stack chains (see
+below); a spike of any other rule (probing).
+
+**The 10M `pre-verification-gas-cap` is not measured on OP Stack chains.** There the bundler adds
+the L1 data fee to `preVerificationGas` as `l1Fee / L2 gas price`, so the value rises without bound as
+L2 gas gets cheaper: at an L2 price of a few thousand wei and an L1 fee around 1e10 wei it passes
+10M. The relay then refuses an operation the bundler estimated, at send time. Alert on any
+`giano_userop_policy_rejections_total{rule="pre-verification-gas-cap"}` on OP Mainnet, Base or Base
+Sepolia; if it fires, raise the cap for that chain in its descriptor (`walletApi.policy`) until
+per-chain defaults are measured.
 
 ## API
 
@@ -101,7 +213,9 @@ example). Highlights:
 | `CHAIN_ID` / `RPC_URL` / `BUNDLER_URL` | single-chain shorthand, mutually exclusive with `GIANO_CHAINS`; `BUNDLER_URL` is the exact endpoint. The shorthand has no `chainType`: wallet-api checks the GasPriceOracle code through `RPC_URL` to decide OP Stack. If giano-bundler sets `bundler.chainType` for this chain, use `GIANO_CHAINS` instead, so both services take the same type |
 | `ENTRYPOINT_ADDRESS` / `FACTORY_ADDRESS` | default from the `@appliedblockchain/giano-contracts` registry for `CHAIN_ID` |
 | `IMPLEMENTATION_ADDRESS` | the wallet implementation `FACTORY_ADDRESS` must clone; default from the registry only when the factory also comes from the registry. Without either, the comparison is skipped with a warning (`walletApi.implementation` in `GIANO_CHAINS`) |
-| `USEROP_MAX_CALL_GAS`, `USEROP_MAX_VERIFICATION_GAS`, `USEROP_MAX_FEE_PER_GAS`, `USEROP_MAX_PRIORITY_FEE_PER_GAS`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS`, `USEROP_RATE_LIMIT_PER_MINUTE` | relay policy **defaults** (tenant `policy` overrides per field) |
+| `USEROP_MAX_CALL_GAS`, `USEROP_MAX_VERIFICATION_GAS`, `USEROP_MAX_PRE_VERIFICATION_GAS`, `USEROP_MAX_PAYMASTER_VERIFICATION_GAS`, `USEROP_MAX_PAYMASTER_POST_OP_GAS`, `USEROP_MAX_FEE_PER_GAS`, `USEROP_MAX_PRIORITY_FEE_PER_GAS` | **overrides**, no default: set, each overrides that field of every chain's stored relay policy whose `GIANO_CHAINS` descriptor does not set it ([Relay policy](#relay-policy)); unset or empty, the stored policy applies. Prefer the console |
+| `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | single-chain shorthand only, **overrides**: `any`, or comma-separated addresses. Unset, the stored policy applies |
+| `USEROP_RATE_LIMIT_PER_MINUTE` | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS` / `SESSION_TTL_SECONDS` / `CEREMONY_RATE_LIMIT_PER_MINUTE` | tuning |
 | `METRICS_BEARER_TOKEN` | bearer token for `GET /metrics`, at least 16 characters; required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production` |
 | `SESSION_IDLE_TIMEOUT_SECONDS` / `SESSION_MAX_PER_USER` | wallet session idle timeout (3600; at least 300, at most `SESSION_TTL_SECONDS`), live sessions per user before the ones used longest ago are revoked (10) |

@@ -488,7 +488,8 @@ Full schema in `services/wallet-api/src/config.ts`. Required and notable vars:
 | `GIANO_CHAINS`, `BUNDLER_BASE_URL` | instead of the three above | several chains: the backend chain document the bundler reads too (shared fields, then a `walletApi` section with `factory`, `policy`, `bundlerUrl`); each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set. Mutually exclusive with the shorthand |
 | `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS` | conditional | default from the registry; **required when `CHAIN_ID` is not in the registry** |
 | `IMPLEMENTATION_ADDRESS` | optional | the wallet implementation the factory must clone; default from the registry. Unset outside the registry: the comparison is skipped with a warning |
-| `USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS`, `USEROP_RATE_LIMIT_PER_MINUTE` | — | relay policy **defaults** — each tenant's `policy` jsonb overrides per field (gas as integers, fees in wei) |
+| `USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | — | relay policy **overrides**: each chain's policy lives in the database and is edited in the console (*Relay policy*); a variable set here overrides that field (gas as integers, fees in wei). Each tenant's `policy` jsonb applies on top |
+| `USEROP_RATE_LIMIT_PER_MINUTE` | — | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS`, `SESSION_TTL_SECONDS`, `CEREMONY_RATE_LIMIT_PER_MINUTE` | — | TTLs / rate limit |
 | `METRICS_BEARER_TOKEN` | conditional | bearer token for `GET /metrics`, at least 16 characters; **required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production`** |
 | `SESSION_IDLE_TIMEOUT_SECONDS`, `SESSION_MAX_PER_USER` | — | wallet session idle timeout (default 3600, 300 to `SESSION_TTL_SECONDS`) and live sessions per user (default 10) |
@@ -519,12 +520,16 @@ wallet-web's nginx serves the SPA + `GET /config.json` and same-origin-proxies `
 `/.well-known/webauthn` → wallet-api — and nothing else. Chain reads go through wallet-api's
 `/api/v1/rpc/<chainId>` relay and bundler calls through `/api/v1/bundler/<chainId>`, so the wallet
 origin holds no node or bundler URL. Env: `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`,
-`GIANO_RP_ID`, `GIANO_ALLOWED_DAPP_ORIGINS` (JSON array), `GIANO_FACTORY_ADDRESS` /
-`GIANO_PAYMASTER_ADDRESS` (default from the registry), `GIANO_BRAND_NAME`,
+`GIANO_FACTORY_ADDRESS` / `GIANO_PAYMASTER_ADDRESS` (default from the registry),
 `GIANO_NATIVE_CURRENCY_SYMBOL` / `GIANO_NATIVE_CURRENCY_DECIMALS` (what `value` is denominated in on
 this chain, named on the review screen; default `ETH` / `18` — in the `GIANO_CHAINS` shape set
 `nativeCurrency: { symbol, decimals }` on the descriptor instead). `GIANO_RPC_URL` /
 `GIANO_BUNDLER_URL` exist only to dial a node or bundler directly in development.
+
+No variable sets the dApp allowlist, the RP ID or the brand name. The wallet reads them from
+wallet-api's `GET /v1/tenant-config` (as `/api/v1/tenant-config`), for the tenant that owns the
+host the browser used. They come from the tenant row a platform admin edits in the console, so a
+change applies on the wallet's next load, with no restart.
 
 - Give each tenant's wallet its **own TLS host** — that host is the tenant's RP ID and must match
   the tenant's `walletOrigin`. WebAuthn requires a secure context.
@@ -541,26 +546,21 @@ own container is a separate question, and both answers are supported.
 | | **Per-tenant container** | **Shared UI + tenant `CNAME`** |
 | --- | --- | --- |
 | Shape | one wallet-web per tenant, each on that tenant's host | one wallet-web; each tenant `CNAME`s their wallet host to it |
-| `GIANO_RP_ID` | set to that tenant's host | **left unset** — the SPA derives it from `window.location.hostname` |
-| Per-tenant `/config.json` | yes — allowlist, brand, CSP rendered per container | no — one rendered config serves every host |
+| Per-tenant `/config.json` | yes — chains and CSP rendered per container | no — one rendered config serves every host |
 | Cost per tenant | container + TLS host + ingress route + tenant row | TLS certificate + DNS record + tenant row |
-| dApp allowlist | per tenant, fail-closed, from env | **union across tenants** until wallet-api serves it per host |
 | Best for | a handful of tenants; strong per-tenant isolation; self-hosting one tenant | many tenants; onboarding that scales without a deploy |
 
 Both rely on the same server-side tenancy: wallet-api resolves each request's tenant from `Origin`
 (ceremonies) or `Host` (`/.well-known/webauthn`, `/v1/tenant-config`), so nothing about tenant
 isolation in the database, policy, quotas or credentials differs between them.
 
-In the shared topology, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet
-from wallet-api's `GET /v1/tenant-config`, resolved by the wallet host (the SPA calls it as
-`/api/v1/tenant-config`). They come from the tenant row a platform admin writes, so a change applies
-on the wallet's next load, with no restart. `/config.json` is rendered per **container**, and its
-`allowedDappOrigins` and `branding` apply only on a host that is no tenant (a 404). If the request
-fails in any other way, the wallet keeps the file's brand but accepts no dApp, so one tenant never
-gets another tenant's list. A shared container should still set `GIANO_ALLOWED_DAPP_ORIGINS` to
-`[]`. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api on the
-wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet enforce the
-allowlist server-side: the browser enforces it.
+In both topologies, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet only
+from wallet-api's `GET /v1/tenant-config` (§5.5), so tenants that share one container each get their
+own values. On a host that is no tenant (a 404), or when the request fails, the wallet accepts no
+dApp, takes the host name as RP ID and shows "Giano Wallet". wallet-api refuses every ceremony on
+such a host anyway. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api
+on the wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet
+enforce the allowlist server-side: the browser enforces it.
 
 ### 5.5b Bring-your-own wallet UI (per tenant)
 
@@ -768,6 +768,7 @@ that looks nothing like a clock problem. Run NTP and alert on drift.
 | `giano_sponsorship_signatures_total{key_id}` | Any signature from an unexpected `key_id`; signing stopping entirely |
 | `giano_sponsorship_unavailable_total` | Signer, HSM or database failures — an outage, not a misconfiguration |
 | `giano_paymaster_watcher_lag_blocks` | Watcher stalled: settlements queue and balances go stale |
+| `giano_paymaster_watcher_lag_seconds` | Passes keep failing, for example on `eth_getLogs` errors: the block lag keeps its last value, this one grows. It counts from the last completed pass, or from when the replica took the chain lock, and is absent on a replica that does not hold it |
 | `giano_paymaster_watcher_active` | Sum across replicas is 0 for a chain for more than a few minutes: nobody is watching it, and the invariant and drawdown checks have stopped |
 
 The invariant is the one to understand: `Σ tenant balances + treasury ≤ deposit`. It is "at most"
@@ -978,7 +979,8 @@ P-256 passkey).
   `giano_userop_relay_seconds{tenant}`, and **`giano_cross_tenant_rejections_total{kind,tenant}`**
   (kind ∈ `credential|challenge|session`) — **alert on any increase**: it means RP resolution is
   broken or someone is probing across tenant boundaries. Other suggested alerts: policy-rejection
-  spikes (probing), ceremony-failure spikes (broken RP config/attack), relay `failed` ratio, low
+  spikes (probing), any `rule="tenant-policy"` rejection (a stored tenant policy no longer parses, so
+  that tenant's relay is down), fee-cap rejections (`rule=~"max-fee-cap|priority-fee-cap"`, by chain), ceremony-failure spikes (broken RP config/attack), relay `failed` ratio, low
   bundler-executor balance.
 - **Related Origin Requests (ROR):** share passkeys across multiple app origins under one tenant's
   RP ID via `GET /.well-known/webauthn` (Host-scoped — each wallet origin serves only its own
@@ -1000,10 +1002,12 @@ P-256 passkey).
       were all removed. For a user who holds an active passkey, wallet-api returns
       `409 already-registered`: that user adds a device through a pending addition
       ([`INTEGRATION.md` §6](./INTEGRATION.md#6-tenants)).
-- [ ] **UserOp policy** tuned: deployment defaults (`USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`,
-      `USEROP_ALLOWED_PAYMASTERS`) plus per-tenant `policy` overrides; paymasters pinned per tenant.
-- [ ] **Origins locked down:** each tenant's `expectedOrigins`, `allowedDappOrigins` /
-      `GIANO_ALLOWED_DAPP_ORIGINS` and `corsOrigins` to its real hosts only. dApp does **not**
+- [ ] **UserOp policy** reviewed: each chain's relay policy in the console (*Relay policy*) shows no
+      problems, fee caps set for every chain wallet-api has no default for, plus per-tenant `policy`
+      overrides; paymasters pinned per tenant. In production a chain with a field nothing decides
+      has its operations refused (wallet-api README, "Relay policy").
+- [ ] **Origins locked down:** each tenant's `expectedOrigins`, `allowedDappOrigins` and
+      `corsOrigins` to its real hosts only. dApp does **not**
       send `COOP: same-origin`.
 - [ ] **TLS** on both the wallet host and the dApp host.
 - [ ] **Bundler executor funded and monitored** (alert on low balance); paymaster deposit funded.
@@ -1053,7 +1057,7 @@ P-256 passkey).
 | A demo address returns **502** | the route is registered but its port is dead — the compose stack or that host fixture is not running |
 | dApp rejected as an unknown origin after a rename | the `TENANT_FIXTURES` in `deploy/docker-compose.e2e.yml` must match the names in `e2e/origins.mjs` — and renaming a *wallet* name also changes that tenant's RP ID |
 | Popup never opens / `POPUP_BLOCKED` | call wallet methods from a user gesture; remove `COOP: same-origin` from the dApp (use `same-origin-allow-popups`) |
-| Handshake times out | dApp COOP severed `window.opener`; or the wallet origin isn't allow-listing the dApp origin (`GIANO_ALLOWED_DAPP_ORIGINS`) |
+| Handshake times out | dApp COOP severed `window.opener`; or the tenant's `allowedDappOrigins` (console) does not list the dApp origin |
 | tenant create/edit refused, or the `init` service fails: `origin … is not valid for rpId` | every tenant `expectedOrigins` host must equal that tenant's rpId or be a subdomain of it |
 | ceremony calls return `403 unknown-tenant` | the request's `Origin` header matches no active tenant's `walletOrigin`/`expectedOrigins` — check the tenant in the console's Platform area (is it suspended?) |
 | wallet-api won't boot: `chain … not in the registry` | set `ENTRYPOINT_ADDRESS` and `FACTORY_ADDRESS` explicitly |

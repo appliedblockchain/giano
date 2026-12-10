@@ -90,7 +90,7 @@ sequenceDiagram
     Thin->>TP: open popup at tenant A walletUrl<br/>+ handshake (if not connected)
     TP->>Host: rpc "eth_sendTransaction"<br/>(zod-validated envelope)
     activate Host
-    Note over Host: TransportHost pinned the FIRST handshake origin<br/>against tenant A's allowedDappOrigins<br/>(config.json — empty ⇒ fail closed)
+    Note over Host: TransportHost pinned the FIRST handshake origin<br/>against tenant A's allowedDappOrigins<br/>(from wallet-api /v1/tenant-config — empty ⇒ fail closed)
 
     %% ---------- 3. Consent (wallet origin) ----------
     opt in-memory account lost (popup reopened)

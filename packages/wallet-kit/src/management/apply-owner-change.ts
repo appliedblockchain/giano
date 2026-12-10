@@ -46,7 +46,12 @@ export type ChainProgress = {
 export type OwnerChangeOutcome = {
 	/** True when every chain that was not skipped confirmed. */
 	ok: boolean;
-	/** Set when a sponsorship refusal aborted the run — shown with the WM-48/WM-49 copy. */
+	/**
+	 * The sponsorship refusal shown with the WM-48/WM-49 copy. A refusal refuses only its own chain:
+	 * the other chains are still asked. When chains refuse for different reasons, one about the
+	 * tenant's sponsorship settings wins over a paymaster that has not registered the tenant (see
+	 * {@link isPaymasterTenantRefusal}), because the app's team can act on it.
+	 */
 	refusal?: Extract<SponsorshipPreflight, { state: "refused" }>;
 	progress: ChainProgress[];
 	/** The chains the change actually confirmed on. */
@@ -66,6 +71,22 @@ export type ApplyOwnerChangeOptions = {
 	buildData: (runtime: WalletRuntime) => Promise<Hex | null>;
 	onProgress: (progress: ChainProgress[]) => void;
 };
+
+/**
+ * The tenant is not registered, or is disabled, on this chain's paymaster (wallet-api's
+ * `paymaster-tenant` rule): the platform's to fix, not the app's team's.
+ *
+ * No sponsorship refusal stops the run. Every one of them can differ between chains: the
+ * tenant's sponsorship settings (its switch, allowlist and caps) are stored per chain, and its
+ * balance and deficit come from each chain's ledger. A refused chain costs the user no passkey
+ * prompt, so asking the next chain is free.
+ */
+export const isPaymasterTenantRefusal = (
+	refusal: Extract<SponsorshipPreflight, { state: "refused" }>,
+): boolean =>
+	refusal.ruleResults.some(
+		(rule) => rule.rule === "paymaster-tenant" && !rule.passed,
+	);
 
 const log = (label: string, data: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data);
@@ -122,16 +143,6 @@ export async function applyOwnerChange(
 		const runtime = runtimes.runtimeFor(chainId);
 		update(chainId, { state: "checking" });
 
-		// A refusal on an earlier chain is tenant-level (the platform rule and the tenant's
-		// switch are not per-chain concepts the user can act on differently) — stop asking.
-		if (refusal) {
-			update(chainId, {
-				state: "refused",
-				detail: "not attempted — sponsorship was refused",
-			});
-			continue;
-		}
-
 		try {
 			// WM-46/Q2: never attempted on a chain where the account is not deployed — stated,
 			// not hidden. Nothing applies the change there later: an account deployed afterwards
@@ -183,12 +194,17 @@ export async function applyOwnerChange(
 				data,
 			});
 			if (preflight.state === "refused") {
-				refusal = preflight;
+				const paymasterTenant = isPaymasterTenantRefusal(preflight);
+				// The reported refusal is the one the app's team can act on: a refusal about the tenant's
+				// settings replaces an earlier paymaster-tenant one, never the other way round.
+				if (!refusal || (!paymasterTenant && isPaymasterTenantRefusal(refusal)))
+					refusal = preflight;
 				update(chainId, { state: "refused", detail: preflight.message });
 				log(`${label}: sponsorship refused`, {
 					chainId,
 					reason: preflight.reason,
 					message: preflight.message,
+					paymasterTenant,
 				});
 				continue;
 			}

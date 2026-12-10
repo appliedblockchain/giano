@@ -6,6 +6,7 @@ import {
 	defaultChainName,
 	type GianoDeployment,
 	gianoAddresses,
+	PAYMASTER_MIN_POST_OP_GAS_LIMIT,
 	proxyDeployBlock,
 	validateChainList,
 	walletApiChainSchema,
@@ -16,6 +17,12 @@ import {
 	type ReferenceConsole,
 	resolveEnvironment,
 } from "./environments.js";
+import {
+	CHAIN_CAP_FIELDS,
+	CHAIN_LIST_FIELDS,
+	CHAIN_POLICY_ENV,
+	type ChainPolicyOverrides,
+} from "./services/chain-policy.js";
 
 const addressSchema = z
 	.string()
@@ -26,6 +33,33 @@ const csv = (value: string) =>
 		.split(",")
 		.map((entry) => entry.trim())
 		.filter(Boolean);
+
+/** An optional positive bigint env var; an empty string counts as unset. */
+const optionalPositiveBigint = z.preprocess(
+	(value) => (value === "" ? undefined : value),
+	z.coerce.bigint().positive().optional(),
+);
+
+/**
+ * A single-chain relay allowlist: `any`, or comma-separated addresses. Unset (or empty) is
+ * `undefined` — no recorded choice — which only a non-production deployment accepts.
+ */
+const envAllowlist = z
+	.string()
+	.optional()
+	.transform((value): "any" | `0x${string}`[] | undefined => {
+		if (!value?.trim()) return undefined;
+		if (value.trim() === "any") return "any";
+		return csv(value).map((a) => a.toLowerCase() as `0x${string}`);
+	})
+	.refine(
+		// A separator-only value (`,`) is a typo, not a choice: only "any" means unrestricted.
+		(value) =>
+			value === undefined ||
+			value === "any" ||
+			(value.length > 0 && value.every((a) => /^0x[0-9a-f]{40}$/.test(a))),
+		'must be "any" or comma-separated 0x addresses',
+	);
 
 /** The named address ranges Fastify's trustProxy (proxy-addr) accepts in place of a CIDR. */
 const TRUST_PROXY_RANGES = new Set(["loopback", "linklocal", "uniquelocal"]);
@@ -77,20 +111,13 @@ export type ResolvedChain = {
 	 */
 	chainType?: ChainType | "auto";
 	/**
-	 * Per-chain policy defaults. Address-valued fields live HERE and only here — the same
-	 * address denotes different contracts on different chains, so a chain-agnostic address
-	 * allowlist is not expressible (MC-61).
+	 * What the deployment's configuration sets for this chain's relay policy: the descriptor's
+	 * `walletApi.policy`, else a `USEROP_*` env var, field by field, each with its source. Every field
+	 * it sets overrides the chain's stored policy (services/chain-policy.ts, design D2). Address-valued
+	 * fields exist per chain only — the same address denotes different contracts on different chains
+	 * (MC-61).
 	 */
-	policy: {
-		maxCallGas?: bigint;
-		maxVerificationGas?: bigint;
-		maxFeePerGas?: bigint;
-		maxPriorityFeePerGas?: bigint;
-		/** lowercase; empty = no restriction */
-		allowedTargets: string[];
-		/** lowercase; empty = no restriction */
-		allowedPaymasters: string[];
-	};
+	policy: ChainPolicyOverrides;
 };
 
 /**
@@ -108,8 +135,9 @@ function unresolvedConfig(message: string): never {
  * Deployment-wide configuration. Everything tenant-specific (RP ID, expected origins,
  * registration mode, admin keys, CORS origins, policy overrides) lives on the tenant
  * rows, written by Giano's platform admins at runtime — see
- * src/services/tenants.ts and specs/DEVELOPER-GUIDE.md §1. The USEROP_* values are defaults a tenant's policy
- * jsonb may override per field.
+ * src/services/tenants.ts and specs/DEVELOPER-GUIDE.md §1. The USEROP_* values, when set, override
+ * every chain's stored relay policy field by field (services/chain-policy.ts); unset, the stored
+ * policy applies. A tenant's policy jsonb applies on top of the result.
  */
 const envSchema = z
 	.object({
@@ -322,30 +350,33 @@ const envSchema = z
 			.positive()
 			.default(20),
 
-		/** UserOp policy caps — deployment defaults, overridable per tenant via policy jsonb. */
-		USEROP_MAX_CALL_GAS: z.coerce.bigint().positive().default(5_000_000n),
-		USEROP_MAX_VERIFICATION_GAS: z.coerce
-			.bigint()
-			.positive()
-			.default(5_000_000n),
-		USEROP_MAX_FEE_PER_GAS: z.coerce
-			.bigint()
-			.positive()
-			.default(500_000_000_000n),
-		USEROP_MAX_PRIORITY_FEE_PER_GAS: z.coerce
-			.bigint()
-			.positive()
-			.default(500_000_000_000n),
-		/** Comma-separated addresses; empty/unset = any target allowed. */
-		USEROP_ALLOWED_TARGETS: z
-			.string()
-			.optional()
-			.transform((v) => (v ? csv(v).map((a) => a.toLowerCase()) : [])),
-		/** Comma-separated addresses; empty/unset = any paymaster allowed. */
-		USEROP_ALLOWED_PAYMASTERS: z
-			.string()
-			.optional()
-			.transform((v) => (v ? csv(v).map((a) => a.toLowerCase()) : [])),
+		/**
+		 * UserOp policy overrides. Each chain's relay policy lives in the database and is edited in the
+		 * console (services/chain-policy.ts); a variable set here overrides that field on every chain
+		 * whose GIANO_CHAINS descriptor does not set it. No defaults: an unset variable overrides
+		 * nothing. What each cap protects: README, "Relay policy".
+		 */
+		USEROP_MAX_CALL_GAS: optionalPositiveBigint,
+		USEROP_MAX_VERIFICATION_GAS: optionalPositiveBigint,
+		USEROP_MAX_PRE_VERIFICATION_GAS: optionalPositiveBigint,
+		USEROP_MAX_PAYMASTER_VERIFICATION_GAS: optionalPositiveBigint,
+		// At least the paymaster's post-op minimum: a lower cap refuses every sponsored operation.
+		USEROP_MAX_PAYMASTER_POST_OP_GAS: z.preprocess(
+			(value) => (value === "" ? undefined : value),
+			z.coerce
+				.bigint()
+				.min(
+					PAYMASTER_MIN_POST_OP_GAS_LIMIT,
+					`must be at least ${PAYMASTER_MIN_POST_OP_GAS_LIMIT}: the paymaster requires that much post-op gas, so a lower cap refuses every sponsored operation`,
+				)
+				.optional(),
+		),
+		USEROP_MAX_FEE_PER_GAS: optionalPositiveBigint,
+		USEROP_MAX_PRIORITY_FEE_PER_GAS: optionalPositiveBigint,
+		/** Single-chain shorthand only: `any`, or comma-separated addresses. Overrides the stored allowlist. */
+		USEROP_ALLOWED_TARGETS: envAllowlist,
+		/** Single-chain shorthand only: `any`, or comma-separated addresses. Overrides the stored allowlist. */
+		USEROP_ALLOWED_PAYMASTERS: envAllowlist,
 
 		// ── Gas sponsorship ─────────────────────────────────────────────────────────────
 		//
@@ -663,8 +694,11 @@ const envSchema = z
 					"SPONSORSHIP_PAYMASTER_ADDRESS",
 					env.SPONSORSHIP_PAYMASTER_ADDRESS !== undefined,
 				],
-				["USEROP_ALLOWED_TARGETS", env.USEROP_ALLOWED_TARGETS.length > 0],
-				["USEROP_ALLOWED_PAYMASTERS", env.USEROP_ALLOWED_PAYMASTERS.length > 0],
+				["USEROP_ALLOWED_TARGETS", env.USEROP_ALLOWED_TARGETS !== undefined],
+				[
+					"USEROP_ALLOWED_PAYMASTERS",
+					env.USEROP_ALLOWED_PAYMASTERS !== undefined,
+				],
 			] as const) {
 				if (present) {
 					ctx.addIssue({
@@ -846,26 +880,34 @@ const envSchema = z
 		}
 	})
 	.transform((env) => {
+		// Field by field: the descriptor's `walletApi.policy`, else the env var when set. An empty list in a
+		// descriptor has always meant "any address" and still does (G6).
 		const resolvePolicy = (
 			policy: ChainPolicy | undefined,
-		): ResolvedChain["policy"] => ({
-			maxCallGas: policy?.maxCallGas ? BigInt(policy.maxCallGas) : undefined,
-			maxVerificationGas: policy?.maxVerificationGas
-				? BigInt(policy.maxVerificationGas)
-				: undefined,
-			maxFeePerGas: policy?.maxFeePerGas
-				? BigInt(policy.maxFeePerGas)
-				: undefined,
-			maxPriorityFeePerGas: policy?.maxPriorityFeePerGas
-				? BigInt(policy.maxPriorityFeePerGas)
-				: undefined,
-			allowedTargets: (policy?.allowedTargets ?? []).map((a) =>
-				a.toLowerCase(),
-			),
-			allowedPaymasters: (policy?.allowedPaymasters ?? []).map((a) =>
-				a.toLowerCase(),
-			),
-		});
+		): ChainPolicyOverrides => {
+			const overrides: ChainPolicyOverrides = {};
+			for (const field of CHAIN_CAP_FIELDS) {
+				const own = policy?.[field];
+				const envName = CHAIN_POLICY_ENV[field] as keyof typeof env;
+				const fromEnv = env[envName] as bigint | undefined;
+				if (own)
+					overrides[field] = { value: BigInt(own), source: "GIANO_CHAINS" };
+				else if (fromEnv !== undefined)
+					overrides[field] = { value: fromEnv, source: envName };
+			}
+			for (const field of CHAIN_LIST_FIELDS) {
+				const own = policy?.[field];
+				if (own === undefined) continue;
+				overrides[field] = {
+					value:
+						own === "any" || own.length === 0
+							? "any"
+							: own.map((a) => a.toLowerCase()),
+					source: env.GIANO_CHAINS ? "GIANO_CHAINS" : CHAIN_POLICY_ENV[field],
+				};
+			}
+			return overrides;
+		};
 
 		// The single-chain shorthand as one chain. The validation above guarantees every field it reads.
 		const singleChain = (): ResolvedChain => {
@@ -906,8 +948,8 @@ const envSchema = z
 					deployment,
 				),
 				policy: resolvePolicy({
-					allowedTargets: env.USEROP_ALLOWED_TARGETS as `0x${string}`[],
-					allowedPaymasters: env.USEROP_ALLOWED_PAYMASTERS as `0x${string}`[],
+					allowedTargets: env.USEROP_ALLOWED_TARGETS,
+					allowedPaymasters: env.USEROP_ALLOWED_PAYMASTERS,
 				}),
 			};
 		};

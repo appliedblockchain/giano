@@ -20,7 +20,9 @@ config:
   #       name: Base
   #       rpcUrl: https://…
   #       walletApi:
-  #         policy: { allowedPaymasters: ["0x…"] }
+  #         # optional overrides of the chain's relay policy, which lives in wallet-api's database
+  #         # and is edited in the console (Relay policy); a field set here wins over it
+  #         policy: { maxFeePerGas: "100000000000" }
   #       bundler:
   #         chainType: op-stack
   # With bundler.enabled, each chain submits to the in-chart bundler at /<chainId>; otherwise
@@ -35,11 +37,15 @@ config:
   rpName: Giano Wallet
   # origins accepted during ceremonies (wallet-web origin) and by CORS (dApp origins)
   expectedOrigins: [] # e.g. ["https://wallet.clientapp.com"]
-  allowedDappOrigins: [] # e.g. ["https://app.clientapp.com"]
   corsOrigins: [] # dApp origins polling the public receipt endpoint
   # optional explicit addresses; default from the contracts registry for chainId
   entryPointAddress: ""
   factoryAddress: ""
+  # paymasterAddress names the permissive TEST paymaster and switches wallet-web to its
+  # `test-paymaster` mode. wallet-api's relay policy is seeded to allow only the chain's own Giano
+  # paymaster, so operations carrying this one are refused (`paymaster-allowlist`) until it is added
+  # to the chain's allowedPaymasters in the console (Relay policy) or USEROP_ALLOWED_PAYMASTERS is
+  # set in walletApi.existingSecret. Leave it empty to sponsor through wallet-api's service.
   paymasterAddress: ""
   openRegistration: false
 

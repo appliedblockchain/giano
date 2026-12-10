@@ -3,12 +3,16 @@ import {
 	createPublicClient,
 	custom,
 	encodeAbiParameters,
+	encodeFunctionResult,
+	type Hex,
 	numberToHex,
 	type PublicClient,
+	toFunctionSelector,
 } from "viem";
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../src/errors.js";
 import { createEstimator } from "../src/estimator.js";
+import { entryPointSimulationsAbi } from "../src/generated/simulations.js";
 import { scale } from "../src/pvg.js";
 import type { UserOp } from "../src/userop.js";
 
@@ -17,6 +21,11 @@ const executor = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const paymaster = "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0";
 /** What the mocked GasPriceOracle answers to getL1Fee, in wei. */
 const L1_FEE = 1_000_000_000_000n;
+const SIMULATE_HANDLE_OP = toFunctionSelector(
+	entryPointSimulationsAbi.find(
+		(item) => item.type === "function" && item.name === "simulateHandleOp",
+	) as never,
+);
 
 const op: UserOp = {
 	sender: "0xd6120f4D7a2b48735EFFc7eA0731cB18B3a25A98",
@@ -41,6 +50,8 @@ function chain(options: {
 	baseFeePerGas?: bigint | null;
 	gasPrice?: bigint;
 	l1Fee?: bigint;
+	/** Answer simulations with this result instead of refusing the state override. */
+	simulation?: { preOpGas: bigint; executionGas: bigint };
 }) {
 	const calls: Call[] = [];
 	const client = createPublicClient({
@@ -82,6 +93,24 @@ function chain(options: {
 								[{ type: "uint256" }],
 								[options.l1Fee ?? L1_FEE],
 							);
+						if (options.simulation) {
+							const { data } = request as unknown as { data: Hex };
+							// simulateValidation's answer is not read; only a revert would matter
+							if (!data.startsWith(SIMULATE_HANDLE_OP)) return "0x";
+							const { preOpGas, executionGas } = options.simulation;
+							return encodeFunctionResult({
+								abi: entryPointSimulationsAbi,
+								functionName: "simulateHandleOp",
+								result: {
+									preOpGas,
+									paid: preOpGas + executionGas,
+									accountValidationData: 0n,
+									paymasterValidationData: 0n,
+									targetSuccess: true,
+									targetResult: "0x",
+								},
+							});
+						}
 						throw new Error("state override not allowed");
 					}
 					throw new Error(`unexpected ${method}`);
@@ -209,6 +238,55 @@ describe("estimate on a default chain", () => {
 		const { client, calls } = chain({});
 		await expect(estimatorOn(client).estimate(op)).rejects.toThrow();
 		expect(overrideCalls(calls).length).toBeGreaterThan(0);
+	});
+
+	describe("a sponsored operation that gives no paymaster verification gas", () => {
+		// A first operation deploys the wallet, and without the P-256 precompile its validation is
+		// expensive: preOpGas, which also counts the account's validation and the deployment, is large.
+		const deploying: UserOp = {
+			...op,
+			factory: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+			factoryData: "0x1234",
+			paymaster,
+			paymasterData: "0x01",
+			paymasterVerificationGasLimit: 0n,
+			paymasterPostOpGasLimit: 0n,
+		};
+
+		it("gets no more than the 1,000,000 its validation was simulated with", async () => {
+			const { client } = chain({
+				baseFeePerGas: 1_000_000_000n,
+				simulation: { preOpGas: 900_000n, executionGas: 50_000n },
+			});
+			const estimate = await estimatorOn(client).estimate(deploying);
+			// 130% of preOpGas would be 1,170,000, above wallet-api's default relay cap
+			expect(estimate.paymasterVerificationGasLimit).toBe(1_000_000n);
+			// the account's own limit still covers its validation and the deployment
+			expect(estimate.verificationGasLimit).toBe(scale(900_000n, 130n));
+		});
+
+		it("gets 130% of preOpGas when that is below the simulation's limit", async () => {
+			const { client } = chain({
+				baseFeePerGas: 1_000_000_000n,
+				simulation: { preOpGas: 300_000n, executionGas: 50_000n },
+			});
+			const estimate = await estimatorOn(client).estimate(deploying);
+			expect(estimate.paymasterVerificationGasLimit).toBe(
+				scale(300_000n, 130n),
+			);
+		});
+
+		it("keeps a limit the caller gives, even above the simulation's", async () => {
+			const { client } = chain({
+				baseFeePerGas: 1_000_000_000n,
+				simulation: { preOpGas: 900_000n, executionGas: 50_000n },
+			});
+			const estimate = await estimatorOn(client).estimate({
+				...deploying,
+				paymasterVerificationGasLimit: 1_200_000n,
+			});
+			expect(estimate.paymasterVerificationGasLimit).toBe(1_200_000n);
+		});
 	});
 });
 

@@ -1,5 +1,7 @@
 # @appliedblockchain/giano-tx-describe
 
+## 9.0.0
+
 ## 8.0.0
 
 ## 7.2.2

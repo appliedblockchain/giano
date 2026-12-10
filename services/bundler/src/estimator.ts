@@ -23,7 +23,13 @@ import {
 	entryPointSimulationsCode,
 	senderCreatorCode,
 } from "./generated/simulations.js";
-import { l1FeeGas, maxBigInt, scale, staticPreVerificationGas } from "./pvg.js";
+import {
+	l1FeeGas,
+	maxBigInt,
+	minBigInt,
+	scale,
+	staticPreVerificationGas,
+} from "./pvg.js";
 import { packUserOp, type UserOp } from "./userop.js";
 
 /**
@@ -309,8 +315,15 @@ export function createEstimator(options: {
 				preOpGas + (hasPaymaster ? 0n : PREFUND_TRANSFER_GAS),
 				130n,
 			);
+			// The simulation ran the paymaster's validation within SIMULATION's limit, so that limit
+			// always covers it. preOpGas also counts the account's validation and deployment, so on its
+			// own it could exceed what wallet-api's relay accepts (USEROP_MAX_PAYMASTER_VERIFICATION_GAS).
 			const paymasterVerificationGasLimit = hasPaymaster
-				? (givenPaymasterVerification ?? scale(preOpGas, 130n))
+				? (givenPaymasterVerification ??
+					minBigInt(
+						scale(preOpGas, 130n),
+						SIMULATION.paymasterVerificationGasLimit,
+					))
 				: 0n;
 
 			let callGasLimit = 0n;

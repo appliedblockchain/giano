@@ -41,12 +41,8 @@ spec:
             {{- end }}
             - name: GIANO_WALLET_API_UPSTREAM
               value: {{ printf "http://%s-wallet-api:8080" .Release.Name | quote }}
-            - name: GIANO_RP_ID
-              value: {{ .Values.config.rpId | quote }}
-            - name: GIANO_ALLOWED_DAPP_ORIGINS
-              value: {{ toJson .Values.config.allowedDappOrigins | quote }}
-            - name: GIANO_BRAND_NAME
-              value: {{ .Values.config.rpName | quote }}
+            # No dApp allowlist, RP ID or brand name: the SPA reads them from the tenant that owns
+            # its host, through wallet-api's /v1/tenant-config.
           readinessProbe:
             httpGet: { path: /, port: 8080 }
           resources: {{- toYaml .Values.walletWeb.resources | nindent 12 }}

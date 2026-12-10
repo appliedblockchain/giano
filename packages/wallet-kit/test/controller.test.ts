@@ -69,6 +69,8 @@ function harness({
 	>,
 	credentials = [credentialA] as RegistryCredential[],
 	preflight = { state: "sponsored" } as SponsorshipPreflight,
+	/** Per chain, over `preflight`. */
+	preflights = {} as Record<number, SponsorshipPreflight>,
 	session = "token" as string | null,
 	invitesEnabled = false,
 	invites = [] as MemberInvite[],
@@ -183,7 +185,7 @@ function harness({
 			isAccountDeployed: async () => chain.deployed,
 			checkSponsorship: vi.fn(async () => {
 				events.push(`preflight:${chainId}`);
-				return preflight;
+				return preflights[chainId] ?? preflight;
 			}),
 			externalUserId: "user",
 		} as unknown as WalletRuntime;
@@ -434,6 +436,124 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
 			0,
 		);
+	});
+
+	it("goes on to the ceremony when the first chain refuses but a later one sponsors", async () => {
+		const notOnThisChain: SponsorshipPreflight = {
+			state: "refused",
+			reason: "sponsorship-disabled",
+			message: "this tenant is not registered on the paymaster",
+			ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+		};
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: { 31337: notOnThisChain },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(() => h.depositPasskey.mock.calls.length > 0);
+		expect(h.events).toContain("preflight:31338");
+		expect(h.controller.flow?.type).not.toBe("refused");
+	});
+
+	it("refuses before the ceremony only when every chain refuses, reporting the tenant's own reason", async () => {
+		const notOnThisChain: SponsorshipPreflight = {
+			state: "refused",
+			reason: "sponsorship-disabled",
+			message: "this tenant is not registered on the paymaster",
+			ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+		};
+		const notSponsored: SponsorshipPreflight = {
+			state: "refused",
+			reason: "wallet-management-not-sponsored",
+			message: "off",
+			ruleResults: [],
+		};
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: { 31337: notOnThisChain, 31338: notSponsored },
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "refused"));
+		expect(h.controller.flow).toMatchObject({
+			type: "refused",
+			reason: "wallet-management-not-sponsored",
+		});
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
+	it("counts no chain where the account is not deployed, since the change would not apply there (WM-46, WM-68)", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: false, owners: [] },
+			},
+			preflights: {
+				31337: {
+					state: "refused",
+					reason: "sponsorship-disabled",
+					message: "off on this chain",
+					ruleResults: [],
+				},
+				31338: { state: "sponsored" },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "refused"));
+		expect(h.controller.flow).toMatchObject({ reason: "sponsorship-disabled" });
+		expect(h.events).not.toContain("preflight:31338");
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
+	it("ends the session when any chain says it ended, even after another chain was unavailable", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: {
+				31337: { state: "unavailable", message: "timeout" },
+				31338: { state: "session-ended" },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(() => h.controller.state.view === "signed-out");
+		expect(h.controller.state.notice).toBe("session-ended");
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+	});
+
+	it("shows a refusal over another chain that was unavailable, rather than asking for a retry", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: {
+				31337: { state: "unavailable", message: "timeout" },
+				31338: {
+					state: "refused",
+					reason: "wallet-management-not-sponsored",
+					message: "off",
+					ruleResults: [],
+				},
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "refused"));
+		expect(h.controller.flow).toMatchObject({
+			reason: "wallet-management-not-sponsored",
+		});
+		expect(h.depositPasskey).not.toHaveBeenCalled();
 	});
 
 	it("writes the chain before the registry binds, and binds only the chains that confirmed (WM-15, WK-18)", async () => {
@@ -789,6 +909,25 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 		h.controller.startAddAddress();
 		await settle(flowIs(h, "address", "input"));
 	}
+
+	it("reaches the address input when the first chain refuses but a later one sponsors", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: true, owners: [bytesA, bytesB] },
+				31338: { deployed: true, owners: [bytesA, bytesB] },
+			},
+			preflights: {
+				31337: {
+					state: "refused",
+					reason: "sponsorship-disabled",
+					message: "this tenant is not registered on the paymaster",
+					ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+				},
+			},
+		});
+		await toInput(h);
+		expect(h.events).toContain("preflight:31338");
+	});
 
 	it("validates the address: checksum, format, and not the wallet itself (WM-25)", async () => {
 		const h = harness();
@@ -1612,13 +1751,17 @@ describe("the second review of the leftovers", () => {
 		const h = harness({
 			chains: {
 				31337: {
-					deployed: false,
+					deployed: true,
 					owners: [bytesA, bytesB],
 					addedOwner: true,
 				},
 			},
 		});
 		await h.controller.load();
+		// The account is deployed, but this device cannot restore it.
+		vi.mocked(h.runtimeFor(31337).provider.request).mockRejectedValue(
+			new Error("restore failed"),
+		);
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
 		const message = (
@@ -1628,6 +1771,27 @@ describe("the second review of the leftovers", () => {
 		expect(message).toMatch(/sign in again/);
 		expect(message).not.toMatch(/could not be checked/);
 		expect(h.runtimeFor(31337).checkSponsorship).not.toHaveBeenCalled();
+	});
+
+	it("says the wallet is not deployed, not to sign in again, when it is deployed on no served chain (WM-46)", async () => {
+		const h = harness({
+			chains: {
+				31337: { deployed: false, owners: [] },
+				31338: { deployed: false, owners: [] },
+			},
+		});
+		await h.controller.load();
+		h.controller.startAddThisDevice();
+		await settle(flowIs(h, "add", "error"));
+		const message = (
+			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+		).message;
+		expect(message).toMatch(/not deployed on any network/);
+		expect(message).not.toMatch(/sign in again/);
+		expect(h.events).not.toContain("preflight:31337");
+		expect(h.events).not.toContain("preflight:31338");
+		expect(h.depositPasskey).not.toHaveBeenCalled();
+		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
 	});
 });
 
@@ -1890,6 +2054,39 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 		expect((h.controller.flow as { ok: boolean }).ok).toBe(true);
+	});
+
+	it("approves when the first chain refuses but another sponsors, as the add flows do", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: {
+				31337: { deployed: true, owners: [bytesA] },
+				31338: { deployed: true, owners: [bytesA] },
+			},
+			preflights: {
+				31337: {
+					state: "refused",
+					reason: "sponsorship-disabled",
+					message: "this tenant is not registered on the paymaster",
+					ruleResults: [{ rule: "paymaster-tenant", passed: false }],
+				},
+			},
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events).toContain("receipt:31338");
+		expect(h.api.completePendingAddition).toHaveBeenCalledWith("invite-1", {
+			chainIds: [31338],
+			name: undefined,
+		});
 	});
 
 	it("declines a waiting invite, and cancels an open one", async () => {

@@ -8,6 +8,7 @@ import type { Address, Hex } from "viem";
 import { encodeFunctionData } from "viem";
 import {
 	afterAll,
+	afterEach,
 	beforeAll,
 	beforeEach,
 	describe,
@@ -16,6 +17,7 @@ import {
 	onTestFinished,
 } from "vitest";
 import {
+	chainRelayPolicy,
 	paymasterTenants,
 	sponsorshipDecisions,
 	sponsorshipReservations,
@@ -617,6 +619,150 @@ describe("deny by default", () => {
 	});
 });
 
+// ── the tenant's paymaster record (openspec tenant-chain-readiness) ───────────
+
+describe("the tenant's paymaster record", () => {
+	const bytes16 = () => `0x${tenantAId.replace(/-/g, "")}`;
+
+	// Later tests must find tenant A on the fake chain as the earlier ones left it.
+	let wasRegistered = false;
+	beforeEach(() => {
+		wasRegistered = ctx.paymasterState.registered.has(bytes16());
+	});
+	afterEach(() => {
+		ctx.paymasterState.disabled.delete(bytes16());
+		if (wasRegistered) ctx.paymasterState.registered.add(bytes16());
+	});
+
+	const decisionRules = async () => {
+		const [decision] = await ctx.db
+			.select()
+			.from(sponsorshipDecisions)
+			.where(eq(sponsorshipDecisions.tenantId, tenantAId));
+		return decision?.ruleResults as Array<{
+			rule: string;
+			passed: boolean;
+			detail?: string;
+		}>;
+	};
+
+	it("refuses a tenant disabled on chain before it reserves or signs, though it has a balance", async () => {
+		const session = await newSession(`disabled-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		ctx.paymasterState.disabled.add(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.result).toBeUndefined();
+		expect(body.error?.data?.reason).toBe("sponsorship-disabled");
+		expect(body.error?.data?.ruleResults).toContainEqual({
+			rule: "paymaster-tenant",
+			passed: false,
+			detail: "disabled on the paymaster",
+		});
+		expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+		expect(await decisionRules()).toContainEqual({
+			rule: "paymaster-tenant",
+			passed: false,
+			detail: "disabled on the paymaster",
+		});
+	});
+
+	it("says an unregistered tenant is not registered, not that it is out of credit", async () => {
+		const session = await newSession(`unregistered-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		ctx.paymasterState.registered.delete(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.error?.data?.reason).toBe("sponsorship-disabled");
+		expect(body.error?.data?.ruleResults).toContainEqual({
+			rule: "paymaster-tenant",
+			passed: false,
+			detail: "not registered on the paymaster",
+		});
+	});
+
+	it("gives a tenant-wide refusal over the chain-scoped one: a target outside the allowlist", async () => {
+		const session = await newSession(`off-list-unregistered-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		ctx.paymasterState.registered.delete(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(OTHER, TRANSFER)),
+		);
+		expect(body.error?.data?.reason).toBe("contract-not-allowed");
+		const rules = body.error?.data?.ruleResults ?? [];
+		expect(rules.some((r) => r.rule === "paymaster-tenant")).toBe(false);
+	});
+
+	it("keeps the tenant-wide no-sponsorship-config reason for an empty allowlist", async () => {
+		const session = await newSession(`empty-unregistered-${Math.random()}`);
+		// written directly: whether the admin API accepts this shape is not the point here
+		await ctx.db.insert(tenantSponsorship).values({
+			tenantId: tenantAId,
+			chainId: 31337,
+			config: { enabled: true, allowlist: [] },
+		});
+		ctx.paymasterState.registered.delete(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.error?.data?.reason).toBe("no-sponsorship-config");
+		const rules = body.error?.data?.ruleResults ?? [];
+		expect(rules.some((r) => r.rule === "paymaster-tenant")).toBe(false);
+	});
+
+	it("keeps the tenant's own switch as the reason when sponsorship is off", async () => {
+		const session = await newSession(`off-unregistered-${Math.random()}`);
+		await setConfig(ADMIN_KEY, { enabled: false });
+		ctx.paymasterState.registered.delete(bytes16());
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.error?.data?.reason).toBe("sponsorship-disabled");
+		const rules = body.error?.data?.ruleResults ?? [];
+		expect(rules.find((r) => r.rule === "sponsorship-enabled")?.passed).toBe(
+			false,
+		);
+		expect(rules.some((r) => r.rule === "paymaster-tenant")).toBe(false);
+	});
+
+	it("sponsors again once the tenant is enabled again", async () => {
+		const session = await newSession(`reenabled-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		ctx.paymasterState.disabled.add(bytes16());
+		const op = candidateOp(session.walletAddress, execute(TOKEN, TRANSFER));
+		expect(
+			(await rpc(session.token, "pm_getPaymasterStubData", op)).error?.data
+				?.reason,
+		).toBe("sponsorship-disabled");
+
+		ctx.paymasterState.disabled.delete(bytes16());
+		expect(
+			(await rpc(session.token, "pm_getPaymasterStubData", op)).result
+				?.paymaster,
+		).toBeTruthy();
+	});
+});
+
 // ── the rules, each with its own reason ───────────────────────────────────────
 
 describe("rule refusals", () => {
@@ -817,6 +963,63 @@ describe("availability", () => {
 			)?.detail,
 		).toBe("paymaster read failed");
 		expect(JSON.stringify(body)).not.toContain("chain unreachable");
+	});
+
+	it("reserves and signs nothing while the chain's relay policy would refuse the operation", async () => {
+		const session = await newSession(`chain-policy-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		const [stored] = await ctx.db
+			.select()
+			.from(chainRelayPolicy)
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		assert(stored, "the test chain's policy was seeded at boot");
+		// a hand edit the relay refuses in every deployment class
+		await ctx.db
+			.update(chainRelayPolicy)
+			.set({ policy: { maxCallGas: 5 } })
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		try {
+			for (const method of [
+				"pm_getPaymasterStubData",
+				"pm_getPaymasterData",
+			] as const) {
+				const body = await rpc(
+					session.token,
+					method,
+					candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+				);
+				expect(body.result).toBeUndefined();
+				expect(body.error?.data?.reason).toBe("temporarily-unavailable");
+				expect(body.error?.data?.ruleResults).toEqual([
+					expect.objectContaining({ rule: "chain-policy", passed: false }),
+				]);
+				// the caller is not told how the deployment is configured
+				expect(JSON.stringify(body)).not.toMatch(
+					/maxCallGas|GIANO_CHAINS|USEROP_/,
+				);
+			}
+			expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+			// counted as its own outage cause, which the chain-policy alert watches, not as the signer
+			const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+				.body;
+			expect(metrics).toMatch(
+				/giano_sponsorship_unavailable_total\{cause="chain-policy"\} [1-9]/,
+			);
+		} finally {
+			await ctx.db
+				.update(chainRelayPolicy)
+				.set({ policy: stored.policy })
+				.where(eq(chainRelayPolicy.chainId, 31337));
+		}
+
+		// fixed: sponsored again on the next decision
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterStubData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+		);
+		expect(body.result?.paymaster).toBeTruthy();
 	});
 });
 
