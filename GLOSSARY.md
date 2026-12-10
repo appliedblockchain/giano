@@ -118,7 +118,7 @@ The origins where wallet-api accepts a Ceremony for a Tenant, usually just the W
 _Avoid_: Related Origins (other domains, published for the browser), Allowed dApp Origins
 
 **Open Registration**:
-A Tenant setting. When it is on, any new user can register a Passkey. When it is off, every Ceremony start, sign-in included, needs the Tenant Admin Key, so the Tenant's backend authorises each user.
+A Tenant setting. When it is on, any new user can register a Passkey. When it is off, `/v1/webauthn/options` needs the Tenant Admin Key, so the Tenant's backend authorises each registration and sign-in. Adding a device to an existing Smart Account does not need the key: an existing Owner approves it instead.
 _Avoid_: Public sign-up, Self-registration
 
 **Related Origins**:
@@ -364,7 +364,7 @@ The public settings for deploying on one chain: Network Class, RPC, Contract Rel
 _Avoid_: Chain config, Network config
 
 **Contract Release**:
-A frozen contract build. Deployments always use a Contract Release, never a fresh build. Separate from a release of the npm packages.
+A frozen contract build. Deployments use a Contract Release, never a fresh build. The one exception is `--release dev` on a local chain (31337, 31338 or 31339): it builds the working tree, to test unreleased contract changes. Separate from a release of the npm packages.
 _Avoid_: Release (too vague), Contract version
 
 **Deployment Class**:
