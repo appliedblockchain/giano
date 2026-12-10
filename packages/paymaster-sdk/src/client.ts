@@ -28,7 +28,7 @@ import {
 	SignerRequiredError,
 	translateContractError,
 } from "./errors";
-import { withGasHeadroom } from "./gas";
+import { checkWriteGasLimit, prepareWrite } from "./gas";
 import { assessHealth, type HealthContext } from "./health";
 import {
 	type BlockRange,
@@ -104,6 +104,11 @@ export type PaymasterClientConfig = {
 	 * GianoPaymasterClient.fromRegistry} sets it from the contracts registry.
 	 */
 	deployBlock?: bigint;
+	/**
+	 * Sends writes with this gas limit, without simulating them. For Silent Data, whose RPC replaces
+	 * `from` on unsigned calls, so a role-gated simulation always fails.
+	 */
+	writeGasLimit?: bigint;
 };
 
 /**
@@ -153,6 +158,7 @@ export class GianoPaymasterClient {
 	 */
 	private logWindow: bigint;
 	private readonly deployBlock?: bigint;
+	private readonly writeGasLimit?: bigint;
 
 	constructor(config: PaymasterClientConfig) {
 		this.address = config.address;
@@ -160,6 +166,8 @@ export class GianoPaymasterClient {
 		this.walletClient = config.walletClient;
 		this.logWindow = config.logWindow ?? DEFAULT_LOG_WINDOW;
 		this.deployBlock = config.deployBlock;
+		checkWriteGasLimit(config.writeGasLimit);
+		this.writeGasLimit = config.writeGasLimit;
 	}
 
 	/**
@@ -202,6 +210,7 @@ export class GianoPaymasterClient {
 			walletClient,
 			logWindow: this.logWindow,
 			deployBlock: this.deployBlock,
+			writeGasLimit: this.writeGasLimit,
 		});
 	}
 
@@ -217,6 +226,7 @@ export class GianoPaymasterClient {
 			publicClient: this.publicClient,
 			walletClient: this.walletClient,
 			logWindow: this.logWindow,
+			writeGasLimit: this.writeGasLimit,
 		});
 	}
 
@@ -875,19 +885,20 @@ export class GianoPaymasterClient {
 		}
 
 		try {
-			const { request } = await this.publicClient.simulateContract({
-				address: this.address,
-				abi: gianoPaymasterAbi,
-				functionName,
-				args,
-				account,
-				value,
-				chain: walletClient.chain ?? this.publicClient.chain,
-			} as never);
-
-			const hash = await walletClient.writeContract(
-				(await withGasHeadroom(this.publicClient, request)) as never,
+			const request = await prepareWrite(
+				this.publicClient,
+				{
+					address: this.address,
+					abi: gianoPaymasterAbi,
+					functionName,
+					args,
+					account,
+					value,
+					chain: walletClient.chain ?? this.publicClient.chain,
+				},
+				this.writeGasLimit,
 			);
+			const hash = await walletClient.writeContract(request as never);
 			return {
 				hash,
 				wait: (confirmations?: number) =>

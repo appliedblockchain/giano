@@ -1,4 +1,5 @@
 import type { PaymasterPublicClient } from "./client";
+import { PaymasterSdkError } from "./errors";
 
 /**
  * A simulated write with headroom on its gas limit.
@@ -15,4 +16,21 @@ export async function withGasHeadroom<T extends object>(
 ): Promise<T & { gas: bigint }> {
 	const estimate = await publicClient.estimateContractGas(request as never);
 	return { ...request, gas: estimate + estimate / 5n };
+}
+
+export async function prepareWrite<T extends object>(
+	publicClient: PaymasterPublicClient,
+	params: T,
+	writeGasLimit: bigint | undefined,
+): Promise<T & { gas: bigint }> {
+	if (writeGasLimit !== undefined) return { ...params, gas: writeGasLimit };
+	const { request } = await publicClient.simulateContract(params as never);
+	return withGasHeadroom(publicClient, request as T);
+}
+
+export function checkWriteGasLimit(writeGasLimit: bigint | undefined): void {
+	if (writeGasLimit !== undefined && writeGasLimit <= 0n)
+		throw new PaymasterSdkError(
+			`writeGasLimit must be a positive number of gas units, not ${writeGasLimit}`,
+		);
 }
