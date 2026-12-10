@@ -505,11 +505,14 @@ export function DemoProvider({
 					const accounts = await api.provider.request<string[]>({
 						method: "eth_accounts",
 					});
+					// The connector answers the revoke itself, by dropping its cached connection; it does
+					// not reach the wallet yet, so the wallet's connection grant for this origin remains
+					// (a follow-up forwards the revoke). The note claims no more than that.
 					api.update({
 						result: { afterRevoke: { eth_accounts: accounts } },
 						note: accounts.length
 							? "eth_accounts still answers after the revoke"
-							: "this app revoked its own access; eth_accounts → []",
+							: "the connector dropped its cached connection; eth_accounts → []. The wallet keeps this app's connection grant until the revoke is forwarded to it",
 					});
 					if (accounts.length)
 						recordViolation(
