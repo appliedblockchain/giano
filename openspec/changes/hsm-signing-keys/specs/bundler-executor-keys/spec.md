@@ -43,8 +43,8 @@ sending only its 32-byte signing hash to KMS.
 
 ### Requirement: A key-service failure takes a lane out of service, not the process
 When a KMS call for a lane fails or misses its deadline, the bundler SHALL mark that lane unavailable, give it no new
-operation, and keep running. It SHALL retry the lane in the background and return it to service when its key
-answers. A first broadcast that failed this way SHALL be tried on another lane. With no lane available, a new
+operation, and keep running. It SHALL retry the lane in the background and return it to service when its key signs
+again. A first broadcast that failed this way SHALL be tried on another lane. With no lane available, a new
 operation SHALL fail at once. `/health` and `giano_executors` SHALL show each lane's availability, and `/health`
 SHALL answer 503 while no lane is available.
 
@@ -64,7 +64,16 @@ SHALL answer 503 while no lane is available.
 
 #### Scenario: A lane returns while operations wait
 - **WHEN** operations wait for a busy lane and an unavailable lane returns to service
-- **THEN** the returned lane takes the first waiting operation on each chain
+- **THEN** the returned lane takes the first waiting operation on each chain where no one holds it
+
+#### Scenario: A lane returns while it still holds a transaction
+- **WHEN** a lane returns to service while, on one chain, it still watches a pending transaction
+- **THEN** on that chain the lane stays with its pending transaction, and it goes to a waiting operation or the idle
+  pool only after that transaction is settled, so no two operations use the lane's nonces at the same time
+
+#### Scenario: Key readable but signing refused
+- **WHEN** KMS answers `GetPublicKey` for an unavailable lane's key but refuses `Sign`
+- **THEN** the lane stays unavailable, because the background check returns a lane only when a signing probe succeeds
 
 #### Scenario: Re-pricing cannot be signed
 - **WHEN** a lane must re-price a pending transaction and KMS refuses to sign the replacement
@@ -95,6 +104,12 @@ When its address becomes known, the lane SHALL join only if no other lane has th
 - **WHEN** a KMS key does not answer at boot and answers later
 - **THEN** the lane takes no operation, simulation or balance read until its address is known, and then joins the
   lanes of every chain
+
+#### Scenario: Pending lane in the executor status
+- **WHEN** `giano_executors` answers while one lane is pending and the others have addresses
+- **THEN** each lane with an address keeps today's fields (address, balance, nonces) plus `available`, the pending
+  lane is listed only in a separate `pendingLanes` field, and wallet-api's `GET /v1/platform/chains` still shows the
+  gas price and the lanes with addresses
 
 #### Scenario: Late address duplicates another lane
 - **WHEN** the address that a KMS lane gets after boot equals another lane's address

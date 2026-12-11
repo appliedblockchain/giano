@@ -84,7 +84,7 @@ NOT block sponsorship.
 When the key service cannot be reached, refuses a request, or does not answer within the call's deadline, wallet-api
 SHALL keep running. Every key-service call SHALL have a deadline. `/readyz` SHALL report the sponsorship signer
 unavailable, and a sponsorship request SHALL be refused with `temporarily-unavailable`, not with a rule refusal. The
-readiness check SHALL reach the key service, not only a cached value. When the key service recovers, both SHALL
+readiness check SHALL make the key service sign, not only read a cached value. When the key service recovers, both SHALL
 recover without a restart.
 
 #### Scenario: Key service down
@@ -96,6 +96,11 @@ recover without a restart.
 - **WHEN** a KMS call does not answer, for example because traffic to KMS is dropped
 - **THEN** the call fails at its deadline, the sponsorship request is refused with `temporarily-unavailable` instead
   of waiting, and `/readyz` answers 503 instead of waiting
+
+#### Scenario: Key readable but signing refused
+- **WHEN** KMS answers `GetPublicKey` for the key but refuses `Sign`
+- **THEN** `/readyz` answers 503 with "the sponsorship signer is unavailable", and a sponsorship request is refused
+  with `temporarily-unavailable`
 
 #### Scenario: Key service recovers
 - **WHEN** the KMS key becomes reachable again

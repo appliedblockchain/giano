@@ -77,8 +77,13 @@ returns an `HsmSignerAdapter`:
 - `getAddress`: `HsmSigner.getAddress()` (cached after the first success; a key's address never changes).
 - `signDigest(digest)`: `HsmSigner.sign(hexToBytes(digest))`, serialised as 65-byte `r ‖ s ‖ v` with
   `v = 27 + yParity`, which matches what `privateKeyToAccount().signTypedData` returns today.
-- `ping`: an uncached `GetPublicKey` call, with its result kept for 5 seconds. `/readyz` and
-  `GET /v1/platform/chains` then reach KMS at most once every 5 seconds for each task.
+- `ping`: an uncached signing probe, with its result kept for 5 seconds. `/readyz` and
+  `GET /v1/platform/chains` then reach KMS at most once every 5 seconds for each task. The probe calls `Sign` on a
+  fixed probe digest and checks that the signature recovers to the cached address. A `GetPublicKey` call is not
+  enough: it can succeed while `kms:Sign` is refused (a changed key policy, a throttled `Sign`), and readiness would
+  then report "ok" while every signature fails. The probe digest is `keccak256` of a fixed text that names its use
+  (`giano kms signing probe`). It can never be an EIP-712 digest (those hash a `0x1901` prefix) or a transaction
+  signing hash, so the probe signature authorises nothing.
 
 The region comes from the ARN, so no `AWS_REGION` variable is needed. Credentials come from the AWS SDK's default
 chain, which on ECS is the task role.
@@ -174,7 +179,12 @@ A viem `LocalAccount` needs an address, and the bundler uses the address as the 
 `busySince`, `ExecutorStatus.address`, the `executorBalance` metric label, `simulate`, the balance reads in
 `registry.ts`, and the estimator's simulation sender. So a pending lane is kept out of the lane list that the
 submitters, the registry and the estimator use. It has no `busySince` entry, no balance read and no metric.
-`/health` and `giano_executors` list it by its key reference, with no address and `available: false`.
+`/health` and `giano_executors` list it by its key reference, with `available: false`, in a separate `pendingLanes`
+field, not in `executors`. wallet-api reads `giano_executors` in `src/routes/platform-chains.ts`, and its schema
+(`lanesSchema`) requires an address, a balance and nonces on every `executors` entry. One entry without them would
+make wallet-api drop the whole answer, the healthy lanes and the gas price included. The schema ignores unknown
+fields, so the new `pendingLanes` field and the new `available` field on each entry keep the answer readable by the
+current wallet-api. Showing them in `GET /v1/platform/chains` is a follow-up.
 
 - When the background check (below) gets a pending lane's address, the bundler first runs the duplicate-address
   check against every other lane. A lane whose address equals another lane's stays out of service, and the bundler
@@ -192,7 +202,8 @@ submitters, the registry and the estimator use. It has no `busySince` entry, no 
   in the same way.
 - `release` does not put an unavailable lane in the idle pool and does not hand it to a waiting operation. It keeps
   the lane aside until the lane returns to service.
-- A lane that returns to service goes, on every chain, to the first waiting operation or to the idle pool.
+- A lane that returns to service goes, on every chain where no one holds it, to the first waiting operation or to
+  the idle pool. On a chain where it is still held, it stays with its holder (see "Signing errors" below).
 
 **Signing errors.**
 
@@ -207,12 +218,18 @@ submitters, the registry and the estimator use. It has no `busySince` entry, no 
   must go up only after the transaction is signed. In the same way, the operation is marked failed ("the transaction
   was cancelled") only after the cancellation is signed. A KMS outage longer than the whole budget then ends neither
   in a false "cancelled" result nor in a lane that stops trying after three cancel bumps.
-- A background check every 30 seconds calls `GetPublicKey` for each unavailable or pending KMS lane. A lane that
-  answers returns to service, as above. A pending lane gets its address then.
+- A background check every 30 seconds probes each unavailable or pending KMS lane. A pending lane first calls
+  `GetPublicKey` to get its address. Then the check runs the same signing probe as wallet-api (D2): `Sign` on the
+  fixed probe digest, and the signature must recover to the lane's address. Only a lane whose probe succeeds returns
+  to service, so a key that answers `GetPublicKey` but refuses `Sign` stays out of service.
+- A lane that returns to service is available again on every chain. On a chain where the lane is still held, by
+  `submit` or by `watch` with a pending transaction, it stays with its holder. It goes to a waiting operation or to
+  the idle pool only when the holder releases it. A lane therefore never has two holders on one chain, and two
+  holders cannot pick nonces for the same key at the same time.
 
 Availability is shared across chains, because a key is shared across chains (`config.ts`, "One lane per key on every
-chain"). `/health` and `giano_executors` gain an `available` field for each lane, and `/health` answers 503 while no
-lane is available.
+chain"). `/health` and `giano_executors` gain an `available` field for each lane with an address, and the
+`pendingLanes` field described above. `/health` answers 503 while no lane is available.
 
 Duplicate addresses: `loadConfig` refuses the same key ARN twice. Since only key ARNs are accepted (D3), two
 different ARNs name two different keys, and two keys with the same address are not expected. The address check
@@ -267,7 +284,8 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 - [KMS latency adds to every sponsorship request, about 10 to 30 ms per `Sign`] → Accepted. One signature per
   request, the same as today.
 - [KMS request quotas (`Sign` on ECC keys is shared per account and region)] → Giano's volume is far below the
-  quota. The 5-second `ping` cache bounds the health traffic.
+  quota. The 5-second `ping` cache bounds the health traffic: at most one probe `Sign` every 5 seconds for each
+  wallet-api task, and one every 30 seconds for each unavailable bundler lane.
 - [A KMS outage marks `/readyz` unavailable on every task] → `/readyz` is not the ALB or ECS check, so no task is
   restarted. Sponsored tenants cannot transact during the outage, which is the existing contract.
 - [The bundler retries a failed signature on another lane, and a KMS fault for the whole account fails both] → The

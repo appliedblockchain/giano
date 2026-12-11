@@ -21,10 +21,12 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 ## 2. wallet-api: KMS sponsorship signer (PR 1)
 
 - [ ] 2.1 Add `src/services/kms-signer-adapter.ts` (design D2): address, 65-byte `r ‖ s ‖ v` signature, a `ping`
-      that calls `GetPublicKey` uncached with a 5-second result cache, and a 5-second deadline on every KMS call.
-      Unit tests with a fake KMS client that signs with a known key and returns DER, including a high-`s` signature.
-      Verify: the tests show the signature recovers to the known address with a low `s`, that `ping` fails when the
-      fake client fails, and that `signDigest` and `ping` fail at the deadline when the fake client never answers.
+      that runs the signing probe (`Sign` on the fixed probe digest, recovered to the cached address) uncached with a
+      5-second result cache, and a 5-second deadline on every KMS call. Unit tests with a fake KMS client that signs
+      with a known key and returns DER, including a high-`s` signature. Verify: the tests show the signature recovers
+      to the known address with a low `s`, that `ping` fails when the fake client fails, that `ping` fails when
+      `GetPublicKey` succeeds but `Sign` is refused, and that `signDigest` and `ping` fail at the deadline when
+      the fake client never answers.
 - [ ] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
       `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api test`.
 - [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
@@ -79,13 +81,18 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       marks it unavailable, and a first broadcast is retried once on another lane. Any other signing error fails the
       operation and leaves the lane available, with no retry. In `watch`, a `KeyServiceError` keeps the pending
       transaction, and `replacements`, `cancelBumps` and the "cancelled" result change only after a signature
-      succeeds. A 30-second background check returns lanes to service on every chain (to a waiting operation first)
-      and resolves pending lanes, with the duplicate-address check before a pending lane joins. Verify: tests for
-      each scenario of "A key-service failure takes a lane out of service, not the process", including a KMS outage
-      longer than `(maxReplacements + MAX_CANCEL_BUMPS) × resubmitTimeoutMs` with a pending transaction, a
-      `signTransaction` error on a `local` lane, and a late address that duplicates another lane.
-- [ ] 3.5 `rpc.ts`: an `available` field for each lane in `/health` and `giano_executors`, and `/health` 503 while no
-      lane is available. Verify: RPC tests for both responses.
+      succeeds. A 30-second background check runs the signing probe and returns lanes to service on every chain. On
+      a chain where the lane is still held, it stays with its holder until released. Elsewhere it goes to a waiting
+      operation first. The check also resolves pending lanes, with the duplicate-address check before a pending lane
+      joins. Verify: tests for each scenario of "A key-service failure takes a lane out of service, not the process",
+      including a KMS outage longer than `(maxReplacements + MAX_CANCEL_BUMPS) × resubmitTimeoutMs` with a pending
+      transaction, a lane that recovers while `watch` still holds it (no second holder, no second nonce), a key that
+      answers `GetPublicKey` but refuses `Sign`, a `signTransaction` error on a `local` lane, and a late address
+      that duplicates another lane.
+- [ ] 3.5 `rpc.ts`: an `available` field for each lane with an address in `/health` and `giano_executors`, pending
+      lanes in a separate `pendingLanes` field (design D5), and `/health` 503 while no lane is available. Verify: RPC
+      tests for both responses, and a wallet-api `platform-chains` test where the bundler answer has both pending
+      and healthy lanes: `GET /v1/platform/chains` still shows the gas price and the healthy lanes.
 - [ ] 3.6 Copy and build `packages/evm-hsm` in `services/bundler/Dockerfile`, and document the two new variables
       wherever `BUNDLER_EXECUTOR_PRIVATE_KEYS` is documented today. Verify: the image builds in the local CI image job,
       and `grep` finds both variables in that document.
@@ -119,7 +126,10 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 
 - [ ] 5.1 Write the rotation runbook for the sponsorship signer and the executor keys (spec "HSM-held keys have a
       rotation runbook without downtime"), linked from `docs/key-ceremony.md`. A switch changes the configured key
-      ARN and never moves an alias. Verify: each step names who does it and the command or console action.
+      ARN and never moves an alias. The old sponsorship signer address stays registered until the last task with the
+      old key has stopped and a further `SPONSORSHIP_VALIDITY_SECONDS` (at most 1800 seconds) has passed:
+      `GianoPaymaster` rejects an authorisation as soon as its signer leaves the signer set, even before its
+      `validUntil`. Verify: each step names who does it and the command or console action.
 - [ ] 5.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
       inside KMS is a ceremony form"): DevOps creates the key with the Terraform and records an ABIP-8 Notion page
       with the key ARN and the address. Verify: the runbook names this form, and the "Runbook lookup" scenario reads
@@ -140,3 +150,4 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
   workspace with `sponsorship_signer_kind = "hsm"` and class `testnet`.
 - Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
 - Follow-up ticket: an alert on unexpected `kms:Sign` callers.
+- Follow-up: show lane availability and pending lanes in `GET /v1/platform/chains` and the platform console.
