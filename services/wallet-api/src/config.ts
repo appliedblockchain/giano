@@ -278,7 +278,7 @@ const envSchema = z
 			}),
 
 		/**
-		 * Single-chain shorthand (MC-47, MC-88): the complete configuration for the on-premises
+		 * Single-chain shorthand (MC-47, MC-88): the complete configuration for the self-hosted
 		 * profile, normalised internally into a one-entry chain list. A platform admin serving one
 		 * chain never needs to know the multi-chain shape exists.
 		 */

@@ -22,8 +22,8 @@ Status: **draft, in review.**
 
 1. [What Giano is for](#1-what-giano-is-for)
 2. [Core requirements](#2-core-requirements)
-3. [On-premise deployment](#3-on-premise-deployment)
-4. [Running Giano as a standalone service](#4-running-giano-as-a-standalone-service)
+3. [Self-Hosted Deployment](#3-self-hosted-deployment)
+4. [Hosted Deployment](#4-hosted-deployment)
 5. [Planned capabilities, not yet built](#5-planned-capabilities-not-yet-built)
 6. [Open questions](#6-open-questions)
 
@@ -214,12 +214,14 @@ against the same backend.
 
 ---
 
-## 3. On-premise deployment
+## 3. Self-Hosted Deployment
 
-Giano's primary delivery model is a deployment the client runs themselves. **On-premise** here means
-*the client's own estate* — their cloud account, their cluster, their database — and not an isolated
-network: a deployment still reaches a blockchain, and reaching a public chain means reaching the
-public internet. Genuinely air-gapped operation is out of scope.
+Giano's primary delivery model is the Hosted Deployment ([section 4](#4-hosted-deployment)). A client
+can also run Giano themselves, as a **Self-Hosted Deployment**. This section holds the requirements
+for that second model. **Self-hosted** here means *the client's own estate* — their cloud account,
+their cluster, their database — and not an isolated network: a deployment still reaches a
+blockchain, and reaching a public chain means reaching the public internet. Genuinely air-gapped
+operation is out of scope.
 
 The governing requirement of this section is that the client builds **no wallet software**. A client
 adopting Giano is integrating a finished product, not commissioning one, and everything below
@@ -247,7 +249,7 @@ forks cannot take upgrades.
 
 **BR-23** — A client MUST be able to take a new version of Giano using their own team: a documented
 upgrade path, data migrations that run as part of it, and no loss of any user's wallet, credential or
-history across it. Upgrading MUST NOT require Giano's involvement, or "on-premise" means an
+history across it. Upgrading MUST NOT require Giano's involvement, or "self-hosted" means an
 operating dependency on Giano by another name.
 
 **BR-24** — Everything a deployment holds about its users — credentials, wallet records, sessions and
@@ -273,17 +275,14 @@ builds nothing is credible only alongside a clear statement of what they do.
 
 ---
 
-## 4. Running Giano as a standalone service
+## 4. Hosted Deployment
 
-[Section 3](#3-on-premise-deployment) describes the primary delivery model: software a client
-deploys and runs themselves. The requirements in sections 2 and 3 are complete without this
-section.
-
-Giano is *additionally* intended to be runnable as a standalone service — one deployment serving
-several unrelated applications, whether commercially or as shared development infrastructure. The
-requirements here apply only in that mode. They are not weaker than the core requirements, but they
-are conditional on it: a client running Giano for their own single application can satisfy the whole
-of sections 2 and 3 while implementing none of this section.
+The Hosted Deployment is Giano's primary delivery model: one deployment, run by Applied Blockchain,
+that serves several unrelated applications as Tenants. A client can also run a deployment this way
+for several of their own applications. The requirements here apply to every deployment that serves
+more than one Tenant. They are not weaker than the core requirements, but they are conditional on
+that: a Self-Hosted Deployment for one application can satisfy the whole of sections 2 and 3 while
+implementing none of this section.
 
 **BR-28** — A single Giano deployment MUST be able to serve several unrelated applications at once,
 each with its own configuration, its own rules, its own funds and its own trusted origins. One
@@ -334,8 +333,8 @@ done — balances and a history of its transactions — from the wallet interfac
 wallet is somewhere a user can go and check rather than only something that appears to ask for
 approval.
 
-**BR-35** *(not implemented)* — An operator running Giano as a standalone service MUST have an
-administrative interface through which the requirements of [§4](#4-running-giano-as-a-standalone-service)
+**BR-35** *(not implemented)* — An operator of a deployment that serves several Tenants MUST have an
+administrative interface through which the requirements of [§4](#4-hosted-deployment)
 are exercised: registering an application, setting its rules and origins, funding and watching its
 gas budget, and reviewing its usage. Onboarding a tenant MUST NOT require the involvement of a Giano
 engineer.

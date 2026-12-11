@@ -49,7 +49,7 @@ The dApp fixture holds two thin-SDK providers over the same wallet origin, one p
 so tests assert both directly. The same passkey produces the **same account address on both
 chains** — the property `tests/multichain.spec.ts` exists to verify.
 
-To run the stack with a **single chain** (the on-premises profile, MC-88): comment out the
+To run the stack with a **single chain** (the self-hosted profile, MC-88): comment out the
 `anvil-b`, `anvil-sd` and `sd-gateway` services in `deploy/docker-compose.e2e.yml`, and remove
 the `depends_on` entries that name them: `anvil-b` and `sd-gateway` in the bundler, and
 `sd-gateway` in wallet-api and paymaster-admin. Compose refuses a dependency on a service that is

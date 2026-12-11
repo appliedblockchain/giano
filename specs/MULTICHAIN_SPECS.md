@@ -349,8 +349,8 @@ chose.
 | Metrics | `chain` label present, one value | `chain` label present, N values |
 
 The chain label is present in both cases deliberately: a dashboard should not change shape when a
-deployment adds a chain, and an on-premises deployment's metrics should be readable next to the
-standalone deployment's.
+deployment adds a chain, and a Self-Hosted Deployment's metrics should be readable next to the
+Hosted Deployment's.
 
 ### 3.5 Boot-time verification
 
@@ -537,7 +537,7 @@ deployer and the labels, and later contract changes are new releases deployed un
 **MC-141 still matters.** The account implementation hardcodes the EntryPoint address. Under CREATE3
 a chain without EntryPoint v0.9 at `0x433709009B8330FD…` no longer gets different addresses — it gets
 the same addresses running wallets bound to nothing — and it is still a required first step of the
-on-premises runbook and of the adoption checklist (§15.3). This is what happened to the pre-freeze
+self-hosted runbook and of the adoption checklist (§15.3). This is what happened to the pre-freeze
 381185 deployment.
 
 ### 4.6 Lazy per-chain deployment
@@ -1097,7 +1097,7 @@ now have the same shape.
 
 There is no migration: nothing is in production (Q4). A tenant configuring its first chain writes one
 `perChain` entry, and when the deployment serves a single chain the admin API supplies the chain id
-for them (MC-53), so an on-premises tenant never encounters the dimension.
+for them (MC-53), so a self-hosted tenant never encounters the dimension.
 
 An allowlist is `"any"` or a non-empty list of addresses (openspec change `userop-policy-defaults`,
 G6). `"any"` records the choice to allow any address. An empty list is refused on write; one
@@ -1433,8 +1433,8 @@ list is closed and fixed at boot (D8) — which is the practical payoff of refus
 chain set.
 
 The label is present **even when one chain is served** (§3.4), so a dashboard does not change shape
-when a deployment adds a chain, and an on-premises deployment's metrics are readable beside the
-standalone deployment's.
+when a deployment adds a chain, and a Self-Hosted Deployment's metrics are readable beside the
+Hosted Deployment's.
 
 | Metric | Labels added | Notes |
 |---|---|---|
@@ -1508,7 +1508,7 @@ covered by the per-chain verification check instead (§15.3).
 `wallet-web` receives both through its `chains` array. One bundler serves both, isolated per chain
 inside the process (its own lanes, estimator and lookup each), with one executor key funded on each
 chain (MC-98). One wallet-api, one bundler, one wallet origin, one Postgres, two chains — which is the
-topology the standalone profile actually uses.
+topology the hosted profile actually uses.
 
 ### 14.2 The demo fixture (`e2e/dapp`)
 
@@ -1603,7 +1603,7 @@ list (MC-94, MC-124 of the requirements).
 
 ### 15.2 The single-chain profile
 
-An on-premises deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It never
+A Self-Hosted Deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It never
 supplies `GIANO_CHAINS`, never sees a chain picker, never supplies a `chainId` on a backend request,
 and its operator needs no knowledge of the multi-chain shape (MC-90).
 

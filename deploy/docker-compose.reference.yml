@@ -1,6 +1,6 @@
-# Reference deployment for client projects: copy this file into your stack and fill in
-# the environment. Giano is never centrally hosted — every client project runs these
-# containers itself. See services/wallet-api/README.md for the full env matrix.
+# Reference deployment for client projects: a Self-Hosted Deployment. Copy this file into
+# your stack and fill in the environment; the client project runs these containers itself.
+# See services/wallet-api/README.md for the full env matrix.
 name: giano
 
 services:

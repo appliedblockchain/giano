@@ -9,8 +9,8 @@
 
 Giano is primarily a Hosted Deployment, owned and run by Applied Blockchain: one
 deployment serves many Tenants, each with its own passkey domain (`RP_ID`),
-allowed origins, admin key and Tenant Balance. The same versioned artifacts below can also be
-deployed on-premise, into a stack the client controls; that path is supported but no client has
+allowed origins, admin key and Tenant Balance. The same versioned artifacts below can also run as
+a Self-Hosted Deployment, in a stack the client controls; that model is supported but no client has
 used it yet.
 
 - **Packages** (npm, GitHub Packages): `giano-contracts` (ABIs + address registry), `giano-wallet-core` (provider, passkey smart account, injection seam), `giano-wallet-transport` (the postMessage protocol between a dApp and the Wallet Origin), `giano-connector` (the only package a dApp installs).
