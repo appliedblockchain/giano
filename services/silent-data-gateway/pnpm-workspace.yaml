@@ -1,0 +1,35 @@
+# services/silent-data-gateway is its own pnpm workspace, outside the repo's (see the root
+# pnpm-workspace.yaml): the gateway comes from npmjs, and the root routes the @appliedblockchain
+# scope to GitHub Packages. The supply-chain policy below is copied from the root file; keep them in
+# step. Only the floors for packages this workspace installs are here: an override that matches no
+# installed package has no effect.
+
+overrides:
+  # The gateway pins express 4.21.2, body-parser 1.20.3 and http-proxy-middleware 3.0.5, and express
+  # pins path-to-regexp 0.1.12 and qs 6.13.0. Each entry moves one line to its fixed release. Drop
+  # them once a gateway release depends on fixed versions.
+  # GHSA-27r3-jxmh-p828 (high), GHSA-v422-hmwv-36x6 — 1.20.9 depends on qs ~6.16.0
+  "body-parser@>=1.20.0 <1.20.9": "1.20.9"
+  # GHSA-37ch-88jc-xwx2 (high)
+  "path-to-regexp@<0.1.13": "0.1.13"
+  # GHSA-gcq2-9pq2-cxqm (high), GHSA-64mm-vxmg-q3vj, GHSA-hvp5-3mrg-q5hg (high, fixed in 3.0.11)
+  "http-proxy-middleware@>=3.0.0 <3.0.11": "3.0.11"
+  # GHSA-6pq8-jhm2-2vcw, GHSA-4mjr-xmp4-gh2g, GHSA-q8mj-m7cp-5q26, GHSA-6rw7-vpxm-498p, GHSA-w7fw-mjwx-w883
+  "qs@>=6.7.0 <6.16.1": "6.16.2"
+  # Copied from the root file's security floors (dependency audit, 2026-09).
+  # picomatch advisories (moderate + high)
+  "picomatch@>=2.0.0 <2.3.2": "2.3.2"
+  # ws advisories (moderate + high), and CVE-2026-140009 (high, fixed in 7.5.14 and 8.23.0)
+  "ws@>=8.0.0 <8.23.0": "8.23.0"
+
+# Supply-chain policy (ABIP-6, docs/abip-compliance.md): reject any package version published less
+# than 7 days ago — the ABIP's tier for projects that handle financial transactions. No package is
+# exempt by name or scope. An exclusion is one exact version (name@x.y.z), allowed only for the
+# version that fixes a critical or high vulnerability in a current dependency, direct or
+# transitive. Give its advisory and removal date in a comment. scripts/check-release-age.mjs
+# enforces the format and the removal in CI.
+minimumReleaseAge: 10080
+
+# Exact versions (ABIP-7): `pnpm add` writes `1.2.3`, not `^1.2.3`.
+# scripts/check-pinned-versions.mjs enforces this in CI.
+saveExact: true
