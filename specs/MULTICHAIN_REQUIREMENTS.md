@@ -159,7 +159,7 @@ case, and it must stay as simple as it is today.
 Concretely: a single-chain deployment must remain configurable exactly as it is now, must require no
 knowledge of the multi-chain configuration shape, and must acquire no per-chain ceremony in its
 requests, its consent screens or its operations beyond naming the one chain it serves. If a
-multi-chain feature would put a chain picker, a chain column or a per-chain step in front of an
+multi-chain feature would put a chain picker, a chain column or a per-chain step in front of a
 self-hosted operator or their users, it must disappear when one chain is served (MC-89).
 
 ---
