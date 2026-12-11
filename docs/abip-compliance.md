@@ -18,7 +18,7 @@ delivered as one stacked PR per ABIP.
 | ABIP-5 | External resources in AGENTS.md file | Adopted |
 | ABIP-6 | Enforce Minimum Package Age | Adopted: 7 days in both workspaces; one deviation, `@appliedblockchain/*` excluded in the example |
 | ABIP-7 | Pin Exact Dependency Versions | Adopted: every manifest entry and override exact; library peers keep ranges |
-| ABIP-8 | Key Generation Ceremony | Adopted: inventory and runbook in [`key-ceremony.md`](key-ceremony.md); the canonical deployer's ceremony is pending with DevOps |
+| ABIP-8 | Key Generation Ceremony | Adopted: inventory and runbook in [`key-ceremony.md`](key-ceremony.md); no in-scope key exists yet, and DevOps creates each one by a ceremony when it is first needed |
 
 ## ABIP-5: External resources in AGENTS.md (adopted)
 
@@ -168,9 +168,9 @@ the `production-key-ceremony` capability in OpenSpec. Ceremonies are run by DevO
 in it needs, or tells anyone to hold, a production key:
 
 - **The canonical deployers are out of scope.** There are two independent development-team keys, one per network class
-  (mainnet, testnet), kept in 1Password. A deployer only places contracts at addresses and holds no role or funds on
-  them once deployment ends, so neither goes through an ABIP-8 ceremony (`docs/key-ceremony.md`). A testnet adoption
-  never touches the mainnet key.
+  (mainnet, testnet), kept in 1Password; the mainnet one is not created yet. A deployer only places contracts at
+  addresses and pays their gas. It holds no role on them and only a gas float, so neither goes through an ABIP-8
+  ceremony (`docs/key-ceremony.md`). A testnet adoption never touches the mainnet key.
 - **Verify-only deploys.** `deploy:cli core` / `testing` without `DEPLOYER_PRIVATE_KEY` check every contract against a
   release's code and send nothing. A missing contract fails the run, pointing to the development team. The
   `giano-contracts-deployer` image and the Helm pre-install Job run this way. The chart says never to put the key in a

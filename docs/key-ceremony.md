@@ -91,8 +91,9 @@ For every in-scope key, DevOps:
    record holds the **public address**, never the private key.
 4. **Publish the address** to the service owner, the tech lead in `AGENTS.md`, so the key in use can
    be checked against the ceremony record. Per key:
-   - **Sponsorship signer:** the address is authorised on the paymaster through the timelock
-     (`SIGNER_ADMIN_ROLE`).
+   - **Sponsorship signer:** the signer admin authorises the address on the paymaster
+     (`addSigner`, `SIGNER_ADMIN_ROLE`). Signer admin is an immediate role, so the timelock
+     does not delay it.
    - **Bundler executor and operator:** fund the address on each chain, and watch its balance
      (`giano.chain.balance`).
 5. **Rotate** a key that was generated outside a ceremony, or that the development team has seen. Do it
