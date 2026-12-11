@@ -38,6 +38,10 @@ overrides:
   # GHSA-gcqx-w48m-w2h4 — RainbowKit pins @vanilla-extract/css 1.20.1, which uses deepmerge 4. No fixed
   # deepmerge release exists; @vanilla-extract/css 1.21.3 replaces deepmerge with deepmerge-ts.
   "@vanilla-extract/css@>=1.0.0 <1.21.3": "1.21.3"
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — @vanilla-extract/css 1.21.3 asks
+  # for css-what 6 and only 8.1.0 is fixed. 8.x is ESM-only; Node 24 require()s it, and RainbowKit only
+  # imports @vanilla-extract/dynamic, so css-what is never loaded at runtime.
+  "css-what@>=2.0.0 <8.1.0": "8.1.0"
   # GHSA-52f5-9888-hmc6, GHSA-ph9p-34f9-6g65 — solc pins tmp 0.0.33; no fixed 0.0.x release.
   "tmp@<0.2.6": "0.2.7"
   # GHSA-vrm6-8vpv-qv8q et al. (11 advisories) — hardhat, hardhat-verify and testcontainers ask for
