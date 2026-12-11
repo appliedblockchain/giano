@@ -75,7 +75,7 @@ export default async function adminSponsorshipRoutes(
 ) {
 	const app = instance.withTypeProvider<ZodTypeProvider>();
 	// requireChain runs after requireAdmin: with one chain configured the parameter is
-	// supplied automatically, so an on-premises tenant never encounters the dimension (MC-53);
+	// supplied automatically, so a self-hosted tenant never encounters the dimension (MC-53);
 	// with several it is required, because a tenant's rules, balance and history are all
 	// per chain (MC-66) and guessing which one was meant is exactly what MC-53 forbids.
 	app.addHook("preHandler", app.requireAdmin);

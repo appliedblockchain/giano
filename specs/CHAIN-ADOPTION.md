@@ -194,9 +194,9 @@ pass; only the code checks catch it: step 5 (`code-not-release` at wallet-api bo
 no release's, and step 8's `implementation.entryPoint()` check (`implementation-entrypoint-mismatch`
 at boot) when it is an older release built for EntryPoint v0.7.
 
-## The single-chain (on-premises) profile
+## The single-chain (self-hosted) profile
 
-An on-premises deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It
+A Self-Hosted Deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It
 never supplies `GIANO_CHAINS`, never sees a chain picker, never supplies a `chainId` on a backend
 request, and its operator needs no knowledge of the multi-chain shape (MC-90). Single-chain is
 the degenerate case of N, not a separate build or mode (MC-86, MC-87).

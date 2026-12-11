@@ -290,14 +290,14 @@ tenant's chains.
 The same artifacts serve both, and single-chain single-tenant is the degenerate case of the general
 shape rather than a separate build.
 
-| | On-premise, the primary model | Standalone service |
+| | Hosted Deployment, the primary model | Self-Hosted Deployment |
 |---|---|---|
-| Who runs it | The client, in their own estate | Applied Blockchain, or a client for several of their own applications |
-| Tenants | One | Several unrelated ones, isolated per [§6](#6-isolation) |
-| Chains | Typically one: `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` and nothing else. No chain picker, no `chainId` on any request | A `GIANO_CHAINS` list; the dApp names its chain at handshake |
-| Contracts | Canonical, or the client's own instances — a choice that is not reversible in practice, because the two are different wallet universes | Canonical |
-| Sponsorship signer | HSM in production | HSM in production |
-| Data | Entirely in the client's infrastructure, in a jurisdiction of their choosing | The operator's |
+| Who runs it | Applied Blockchain | The client, in their own estate |
+| Tenants | Several unrelated ones, isolated per [§6](#6-isolation) | Usually one. Several of the client's own applications are possible, isolated per [§6](#6-isolation) |
+| Chains | A `GIANO_CHAINS` list; the dApp names its chain at handshake | Typically one: `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` and nothing else. No chain picker, no `chainId` on any request |
+| Contracts | Canonical | Canonical, or the client's own instances — a choice that is not reversible in practice, because the two are different wallet universes |
+| Sponsorship signer | HSM in production | HSM in production, or a TEE (`GIANO_KEY_CUSTODY=tee`) |
+| Data | The operator's | Entirely in the client's infrastructure, in a jurisdiction of their choosing |
 
 Chain Adoption is a deployment action, never an admin API call, and it is gated by the
 [chain-adoption checklist](./CHAIN-ADOPTION.md) — the canonical EntryPoint, the factory

@@ -24,12 +24,16 @@ The Tenant's application that the user is using. It installs the connector and p
 _Avoid_: Client app, Host app
 
 **Hosted Deployment**:
-The Giano deployment that Applied Blockchain runs for many Tenants. The primary model; a company can also host Giano itself, on premise.
+The Giano deployment that Applied Blockchain runs for many Tenants. The primary model; a company can also run Giano itself, as a Self-Hosted Deployment.
 _Avoid_: Hosted service, Standalone service, SaaS, The platform
 
 **Review Screen**:
 The Consent Screen for a transaction. It shows the approve button only after the transaction description and the sponsorship check are ready.
 _Avoid_: Confirm screen, Transaction modal
+
+**Self-Hosted Deployment**:
+A Giano deployment that a company runs itself, in its own cloud account, cluster and database, from the same versioned artifacts as the Hosted Deployment. A supported second model; it usually serves one chain. wallet-api runs it as the `reference` environment, from `deploy/docker-compose.reference.yml`.
+_Avoid_: On-premise, On-premises, Client-run deployment
 
 **Stock Wallet**:
 The Wallet Origin app that Giano provides: wallet-web.
