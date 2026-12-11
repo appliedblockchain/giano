@@ -484,7 +484,7 @@ importers:
   services/bundler:
     dependencies:
       '@appliedblockchain/giano-contracts':
-        specifier: workspace:^9.0.1
+        specifier: workspace:^9.1.0
         version: link:../../packages/contracts
       pino:
         specifier: 10.4.0
@@ -521,7 +521,7 @@ importers:
   services/paymaster-admin:
     dependencies:
       '@appliedblockchain/giano-paymaster-sdk':
-        specifier: workspace:^9.0.1
+        specifier: workspace:^9.1.0
         version: link:../../packages/paymaster-sdk
       '@chakra-ui/react':
         specifier: 3.38.0
@@ -573,10 +573,10 @@ importers:
   services/wallet-api:
     dependencies:
       '@appliedblockchain/giano-contracts':
-        specifier: workspace:^9.0.1
+        specifier: workspace:^9.1.0
         version: link:../../packages/contracts
       '@appliedblockchain/giano-tx-describe':
-        specifier: workspace:^9.0.1
+        specifier: workspace:^9.1.0
         version: link:../../packages/tx-describe
       '@fastify/cors':
         specifier: 11.4.3
@@ -649,7 +649,7 @@ importers:
   services/wallet-web:
     dependencies:
       '@appliedblockchain/giano-wallet-kit':
-        specifier: workspace:^9.0.1
+        specifier: workspace:^9.1.0
         version: link:../../packages/wallet-kit
       react:
         specifier: 19.3.1
@@ -3573,6 +3573,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:

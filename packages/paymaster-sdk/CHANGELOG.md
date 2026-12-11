@@ -1,5 +1,15 @@
 # @appliedblockchain/giano-paymaster-sdk
 
+## 9.1.0
+
+### Minor Changes
+
+- 6a0e392: `GianoPaymasterClient` and `GianoTimelockClient` take an optional `writeGasLimit`: writes use that gas limit and are not simulated. For Silent Data, where role-gated simulations fail.
+
+### Patch Changes
+
+- @appliedblockchain/giano-contracts@9.1.0
+
 ## 9.0.1
 
 ### Patch Changes
