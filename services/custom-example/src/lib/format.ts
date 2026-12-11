@@ -35,6 +35,23 @@ export function formatTime(iso: string): string {
 	return date.toLocaleTimeString(undefined, { hour12: false });
 }
 
+/**
+ * Date and time, for the ledger: entries are kept across reloads, so a time alone makes entries from
+ * different days look out of order.
+ */
+export function formatDateTime(iso: string): string {
+	const date = new Date(iso);
+	return date.toLocaleString(undefined, {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit",
+		hour12: false,
+	});
+}
+
 /** JSON.stringify that survives bigint and undefined, for the ledger and the code blocks. */
 export function toJson(value: unknown, space = 2): string {
 	return JSON.stringify(

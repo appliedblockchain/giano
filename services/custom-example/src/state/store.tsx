@@ -88,8 +88,14 @@ function reducer(state: State, action: Action): State {
 			const base: Session = state.sessions[action.chainId] ?? {
 				supportedChainIds: [],
 			};
+			// A new account on the chain the prompt names answers the prompt, however the app
+			// reconnected (the header, the Setup tab, wagmi or RainbowKit over the same provider).
+			const answered =
+				action.session.account !== undefined &&
+				state.reconnectPrompt?.chainId === action.chainId;
 			return {
 				...state,
+				...(answered ? { reconnectPrompt: undefined } : {}),
 				sessions: {
 					...state.sessions,
 					[action.chainId]: { ...base, ...action.session },
@@ -139,12 +145,13 @@ export type Demo = {
 	selectChain: (chainId: number) => void;
 	connect: (chainId?: number) => Promise<RunOutcome<string[]>>;
 	disconnect: (chainId?: number) => Promise<void>;
-	revoke: (chainId?: number) => Promise<void>;
+	/** wallet_revokePermissions, then eth_accounts; the outcome is recorded under `section`. */
+	revoke: (chainId?: number, section?: Section) => Promise<void>;
 	addAdHocChain: (
 		chainId: number,
 		rpcUrl: string,
 		name?: string,
-		options?: { select?: boolean },
+		options?: { select?: boolean; probe?: boolean },
 	) => void;
 	setProviderOptions: (chainId: number, options: ProviderOptions) => void;
 	recordViolation: (
@@ -162,6 +169,32 @@ export type Demo = {
 };
 
 const DemoContext = createContext<Demo | null>(null);
+
+/** What to call when this app ends a provider's session itself; the current store sets it. */
+const localEndHandlers = new WeakMap<GianoWalletProvider, () => void>();
+const wrappedProviders = new WeakSet<GianoWalletProvider>();
+
+/**
+ * Wraps a provider's `disconnect` and its `wallet_revokePermissions` once, so each calls the
+ * provider's local-end handler first. The connector answers both with a `disconnect` event carrying
+ * 4900, and the store must know it was this app, whichever path (the store, wagmi, RainbowKit, a
+ * provider rebuilt for new options) ended the session.
+ */
+function markLocalEnds(provider: GianoWalletProvider): void {
+	if (wrappedProviders.has(provider)) return;
+	wrappedProviders.add(provider);
+	const request = provider.request.bind(provider);
+	const disconnect = provider.disconnect.bind(provider);
+	provider.request = ((args: { method?: unknown }) => {
+		if (args?.method === "wallet_revokePermissions")
+			localEndHandlers.get(provider)?.();
+		return request(args as never);
+	}) as typeof provider.request;
+	provider.disconnect = () => {
+		localEndHandlers.get(provider)?.();
+		disconnect();
+	};
+}
 
 export function DemoProvider({
 	config,
@@ -191,6 +224,16 @@ export function DemoProvider({
 		}),
 	);
 
+	/**
+	 * Chains this app itself disconnected or revoked, with when. The connector answers either with a
+	 * `disconnect` event carrying 4900, the same code as a session the wallet ended; this tells the two
+	 * apart so the "session ended" prompt is raised only when the wallet ended it.
+	 */
+	const appEnded = useRef(new Map<number, number>());
+	const markAppEnded = useCallback((chainId: number) => {
+		appEnded.current.set(chainId, Date.now());
+	}, []);
+
 	const ledgerDispatch = useCallback(
 		(action: LedgerAction) => dispatch({ type: "ledger", action }),
 		[],
@@ -206,6 +249,11 @@ export function DemoProvider({
 		const attached: Array<() => void> = [];
 		const unsubscribe = registry.onProvider(
 			(chainId: number, provider: GianoWalletProvider) => {
+				// Every way this app ends its own session is marked at the provider, not only the
+				// store's helpers: wagmi's and RainbowKit's disconnect (createGianoConnector sends
+				// wallet_revokePermissions) and a provider rebuilt for new options (disconnect()).
+				localEndHandlers.set(provider, () => markAppEnded(chainId));
+				markLocalEnds(provider);
 				const record = (event: string) => (payload: unknown) => {
 					ledgerDispatch({
 						type: "event",
@@ -232,6 +280,17 @@ export function DemoProvider({
 							| { code?: number; message?: string }
 							| undefined;
 						dispatch({ type: "clear-session", chainId });
+						const endedByApp = appEnded.current.get(chainId);
+						if (endedByApp !== undefined) {
+							appEnded.current.delete(chainId);
+							if (Date.now() - endedByApp < 10_000) {
+								console.info(
+									`[giano-demo] chain ${chainId}: disconnect event after this app ended its own session; no reconnect prompt`,
+									payload,
+								);
+								return;
+							}
+						}
 						if (
 							error &&
 							typeof error === "object" &&
@@ -269,7 +328,7 @@ export function DemoProvider({
 			unsubscribe();
 			for (const detach of attached) detach();
 		};
-	}, [registry, ledgerDispatch]);
+	}, [registry, ledgerDispatch, markAppEnded]);
 
 	// Session resume: eth_accounts answers from the cached session without a popup.
 	useEffect(() => {
@@ -445,26 +504,30 @@ export function DemoProvider({
 					noBalances: true,
 				},
 				async (api) => {
+					markAppEnded(chainId);
 					api.provider.disconnect();
 					dispatch({ type: "clear-session", chainId });
 					return "disconnected";
 				},
 			);
 		},
-		[run, registry, state.selectedChainId],
+		[run, registry, state.selectedChainId, markAppEnded],
 	);
 
 	const revoke = useCallback<Demo["revoke"]>(
-		async (chainId = state.selectedChainId) => {
+		async (chainId = state.selectedChainId, section = "session") => {
 			await run(
 				{
-					section: "session",
-					label: "Revoke permissions, then read eth_accounts",
+					section,
+					label: "Revoke permissions, then read eth_accounts (expect [])",
 					method: "wallet_revokePermissions",
 					chainId,
 					noBalances: true,
 				},
 				async (api) => {
+					// The app revokes its own access: the disconnect event that follows is not the
+					// wallet ending the session.
+					markAppEnded(chainId);
 					await api.provider.request({
 						method: "wallet_revokePermissions",
 						params: [{ eth_accounts: {} }],
@@ -473,19 +536,31 @@ export function DemoProvider({
 					const accounts = await api.provider.request<string[]>({
 						method: "eth_accounts",
 					});
-					api.update({ result: { afterRevoke: { eth_accounts: accounts } } });
+					// The connector answers the revoke itself, by dropping its cached connection; it does
+					// not reach the wallet yet, so the wallet's connection grant for this origin remains
+					// (a follow-up forwards the revoke). The note claims no more than that.
+					api.update({
+						result: { afterRevoke: { eth_accounts: accounts } },
+						note: accounts.length
+							? "eth_accounts still answers after the revoke"
+							: "the connector dropped its cached connection; eth_accounts → []. The wallet keeps this app's connection grant until the revoke is forwarded to it",
+					});
 					if (accounts.length)
 						recordViolation(
-							"failure-lab",
+							section,
 							"eth_accounts still answers after wallet_revokePermissions",
 							JSON.stringify(accounts),
 							chainId,
+						);
+					else
+						console.info(
+							"[giano-demo] wallet_revokePermissions: eth_accounts → [] as expected",
 						);
 					return accounts;
 				},
 			);
 		},
-		[run, state.selectedChainId, recordViolation],
+		[run, state.selectedChainId, recordViolation, markAppEnded],
 	);
 
 	const value = useMemo<Demo>(() => {
@@ -507,7 +582,9 @@ export function DemoProvider({
 			disconnect,
 			revoke,
 			addAdHocChain: (chainId, rpcUrl, name, options) => {
-				registry.addAdHocChain(chainId, rpcUrl, name);
+				registry.addAdHocChain(chainId, rpcUrl, name, {
+					probe: options?.probe,
+				});
 				dispatch({ type: "registry-changed" });
 				// The Chain card selects what the user just added; the failure lab must not move the selection.
 				if (options?.select !== false) dispatch({ type: "select", chainId });

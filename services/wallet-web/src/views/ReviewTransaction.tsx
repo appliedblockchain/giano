@@ -124,6 +124,11 @@ export function ReviewTransaction({
 						message: result.message,
 						to: tx.to,
 					});
+				} else if (result.state === "invalid") {
+					console.error("[giano] the transaction request is malformed", {
+						message: result.message,
+						to: tx.to,
+					});
 				} else if (result.state === "session-ended") {
 					console.warn("[giano] the wallet session ended during review");
 				} else if (result.state === "sponsored") {
@@ -152,6 +157,8 @@ export function ReviewTransaction({
 	// G5: wallet-api refused the session. Nothing here can succeed, and closing answers the
 	// dApp 4100 (session ended), not 4001 (user rejected).
 	const sessionEnded = preflight?.state === "session-ended";
+	// A request the wallet cannot even encode is malformed: no retry, no outage copy.
+	const invalid = preflight?.state === "invalid" ? preflight : null;
 
 	if (blocked) {
 		return (
@@ -220,6 +227,18 @@ export function ReviewTransaction({
 					preflight={preflight}
 					onRetry={() => setAttempt((n) => n + 1)}
 				/>
+			) : null}
+
+			{invalid ? (
+				<div className="card" data-testid="request-invalid">
+					<h2>This request is malformed</h2>
+					<p>
+						The application sent a transaction the wallet cannot read, so it
+						cannot be signed. Trying again will not help: the application has to
+						fix the request. Reject it to tell the application.
+					</p>
+					<p className="note">{invalid.message}</p>
+				</div>
 			) : null}
 
 			{sessionEnded ? (

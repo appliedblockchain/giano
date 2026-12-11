@@ -364,6 +364,10 @@ test.describe("one wallet, two devices", () => {
 		await expect(a.popup.getByTestId("manage-declined-note")).toBeVisible();
 		expect((await readOnChainOwners(a.address)).owners).toHaveLength(1);
 
+		// The new device is told, without re-entering the code (QA-1 bug 9).
+		await expect(b.wallet.getByTestId("manage-claim-declined")).toBeVisible({
+			timeout: 30_000,
+		});
 		// The new device's passkey was never added, so it cannot sign in to the wallet.
 		await b.wallet.getByTestId("manage-flow-done").click();
 		await b.wallet.getByTestId("manage-claim-entry").click();
@@ -776,9 +780,11 @@ test.describe("one wallet, two devices", () => {
 		await wallet.goto(link);
 		const { cdp } = await addVirtualAuthenticator(wallet, { synced: true });
 		const credentials = trackResidentCredentials(cdp);
-		await expect(wallet.getByTestId("manage-claim-input")).toHaveValue(shown, {
-			timeout: 30_000,
-		});
+		// Shown as device A shows it, with the hyphen (QA-1).
+		await expect(wallet.getByTestId("manage-claim-input")).toHaveValue(
+			`${shown.slice(0, 4)}-${shown.slice(4)}`,
+			{ timeout: 30_000 },
+		);
 		// The code has left the address bar.
 		expect(new URL(wallet.url()).hash).toBe("");
 		// No passkey before the user continues.

@@ -65,6 +65,12 @@ export type SponsorshipPreflight =
 	  }
 	| { state: "unavailable"; message: string }
 	/**
+	 * The transaction cannot be encoded (a `to` that is not an address, `data` that is not hex): the
+	 * request is malformed, so retrying it can never help. Distinct from `unavailable`, which is an
+	 * outage worth retrying.
+	 */
+	| { state: "invalid"; message: string }
+	/**
 	 * wallet-api refused the session (G5): it is idle, expired or revoked, and it has already been
 	 * dropped. Nothing can be sponsored or sent until the user signs in again.
 	 */
@@ -391,17 +397,30 @@ function buildRuntime(
 			};
 		}
 
+		let callData: `0x${string}`;
 		try {
 			// The account's own encoder, so the calldata the rules engine decodes is byte-identical to
 			// what will actually be submitted (WK-14). Re-encoding it here by hand is how the
 			// pre-flight and the real decision come to disagree.
-			const callData = await account.encodeCalls([
+			callData = await account.encodeCalls([
 				{
 					to: tx.to ?? account.address,
 					value: tx.value === undefined ? 0n : BigInt(tx.value),
 					data: tx.data ?? "0x",
 				},
 			]);
+		} catch (error) {
+			// Nothing was sent anywhere: the request itself cannot be encoded.
+			return {
+				state: "invalid",
+				message:
+					error instanceof Error
+						? error.message
+						: "the transaction is malformed",
+			};
+		}
+
+		try {
 			const [nonce, fees] = await Promise.all([
 				account.getNonce(),
 				estimateFeesPerGas(),

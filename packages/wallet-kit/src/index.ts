@@ -78,8 +78,17 @@ export {
 	type ManagementState,
 	type OwnerRow,
 	type PendingInviteRow,
+	type RepairResult,
 	type SponsorshipRefusal,
 } from "./management/controller";
+// ── owners missing on some networks, and the repair that adds them (QA-1) ──
+export {
+	type ChainRef,
+	type OwnerPresence,
+	REPAIR_NOTICE,
+	type RepairPlan,
+	type RepairStep,
+} from "./management/repair";
 // ── the link a second device opens to join a wallet (PS-2) ──
 export { claimCodeFromUrl, pairingUrl } from "./pairing";
 export {
@@ -95,7 +104,11 @@ export {
 	type PersonalMessageDisplay,
 } from "./personal-message";
 // ── how a connect signs in, and what the device remembers about its passkeys ──
-export type { ConnectOffer, ConsentDecision } from "./requests";
+export type {
+	ConnectOffer,
+	ConsentDecision,
+	RefusalNotice,
+} from "./requests";
 export { type PendingRequest, type RequestStore, toRpcError } from "./requests";
 // ── runtimes (WK-01…WK-05) ──
 export {

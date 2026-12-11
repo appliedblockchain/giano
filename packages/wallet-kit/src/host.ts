@@ -3,6 +3,8 @@ import {
 	createWalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
 import {
+	invalidParamsReason,
+	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
 	TransportHost,
@@ -16,6 +18,7 @@ import {
 	type ConnectOffer,
 	type ConsentDecision,
 	createRequestStore,
+	type RefusalNotice,
 	type RequestStore,
 	toRpcError,
 } from "./requests";
@@ -221,6 +224,13 @@ export function createHostRequestHandler({
 			return [];
 		}
 		if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
+		// A malformed transaction or signed call is refused before consent: no screen can explain a
+		// `to` that is not an address or `data` that is not hex, and offering one would make it look
+		// like an outage or an unknown contract rather than a broken request.
+		const invalid = invalidParamsReason(method, params);
+		if (invalid) {
+			throw new TransportRpcError(RPC_ERRORS.INVALID_PARAMS, invalid);
+		}
 		if (method === "wallet_revokePermissions") {
 			try {
 				grants.revoke(context.dappOrigin);
@@ -271,7 +281,7 @@ export function createHostRequestHandler({
 			const label = inviteLabelOf(params);
 			if (label === null) {
 				throw new TransportRpcError(
-					-32602,
+					RPC_ERRORS.INVALID_PARAMS,
 					"giano_inviteMember takes [{ label }]: 1 to 120 characters with no control or formatting characters",
 				);
 			}
@@ -412,7 +422,33 @@ export function createHostRequestHandler({
 				params: forwarded,
 			} as never);
 		} catch (error) {
-			throw toRpcError(error, runtime.injection.isWalletApiUrl);
+			const rpcError = toRpcError(error, runtime.injection.isWalletApiUrl);
+			// The user approved and signed in, and the wallet still cannot connect: the passkey is not
+			// an owner on this chain. The popup closes as soon as the application hears back, so the
+			// user is told why first, on the wallet's own screen, and the application then gets the
+			// typed refusal to record.
+			if (
+				method === "eth_requestAccounts" &&
+				(rpcError.data as { reason?: unknown } | undefined)?.reason ===
+					NOT_AN_OWNER_REASON
+			) {
+				const notice: RefusalNotice = {
+					reason: NOT_AN_OWNER_REASON,
+					message: rpcError.message,
+				};
+				await requests
+					.requestConsent({
+						kind: "refusal",
+						method,
+						params: notice,
+						dappOrigin: context.dappOrigin,
+						chainId: runtime.chainId,
+						chainName: runtime.chainName,
+						runtime,
+					})
+					.catch(() => undefined);
+			}
+			throw rpcError;
 		}
 		// The grant is recorded only once the user approved AND the account was established: a
 		// cancelled passkey ceremony after the approval connects nothing.
@@ -566,7 +602,9 @@ export function createWalletHost({
  * device is known to hold, or the default for a device that has never signed in here.
  */
 function connectOfferFor(runtime: WalletRuntime): ConnectOffer {
-	if (runtime.injection.getSessionToken()) return { primary: "session" };
+	if (runtime.injection.getSessionToken()) {
+		return { primary: "session", alternative: "other-passkey" };
+	}
 	if (hasPasskeyOnDevice()) {
 		return { primary: "held-passkey", alternative: "new-wallet" };
 	}
@@ -581,8 +619,10 @@ function connectChoiceFor(
 	// A session decides on its own when it is valid, before the choice is read. A stored token
 	// wallet-api no longer accepts falls back to the choice: then a device known to hold a passkey
 	// signs in with it, rather than with the stored user's credentials.
-	if (offer.primary === "session")
+	if (offer.primary === "session") {
+		if (decision === "alternative") return "other-passkey";
 		return hasPasskeyOnDevice() ? "existing" : null;
+	}
 	if (offer.primary === "held-passkey") {
 		return decision === "primary" ? "existing" : "new";
 	}

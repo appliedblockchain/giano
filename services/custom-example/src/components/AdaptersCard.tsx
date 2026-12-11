@@ -1,6 +1,7 @@
 import "@rainbow-me/rainbowkit/styles.css";
 import {
 	createGianoConnector,
+	type GianoWalletProvider,
 	giano,
 } from "@appliedblockchain/giano-connector";
 import { Button, HStack, Text } from "@chakra-ui/react";
@@ -10,7 +11,7 @@ import {
 	RainbowKitProvider,
 } from "@rainbow-me/rainbowkit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { LuLayers, LuSend, LuWallet } from "react-icons/lu";
 import {
 	type Config,
@@ -22,6 +23,7 @@ import {
 	useSwitchChain,
 	WagmiProvider,
 } from "wagmi";
+import { chainSwitchRefused } from "../lib/expected-errors";
 import type { Address } from "../lib/format";
 import { useDemo, useSectionEntries } from "../state/store";
 import { Mono, Outcomes, SectionCard, StatusText } from "./primitives";
@@ -32,7 +34,10 @@ import { Mono, Outcomes, SectionCard, StatusText } from "./primitives";
  * Lazy-loaded (App.tsx) so the thin-SDK bundle stays thin for everyone who never opens it.
  */
 export default function AdaptersCard() {
-	const { registry, state, selected } = useDemo();
+	const { registry, state, selected, run } = useDemo();
+	// Read through a ref so a new `run` does not rebuild the wagmi config (and drop its connection).
+	const runRef = useRef(run);
+	runRef.current = run;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: registryVersion bumps when the registry gains a chain; registry.list() alone is not reactive
 	const chains = useMemo(
 		() => registry.list(),
@@ -46,8 +51,22 @@ export default function AdaptersCard() {
 		const others = chains
 			.filter((chain) => chain.config.chainId !== selected.chainId)
 			.map((chain) => chain.chain);
+		// RainbowKit connects from its own modal, so no click handler here can record the outcome. Its
+		// connector gets the same provider with eth_requestAccounts recorded as a ledger entry.
+		const recorded = recordConnects(provider, (fn) =>
+			runRef.current(
+				{
+					section: "adapters",
+					label: "Connect via RainbowKit (giano())",
+					method: "eth_requestAccounts",
+					chainId: selected.chainId,
+					noBalances: true,
+				},
+				fn,
+			),
+		);
 		const connectors = connectorsForWallets(
-			[{ groupName: "Giano", wallets: [giano({ provider })] }],
+			[{ groupName: "Giano", wallets: [giano({ provider: recorded })] }],
 			{ appName: "Giano Demo", projectId: "giano-demo" },
 		);
 		const config = createConfig({
@@ -154,6 +173,7 @@ function AdaptersInner({ config }: { config: Config }) {
 				params: { chainId: other.id },
 				account: rawAccount,
 				expected: true,
+				expectedError: chainSwitchRefused,
 				noBalances: true,
 			},
 			async () => {
@@ -241,6 +261,7 @@ function AdaptersInner({ config }: { config: Config }) {
 						onClick={() => void connectWagmi()}
 						disabled={disabled}
 						loading={busy === "connect"}
+						loadingText="Awaiting wallet…"
 					>
 						<LuWallet /> Connect via wagmi
 					</Button>
@@ -252,6 +273,7 @@ function AdaptersInner({ config }: { config: Config }) {
 					onClick={() => void trySwitch()}
 					disabled={status !== "connected" || !other}
 					loading={busy === "switch"}
+					loadingText="Switching…"
 				>
 					<LuLayers /> switchChain → {other?.name ?? "n/a"}
 				</Button>
@@ -283,4 +305,41 @@ function AdaptersInner({ config }: { config: Config }) {
 			<Outcomes entries={entries} />
 		</SectionCard>
 	);
+}
+
+/**
+ * The provider, with every eth_requestAccounts run through `record`: an outcome row on success and
+ * on failure, both logged to the console by runAction. Everything else passes through unchanged.
+ */
+function recordConnects(
+	provider: GianoWalletProvider,
+	record: <T>(fn: () => Promise<T>) => Promise<{ result?: T; error?: unknown }>,
+): GianoWalletProvider {
+	return new Proxy(provider, {
+		get(target, property, receiver) {
+			if (property !== "request")
+				return Reflect.get(target, property, receiver);
+			const request: GianoWalletProvider["request"] = async <T,>(
+				args: Parameters<GianoWalletProvider["request"]>[0],
+			): Promise<T> => {
+				if (args.method !== "eth_requestAccounts")
+					return target.request<T>(args);
+				let thrown: unknown;
+				let failed = false;
+				const outcome = await record(async () => {
+					try {
+						return await target.request<T>(args);
+					} catch (error) {
+						failed = true;
+						thrown = error;
+						throw error;
+					}
+				});
+				// RainbowKit needs the original error to show its own failure state.
+				if (failed) throw thrown;
+				return outcome.result as T;
+			};
+			return request;
+		},
+	});
 }

@@ -309,6 +309,11 @@ button.link.danger {
 	word-break: normal;
 	overflow-wrap: break-word;
 }
+/* A URL or address inside prose: breaks anywhere rather than overflowing the card. */
+.url {
+	overflow-wrap: anywhere;
+	word-break: break-all;
+}
 .chain-id {
 	font-size: 11.5px;
 	opacity: 0.8;

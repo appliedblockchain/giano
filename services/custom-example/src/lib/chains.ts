@@ -36,6 +36,11 @@ export type ChainEntry = {
 	chain: Chain;
 	/** True for a chain the user typed in, not one from runtime configuration. */
 	adHoc: boolean;
+	/**
+	 * True for a chain the failure lab registers only to provoke a refusal (chain 99999). It is
+	 * never one the wallet serves, so lists of the wallet's chains leave it out.
+	 */
+	probe: boolean;
 	publicClient: PublicClient;
 };
 
@@ -104,16 +109,26 @@ export class ChainRegistry {
 		chainId: number,
 		rpcUrl: string,
 		name = `chain ${chainId}`,
+		options?: { probe?: boolean },
 	): ChainEntry {
-		return this.register({ chainId, name, rpcUrl }, true);
+		return this.register(
+			{ chainId, name, rpcUrl },
+			true,
+			options?.probe ?? false,
+		);
 	}
 
-	private register(config: ChainConfig, adHoc: boolean): ChainEntry {
+	private register(
+		config: ChainConfig,
+		adHoc: boolean,
+		probe = false,
+	): ChainEntry {
 		const chain = toViemChain(config);
 		const entry: ChainEntry = {
 			config,
 			chain,
 			adHoc,
+			probe,
 			publicClient: createPublicClient({
 				chain,
 				transport: http(chain.rpcUrls.default.http[0]),

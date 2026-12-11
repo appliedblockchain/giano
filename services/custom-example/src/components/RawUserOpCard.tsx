@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LuKeyRound, LuSend } from "react-icons/lu";
 import { encodeFunctionData } from "viem";
 import { testErc20Abi } from "../lib/erc20";
+import { invalidParams } from "../lib/expected-errors";
 import { toJson } from "../lib/format";
 import { waitForReceipt } from "../lib/run";
 import { useDemo, useSectionEntries } from "../state/store";
@@ -191,6 +192,7 @@ export function RawUserOpCard() {
 				params: [{}],
 				account,
 				expected: true,
+				expectedError: invalidParams,
 				noBalances: true,
 			},
 			(api) =>
@@ -251,6 +253,7 @@ export function RawUserOpCard() {
 						onClick={() => void prepare()}
 						disabled={disabled}
 						loading={busy === "prepare"}
+						loadingText="Awaiting wallet…"
 					>
 						1 · Prepare (0 ETH to self)
 					</Button>
@@ -314,6 +317,7 @@ export function RawUserOpCard() {
 					onClick={() => void signedCall()}
 					disabled={disabled}
 					loading={busy === "call"}
+					loadingText="Awaiting wallet…"
 				>
 					Call privateBalanceOf on the default token
 				</Button>

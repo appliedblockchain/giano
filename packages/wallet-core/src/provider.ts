@@ -799,14 +799,30 @@ export const createGianoProvider = (
 			return null;
 		},
 		eth_requestAccounts: async (params?: unknown) => {
-			if (smartAccount) {
-				return [await smartAccount.getAddress()];
-			}
-
 			// The wallet host passes the user's connect choice with this one call (see
 			// connectChoiceOf); a request with none gets the default.
+			const connectChoice = connectChoiceOf(params);
+			// The user chose another passkey: the account held now is not the one to connect, but it
+			// is replaced only once the new one connects. A cancelled prompt or a failed sign-in
+			// leaves the session's account, and the signatures cached for it, as they were.
+			let replacing = false;
+			if (smartAccount) {
+				if (connectChoice !== "other-passkey") {
+					return [await smartAccount.getAddress()];
+				}
+				replacing = true;
+			}
+			const adopt = (
+				account: SmartAccount<GianoSmartAccountImplementation>,
+			) => {
+				// What was cached for the account held before belongs to it alone.
+				if (replacing) clearStaticSignatures();
+				smartAccount = account;
+				return account;
+			};
+
 			const credentialInfo = await injection.getCredentialInfo({
-				connectChoice: connectChoiceOf(params),
+				connectChoice,
 			});
 
 			if (credentialInfo.credentialId !== null) {
@@ -818,15 +834,17 @@ export const createGianoProvider = (
 				if (!signedIn) {
 					throw new Error("Invalid credential");
 				}
-				smartAccount = await connectGianoSmartAccount({
-					client: requireClient(),
-					owner: signedIn.account,
-					factoryAddress: requireFactoryAddress(),
-					// The account the sign-in bound the credential to comes first: when several
-					// credentials were offered, only the sign-in knows which one the user chose.
-					address: signedIn.address ?? credentialInfo.address,
-				});
-				const smartAccountAddress = await smartAccount.getAddress();
+				const connected = adopt(
+					await connectGianoSmartAccount({
+						client: requireClient(),
+						owner: signedIn.account,
+						factoryAddress: requireFactoryAddress(),
+						// The account the sign-in bound the credential to comes first: when several
+						// credentials were offered, only the sign-in knows which one the user chose.
+						address: signedIn.address ?? credentialInfo.address,
+					}),
+				);
+				const smartAccountAddress = await connected.getAddress();
 
 				emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
 				emit("accountsChanged", [smartAccountAddress]);
@@ -873,30 +891,34 @@ export const createGianoProvider = (
 			);
 
 			if (handlerCreatedAddress) {
-				smartAccount = await toGianoSmartAccount({
-					client: requireClient(),
-					owners: [toWebAuthnAccount({ getFn, credential })],
-					address: handlerCreatedAddress,
-					factoryAddress: requireFactoryAddress(),
-				});
+				adopt(
+					await toGianoSmartAccount({
+						client: requireClient(),
+						owners: [toWebAuthnAccount({ getFn, credential })],
+						address: handlerCreatedAddress,
+						factoryAddress: requireFactoryAddress(),
+					}),
+				);
 
 				emit("connect", { chainId });
 				emit("accountsChanged", [handlerCreatedAddress]);
 				return [handlerCreatedAddress];
 			}
 
-			smartAccount = await toGianoSmartAccount({
-				client: requireClient(),
-				owners: [toWebAuthnAccount({ getFn, credential })],
-				factoryAddress: requireFactoryAddress(),
-			});
+			const created = adopt(
+				await toGianoSmartAccount({
+					client: requireClient(),
+					owners: [toWebAuthnAccount({ getFn, credential })],
+					factoryAddress: requireFactoryAddress(),
+				}),
+			);
 
 			// NOTE: it is needed to deploy the smart account if we want to
 			// use it for read calls or to receive funds right away, if not,
 			// the account will be deployed on the first actual transaction
 			try {
 				await ensureSmartAccountIsDeployed(
-					smartAccount,
+					created,
 					requireClient(),
 					methods.eth_sendTransaction,
 				);
@@ -907,7 +929,7 @@ export const createGianoProvider = (
 			// Always call the injection callback regardless of deployment status
 			await injection.onCredentialKey(credential.raw.rawId, xyVector);
 
-			const smartAccountAddress = await smartAccount.getAddress();
+			const smartAccountAddress = await created.getAddress();
 
 			emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
 			emit("accountsChanged", [smartAccountAddress]);
@@ -1119,12 +1141,16 @@ export const createGianoProvider = (
  * wallet host sets from the user's button on the connect screen and never takes from an
  * application. Anything else is no choice.
  */
-function connectChoiceOf(params: unknown): "existing" | "new" | null {
+function connectChoiceOf(
+	params: unknown,
+): "existing" | "new" | "other-passkey" | null {
 	if (!Array.isArray(params)) return null;
 	const [first] = params as unknown[];
 	if (typeof first !== "object" || first === null) return null;
 	const { connectChoice } = first as { connectChoice?: unknown };
-	return connectChoice === "existing" || connectChoice === "new"
+	return connectChoice === "existing" ||
+		connectChoice === "new" ||
+		connectChoice === "other-passkey"
 		? connectChoice
 		: null;
 }

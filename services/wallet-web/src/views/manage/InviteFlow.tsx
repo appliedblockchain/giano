@@ -4,6 +4,7 @@ import type {
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
 import {
+	AppliedChainsNote,
 	addedFromLabel,
 	ChainProgressList,
 	FlowShell,
@@ -188,10 +189,10 @@ export function InviteFlow({
 					will show the difference until it is reconciled.
 				</p>
 			) : null}
-			{flow.ok ? (
-				<p data-testid="invite-done-note">
-					They can now sign in to this wallet with their passkey.
-				</p>
+			{flow.appliedChainIds.length > 0 ? (
+				<div data-testid="invite-done-note">
+					<AppliedChainsNote subject="The member" progress={flow.chains} />
+				</div>
 			) : null}
 			<Done actions={actions} />
 		</FlowShell>

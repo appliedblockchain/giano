@@ -1,6 +1,15 @@
 import { Button, SimpleGrid, Stack, Text } from "@chakra-ui/react";
 import { useState } from "react";
 import { LuFlaskConical } from "react-icons/lu";
+import {
+	invalidParams,
+	originNotAllowed,
+	popupBlocked as popupBlockedError,
+	refusedThenClosed,
+	selfPaidNoFunds,
+	unsupportedChain,
+	userRejected,
+} from "../lib/expected-errors";
 import type { Address, Hex } from "../lib/format";
 import { submitTransaction } from "../lib/run";
 import { useDemo, useSectionEntries } from "../state/store";
@@ -13,6 +22,11 @@ import { Outcomes, SectionCard } from "./primitives";
 /** A contract no tenant allow-lists, and a valid-looking transfer selector: reaches the paymaster's allow-list rule and is refused by it. */
 const UNLISTED: Address = "0x000000000000000000000000000000000000dEaD";
 const TRANSFER_SELECTOR: Hex = "0xa9059cbb";
+/**
+ * Chrome keeps a click's transient user activation for about 5 s, so a shorter delay still opens the
+ * popup (QA-1 bug 4). 6 s is past that window.
+ */
+const ACTIVATION_EXPIRED_MS = 6_000;
 
 export function FailureLabCard() {
 	const {
@@ -37,19 +51,22 @@ export function FailureLabCard() {
 		}
 	};
 
-	/** The wallet call fires 1.5 s after the click, once the user gesture has expired: POPUP_BLOCKED. */
+	/** The wallet call fires 6 s after the click, once the user activation has expired: POPUP_BLOCKED. */
 	const popupBlocked = wrap("popup", () =>
 		run(
 			{
 				section: "failure-lab",
-				label: "Delayed connect (popup blocked expected)",
+				label: `Connect ${ACTIVATION_EXPIRED_MS / 1000} s after the click (POPUP_BLOCKED expected)`,
 				method: "eth_requestAccounts",
 				chainId: selected.chainId,
 				expected: true,
+				expectedError: popupBlockedError,
 				noBalances: true,
 			},
 			async (api) => {
-				await new Promise((resolve) => setTimeout(resolve, 1500));
+				await new Promise((resolve) =>
+					setTimeout(resolve, ACTIVATION_EXPIRED_MS),
+				);
 				const accounts = await api.provider.request<string[]>({
 					method: "eth_requestAccounts",
 				});
@@ -67,6 +84,7 @@ export function FailureLabCard() {
 		if (!registry.get(chainId))
 			addAdHocChain(chainId, config.chains[0].rpcUrl, "unserved (99999)", {
 				select: false,
+				probe: true,
 			});
 		await run(
 			{
@@ -75,6 +93,7 @@ export function FailureLabCard() {
 				method: "eth_requestAccounts",
 				chainId,
 				expected: true,
+				expectedError: unsupportedChain,
 				noBalances: true,
 			},
 			async (api) => {
@@ -102,6 +121,7 @@ export function FailureLabCard() {
 				chainId: selected.chainId,
 				params: { walletUrl: config.otherWalletUrl },
 				expected: true,
+				expectedError: originNotAllowed,
 				noBalances: true,
 			},
 			async () => {
@@ -140,6 +160,7 @@ export function FailureLabCard() {
 				chainId: selected.chainId,
 				account,
 				expected: true,
+				expectedError: userRejected,
 				noBalances: true,
 			},
 			(api) =>
@@ -154,12 +175,13 @@ export function FailureLabCard() {
 		run(
 			{
 				section: "failure-lab",
-				label: "Send to 0x1234 (invalid address)",
+				label: "Send to 0x1234 (invalid address, -32602 expected)",
 				method: "eth_sendTransaction",
 				params: [{ to: "0x1234", value: "0x0" }],
 				chainId: selected.chainId,
 				account,
 				expected: true,
+				expectedError: invalidParams,
 				noBalances: true,
 			},
 			(api) =>
@@ -179,12 +201,13 @@ export function FailureLabCard() {
 		run(
 			{
 				section: "failure-lab",
-				label: 'Send with data "hello" (invalid hex)',
+				label: 'Send with data "hello" (invalid hex, -32602 expected)',
 				method: "eth_sendTransaction",
-				params: [{ to: UNLISTED, data: "hello" }],
+				params: [{ to: UNLISTED, value: "0x0", data: "hello" }],
 				chainId: selected.chainId,
 				account,
 				expected: true,
+				expectedError: invalidParams,
 				noBalances: true,
 			},
 			(api) =>
@@ -200,7 +223,8 @@ export function FailureLabCard() {
 		run(
 			{
 				section: "failure-lab",
-				label: "Call an unlisted contract, sponsored (refusal expected)",
+				label:
+					"Call an unlisted contract, sponsored (4001 or popup closed expected)",
 				method: "eth_sendTransaction",
 				params: [{ to: UNLISTED, value: "0x0", data: TRANSFER_SELECTOR }],
 				chainId: selected.chainId,
@@ -208,6 +232,7 @@ export function FailureLabCard() {
 				declaredPayer: "sponsored",
 				sponsoredSend: true,
 				expected: true,
+				expectedError: refusedThenClosed,
 			},
 			(api) =>
 				submitTransaction(api, {
@@ -228,13 +253,14 @@ export function FailureLabCard() {
 			{
 				section: "failure-lab",
 				label:
-					"Send 0 ETH to self, declared self-paid (AA21 expected with no balance)",
+					"Send 0 ETH to self, declared self-paid (AA21 on an unsponsored chain; payer mismatch on a sponsored one)",
 				method: "eth_sendTransaction",
 				params: [{ to: account, value: "0x0" }],
 				chainId: selected.chainId,
 				account,
 				declaredPayer: "self-paid",
 				expected: true,
+				expectedError: selfPaidNoFunds,
 			},
 			async (api) => {
 				if (!account) throw new Error("no connected account");
@@ -270,8 +296,7 @@ export function FailureLabCard() {
 		{
 			key: "popup",
 			title: "Popup blocked",
-			description:
-				"Issues the wallet call 1.5 s after the click, once the user gesture has expired.",
+			description: `Issues the wallet call ${ACTIVATION_EXPIRED_MS / 1000} s after the click. Chrome keeps a click's user activation for about 5 s, so by then the browser blocks the popup.`,
 			label: "Delayed connect",
 			onClick: popupBlocked,
 		},
@@ -325,13 +350,14 @@ export function FailureLabCard() {
 			description:
 				"wallet_revokePermissions followed by eth_accounts, which must answer [].",
 			label: "Revoke + eth_accounts",
-			onClick: wrap("revoke", () => revoke()),
+			onClick: wrap("revoke", () => revoke(undefined, "failure-lab")),
 			needsAccount: true,
 		},
 		{
 			key: "addr",
 			title: "Invalid address",
-			description: "eth_sendTransaction to 0x1234.",
+			description:
+				"eth_sendTransaction to 0x1234. The wallet refuses it with -32602 before opening any screen.",
 			label: "Send to 0x1234",
 			onClick: invalidAddress,
 			needsAccount: true,
@@ -339,7 +365,8 @@ export function FailureLabCard() {
 		{
 			key: "hex",
 			title: "Invalid calldata",
-			description: 'eth_sendTransaction with data "hello".',
+			description:
+				'eth_sendTransaction with data "hello". The wallet refuses it with -32602 before opening any screen.',
 			label: "Send bad hex",
 			onClick: invalidHex,
 			needsAccount: true,
@@ -363,6 +390,10 @@ export function FailureLabCard() {
 				[
 					"HandshakeRefusedError · origin-not-allowed",
 					"this dApp origin is not in the tenant's allow-list",
+				],
+				[
+					"TransportRpcError · -32602",
+					"invalid params: refused by the wallet before any screen opens",
 				],
 				[
 					"TransportRpcError · 4001",
@@ -402,6 +433,11 @@ export function FailureLabCard() {
 									busy !== null
 								}
 								loading={busy === control.key}
+								loadingText={
+									control.key === "popup"
+										? `Waiting ${ACTIVATION_EXPIRED_MS / 1000} s…`
+										: "Awaiting wallet…"
+								}
 								data-testid={`lab-${control.key}`}
 							>
 								<LuFlaskConical /> {control.label}

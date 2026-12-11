@@ -154,6 +154,7 @@ export async function runAction<T>(
 		error = describeError(raw, {
 			sponsoredSend: spec.sponsoredSend,
 			method: spec.method,
+			chainName: entry.config.name,
 		});
 		console.error(`[giano-demo] ${spec.section}/${spec.method} failed`, raw);
 		const timedOut =

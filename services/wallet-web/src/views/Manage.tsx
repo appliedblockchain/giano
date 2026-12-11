@@ -1,6 +1,8 @@
 import type {
 	ManagementController,
 	ManagementNotice,
+	ManagementState,
+	OwnerPresence,
 	OwnerRow,
 } from "@appliedblockchain/giano-wallet-kit";
 import {
@@ -16,6 +18,7 @@ import { ClaimFlow } from "./manage/ClaimFlow";
 import { InviteFlow } from "./manage/InviteFlow";
 import { JoinFlow } from "./manage/JoinFlow";
 import { RemoveFlow } from "./manage/RemoveFlow";
+import { BlockedNote, presenceLabel, RepairFlow } from "./manage/RepairFlow";
 import { addedFromLabel, RefusalNotice } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
 
@@ -80,6 +83,8 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 		if (flow.type === "invite")
 			return <InviteFlow flow={flow} actions={actions} />;
 		if (flow.type === "join") return <JoinFlow flow={flow} actions={actions} />;
+		if (flow.type === "repair")
+			return <RepairFlow flow={flow} actions={actions} />;
 		// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
 		return (
 			<>
@@ -194,17 +199,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				) : null}
 			</div>
 
-			{state.divergent ? (
-				<div className="card" data-testid="manage-divergence">
-					<h2>⚠ Owner sets differ between networks</h2>
-					<p>
-						The credentials that control this wallet are not the same on every
-						network it is served on. This needs reconciliation — a change may
-						not have reached every network yet. The list below is the set on{" "}
-						{state.referenceChainName}.
-					</p>
-				</div>
-			) : null}
+			{state.divergent ? <Divergence state={state} actions={actions} /> : null}
 
 			{state.unsavedUnknown ? (
 				<div className="card" data-testid="manage-unsaved-unknown">
@@ -251,6 +246,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							<OwnerRowView
 								key={row.ownerBytes}
 								row={row}
+								missingOn={missingOn(state, row)}
 								actions={actions}
 								canRemove={state.owners.length > 1}
 								onRemove={() => actions.startRemove(row)}
@@ -499,13 +495,107 @@ const NOTICES: Record<ManagementNotice, string> = {
 		"You're signed out on this device, but the wallet service couldn't confirm the others. They may still be signed in. Sign in and try again once you're back online.",
 };
 
+/**
+ * The owner sets differ between networks (WM-06). Usually an owner was added while the wallet was
+ * not deployed on a network: the change was skipped there (WM-46) and nothing adds it later, so that
+ * owner cannot act for the wallet on that network. Says which owner is missing where, and offers to
+ * add them (QA-1 bug 5).
+ */
+function Divergence({
+	state,
+	actions,
+}: {
+	state: ManagementState;
+	actions: ManagementController;
+}) {
+	const missing = state.ownerPresence.filter(
+		(owner) => owner.missingOn.length > 0,
+	);
+	const plan = state.repair;
+	return (
+		<div className="card" data-testid="manage-divergence">
+			<h2>⚠ Owners differ between networks</h2>
+			<p>
+				Some owners of this wallet are not owners on every network it is
+				deployed on. An owner added while the wallet was not yet deployed on a
+				network was never added there, and nothing adds it later: on that
+				network it cannot sign in or act for the wallet.
+			</p>
+			<div className="owner-list" data-testid="manage-divergence-owners">
+				{missing.map((owner) => (
+					<div
+						className="owner-row"
+						key={owner.ownerBytes}
+						data-testid="manage-divergence-owner"
+						data-fingerprint={owner.fingerprint}
+					>
+						<div className="owner-head">
+							<span className="owner-name">{presenceLabel(owner)}</span>
+							{owner.isCurrent ? (
+								<span className="owner-badge">Current</span>
+							) : null}
+						</div>
+						<div className="owner-meta">
+							{presenceSummary(owner)}
+							{owner.removedAt ? " · removed, so it is not added back" : ""}
+						</div>
+						<div className="owner-foot">
+							<span className="owner-fp">{owner.fingerprint}</span>
+						</div>
+					</div>
+				))}
+			</div>
+			{plan && plan.blockedChains.length > 0 ? (
+				<BlockedNote chains={plan.blockedChains} />
+			) : null}
+			{plan && plan.steps.length > 0 ? (
+				<div className="actions">
+					<button
+						type="button"
+						className="primary"
+						onClick={() => actions.startRepairOwners()}
+						disabled={state.busy}
+						data-testid="manage-repair"
+					>
+						Add the missing owners
+					</button>
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+/** "Owner on Base Sepolia · not on Ethereum Sepolia". */
+function presenceSummary(owner: OwnerPresence): string {
+	const names = (chains: { chainName: string }[]) =>
+		chains.map((chain) => chain.chainName).join(", ");
+	return [
+		owner.listedOn.length > 0 ? `Owner on ${names(owner.listedOn)}` : null,
+		owner.missingOn.length > 0 ? `not on ${names(owner.missingOn)}` : null,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+/** The deployed networks that do not list this owner, by name. */
+function missingOn(state: ManagementState, row: OwnerRow): string[] {
+	const owner = state.ownerPresence.find(
+		(candidate) =>
+			candidate.ownerBytes.toLowerCase() === row.ownerBytes.toLowerCase(),
+	);
+	return owner?.missingOn.map((chain) => chain.chainName) ?? [];
+}
+
 function OwnerRowView({
 	row,
+	missingOn,
 	actions,
 	canRemove,
 	onRemove,
 }: {
 	row: OwnerRow;
+	/** Deployed networks where this owner is not an owner: it cannot act for the wallet there. */
+	missingOn: string[];
 	actions: ManagementController;
 	canRemove: boolean;
 	onRemove: () => void;
@@ -612,6 +702,12 @@ function OwnerRowView({
 					"Added outside this app"
 				)}
 			</div>
+			{missingOn.length > 0 ? (
+				<div className="owner-meta" data-testid="manage-owner-missing-on">
+					Not an owner on {missingOn.join(", ")}: it cannot act for the wallet
+					there.
+				</div>
+			) : null}
 			{renaming && editable ? (
 				<div className="owner-foot">
 					<input

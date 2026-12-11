@@ -464,3 +464,33 @@ describe("teardown", () => {
 		await expect(request).rejects.toMatchObject({ code: "POPUP_CLOSED" });
 	});
 });
+
+describe("request timeouts (QA-1 bug 7)", () => {
+	it("a request with timeoutMs null outlives the client's request timeout", async () => {
+		let answer: ((value: unknown) => void) | undefined;
+		const { client, connect } = setup({
+			onRequest: () =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		});
+		await connect();
+		const request = client.request("giano_openWalletManagement", undefined, {
+			timeoutMs: null,
+		});
+		// Past the client's 1 s request timeout.
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
+		answer?.(null);
+		await expect(request).resolves.toBeNull();
+	});
+
+	it("other requests still time out", async () => {
+		const { client, connect } = setup({
+			onRequest: () => new Promise(() => {}),
+		});
+		await connect();
+		await expect(client.request("eth_chainId")).rejects.toMatchObject({
+			code: "REQUEST_TIMEOUT",
+		});
+	});
+});

@@ -187,15 +187,15 @@ for (const chain of [CHAINS.a, CHAINS.b]) {
 			"data-status",
 			"ok",
 		);
-		await approve(
-			page,
-			'#raw-userop button:has-text("Call without to/data")',
-			credentials,
-			"Sign",
-		);
+		// Malformed: refused with -32602 before any consent screen (QA-1 bug 2), so there is
+		// nothing to approve.
+		await page
+			.locator('#raw-userop button:has-text("Call without to/data")')
+			.click();
 		await expect(latest(page, "raw-userop")).toHaveAttribute(
 			"data-status",
 			"refused",
+			{ timeout: 15_000 },
 		);
 
 		await page.getByTestId("tab-wallet").click();
@@ -266,9 +266,11 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 		window.open = () => null;
 	});
 	await page.getByTestId("lab-popup").click();
+	// The control waits 6 s, past the click's transient user activation (QA-1 bug 4).
 	await expect(latest(page, "failure-lab")).toHaveAttribute(
 		"data-status",
 		"refused",
+		{ timeout: 15_000 },
 	);
 	await latest(page, "failure-lab").click();
 	await expect(latest(page, "failure-lab")).toContainText("POPUP_BLOCKED");
@@ -288,7 +290,7 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 		await latest(page, "failure-lab").click();
 		await expect(latest(page, "failure-lab")).toContainText(message);
 	}
-	for (const control of ["reject", "unlisted", "addr", "hex"]) {
+	for (const control of ["reject", "unlisted"]) {
 		const popup = await openActionPopup(
 			page,
 			`[data-testid=lab-${control}]`,
@@ -297,7 +299,7 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 		if (control === "reject")
 			await popup.getByRole("button", { name: "Reject", exact: true }).click();
 		else {
-			// Validation/allowlist refusal happens in the wallet before approval.
+			// The allow-list refusal happens in the wallet before approval.
 			await expect(popup.getByTestId("sponsorship-refusal")).toBeVisible();
 			await popup.close();
 		}
@@ -305,6 +307,16 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 			"data-status",
 			"refused",
 		);
+	}
+	// A malformed request is refused with -32602 before the wallet opens any screen (QA-1 bug 1).
+	for (const control of ["addr", "hex"]) {
+		await page.getByTestId(`lab-${control}`).click();
+		await expect(latest(page, "failure-lab")).toHaveAttribute(
+			"data-status",
+			"refused",
+		);
+		await latest(page, "failure-lab").click();
+		await expect(latest(page, "failure-lab")).toContainText("-32602");
 	}
 	await approve(page, "[data-testid=lab-selfpaid]", credentials);
 	await expect(latest(page, "failure-lab")).toHaveAttribute(

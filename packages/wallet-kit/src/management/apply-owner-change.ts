@@ -70,6 +70,12 @@ export type ApplyOwnerChangeOptions = {
 	 */
 	buildData: (runtime: WalletRuntime) => Promise<Hex | null>;
 	onProgress: (progress: ChainProgress[]) => void;
+	/**
+	 * The only chains to change; the others are skipped before anything is read or restored there.
+	 * Every served chain when absent. A repair names the chains it adds an owner on, which may
+	 * exclude a chain where the signing passkey is not an owner and could not restore the account.
+	 */
+	chainIds?: readonly number[];
 };
 
 /**
@@ -123,6 +129,7 @@ export async function applyOwnerChange(
 	options: ApplyOwnerChangeOptions,
 ): Promise<OwnerChangeOutcome> {
 	const { runtimes, walletAddress, label, buildData, onProgress } = options;
+	const only = options.chainIds ? new Set(options.chainIds) : null;
 
 	const progress: ChainProgress[] = runtimes.servedChainIds.map((chainId) => ({
 		chainId,
@@ -140,6 +147,13 @@ export async function applyOwnerChange(
 	const appliedChainIds: number[] = [];
 
 	for (const chainId of runtimes.servedChainIds) {
+		if (only && !only.has(chainId)) {
+			update(chainId, {
+				state: "skipped",
+				detail: "not part of this change",
+			});
+			continue;
+		}
 		const runtime = runtimes.runtimeFor(chainId);
 		update(chainId, { state: "checking" });
 
@@ -215,6 +229,17 @@ export async function applyOwnerChange(
 					detail: "your session ended — sign in again",
 				});
 				log(`${label}: session ended`, { chainId });
+				continue;
+			}
+			if (preflight.state === "invalid") {
+				update(chainId, {
+					state: "failed",
+					detail: `the change could not be encoded: ${preflight.message}`,
+				});
+				log(`${label}: change could not be encoded`, {
+					chainId,
+					message: preflight.message,
+				});
 				continue;
 			}
 			if (preflight.state === "unavailable") {

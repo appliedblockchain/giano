@@ -10,11 +10,12 @@ import type { CredentialInfo, DecodedUserId, XYVector } from "./types";
 /**
  * What a connect asks of `getCredentialInfo`. `connectChoice` is the user's choice on the connect
  * screen for this one call: `existing` signs in with a passkey the device holds, `new` creates a new
- * wallet, and null or absent is the default. It travels with the call, so no other request can read
+ * wallet, `other-passkey` signs in with a passkey the device holds even when a session exists (the
+ * user chose another passkey than the session's), and null or absent is the default. It travels with the call, so no other request can read
  * or change it while the connect runs.
  */
 export type CredentialInfoOptions = {
-	connectChoice?: "existing" | "new" | null;
+	connectChoice?: "existing" | "new" | "other-passkey" | null;
 };
 
 export type GianoProviderInjection<
