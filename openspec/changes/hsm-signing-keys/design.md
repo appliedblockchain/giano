@@ -83,6 +83,12 @@ returns an `HsmSignerAdapter`:
 The region comes from the ARN, so no `AWS_REGION` variable is needed. Credentials come from the AWS SDK's default
 chain, which on ECS is the task role.
 
+Every KMS call (`Sign`, `GetPublicKey`) has a deadline of 5 seconds, the SDK's retries included. The adapter builds
+its `KMSClient` with a connection timeout and a request timeout (the SDK's `requestHandler` options), and the caller
+also stops waiting at the deadline. A call that misses the deadline fails like any other key-service error: the
+sponsorship request gets `temporarily-unavailable`, and `ping` fails, so `/readyz` answers 503. A KMS call that stalls
+therefore never holds a request, a ledger reservation or `/readyz` open. The bundler uses the same deadline (D5).
+
 `createHsmSponsorshipSigner` stays as it is. Its `health()` already calls `ping` when the adapter has one.
 
 ### D3. Configuration
@@ -96,6 +102,15 @@ The bundler gets `BUNDLER_EXECUTOR_KIND` (`local` default, `hsm`) and `BUNDLER_E
 matches wallet-api's term for "a key in a key service". `loadConfig` stays synchronous and returns executor
 descriptions, not accounts: `{ kind: "local", privateKey }` or `{ kind: "hsm", keyRef }`. The accounts are built in
 `index.ts`, because a KMS account needs a network call for its address.
+
+The self-hosted deployment templates must be able to select `hsm`. Today they cannot.
+`deploy/helm/giano/templates/bundler.yaml` always sets `BUNDLER_EXECUTOR_PRIVATE_KEYS` from a required
+`secretKeyRef`, and `deploy/docker-compose.infrastructure.aws.yml` requires it with `${…:?…}` and hard-codes
+`SPONSORSHIP_SIGNER_KIND: local`. With the new rule that a mixed configuration refuses start-up, an operator who sets
+`BUNDLER_EXECUTOR_KIND=hsm` would get a missing Secret key or the mixed-configuration error. So the Helm chart and the
+AWS compose file make `BUNDLER_EXECUTOR_PRIVATE_KEYS` optional when the kind is `hsm`, and pass
+`BUNDLER_EXECUTOR_KIND`, `BUNDLER_EXECUTOR_KEY_REFS`, `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF`
+through. The defaults stay `local`, so an existing install renders the same environment as before.
 
 ### D4. wallet-api boot wiring and the signer-set check
 
@@ -127,25 +142,65 @@ e2e and demo stacks, and `local` is never used where the funds are real.
 calls, and both account types have it.
 
 At boot, `index.ts` resolves the executor descriptions into lanes. A local key becomes a `privateKeyToAccount`. A
-KMS key becomes `createAwsKmsViemAccount`, which fetches the address once. A KMS key that does not answer within a
-short timeout becomes an unavailable lane with an unknown address. The bundler starts anyway.
+KMS key becomes `createAwsKmsViemAccount`, which fetches the address once. Every KMS call has the same 5-second
+deadline as in wallet-api (D2), the boot address fetch included. The bundler starts anyway when a KMS key does not
+answer at boot.
 
-Each chain's submitter keeps the idle pool but takes only available lanes from it:
+**Key-service errors.** The bundler builds each KMS account over an `AwsKmsKeyProvider` that it wraps, so that every
+error from a KMS call (an AWS SDK error, a network error, a missed deadline) reaches the submitter as one error type,
+`KeyServiceError`. Only a `KeyServiceError` on an `hsm` lane changes the lane's availability. Any other error from
+`signTransaction` (for example, a transaction field that the signer refuses) fails the operation with the internal
+error, as today. The lane stays available, and the operation is not tried on another lane, because the same error
+would repeat there. A `local` lane is never marked unavailable.
 
-- A signing error in `send` marks the lane unavailable, releases it, and `submit` tries the operation once more on
-  another lane (`acquire` again). If none is available, the request fails with the same error the client gets today
-  for an internal failure.
-- A signing error during re-pricing leaves the pending transaction as it is. The watch loop tries again at the next
-  interval, as it does for a node error.
-- A background check every 30 seconds calls `GetPublicKey` for each unavailable KMS lane. A lane that answers
-  returns to the pool. A lane with an unknown address gets its address then.
+**Pending lanes.** A KMS key whose address is not known yet is a pending lane, not a lane with an unknown address.
+A viem `LocalAccount` needs an address, and the bundler uses the address as the lane's identity everywhere:
+`busySince`, `ExecutorStatus.address`, the `executorBalance` metric label, `simulate`, the balance reads in
+`registry.ts`, and the estimator's simulation sender. So a pending lane is kept out of the lane list that the
+submitters, the registry and the estimator use. It has no `busySince` entry, no balance read and no metric.
+`/health` and `giano_executors` list it by its key reference, with no address and `available: false`.
+
+- When the background check (below) gets a pending lane's address, the bundler first runs the duplicate-address
+  check against every other lane. A lane whose address equals another lane's stays out of service, and the bundler
+  logs the two key references at error level. Otherwise the lane joins the lane list on every chain: its balance is
+  read, its metric is set, and it goes to each chain's idle pool or to a waiting operation.
+- The estimator simulates with the address of the first lane whose address is known, read at each call. While no
+  lane has an address, an estimate fails with the internal error, like a submission.
+
+**Lane pool.** Each chain's submitter keeps the idle pool, `acquire` and `release`, with these rules:
+
+- `acquire` waits only while at least one lane of the chain is available but busy. When no lane is available, it
+  rejects at once with the same error the client gets today for an internal failure. It never waits for a lane to
+  return to service.
+- When the last available lane becomes unavailable, every operation waiting in `acquire` on that chain is rejected
+  in the same way.
+- `release` does not put an unavailable lane in the idle pool and does not hand it to a waiting operation. It keeps
+  the lane aside until the lane returns to service.
+- A lane that returns to service goes, on every chain, to the first waiting operation or to the idle pool.
+
+**Signing errors.**
+
+- A `KeyServiceError` in `send`, during a first broadcast, marks the lane unavailable, releases it, and `submit`
+  tries the operation once more on another lane (`acquire` again). If none is available, the request fails with the
+  internal error.
+- A `KeyServiceError` while the watch loop re-prices or cancels a pending transaction marks the lane unavailable, so
+  it takes no new operation. The lane keeps watching its pending transaction, because that transaction's nonce
+  belongs to its key. The pending transaction stays as it is, and the watch loop tries again at the next interval.
+  The failed attempt does not count against `maxReplacements` or `MAX_CANCEL_BUMPS`. Today `watch` adds to
+  `replacements` and `cancelBumps` before `send`, so each failed signature would use up the budget. The counters
+  must go up only after the transaction is signed. In the same way, the operation is marked failed ("the transaction
+  was cancelled") only after the cancellation is signed. A KMS outage longer than the whole budget then ends neither
+  in a false "cancelled" result nor in a lane that stops trying after three cancel bumps.
+- A background check every 30 seconds calls `GetPublicKey` for each unavailable or pending KMS lane. A lane that
+  answers returns to service, as above. A pending lane gets its address then.
 
 Availability is shared across chains, because a key is shared across chains (`config.ts`, "One lane per key on every
 chain"). `/health` and `giano_executors` gain an `available` field for each lane, and `/health` answers 503 while no
 lane is available.
 
 Duplicate addresses: the check that refuses the same key twice moves to after the addresses are known, so two ARNs
-that name the same key (a key ARN and an alias of it) are also refused.
+that name the same key (a key ARN and an alias of it) are also refused. At boot, a duplicate refuses start-up. For a
+pending lane whose address arrives later, a duplicate keeps that lane out of service (see "Pending lanes").
 
 ### D6. Terraform
 
@@ -153,9 +208,14 @@ that name the same key (a key ARN and an alias of it) are also refused.
   `key_usage = "SIGN_VERIFY"`: one for the sponsorship signer and `var.bundler_executor_lanes[workspace]` for the
   executors, each with an alias (`alias/<prefix>-sponsorship-signer`, `alias/<prefix>-executor-<n>`).
   `deletion_window_in_days = 30` and `prevent_destroy`, because losing a key loses its address.
-- The key policy lets the account administer the key and lets only the one service's task role call `kms:Sign` and
-  `kms:GetPublicKey`. An `aws_iam_role_policy` on each task role grants the same two actions on its own keys only.
-  The module gains a `task_role_name` output for this.
+- The key policy has two statements. The account statement lists the key administration actions only (for example
+  `kms:Describe*`, `kms:List*`, `kms:Put*`, `kms:Update*`, `kms:Enable*`, `kms:Disable*`, `kms:TagResource`,
+  `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`). It is not the usual root `kms:*`
+  statement, and it does not list `kms:Sign`, `kms:GetPublicKey` or `kms:CreateGrant`. With a root `kms:*`
+  statement, any IAM principal in the account with `kms:Sign` on `*` could sign as the paymaster signer or as an
+  executor. The second statement lets only the one service's task role call `kms:Sign` and `kms:GetPublicKey`. An
+  `aws_iam_role_policy` on each task role grants the same two actions on its own keys only. The module gains a
+  `task_role_name` output for this.
 - New per-workspace maps: `giano_deployment_class`, `sponsorship_signer_kind`, `bundler_executor_kind`. Every
   workspace keeps `testnet`, `local`, `local`. When the kind is `hsm`, the environment gets the key ARNs and the
   task loses the matching Secrets Manager secret. When it is `local`, nothing changes.
@@ -187,7 +247,11 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 - [A KMS outage marks `/readyz` unavailable on every task] → `/readyz` is not the ALB or ECS check, so no task is
   restarted. Sponsored tenants cannot transact during the outage, which is the existing contract.
 - [The bundler retries a failed signature on another lane, and a KMS fault for the whole account fails both] → The
-  operation fails as it does for any internal error today, and the lanes return when KMS recovers.
+  operation fails as it does for any internal error today, and the lanes return when KMS recovers. Only a
+  `KeyServiceError` is retried, so an error that would repeat on every lane takes no lane out of service.
+- [A lane keeps a pending transaction through a long KMS outage] → The lane is unavailable for new work, keeps its
+  re-pricing and cancellation budget, and goes on when KMS recovers. Its `busySince` age grows, so the stuck-lane
+  check reports it, which is correct: the lane cannot move its nonce.
 - [Moving the bundler's duplicate check after the KMS calls] → Local keys are still checked in `loadConfig`, before
   any network call.
 - [`prevent_destroy` blocks a workspace teardown] → Intended. Removing a key needs a deliberate code change.

@@ -60,8 +60,8 @@ Not in this change:
 ### Modified Capabilities
 
 - `production-key-ceremony`: adds a requirement that HSM-held keys (the sponsorship signer and the bundler executors)
-  have a written rotation runbook that needs no downtime, and that the key inventory names KMS as the store of the
-  production bundler executors.
+  have a written rotation runbook that needs no downtime, and that the key inventory gives, for each workspace, the
+  store in use today and the KMS key it uses once it switches to `hsm`.
 
 ## Impact
 
@@ -69,6 +69,10 @@ Not in this change:
   a new KMS adapter module, `src/services/chain-probe.ts`), `services/bundler` (`src/config.ts`,
   `src/submitter.ts`, `src/rpc.ts`, `src/index.ts`, `src/registry.ts`), new `packages/evm-hsm`.
 - Images: the wallet-api and bundler Dockerfiles copy and build `packages/evm-hsm`.
+- Deployment templates: `deploy/helm/giano` (`templates/bundler.yaml`, `values.yaml`),
+  `deploy/docker-compose.infrastructure.aws.yml` and `deploy/infrastructure.aws.env.example`. They make
+  `BUNDLER_EXECUTOR_PRIVATE_KEYS` optional with `hsm`, and pass the executor kind, the executor key references and the
+  sponsorship signer kind through. The defaults stay `local`.
 - Dependencies: `@aws-sdk/client-kms` and `@noble/curves` / `@noble/hashes`, exact versions at least 7 days old
   (ABIP-6, ABIP-7). The lockfile change goes in its own commit with its manifest.
 - Configuration: new bundler variables `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`. The meaning of
