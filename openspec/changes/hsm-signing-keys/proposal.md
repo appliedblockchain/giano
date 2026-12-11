@@ -19,11 +19,13 @@ will sign with HSM keys, so G8 now covers both (ticket requirements R7 to R10).
   `@appliedblockchain/evm-hsm-*` packages cannot be installed yet (HTTP 403, an access-control problem that DevOps is
   fixing). The package is never published. When the published packages work, a later change replaces the copy.
 - wallet-api: implement `HsmSignerAdapter` with an AWS KMS `ECC_SECG_P256K1` key. With
-  `SPONSORSHIP_SIGNER_KIND=hsm`, `SPONSORSHIP_SIGNER_KEY_REF` is the key's ARN, and the stock image builds the
+  `SPONSORSHIP_SIGNER_KIND=hsm`, `SPONSORSHIP_SIGNER_KEY_REF` is the key's key ARN (not an alias ARN), and the
+  stock image builds the
   adapter itself. Credentials come from the task role.
 - wallet-api: at boot, and before a chain is served for sponsorship, check that the signer's address is in the
-  paymaster's signer set (`isSigner`). For `hsm`, an unregistered address refuses start-up. For `local`, it logs a
-  warning, so the dev and e2e stacks keep their current start-up order.
+  paymaster's signer set (`isSigner`). For `hsm`, an unregistered address refuses sponsorship on that chain only and
+  is logged at error level. wallet-api does not exit, and a background check finds a later change. For `local`, it
+  only logs a warning and does not block sponsorship, so the dev and e2e stacks keep their current start-up order.
 - wallet-api: a key-service outage degrades the service. `/readyz` reports the signer unavailable and sponsorship
   returns `temporarily-unavailable`. Most of this exists. The change makes the health check reach the key service
   each time instead of a cached address.
@@ -61,7 +63,8 @@ Not in this change:
 
 - `production-key-ceremony`: adds a requirement that HSM-held keys (the sponsorship signer and the bundler executors)
   have a written rotation runbook that needs no downtime, and that the key inventory gives, for each workspace, the
-  store in use today and the KMS key it uses once it switches to `hsm`.
+  store in use today and the KMS key it uses once it switches to `hsm`. It also makes a non-exportable key generated
+  inside KMS by the DevOps Terraform an allowed ABIP-8 ceremony form, recorded with its key ARN and address.
 
 ## Impact
 

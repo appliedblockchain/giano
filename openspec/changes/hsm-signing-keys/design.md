@@ -94,11 +94,19 @@ therefore never holds a request, a ledger reservation or `/readyz` open. The bun
 ### D3. Configuration
 
 wallet-api keeps its variable names. With `SPONSORSHIP_SIGNER_KIND=hsm`, `SPONSORSHIP_SIGNER_KEY_REF` must match a
-KMS key ARN or alias ARN (`arn:<partition>:kms:<region>:<account>:key/<id>` or `…:alias/<name>`). `loadConfig`
-refuses anything else. No new variable is needed while KMS is the only key service. A later key service can add a
-provider variable without breaking this one.
+KMS key ARN (`arn:<partition>:kms:<region>:<account>:key/<id>`). `loadConfig` refuses anything else, an alias ARN
+included. No new variable is needed while KMS is the only key service. A later key service can add a provider
+variable without breaking this one.
 
-The bundler gets `BUNDLER_EXECUTOR_KIND` (`local` default, `hsm`) and `BUNDLER_EXECUTOR_KEY_REFS`. The value `hsm`
+Only key ARNs are accepted, not alias ARNs. Each service caches the key's address for the life of the process (D2,
+D5). An alias can be moved to another key (`UpdateAlias`) while the process runs. The process would then sign with
+the new key but keep the old address: wallet-api would put the old address in `paymasterData.signer`, the paymaster
+would reject every sponsored operation, and an executor lane would send from an address whose nonce and balance it
+does not track. A key ARN always names the same key. So a rotation changes the configured ARN and restarts the
+service. It never moves an alias. The Terraform aliases (D6) are names for people only.
+
+The bundler gets `BUNDLER_EXECUTOR_KIND` (`local` default, `hsm`) and `BUNDLER_EXECUTOR_KEY_REFS` (key ARNs only,
+with the same rule). The value `hsm`
 matches wallet-api's term for "a key in a key service". `loadConfig` stays synchronous and returns executor
 descriptions, not accounts: `{ kind: "local", privateKey }` or `{ kind: "hsm", keyRef }`. The accounts are built in
 `index.ts`, because a KMS account needs a network call for its address.
@@ -119,22 +127,30 @@ in. Building it makes no network call.
 
 After chain verification, wallet-api reads the signer's address and, for each sponsoring chain that is `ready`,
 calls `paymaster.isSigner(address)`. The result is kept on the chain registry entry as `signerRegistered`
-(`true`, `false`, or unknown). The sponsorship service refuses with `temporarily-unavailable` (metric cause
-`signer`) on a chain whose value is not `true`.
+(`true`, `false`, or unknown). wallet-api never exits because of this check.
 
-- `hsm` and `false` on any chain: log fatal with the chain, the paymaster and the address, and exit, like the other
-  structural failures at boot.
-- `local` and `false`: log a warning and start. The dev and e2e stacks register their local signer with a separate
-  provisioning step that may run after wallet-api starts.
-- Unknown (the chain or KMS is unreachable): start, and let the background prober check later.
+- `hsm`: the sponsorship service refuses with `temporarily-unavailable` (metric cause `signer`) on a chain whose
+  value is not `true`. For `false`, wallet-api logs the chain, the paymaster and the address at error level. The
+  other chains, and the rest of wallet-api, keep serving.
+- `local`: the check only warns and never blocks sponsorship. For `false`, wallet-api logs a warning with the chain
+  and the address. The dev and e2e stacks register their local signer with a separate provisioning step that may run
+  after wallet-api starts, so sponsorship there behaves as it does today.
+- Unknown (the chain or KMS is unreachable): start, and let the background prober check later. With `hsm`, the chain
+  is not sponsored until the value is `true`.
 
 The existing background prober (`chain-probe.ts`) also runs the check on every pass for each sponsoring chain. It
-is one `eth_call` per chain per interval. It finds a chain that recovered, a KMS that recovered, and an address that
-was removed from the signer set while wallet-api was running. A change of value is logged once, at error level for
-`false`.
+is one `eth_call` per chain per interval. It finds a chain that recovered, a KMS that recovered, an address that was
+added to the signer set after boot, and an address that was removed from the signer set while wallet-api was
+running. A change of value is logged once, at error level for `false` with `hsm`.
 
-Alternative considered: refuse start-up for `local` too. Rejected because it changes the start-up order of the dev,
-e2e and demo stacks, and `local` is never used where the funds are real.
+Alternatives considered:
+
+- Exit at boot when the `hsm` address is missing on any chain. Rejected. The signer set is on-chain state that can
+  change while wallet-api runs, for example when a signer admin removes the key during an incident, or when a chain
+  is added before its registration. After that, every restart, deploy or scale-out would crash in a loop, and all of
+  wallet-api would stop for every tenant and chain, not only sponsorship on the one chain.
+- Block sponsorship for `local` too until the value is `true`. Rejected because the dev and e2e stacks would refuse
+  sponsorship for up to one prober interval after provisioning, and `local` is never used where the funds are real.
 
 ### D5. Bundler lanes hold a `LocalAccount` and an availability flag
 
@@ -198,16 +214,23 @@ Availability is shared across chains, because a key is shared across chains (`co
 chain"). `/health` and `giano_executors` gain an `available` field for each lane, and `/health` answers 503 while no
 lane is available.
 
-Duplicate addresses: the check that refuses the same key twice moves to after the addresses are known, so two ARNs
-that name the same key (a key ARN and an alias of it) are also refused. At boot, a duplicate refuses start-up. For a
-pending lane whose address arrives later, a duplicate keeps that lane out of service (see "Pending lanes").
+Duplicate addresses: `loadConfig` refuses the same key ARN twice. Since only key ARNs are accepted (D3), two
+different ARNs name two different keys, and two keys with the same address are not expected. The address check
+still runs once the addresses are known, as a guard, because two lanes with one address would send with the same
+nonce and replace each other's transactions. At boot, a duplicate refuses start-up. For a pending lane whose address
+arrives later, a duplicate keeps that lane out of service (see "Pending lanes").
 
 ### D6. Terraform
 
 - `kms.tf` gains `aws_kms_key` resources with `customer_master_key_spec = "ECC_SECG_P256K1"` and
   `key_usage = "SIGN_VERIFY"`: one for the sponsorship signer and `var.bundler_executor_lanes[workspace]` for the
   executors, each with an alias (`alias/<prefix>-sponsorship-signer`, `alias/<prefix>-executor-<n>`).
-  `deletion_window_in_days = 30` and `prevent_destroy`, because losing a key loses its address.
+  `deletion_window_in_days = 30` and `prevent_destroy`, because losing a key loses its address. The aliases are
+  names for people. No service is configured with an alias ARN (D3), and a rotation never moves an alias.
+- Keys are generated inside KMS and are not exportable, also in `prd`. This is an allowed variant of the ABIP-8
+  ceremony (spec `production-key-ceremony`): DevOps runs the Terraform apply that creates the key, and records it on
+  a Notion page that uses the ABIP-8 template, with the key ARN and the address, and no private key. A change that
+  configures such a key's address links that record, as for any in-scope key.
 - The key policy has two statements. The account statement lists the key administration actions only (for example
   `kms:Describe*`, `kms:List*`, `kms:Put*`, `kms:Update*`, `kms:Enable*`, `kms:Disable*`, `kms:TagResource`,
   `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`). It is not the usual root `kms:*`
@@ -217,7 +240,8 @@ pending lane whose address arrives later, a duplicate keeps that lane out of ser
   `aws_iam_role_policy` on each task role grants the same two actions on its own keys only. The module gains a
   `task_role_name` output for this.
 - New per-workspace maps: `giano_deployment_class`, `sponsorship_signer_kind`, `bundler_executor_kind`. Every
-  workspace keeps `testnet`, `local`, `local`. When the kind is `hsm`, the environment gets the key ARNs and the
+  workspace keeps `testnet`, `local`, `local`. When the kind is `hsm`, the environment gets the key ARNs (never the
+  alias ARNs) and the
   task loses the matching Secrets Manager secret. When it is `local`, nothing changes.
 - Keys are created in every workspace, so a workspace can switch by changing one map value. An unused key costs
   about one US dollar a month.
@@ -259,7 +283,8 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 ## Migration Plan
 
 1. Merge the stack bottom-up. Every default stays `local`, so no running environment changes behaviour.
-2. DevOps applies the Terraform in a workspace. This creates the keys and the IAM policies only.
+2. DevOps applies the Terraform in a workspace. This creates the keys and the IAM policies only. For an in-scope key
+   (production), DevOps records the ABIP-8 ceremony page with the key ARN and the address.
 3. To switch a workspace (later, starting with `dev` for R6): register the sponsorship key's address on each
    paymaster, fund each executor key's address on each chain, then set the workspace's kind to `hsm` and apply.
 4. Rollback: set the kind back to `local` and apply. The Secrets Manager keys are not deleted by this change, and
