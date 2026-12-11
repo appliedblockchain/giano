@@ -10,7 +10,7 @@ no crash when the key service fails.
 
 ### Requirement: Executor keys come from the environment or from KMS
 `BUNDLER_EXECUTOR_KIND` SHALL select where the executor keys live: `local` (the default) reads private keys from
-`BUNDLER_EXECUTOR_PRIVATE_KEYS`, and `hsm` uses the AWS KMS `ECC_SECG_P256K1` keys whose ARNs are listed,
+`BUNDLER_EXECUTOR_PRIVATE_KEYS`, and `hsm` uses the AWS KMS `ECC_SECG_P256K1` keys whose key ARNs are listed,
 comma-separated, in `BUNDLER_EXECUTOR_KEY_REFS`. Each listed key SHALL be one submission lane. A configuration that
 mixes the two kinds SHALL refuse start-up.
 
@@ -27,7 +27,8 @@ mixes the two kinds SHALL refuse start-up.
 - **THEN** it refuses to start and names both variables
 
 #### Scenario: Invalid or repeated key reference
-- **WHEN** `BUNDLER_EXECUTOR_KEY_REFS` holds a value that is not a KMS key or alias ARN, or lists one ARN twice
+- **WHEN** `BUNDLER_EXECUTOR_KEY_REFS` holds a value that is not a KMS key ARN (an alias ARN included), or lists one
+  ARN twice
 - **THEN** the bundler refuses to start and says which rule failed
 
 ### Requirement: KMS executor keys never enter the process
