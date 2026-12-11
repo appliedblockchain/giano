@@ -1,6 +1,6 @@
 # Integrating Giano
 
-> This is the concise ops runbook. For a full, self-contained walkthrough (dApp SDK integration,
+> This is the concise ops runbook. For a full, self-contained walkthrough (connector integration,
 > new-chain stand-up, the `giano-doctor` verification CLI, and a production checklist) see
 > [`DEVELOPER-GUIDE.md`](./DEVELOPER-GUIDE.md).
 
@@ -10,10 +10,10 @@ many client projects, each as a tenant that Giano's platform admins create in th
 console's Platform area. A complete
 integration is:
 
-1. A **tenant-owned wallet origin** (`wallet.yourapp.com`) serving a wallet UI —
+1. A **tenant-owned wallet origin** (`wallet.yourapp.com`) serving a Wallet Origin app —
    `giano-wallet-web`, or a UI you built yourself (reference: `e2e/wallet-byo/`) —
    fronting the wallet-api.
-2. Your dApp depending only on the thin SDK `@appliedblockchain/giano-connector` and the
+2. Your dApp depending only on the connector, `@appliedblockchain/giano-connector`, and the
    wallet URL.
 
 Your dApp bundle contains no WebAuthn, credential, signing or bundler code — all wallet
@@ -26,7 +26,7 @@ tenants, and wallet-api tenant-scopes everything beneath that.
 - Give each tenant's wallet its own host: `wallet.yourapp.com`. This host is the tenant's
   WebAuthn **Relying Party ID** and is **irreversible** — passkeys bind to it. Choose it
   before going to production; it must match the tenant's `walletOrigin`.
-- Terminate TLS at your ingress/proxy in front of the wallet UI (the wallet-web container
+- Terminate TLS at your ingress/proxy in front of the Wallet Origin app (the wallet-web container
   listens on `:8080`). WebAuthn requires a secure context.
 - The dApp lives on a separate origin (`app.yourapp.com`); the two communicate only via
   the popup postMessage transport.
@@ -62,7 +62,7 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
 
 - **wallet-api** — see `services/wallet-api/README.md` and
   `deploy/docker-compose.reference.yml` for the full env matrix. Key values: `DATABASE_URL`,
-  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, userop policy defaults, and `GIANO_ENVIRONMENT` — which
+  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
   has no console host, so it registers no platform route, unless you run your own console:
@@ -134,7 +134,7 @@ the record, so they need no flag.
 ## 6. Tenants
 
 Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins (on a
-`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in the paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
+`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in paymaster-admin's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
 The platform admins are rows too: the init step bootstraps an environment's first platform admins
 into an empty table, and from then on they add and remove each other in the console's Admins tab.
 wallet-api boots with no tenants. Each tenant carries its `walletOrigin` (host = RP ID),
@@ -331,7 +331,7 @@ should key off (never the message, which may be reworded):
 `temporarily-unavailable` is separate from every rule refusal on purpose: the sponsorship service is
 on the critical path for transacting, and an outage must not be mistaken for a misconfiguration.
 
-**Your wallet UI must check before it offers approval.** Call `checkSponsorship` (the same request,
+**Your Wallet Origin app must check before it offers approval.** Call `checkSponsorship` (the same request,
 with a refusal returned as a value) when the review screen mounts, and render no approve button
 until it answers. A user must never be asked for a fingerprint or a face scan for a transaction that
 cannot be paid for. `e2e/wallet-byo/` is the working reference.
@@ -484,8 +484,8 @@ with no session uses, and which authorise nothing):
 The full request/response shapes are in the OpenAPI document (`/docs`), and
 `packages/wallet-core`'s `management` module (`readOwnerSet`, `ownerFingerprint`, the
 `addOwner*`/`removeOwnerAtIndex` encoders, `createWalletManagementApi`) is the reference client.
-In practice you rarely drive these endpoints by hand: the wallet SDK below packages the whole
-management flow as a headless controller, and both Giano wallet UIs are built on it.
+In practice you rarely drive these endpoints by hand: wallet-kit, below, packages the whole
+management flow as a headless controller, and the Stock Wallet and wallet-byo are built on it.
 
 ### Member invites (security level 1)
 
@@ -636,7 +636,7 @@ const balance = await privateClient.readContract({
   operation's calldata (recipients, amounts). The Giano operator therefore sees what the chain
   hides from outsiders, as with any ERC-4337 bundler.
 
-### Building your own wallet interface: the wallet SDK
+### Building your own wallet interface: wallet-kit
 
 `@appliedblockchain/giano-wallet-kit` is the package a **wallet origin** is built from — Giano's
 stock `wallet-web` and the bring-your-own reference (`e2e/wallet-byo`) are both consumers, so a
@@ -712,7 +712,7 @@ and the [G4 report](https://claude.ai/artifact/KDXpKqiifSnZTCpjA3ecEa).
 ## 10. Upgrade runbook
 
 All artifacts share one version (Changesets fixed mode). Upgrade order: **wallet-api
-(with migrations) → wallet-web → dApp SDK**; roll back in reverse. Never run web/SDK newer
+(with migrations) → wallet-web → connector**; roll back in reverse. Never run wallet-web or the connector newer
 than the wallet-api. Full policy: `COMPATIBILITY.md`.
 
 ## Quick start (local)
@@ -720,7 +720,7 @@ than the wallet-api. Full policy: `COMPATIBILITY.md`.
 ```bash
 # pre-baked E2E stack (instant-boot devnet, contracts included) — its init
 # one-shot creates TWO tenants:
-# "stock" (Giano's wallet-web at wallet.localhost) and "byo" (bring-your-own UI,
+# "stock" (Giano's wallet-web at wallet.localhost) and "byo" (BYO Wallet,
 # served host-side via `pnpm --filter @appliedblockchain/giano-e2e wallet-byo`).
 # --profile portless adds the relay that lets those addresses omit a port; the names
 # themselves come from `pnpm -F @appliedblockchain/giano-e2e portless:up` (see e2e/README.md).

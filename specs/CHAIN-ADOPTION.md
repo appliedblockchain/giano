@@ -84,8 +84,8 @@ no code change:
       (`deploy:cli p256 --rpc <url>`) is an optional optimisation; it sends a pre-EIP-155
       transaction, so check that the RPC accepts one before funding it.
 
-4.  Rehearse, then deploy the contracts with the guided wizard and the canonical deployer key of
-      the chain's class (the profile's "network"). First run the whole path on a fork, with a
+4.  Rehearse, then deploy the contracts with the guided wizard and the Canonical Deployer of
+      the chain's Network Class (the profile's "network"). First run the whole path on a fork, with a
       throwaway stand-in deployer, nothing sent to the chain (deploy/contracts/README.md,
       "Rehearsal"):
         pnpm contracts:rehearse --chain <profile> --platform
@@ -94,21 +94,21 @@ no code change:
       into the deploying shell's environment only (CANONICAL_DEPLOYER_PRIVATE_KEY) — never into a
       file in the repository, a dotenv or a client's configuration; a testnet adoption uses the
       testnet key, never the mainnet one:
-        pnpm contracts:deploy --chain <profile> --role-admin <bootstrap operator EOA>
-      The paymaster's ROLE_ADMIN starts on the bootstrap operator EOA, which provisions it (step 7)
-      and then hands the timelocked roles to the timelock (step 7a). It must not be a deployer key
-      (the signer or a class deployer). On a mainnet profile any deviation (an override, another
+        pnpm contracts:deploy --chain <profile> --role-admin <Bootstrap Key address>
+      The paymaster's ROLE_ADMIN starts on the Bootstrap Key, which provisions it (step 7)
+      and then hands the timelocked roles to the timelock (step 7a). It must not be a key that deploys
+      (the signer or a Canonical Deployer). On a mainnet profile any deviation (an override, another
       signing key, a contract recorded away from its deterministic address) needs `deviate
       <profile>` typed in the wizard. The low-level `deploy:cli core` runs the same chain
       prerequisite checks (CreateX codehash, EntryPoint v0.9, Cancun) but has no prompt, so it
       refuses every mainnet deviation.
       Where the RPC rewrites `from` on unsigned calls (see above), add --signed-rpc. The wizard then
       signs every request with CANONICAL_DEPLOYER_PRIVATE_KEY, and refuses to start without it:
-        pnpm contracts:deploy --chain <profile> --role-admin <bootstrap operator EOA> --signed-rpc
+        pnpm contracts:deploy --chain <profile> --role-admin <Bootstrap Key address> --signed-rpc
       Anyone can verify the deployment afterwards WITHOUT a key. The check only reads, so it needs
       no --signed-rpc; it verifies every contract and its code and sends nothing:
         pnpm --filter @appliedblockchain/giano-contracts \
-          deploy:cli core --rpc <url> --chain <profile> --role-admin <bootstrap operator EOA>
+          deploy:cli core --rpc <url> --chain <profile> --role-admin <Bootstrap Key address>
       From a committed release, never a fresh build (MC-26): the release's creation code is
       what every chain gets. Idempotent; commit the record it writes
       (packages/contracts/deployments/<chainId>.json).
@@ -178,7 +178,7 @@ no code change:
       bundler and paymaster-admin, so one entry adds the chain to all three: the running
       giano-bundler serves it at POST /<chainId>, and wallet-api derives that URL from
       BUNDLER_BASE_URL — no new bundler service.
-      Adding a chain is a DEPLOYMENT action, never an admin API call (MC-91). The
+      Chain Adoption is a DEPLOYMENT action, never an admin API call (MC-91). The
       wallet-api re-verifies every configured chain at boot and refuses to start on any
       structural failure (MC-20, MC-49); a merely unreachable chain starts 'unavailable'
       and is retried (MC-54).

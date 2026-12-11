@@ -22,7 +22,7 @@ outside this work stream** — the paymaster change in §10.5 — and should be 
 3. [The chain descriptor](#3-the-chain-descriptor)
 4. [Address identity](#4-address-identity)
 5. [Transport — chain negotiation](#5-transport--chain-negotiation)
-6. [The dApp SDK](#6-the-dapp-sdk)
+6. [The connector](#6-the-connector)
 7. [`wallet-core` — the per-chain provider](#7-wallet-core--the-per-chain-provider)
 8. [`wallet-web` — the wallet origin](#8-wallet-web--the-wallet-origin)
 9. [`wallet-api` — serving several chains](#9-wallet-api--serving-several-chains)
@@ -43,7 +43,7 @@ outside this work stream** — the paymaster change in §10.5 — and should be 
 ### 1.1 What is being built
 
 **One new concept:** the **chain descriptor** — a single configuration shape, carried identically by
-the wallet origin, the backend and the operator console, naming every chain a deployment serves
+the wallet origin, the backend and paymaster-admin, naming every chain a deployment serves
 (§3). Everything else is a consequence of it.
 
 **One new protocol exchange:** chain negotiation in the popup handshake, so the dApp names its chain
@@ -86,7 +86,7 @@ Each closes an option that would have changed the architecture.
 | S4 | **`credentials.wallet_address` stays a single column.** The schema is deliberately incapable of expressing a per-chain address | §12.2. Makes MC-24 structural: a broken invariant cannot be quietly absorbed into a mapping table |
 | S5 | **Owner-set convergence is a durable backend job, not browser best-effort** | §11.3. An ephemeral popup cannot guarantee delivery to N chains; a table plus a worker can, and it is what makes MC-36 and MC-37 answerable |
 | S6 | **Address-valued policy is per chain, always, with no inheritance of any kind.** The storage cannot express a chain-agnostic address allowlist | §9.5. Matches `tenant_sponsorship`'s existing `(tenant, chain)` shape (MC-61). Requirements Q4 |
-| S11 | **Naming the chain is mandatory; there is no default chain anywhere.** The SDK's `chain` parameter is already required, so this costs integrators nothing | §5.2, §3.1. The handshake change is breaking, which is affordable only because nothing is deployed (MC-11, MC-148). Requirements Q9 |
+| S11 | **Naming the chain is mandatory; there is no default chain anywhere.** The connector's `chain` parameter is already required, so this costs integrators nothing | §5.2, §3.1. The handshake change is breaking, which is affordable only because nothing is deployed (MC-11, MC-148). Requirements Q9 |
 | S12 | **The sponsorship authorisation for wallet-management operations is chain-independent**; every other class stays bound to one chain | §10.5, §11.2. Without it a sponsored owner-management operation has a different hash per chain and one signature works on one chain only (MC-142). **Depends on a `GianoPaymaster` change** |
 | S13 | **Canonical code is an explicitly frozen release fingerprint**, exported by `packages/contracts` (`releaseOf`), not "whatever a reference chain holds"; addresses are per chain (`getGianoDeployment(chainId)`) *(amended: per-chain-contract-addresses — no address constant)* | §4.2. A fleet could otherwise agree unanimously on the wrong build (MC-19). Requirements Q1 |
 | S7 | **Structural misconfiguration refuses start-up; unavailability does not** | §3.5, §9.6. The two failures have different fixes and different urgencies, so they must not share a code path (MC-92) |
@@ -139,7 +139,7 @@ item here that another team owns.
 | Chain resolution | `wallet-api/src/plugins/chain.ts` | new plugin | Resolves and validates `chainId` on every chain-facing request (§9.3) |
 | Owner sync | `wallet-api/src/services/owner-sync.ts` + migration | new | Durable per-chain application of owner-management operations, and divergence detection (§11) |
 | Two-chain devnet | `e2e/devnet/`, `deploy/docker-compose.e2e.yml` | changed | Two networks, one bundler serving both, one wallet-api, one wallet origin (§14.1) |
-| Cross-chain demos | `e2e/dapp/`, `services/custom-example/` | changed | Second-chain submission in the fixture and the example app (§14.2, §14.3) |
+| Cross-chain demos | `e2e/dapp/`, `services/custom-example/` | changed | Second-chain submission in the dApp Fixture and custom-example (§14.2, §14.3) |
 
 Tenant resolution, sessions, WebAuthn and the relay's policy engine keep their shape. The chain
 registry is additive: everything that currently reads `config.CHAIN_ID` reads
@@ -344,8 +344,8 @@ chose.
 | Handshake | `chainId` **required**; must match the one served chain | `chainId` **required**; must match a served chain |
 | `POST /v1/userops` | `chainId` optional, defaults to the one chain | `chainId` required; omission is a `400` (MC-53) |
 | Admin sponsorship routes | `chainId` optional | `chainId` required |
-| Wallet UI | No picker; chain still named on consent screens (MC-80) | Chain named; no picker either — the dApp chose it (D1) |
-| Example app | No chain selector | Chain selector (§14.3) |
+| Wallet Origin app | No picker; chain still named on consent screens (MC-80) | Chain named; no picker either — the dApp chose it (D1) |
+| custom-example | No chain selector | Chain selector (§14.3) |
 | Metrics | `chain` label present, one value | `chain` label present, N values |
 
 The chain label is present in both cases deliberately: a dashboard should not change shape when a
@@ -482,18 +482,18 @@ chain whose factory ceases to agree is a page, not a log line.
 (`releases/<vN>`, never a fresh build):
 
 - **Pre-flight (MC-25).** Before deploying, the CLI asserts CreateX is present at
-  `0xba5Ed…ba5Ed` and fails naming it if not. On a local chain `install-createx` sends CreateX's own
+  `0xba5Ed…ba5Ed` and fails naming it if not. On devnet `install-createx` sends CreateX's own
   keyless deployment; on a public chain without it, follow CreateX's instructions.
-- **Plan and deviations.** Each run plans, per contract, the expected address (CREATE3 of the
-  chain class's canonical deployer and the label), the address it will use (a profile override, or
-  CREATE3 of the signing key) and the code there. A signing key other than the class deployer
+- **Plan and deviations.** Each run plans, per contract, the Deterministic Address (CREATE3 of the
+  chain class's Canonical Deployer and the label), the address it will use (a profile override, or
+  CREATE3 of the signing key) and the code there. A signing key other than the Canonical Deployer
   lands at its own addresses, so every contract it deploys is a deviation; so is an override. On a
   `mainnet` profile the guided wizard warns and requires typing `deviate <profile>`, non-interactive
   runs refuse, `deploy:cli core` included: nothing skips the typed confirmation. On a `testnet` profile
   deviations are shown and recorded only. A class whose deployer is not configured (`null`) is
   planned but never signed for.
 - **Post-deploy assertion (MC-99).** Every deployment cross-checks the computed address against
-  CreateX's own `computeCreate3Address`, then records, per contract, address, expected address,
+  CreateX's own `computeCreate3Address`, then records, per contract, address, `expected` (the Deterministic Address),
   whether it is deterministic, release, codehash, fingerprint and transaction, plus `network` and
   every confirmed deviation, in `deployments/<chainId>.json`. `pnpm gen:addresses` refuses any
   record whose recorded fingerprint matches no release of that contract.
@@ -510,7 +510,7 @@ contracts change and on every release (MC-27):
 for each release: plain solc on releases/<vN>/standard-input.json reproduces release.json
 pnpm test:releases           every immutable a release compiles to is reported and checked
 release-fingerprints.ts == pnpm gen:releases   (fingerprints from the releases' solc output)
-pnpm check:determinism       for local and every configured class deployer: deploying on anvil
+pnpm check:determinism       for local and every configured Canonical Deployer: deploying on anvil
                              through CreateX lands on the CREATE3 addresses, and the code there
                              passes releaseOf
 deploy CLI on a fresh anvil: every core contract lands at its deterministic address with release
@@ -672,7 +672,7 @@ the first tenant integrates. This latitude is available once.
 
 ---
 
-## 6. The dApp SDK
+## 6. The connector
 
 ### 6.1 Surface
 
@@ -1092,7 +1092,7 @@ is the same move as S4: make the violation unrepresentable rather than prevent i
 rule that a future reader might misapply.
 
 It matches `tenant_sponsorship`, which is already keyed `(tenant_id, chain_id)` with no inheritance
-and denies by default (MC-67). Relay policy and sponsorship policy protect the same kind of thing and
+and denies by default (MC-67). The Relay Policy and the Sponsorship Rules protect the same kind of thing and
 now have the same shape.
 
 There is no migration: nothing is in production (Q4). A tenant configuring its first chain writes one
@@ -1542,7 +1542,7 @@ Output is extended so a test can assert the two facts that matter, directly rath
 { "action": "send", "chainId": 31338, "account": "0x…", "userOpHash": "0x…", "receipt": { … } }
 ```
 
-### 14.3 The example app (`services/custom-example`)
+### 14.3 The demo dApp (`services/custom-example`)
 
 The real UI, and the place the guarantee should be visible to a person in seconds. A new
 `CrossChainPanel`, alongside the existing wallet, ERC-20 and sponsorship panels:
@@ -1571,7 +1571,7 @@ most needs to understand.
 | Chain omitted | a handshake without `chainId` is refused with `chain-required` | MC-11 |
 | Owner added on A usable on B | add an owner while connected to A; sign on B with the new credential | MC-110 |
 | Sponsorship does not cross chains | an authorisation issued for A is rejected on B | MC-111 |
-| Per-chain sponsorship config | tenant sponsored on A, refused on B for lack of configuration, with the reason distinguishing "not configured here" from a rule refusal | MC-127, MC-68 |
+| Per-chain Sponsorship Rules | tenant sponsored on A, refused on B for lack of configuration, with the reason distinguishing "not configured here" from a rule refusal | MC-127, MC-68 |
 | Chain-qualified allowlist | a target permitted on A is refused on B | MC-114 |
 | Wrong-chain endpoint refused at boot | a chain whose RPC reports a different id prevents start-up | MC-112 |
 | Correct bundler per chain | an operation for B reaches B's bundler, not A's | MC-113 |
@@ -1648,7 +1648,7 @@ Steps 1, 2 and 5 are the ones that fail silently if skipped, and are the reason 
   served list until resolved — accounts on it are at risk of address confusion.
 - **Owner-set divergence alert.** Inspect `owner_sync_targets` for the account. Retry if the
   authorisation is live; otherwise the user must re-authorise (§11.4).
-- **Adding a chain.** §15.3. Expect a rolling restart of the wallet-api (one process, D3) and of the
+- **Chain Adoption.** §15.3. Expect a rolling restart of the wallet-api (one process, D3) and of the
   bundler, which serves the new chain from the same document.
 - **Per-chain funding.** Each chain needs the executor funded on it and its own paymaster deposit and
   stake, monitored separately (MC-98, MC-75) — the bundler's
@@ -1793,7 +1793,7 @@ breaks MC-33 and the divergence trap returns, so it should be flagged early rath
 | MC-115 | §16 both profiles in CI |
 | MC-116–MC-120 | §14.1 |
 | MC-121–MC-123 | §14.2 demo fixture |
-| MC-124–MC-126 | §14.3 example app |
+| MC-124–MC-126 | §14.3 custom-example |
 | MC-127 | §14.4 |
 | MC-128 | §14.1 (`31337` retained) · §14.4 |
 | MC-129 | §8.5 · §14.4 |
@@ -1826,4 +1826,4 @@ breaks MC-33 and the divergence trap returns, so it should be flagged early rath
   address-identity guarantee
 - [`specs/TRANSACTION-SUBMISSION-FLOW.md`](./TRANSACTION-SUBMISSION-FLOW.md) — gains §2.3's table of
   where the chain is decided, validated and recorded
-- [`README.md`](../README.md) — the example app and demo fixture distinction that §14.2 and §14.3 build on
+- [`README.md`](../README.md) — the custom-example and dApp Fixture distinction that §14.2 and §14.3 build on
