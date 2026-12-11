@@ -125,11 +125,13 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 ## 5. Docs: runbook and stale names (PR 4)
 
 - [ ] 5.1 Write the rotation runbook for the sponsorship signer and the executor keys (spec "HSM-held keys have a
-      rotation runbook without downtime"), linked from `docs/key-ceremony.md`. A switch changes the configured key
+      rotation runbook"), linked from `docs/key-ceremony.md`. A switch changes the configured key
       ARN and never moves an alias. The old sponsorship signer address stays registered until the last task with the
       old key has stopped and a further `SPONSORSHIP_VALIDITY_SECONDS` (at most 1800 seconds) has passed:
       `GianoPaymaster` rejects an authorisation as soon as its signer leaves the signer set, even before its
-      `validUntil`. Verify: each step names who does it and the command or console action.
+      `validUntil`. The executor steps state that the switch stops the bundler for as long as an ordinary bundler
+      deploy, and that a handover with no interruption waits for G14. Verify: each step names who does it and the
+      command or console action.
 - [ ] 5.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
       inside KMS is a ceremony form"): DevOps creates the key with the Terraform and records an ABIP-8 Notion page
       with the key ARN and the address. Verify: the runbook names this form, and the "Runbook lookup" scenario reads

@@ -62,8 +62,10 @@ Not in this change:
 ### Modified Capabilities
 
 - `production-key-ceremony`: adds a requirement that HSM-held keys (the sponsorship signer and the bundler executors)
-  have a written rotation runbook that needs no downtime, and that the key inventory gives, for each workspace, the
-  store in use today and the KMS key it uses once it switches to `hsm`. It also makes a non-exportable key generated
+  have a written rotation runbook. The sponsorship signer rotates with no downtime. An executor rotation has one
+  short, planned bundler interruption, the same as any bundler deploy, until G14 allows a handover. It adds a
+  requirement that the key inventory gives, for each workspace, the store in use today and the KMS key it uses once
+  it switches to `hsm`. It also makes a non-exportable key generated
   inside KMS by the DevOps Terraform an allowed ABIP-8 ceremony form, recorded with its key ARN and address.
 
 ## Impact
