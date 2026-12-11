@@ -11,7 +11,8 @@ SHALL change the configured key ARN and SHALL NOT move a KMS alias.
 #### Scenario: Sponsorship signer rotated
 - **WHEN** an operator follows the runbook to replace the sponsorship signer's KMS key
 - **THEN** the new address is a signer on every sponsoring chain's paymaster before wallet-api switches to it, and
-  the old address is removed only after no running wallet-api task uses it
+  the old address is removed only after no running wallet-api task uses it and a further `SPONSORSHIP_VALIDITY_SECONDS`
+  has passed, so every authorisation signed with the old key has expired or been included
 
 #### Scenario: Executor key rotated
 - **WHEN** an operator follows the runbook to replace a bundler executor's KMS key
