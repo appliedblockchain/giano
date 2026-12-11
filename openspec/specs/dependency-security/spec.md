@@ -9,9 +9,9 @@ advisories without breaking the build, weakening the supply-chain cooldown, or s
 
 ### Requirement: No unaddressed critical or high advisories
 The resolved dependency tree of every workspace package SHALL contain no critical- or high-severity advisory unless that
-advisory is recorded as an accepted residual. This covers the root workspace (the root, `packages/*`, `services/*` and
-`e2e`, as locked in `pnpm-lock.yaml`) and the `services/custom-example` workspace (as locked in its own
-`pnpm-lock.yaml`). Moderate and low advisories SHALL be fixed whenever a patched version passes the regression gates;
+advisory is recorded as an accepted residual. This covers every pnpm workspace: the root workspace (the root, `packages/*`, `services/*` and
+`e2e`, as locked in `pnpm-lock.yaml`), and the `services/custom-example` and `services/silent-data-gateway`
+workspaces (each locked in its own `pnpm-lock.yaml`). Moderate and low advisories SHALL be fixed whenever a patched version passes the regression gates;
 any left open SHALL also be recorded as accepted residuals. CI SHALL enforce the critical and high bar on every pull
 request and before every release.
 
@@ -22,7 +22,7 @@ request and before every release.
 
 #### Scenario: Audit in CI
 - **WHEN** a pull request or a release runs CI
-- **THEN** the dependency audit runs on both workspaces and fails on any critical or high advisory that is not an
+- **THEN** the dependency audit runs on every workspace and fails on any critical or high advisory that is not an
   accepted residual
 
 #### Scenario: Dependabot agrees with the audit
@@ -71,9 +71,11 @@ the end-to-end suite SHALL pass once on the final tree before the PR is opened.
 - **THEN** it succeeds without modifying `pnpm-lock.yaml`
 
 ### Requirement: The release-age cooldown is preserved
-Both pnpm workspaces SHALL set `minimumReleaseAge` to at least **10080 minutes (7 days)**: the repository root and
-`services/custom-example`. This is the ABIP-6 value for projects that handle financial transactions. The value SHALL
-NOT be lowered. No package SHALL be exempt by name or by scope, `@appliedblockchain/*` included.
+Every pnpm workspace SHALL set `minimumReleaseAge` to at least **10080 minutes (7 days)**: the repository root,
+`services/custom-example` and `services/silent-data-gateway`. This is the ABIP-6 value for projects that handle
+financial transactions. The value SHALL NOT be lowered. No package SHALL be exempt by name or by scope, with one
+exception: `services/custom-example` MAY exclude our own `@appliedblockchain/*` scope, a recorded deviation from
+ABIP-6 (`docs/abip-compliance.md`). No other workspace SHALL exclude that scope.
 
 `minimumReleaseAgeExclude` MAY hold only version-specific entries (`name@x.y.z`). Such an entry is allowed only when
 the version must be consumed before its age window ends and either:
@@ -86,8 +88,8 @@ Each entry SHALL be:
 - listed in the PR description;
 - removed once that version is older than the minimum release age.
 
-A CI check SHALL fail when either workspace has a value below 10080, a name-only or scope-wide exclusion, or a
-version-specific exclusion whose version is already older than the window.
+A CI check SHALL fail when any workspace has a value below 10080, a name-only or scope-wide exclusion other than the
+deviation above, or a version-specific exclusion whose version is already older than the window.
 
 #### Scenario: A patched version is too new
 - **WHEN** installing a patched version fails because it was published less than 7 days ago
@@ -101,16 +103,18 @@ version-specific exclusion whose version is already older than the window.
   date, instead of accepting the vulnerable version in the findings register
 
 #### Scenario: Blanket exclusion rejected
-- **WHEN** `minimumReleaseAgeExclude` contains `postcss` or `'@appliedblockchain/*'`
+- **WHEN** `minimumReleaseAgeExclude` contains `postcss`, a single `@appliedblockchain/` package by name, or
+  `'@appliedblockchain/*'` in any workspace other than `services/custom-example`
 - **THEN** the release-age check fails CI and names the workspace file and the entry
 
 #### Scenario: Stale exclusion rejected
 - **WHEN** an excluded `name@x.y.z` was published more than 7 days ago
 - **THEN** the release-age check fails CI and asks for the entry's removal
 
-#### Scenario: Our own release is too new
-- **WHEN** `services/custom-example` tries to install a giano-connector version published less than 7 days ago
-- **THEN** the install is refused, and the example keeps its previous pinned version until the window passes
+#### Scenario: Our own release in the example
+- **WHEN** `services/custom-example` installs a giano-connector version published less than 7 days ago
+- **THEN** the install succeeds, because of the `@appliedblockchain/*` deviation, and the third-party dependencies of
+  that version still face the full window
 
 #### Scenario: Cooldown status is reported
 - **WHEN** `docs/abip-compliance.md` is read
@@ -140,7 +144,8 @@ deterministic deployment. A live upgradeable proxy SHALL keep its address and be
 - **THEN** the fresh-deployment constants are re-frozen, and existing proxies — the baked devnet's and any live
   chain's — are upgraded in place and keep their proxy address
 ### Requirement: Lockfiles are committed and installed frozen
-Both lockfiles, `pnpm-lock.yaml` and `services/custom-example/pnpm-lock.yaml`, SHALL be committed. Every CI install
+Every workspace lockfile, `pnpm-lock.yaml`, `services/custom-example/pnpm-lock.yaml` and
+`services/silent-data-gateway/pnpm-lock.yaml`, SHALL be committed. Every CI install
 and every Dockerfile install SHALL use `--frozen-lockfile`. A lockfile change SHALL be its own commit, or its own PR,
 together with the manifest change that caused it, so that a release-age or pin violation is visible in review.
 
