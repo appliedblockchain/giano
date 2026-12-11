@@ -91,6 +91,10 @@ _Avoid_: Local chain, Anvil (the tool), dev (that is an Environment)
 The console where Platform Admins manage Tenants and the Paymaster, `services/paymaster-admin`. Connected to wallet-api, it needs sign-in. On its own, it works on chain only, through a connected wallet.
 _Avoid_: Paymaster Console, Platform console, Operator console, Admin console
 
+**silent-data-gateway**:
+Silent Data's RPC gateway in front of the Devnet SD chain, `services/silent-data-gateway`. It keeps the chain's private balances private. Local only.
+_Avoid_: sd-gateway (the Compose service name), Custom RPC (the package's name)
+
 **wallet-api**:
 Giano's backend, `services/wallet-api`. It verifies passkeys, holds Wallet Sessions and Tenants, runs the Relay and the Sponsorship Service, and serves Platform Admins.
 _Avoid_: Wallet API, Backend (too vague), API (too vague)
@@ -157,11 +161,15 @@ _Avoid_: Same-address guarantee, Cross-chain address
 
 **Ceremony**:
 One WebAuthn registration or sign-in with a Passkey, verified by wallet-api.
-_Avoid_: Passkey prompt, WebAuthn flow, Key Ceremony (that is key generation)
+_Avoid_: Passkey prompt (when you mean a Ceremony), WebAuthn flow, Key Ceremony (that is key generation)
 
 **Implementation**:
 The contract that holds the code behind a proxy. Each Smart Account and the Paymaster is a proxy. An upgrade changes the Implementation, never the address.
 _Avoid_: Logic contract, Singleton
+
+**Member Invite**:
+A link that lets a member add their Passkey to a user's Smart Account later, without both being online. The Passkey becomes an Owner only when the user approves it. A Platform Admin turns Member Invites on per Tenant.
+_Avoid_: Invitation, Pending addition (the wider code name)
 
 **Owner**:
 A key that controls a Smart Account: a Passkey or an Ethereum address, usually an EOA. Each Served Chain holds its own authoritative list, and the lists can differ until a change reaches every chain.
@@ -433,9 +441,25 @@ _Avoid_: Local Stack (the wider group it belongs to), Stack (that is a set of PR
 A Docker Compose setup of Giano on a developer machine or in CI whose Environment wallet-api treats as local: `e2e`, `local-infra`, `local-dev` or `local-sepolia`. The E2E Stack is one; the `reference` setup is not. Only a Local Stack may load Tenant fixtures.
 _Avoid_: Local environment, Stack (that is a set of PRs)
 
+**Local CI**:
+`node scripts/ci-local.mjs`: GitHub CI's jobs for the branch's changes, run on the developer's machine before a push.
+_Avoid_: ci-local (the script's name), Pre-push check
+
+**One-Way Door**:
+A PR whose effect a revert does not undo, such as a migration or a contract change. It needs a human reviewer before it leaves draft.
+_Avoid_: Breaking change (a narrower idea), Risky PR
+
 **OpenSpec Change**:
 A planned change under `openspec/changes/`, with a proposal, design, specs and tasks. A larger change starts as one before any code.
 _Avoid_: Spec (that is `openspec/specs/`), RFC, Proposal (one part of it)
+
+**PR Pipeline**:
+The automated steps every Giano PR goes through before it leaves draft: the CI watch, the door classification, and the internal, security and Copilot reviews. The `pr-pipeline` skill runs it.
+_Avoid_: Review bot, Automation (too vague)
+
+**Review Ledger**:
+The PR comment that records which reviews ran on which commit, so none runs twice. `scripts/pr-ledger.mjs` manages it.
+_Avoid_: Ledger (alone, that is wallet-api's record), Review log
 
 **Stack**:
 A chain of pull requests, each built on the one below. `gh stack` manages it, and it merges bottom-up.
@@ -444,6 +468,10 @@ _Avoid_: Dependent PRs, PR chain, E2E Stack (the test setup)
 **Ticket Code**:
 The prefix of a ticket's name in the Giano Notion tickets database, such as `G10` or `PS-1`. It goes in the PR title. Not every ticket has one.
 _Avoid_: Ticket number, Ticket ID
+
+**Two-Way Door**:
+A PR that a revert fully undoes, such as UI, docs or tests. AI reviews are enough.
+_Avoid_: Safe PR, Low-risk change
 
 **wallet-byo**:
 The reference BYO Wallet, `e2e/wallet-byo`. The BYO Demo Tenant uses it.
