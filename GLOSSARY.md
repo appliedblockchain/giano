@@ -400,7 +400,7 @@ A testnet deployment run on a fork of the real chain, with a stand-in deployer. 
 _Avoid_: Dry run, Fork test, Simulation
 
 **Release Fingerprint**:
-The hash of a contract's code with its immutables masked. It proves which Contract Release is at an address.
+The hash of a contract's code with its immutables masked. It proves that the code at an address comes from a Contract Release. A contract that did not change between releases has the same fingerprint in each of them.
 _Avoid_: Fingerprint (too vague), Code hash (that is the raw hash)
 
 **Served Chain**:
