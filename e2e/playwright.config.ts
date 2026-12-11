@@ -4,6 +4,11 @@ import { loopbackOf, ORIGINS, portOf } from "./origins.mjs";
 
 /** `DEMO=1` adds the reference dApp's project and dev server (see `pnpm test:demo`). */
 const DEMO = process.env.DEMO === "1";
+/**
+ * `LEGACY=1` adds the legacy-migration reference app's project and server (see `pnpm test:legacy`).
+ * It needs the stack's `legacy` compose profile.
+ */
+const LEGACY = process.env.LEGACY === "1";
 
 /**
  * Two-tenant, four-origin topology against ONE shared backend stack
@@ -34,8 +39,9 @@ export default defineConfig({
 		{
 			name: "chromium",
 			use: { browserName: "chromium" },
-			// The reference dApp's smoke spec lives under tests/demo and runs only in the opt-in project below.
-			testIgnore: /tests\/demo\//,
+			// The reference dApps' specs live under tests/demo and tests/legacy and run only in the opt-in
+			// projects below.
+			testIgnore: [/tests\/demo\//, /tests\/legacy\//],
 		},
 		// Opt-in (`pnpm test:demo`, DEMO=1): drives the reference dApp (services/custom-example) on its own
 		// origin. Defined only when asked for, so `pnpm test` neither starts the demo nor depends on it.
@@ -45,6 +51,18 @@ export default defineConfig({
 						name: "demo",
 						use: { browserName: "chromium" as const, baseURL: ORIGINS.demo },
 						testMatch: /tests\/demo\/.*\.spec\.ts/,
+					},
+				]
+			: []),
+		// Opt-in (`pnpm test:legacy`, LEGACY=1): drives the legacy-migration reference app
+		// (demos/legacy-migration) on its own origin, against the stack's `legacy` profile.
+		...(LEGACY
+			? [
+					{
+						name: "legacy",
+						use: { browserName: "chromium" as const, baseURL: ORIGINS.escrow },
+						testMatch: /tests\/legacy\/.*\.spec\.ts/,
+						timeout: 240_000,
 					},
 				]
 			: []),
@@ -101,6 +119,22 @@ export default defineConfig({
 						command: "pnpm -C services/custom-example dev:byo",
 						cwd: "..",
 						url: loopbackOf("demo-byo"),
+						reuseExistingServer: true,
+						timeout: 120_000,
+					},
+				]
+			: []),
+		...(LEGACY
+			? [
+					{
+						// the legacy-migration reference app (http://escrow.localhost), with a fresh store
+						command:
+							"pnpm -F @appliedblockchain/giano-legacy-migration-example dev",
+						cwd: "..",
+						env: {
+							DATA_DIR: `${process.env.TMPDIR ?? "/tmp"}/escrow-market-e2e-${Date.now()}`,
+						},
+						url: `${loopbackOf("escrow")}/api/config`,
 						reuseExistingServer: true,
 						timeout: 120_000,
 					},

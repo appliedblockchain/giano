@@ -1,0 +1,30 @@
+# First-generation Giano contracts for local stacks, and the reference app's example contracts.
+# The wallet and factory are Giano's own sources (packages/contracts/src); the settings match that
+# package, so the inherited code compiles the same way. Build with `node build.mjs`, which also
+# writes contracts.json.
+[profile.default]
+src = 'src'
+test = 'test'
+out = 'out'
+cache_path = 'cache_forge'
+libs = ['../../../packages/contracts/lib', '../../../packages/contracts/node_modules']
+allow_paths = ['../../../packages/contracts', '../../../node_modules']
+solc_version = '0.8.28'
+evm_version = 'cancun'
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+auto_detect_remappings = false
+remappings = [
+    'giano/=../../../packages/contracts/src/',
+    '@account-abstraction/=../../../packages/contracts/node_modules/@account-abstraction/',
+    '@openzeppelin/=../../../packages/contracts/node_modules/@openzeppelin/',
+    'openzeppelin-contracts/=../../../packages/contracts/node_modules/@openzeppelin/',
+    'FreshCryptoLib/=../../../packages/contracts/lib/webauthn-sol/lib/FreshCryptoLib/solidity/src/',
+    'forge-std/=../../../packages/contracts/lib/forge-std/src/',
+    'solady/=../../../packages/contracts/lib/solady/src/',
+    'webauthn-sol/=../../../packages/contracts/lib/webauthn-sol/src/',
+]
+
+[lint]
+lint_on_build = false

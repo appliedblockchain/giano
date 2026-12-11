@@ -7,6 +7,8 @@ packages:
   # Committed EntryPoint v0.9 artifacts and Solidity sources, pinned by this repository.
   - "packages/contracts/vendor/account-abstraction"
   - "e2e"
+  # Runnable demos (private, never published).
+  - "demos/*"
 
 overrides:
   human-id: "4.1.1"

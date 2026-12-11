@@ -351,6 +351,28 @@ const envSchema = z
 			.default(20),
 
 		/**
+		 * Lifetime of an open wallet import slot: the wallet origin must claim it and deposit the new
+		 * passkey within this time. Capped at 30 minutes, like a pending addition, because the user is
+		 * at the screen while it is open.
+		 */
+		WALLET_IMPORT_TTL_SECONDS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.max(1800)
+			.default(600),
+		/**
+		 * How long a filled import slot stays completable. The upgrade transaction that adds the key is
+		 * the tenant's to submit, so this window is generous; capped at 7 days.
+		 */
+		WALLET_IMPORT_COMPLETE_WINDOW_SECONDS: z.coerce
+			.number()
+			.int()
+			.positive()
+			.max(604800)
+			.default(86400),
+
+		/**
 		 * UserOp policy overrides. Each chain's relay policy lives in the database and is edited in the
 		 * console (services/chain-policy.ts); a variable set here overrides that field on every chain
 		 * whose GIANO_CHAINS descriptor does not set it. No defaults: an unset variable overrides

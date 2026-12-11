@@ -23,6 +23,10 @@ import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
+import {
+	importInProgress,
+	importInProgressRefusal,
+} from "../services/import-in-progress.js";
 import type { SessionService } from "../services/sessions.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { computeWalletAddress } from "../services/wallet-address.js";
@@ -283,6 +287,13 @@ export default async function webauthnRoutes(
 				const refusal = registrationRefusal(tenant, creds.length > 0);
 				if (refusal) throw refusal;
 			}
+			// A user whose existing wallet is being moved to Giano gets the import's passkey, not a
+			// new wallet (wallet-import). Checked again at verify.
+			if (
+				resolvedKind === "registration" &&
+				(await importInProgress(db, tenant.id, externalUserId))
+			)
+				throw importInProgressRefusal();
 			const challenge = await challenges.issue(
 				resolvedKind,
 				user?.id ?? null,
@@ -477,6 +488,8 @@ export default async function webauthnRoutes(
 					const refusal = registrationRefusal(tenant, active.length > 0);
 					if (refusal) throw refusal;
 				}
+				if (await importInProgress(tx, tenant.id, externalUserId))
+					throw importInProgressRefusal();
 				const [credential] = await tx
 					.insert(credentials)
 					.values({
