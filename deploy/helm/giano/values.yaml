@@ -8,8 +8,8 @@ global:
 config:
   # an entry of services/wallet-api/src/environments.ts; `reference` has no paymaster-admin
   environment: reference
-  # SINGLE-CHAIN (self-hosted profile, MC-88): the scalars below are the complete
-  # configuration. MULTI-CHAIN (hosted profile): set `chains` / `walletWeb.chains`
+  # SINGLE-CHAIN profile (MC-88, the usual Self-Hosted Deployment): the scalars below are the
+  # complete configuration. MULTI-CHAIN profile: set `chains` / `walletWeb.chains`
   # instead — JSON documents passed through verbatim, because a per-field template cannot
   # express a variable-length list (MC-94). Setting both is a wallet-api boot error.
   #

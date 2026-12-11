@@ -278,11 +278,11 @@ builds nothing is credible only alongside a clear statement of what they do.
 ## 4. Hosted Deployment
 
 The Hosted Deployment is Giano's primary delivery model: one deployment, run by Applied Blockchain,
-that serves several unrelated applications as Tenants. A client can also run a deployment this way
-for several of their own applications. The requirements here apply to every deployment that serves
-more than one Tenant. They are not weaker than the core requirements, but they are conditional on
-that: a Self-Hosted Deployment for one application can satisfy the whole of sections 2 and 3 while
-implementing none of this section.
+that serves several unrelated applications as Tenants. A Self-Hosted Deployment can also serve
+several Tenants, for example several of the client's own applications. The requirements here apply
+to every deployment that serves more than one Tenant, hosted or self-hosted. They are not weaker than
+the core requirements, but they are conditional on that: a Self-Hosted Deployment for one
+application can satisfy the whole of sections 2 and 3 while implementing none of this section.
 
 **BR-28** — A single Giano deployment MUST be able to serve several unrelated applications at once,
 each with its own configuration, its own rules, its own funds and its own trusted origins. One

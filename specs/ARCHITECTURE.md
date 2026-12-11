@@ -292,8 +292,8 @@ shape rather than a separate build.
 
 | | Hosted Deployment, the primary model | Self-Hosted Deployment |
 |---|---|---|
-| Who runs it | Applied Blockchain, or a client for several of their own applications | The client, in their own estate |
-| Tenants | Several unrelated ones, isolated per [§6](#6-isolation) | One |
+| Who runs it | Applied Blockchain | The client, in their own estate |
+| Tenants | Several unrelated ones, isolated per [§6](#6-isolation) | Usually one. Several of the client's own applications are possible, isolated per [§6](#6-isolation) |
 | Chains | A `GIANO_CHAINS` list; the dApp names its chain at handshake | Typically one: `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` and nothing else. No chain picker, no `chainId` on any request |
 | Contracts | Canonical | Canonical, or the client's own instances — a choice that is not reversible in practice, because the two are different wallet universes |
 | Sponsorship signer | HSM in production | HSM in production, or a TEE (`GIANO_KEY_CUSTODY=tee`) |
