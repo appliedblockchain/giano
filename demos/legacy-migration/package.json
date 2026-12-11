@@ -12,7 +12,7 @@
 	"dependencies": {
 		"@appliedblockchain/giano-connector": "workspace:^",
 		"ox": "0.14.57",
-		"viem": "2.57.10"
+		"viem": "2.58.8"
 	},
 	"devDependencies": {
 		"@types/node": "24.19.2",
