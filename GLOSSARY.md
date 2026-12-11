@@ -76,7 +76,7 @@ _Avoid_: Popup protocol, Bridge
 ### Services
 
 **bundler**:
-Giano's own ERC-4337 submission service, `services/bundler`. Only wallet-api calls it.
+Giano's own ERC-4337 submission service, `services/bundler`. Only wallet-api calls it; a Wallet Origin app that sets its own `bundlerUrl` uses a different bundler.
 _Avoid_: Alto (retired), Relayer
 
 **custom-example**:
