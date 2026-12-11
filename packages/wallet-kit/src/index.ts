@@ -6,7 +6,7 @@
  * host with its consent gate, and the wallet-management controller — and no pixel. It is
  * built on the published primitives (`giano-wallet-core`, `giano-wallet-transport`) and
  * the documented wallet-api exactly as a tenant could build directly (D3, D5), and it
- * re-exports only what a wallet UI needs (WK-24).
+ * re-exports only what a Wallet Origin app needs (WK-24).
  */
 
 export type {

@@ -54,9 +54,9 @@ services:
       # the init service ran them
       RUN_MIGRATIONS: "false"
       # Which environment this is (services/wallet-api/src/environments.ts). `reference` has no
-      # platform console of Giano's, so no platform route is registered, unless you run your own:
+      # paymaster-admin of Giano's, so no platform route is registered, unless you run your own:
       GIANO_ENVIRONMENT: reference
-      # Your own paymaster console: its hostname (no scheme, port or path), which becomes the
+      # Your own paymaster-admin: its hostname (no scheme, port or path), which becomes the
       # platform admin sign-in (SIWE) domain, and the addresses of its first platform admins
       # (comma-separated). Set both here and on `init`. Unset: no console, as above.
       GIANO_CONSOLE_DOMAIN: ${GIANO_CONSOLE_DOMAIN:-}
@@ -87,7 +87,7 @@ services:
 
       # --- tenants ---
       # Not configured here. Tenants live in the database and are created by platform admins in the
-      # paymaster console's Platform area; the service boots with none. rpId is IRREVERSIBLE per
+      # paymaster-admin's Platform area; the service boots with none. rpId is IRREVERSIBLE per
       # tenant (passkeys bind to it).
 
       # --- userop relay policy OVERRIDES (integers; fees in wei) ---
@@ -111,7 +111,7 @@ services:
       USEROP_ALLOWED_PAYMASTERS: ${USEROP_ALLOWED_PAYMASTERS:-}
       # per-tenant relay rate limit default (tenant policy.relayRateLimitPerMinute overrides)
       USEROP_RATE_LIMIT_PER_MINUTE: ${USEROP_RATE_LIMIT_PER_MINUTE:-60}
-      # public receipt lookup, per client IP per minute (see TRUST_PROXY below). The thin SDK
+      # public receipt lookup, per client IP per minute (see TRUST_PROXY below). The connector
       # polls every 2 s per pending op and waits after a 429, but gives up after 120 s: 429s that
       # last that long fail the dApp's receipt wait, not only delay it. Raise this if they occur.
       USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE: ${USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE:-1200}

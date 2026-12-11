@@ -663,7 +663,7 @@ export default async function adminSponsorshipRoutes(
 				// viem's message names the node's URL: the response gets a category, the log the error.
 				request.log.warn(
 					{ chainId, err: error },
-					"the paymaster balance read failed",
+					"the Tenant Balance read failed",
 				);
 				return reply.code(503).send({
 					error: "chain-unreachable",

@@ -55,7 +55,7 @@ suite working and giving the demo its own local origins.
 ### 2.3 Out of scope
 
 Changing Giano core (connector, wallet-kit, wallet-web, wallet-api). Gaps found are written up in
-[§5](#5-giano-findings-surfaced-while-specifying-the-demo) and handed on. Building a BYO wallet UI,
+[§5](#5-giano-findings-surfaced-while-specifying-the-demo) and handed on. Building a BYO Wallet,
 a balances/history product, tenant onboarding, or a design system.
 
 ## 3. Key decisions
@@ -86,7 +86,7 @@ Numbering follows the ticket. **R8 and R18 were not defined in the ticket**; R18
 | R5 | Applied Blockchain branding. |
 | R6 | The demo uses Giano for all of its use cases; every method the SDK exposes is reachable from the UI. |
 | R7 | Failure paths are first-class: user rejection, popup blocked, wrong chain, insufficient balance, unavailable chain — and, added in review, disallowed origin, session ended, receipt timeout, malformed input. |
-| R9 | Every outcome is visible and attributable — result, userop hash, transaction hash, receipt, balance delta, full errors — and persists on screen. Toasts are not sufficient. |
+| R9 | Every outcome is visible and attributable — result, User Operation hash, transaction hash, receipt, balance delta, full errors — and persists on screen. Toasts are not sufficient. |
 | R10 | The user selects the blockchain in the UI. |
 | R11 | Switching chain preserves the smart-account address; a violation is obvious, not silent. |
 | R12 | Both sponsored and unsponsored transactions are reachable. |
@@ -120,7 +120,7 @@ These are defects or gaps in Giano itself. The demo shows them; it does not fix 
 
 - **Brand tokens.** `src/theme.ts` carries placeholder values under the final token names until the
   Applied Edge Design System export is available.
-- **Test ERC-20 on testnets** (R13) needs a funded deployer key for Base Sepolia and Ethereum Sepolia.
+- **Test ERC-20 on testnets** (R13) needs a funded key to deploy it on Base Sepolia and Ethereum Sepolia.
   Until deployed, `defaultToken` is unset for those chains and the ERC-20 card opens empty there.
 - **G5** blocks a demo that explains a refusal rather than annotating it; a connector or wallet-kit
   change, tracked separately.
@@ -131,7 +131,7 @@ These are defects or gaps in Giano itself. The demo shows them; it does not fix 
 ## 7. Glossary
 
 - **Wallet origin** — the tenant's browser origin that holds the passkey and runs the popup.
-- **Thin SDK** — `@appliedblockchain/giano-connector`: the dApp-side EIP-1193 provider over the popup transport.
+- **connector** — `@appliedblockchain/giano-connector`: the dApp-side EIP-1193 provider over the popup transport.
 - **Ledger** — the demo's persistent, exportable record of every action and its evidence.
 - **Preflight** — the demo's load-time setup checks.
 - **Declared / actual payer** — what the user expected to pay for gas vs. what the receipt shows.

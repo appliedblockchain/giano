@@ -73,7 +73,7 @@ export type DeployContext = {
 	deployer: Address;
 	/** The chain's network class: which canonical deployer the recorded `expected` addresses use. */
 	network: NetworkClass;
-	/** For tests: the class deployer instead of deploy/config.ts. */
+	/** For tests: the Canonical Deployer instead of deploy/config.ts. */
 	classDeployer?: Address | null;
 	record: DeploymentRecord;
 	log: (line: string) => void;
@@ -278,7 +278,7 @@ function releaseCode(
 
 /**
  * A contract the plan fixes at `address` (an override, a recorded address, or one already at the
- * expected address under another signer): verified there, never deployed.
+ * Deterministic Address under another signer): verified there, never deployed.
  */
 export async function useExisting(
 	ctx: DeployContext,

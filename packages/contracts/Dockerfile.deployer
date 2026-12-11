@@ -1,6 +1,6 @@
 # giano-contracts-deployer — one-shot CREATE3 deploy of the canonical contracts from a committed
 # release (packages/contracts/deploy/cli.ts), emitting the address registry JSON. Idempotent: a
-# contract already at its canonical address is checked and recorded, never redeployed.
+# contract already at its Deterministic Address is checked and recorded, never redeployed.
 #   docker build -f packages/contracts/Dockerfile.deployer -t ghcr.io/appliedblockchain/giano-contracts-deployer .
 # Ships as a Helm pre-install hook (deploy/helm/giano, deployer.enabled).
 #

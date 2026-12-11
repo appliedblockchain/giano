@@ -54,7 +54,7 @@ admin key. A client who has to fork cannot take upgrades.
 
 ## 2. The deployment
 
-Two tenants are drawn because there are two ways to be one: `stock` takes Giano's wallet UI at its
+Two tenants are drawn because there are two ways to be one: `stock` takes the Stock Wallet at its
 own hostname, `byo` writes its own against the same packages and the same backend. The backend
 cannot tell them apart, and that is the point.
 
@@ -63,7 +63,7 @@ flowchart TB
 
   subgraph TEN["TENANT-OWNED ORIGINS · the tenant owns the DNS, the certificate and the RP ID"]
     direction LR
-    subgraph T1["TENANT 'stock' · Giano's wallet UI at the tenant's own hostname"]
+    subgraph T1["TENANT 'stock' · the Stock Wallet at the tenant's own hostname"]
         direction TB
         T1_APP["dApp — app.a.example<br/><i>giano-connector</i> · declares the chain it wants"]
         T1_WEB["<b>giano-wallet-web</b> — our image<br/>wallet.a.example · RP ID = the host in the address bar<br/>rpId left unset, taken from window.location.hostname,<br/>so one task serves every tenant that CNAMEs to it<br/>tenant owns the DNS and the certificate"]
@@ -82,17 +82,17 @@ flowchart TB
         direction TB
         SEED[/"Tenant registry — rows written at runtime by Giano's platform admins<br/>in the console's Platform area (/v1/platform), never at boot<br/>slug · id, which IS the paymaster's bytes16 tenant key<br/>walletOrigin · rpId, immutable, the walletOrigin host · rpName<br/>expectedOrigins · allowedDappOrigins · corsOrigins<br/>openRegistration · adminKeys · policy overrides, per chain<br/>sponsorship rules are NOT here — each tenant writes its own"/]
         CHAINCFG[/"GIANO_CHAINS — the closed list of chains served<br/>one document for wallet-api, the bundler and the console<br/>chainId · rpcUrl · entryPoint · sponsorshipPaymaster<br/>per-service sections: factory · per-chain policy · bundler settings<br/>verified at boot; the API refuses to start on a structural failure"/]
-        API["<b>giano-wallet-api</b><br/>holds no key that can move a user's assets<br/>tenant from Origin · Host · session · admin key<br/>chain named by the caller, admitted only by the registry<br/>WebAuthn ceremonies · sessions<br/>UserOp policy gate + per-tenant audit<br/>ERC-7677 sponsorship: rules · ledger · watcher<br/>tenant-labelled metrics"]
+        API["<b>giano-wallet-api</b><br/>holds no key that can move a user's assets<br/>tenant from Origin · Host · session · admin key<br/>chain named by the caller, admitted only by the registry<br/>WebAuthn ceremonies · sessions<br/>Relay + per-tenant audit<br/>ERC-7677 sponsorship: rules · ledger · watcher<br/>tenant-labelled metrics"]
         PG[("<b>Postgres 17</b><br/>every row tenant-scoped, and<br/>chain-scoped wherever<br/>it touches a chain")]
         SIGNER[/"Sponsorship signer<br/>authorises spending the operator's gas,<br/>never a user's assets<br/>HSM in production · a local key<br/>only for development and testnet"/]
         BUN["<b>giano-bundler</b><br/>one process, every served chain<br/>isolated per chain: lanes · estimator · lookup<br/>funded executor EOA, ours, funded on each chain<br/>never reached by a browser"]
-        ADMIN["<b>giano-paymaster-admin</b><br/>operator console · no backend, no database<br/>it reads the chain, and writes are signed<br/>by the operator's own wallet"]
+        ADMIN["<b>giano-paymaster-admin</b><br/>Platform Admins' console · no backend, no database<br/>it reads the chain, and writes are signed<br/>by the operator's own wallet"]
         SEED -.-> API
         CHAINCFG -.-> API
         CHAINCFG -.-> BUN
         API <--> PG
         API -.->|"EIP-712 authorisation"| SIGNER
-        API ==>|"policied relay of the signed UserOp,<br/>to the bundler at POST /chainId"| BUN
+        API ==>|"Relay of the signed User Operation,<br/>to the bundler at POST /chainId"| BUN
     end
 
     subgraph CHAINS["SERVED CHAINS · the same deterministic addresses on every chain of a network class"]
@@ -125,10 +125,10 @@ against it, and nothing in the system can undo that.
 **Tenant and chain are resolved per request, never per container.** One `wallet-api` process, one
 `wallet-web` task, N relying parties and N chains. Nothing tenant-specific or chain-specific is held
 in process state, which is why onboarding a tenant costs a DNS record, a certificate and a row —
-and adding a chain costs a redeploy, but not a second deployment.
+and Chain Adoption costs a redeploy, but not a second deployment.
 
 **The bundler is ours and is not a market.** No third party ever sees these operations; the
-`wallet-api` policy gate is the only thing standing between a signed UserOperation and submission.
+Relay in `wallet-api` is the only thing standing between a signed UserOperation and submission.
 Removing the bundler in favour of direct `EntryPoint` submission has been analysed
 ([`BUNDLERLESS-SUBMISSION-REPORT.md`](../BUNDLERLESS-SUBMISSION-REPORT.md)) and not done.
 
@@ -140,8 +140,8 @@ Removing the bundler in favour of direct `EntryPoint` submission has been analys
 
 | Package | Responsibility |
 |---|---|
-| `giano-connector` | The thin dApp SDK. An EIP-1193 provider plus wagmi and RainbowKit adapters; answers reads locally and sends everything requiring authority to the popup. Declares the chain and refuses a session granted on another. Contains no WebAuthn, credential or bundler code. |
-| `giano-wallet-transport` | The popup protocol: a versioned, zod-validated JSON-RPC-over-`postMessage` envelope, origin-pinned on both ends, with chain negotiation in the handshake and a first-class refusal. |
+| `giano-connector` | The connector, the only package a dApp installs. An EIP-1193 provider plus wagmi and RainbowKit adapters; answers reads locally and sends everything requiring authority to the popup. Declares the chain and refuses a session granted on another. Contains no WebAuthn, credential or bundler code. |
+| `giano-wallet-transport` | The postMessage protocol between the dApp and the Wallet Origin popup: a versioned, zod-validated JSON-RPC-over-`postMessage` envelope, origin-pinned on both ends, with chain negotiation in the handshake and a first-class refusal. |
 | `giano-wallet-core` | The wallet-origin engine: the passkey smart account, per-chain provider, ERC-7677 paymaster client, and the injection seam through which it reaches `wallet-api`. |
 | `giano-contracts` | Solidity sources, generated ABIs, the chain-descriptor type, and the per-chain address registry (`getGianoDeployment(chainId)`; CREATE3 addresses, one deterministic set per network class) — and the release fingerprints (`releaseOf`) that verify the code at any address. |
 | `giano-paymaster-sdk` | Reads the paymaster's entire state and administers it on-chain; the caller supplies the signer, and every write is simulated first. Ships the `giano-paymaster` CLI. |
@@ -150,10 +150,10 @@ Removing the bundler in favour of direct `EntryPoint` submission has been analys
 
 | Service | Responsibility |
 |---|---|
-| `giano-wallet-api` | The only stateful service. Its init step (`dist/init.js`) runs first: migrations, then the environment's bootstrap platform admins into an empty `platform_admins` table. WebAuthn ceremonies, sessions, the credential and wallet registry, the UserOp policy gate and its audit log, the ERC-7677 sponsorship service with its rules engine, ledger, signer and chain watcher, and the per-tenant admin API. Serves `/.well-known/webauthn` for related-origin passkey sharing. |
+| `giano-wallet-api` | The only stateful service. Its init step (`dist/init.js`) runs first: migrations, then the environment's bootstrap platform admins into an empty `platform_admins` table. WebAuthn ceremonies, sessions, the credential and wallet registry, the Relay and its audit log, the ERC-7677 sponsorship service with its rules engine, ledger, signer and chain watcher, and the per-tenant admin API. Serves `/.well-known/webauthn` for related-origin passkey sharing. |
 | `giano-wallet-web` | The stock wallet origin: passkey ceremonies, the consent screens, the sponsorship refusal UI, and a same-origin nginx proxy to `/api`, `/rpc` and `/bundler`. Its RP ID comes from the browser's own hostname. |
-| `giano-paymaster-admin` | The operator console. Its paymaster view reads the paymaster contract and nothing else — no backend, no database, no cache that could be wrong about solvency. Its Platform area manages tenants and platform admins through `wallet-api`'s `/v1/platform` routes, over a same-origin proxy. |
-| `giano-bundler` | In-house ERC-4337 submission service (`services/bundler`): one `handleOps` transaction per UserOp, no mempool. One instance serves every chain in the backend chain document, each at `POST /<chainId>` and isolated per chain inside the process (its own lanes, estimator and lookup); one executor account, funded on each chain. |
+| `giano-paymaster-admin` | The Platform Admins' console. Its paymaster view reads the paymaster contract and nothing else — no backend, no database, no cache that could be wrong about solvency. Its Platform area manages tenants and platform admins through `wallet-api`'s `/v1/platform` routes, over a same-origin proxy. |
+| `giano-bundler` | In-house ERC-4337 submission service (`services/bundler`): one `handleOps` transaction per User Operation, no mempool. One instance serves every chain in the backend chain document, each at `POST /<chainId>` and isolated per chain inside the process (its own lanes, estimator and lookup); one executor account, funded on each chain. |
 | `giano-devnet`, `giano-contracts-deployer` | An instant-boot anvil with the contracts pre-baked, and the deployer that puts them on a real chain. |
 
 **On-chain** — the same three at the same addresses on every served chain.
@@ -178,7 +178,7 @@ sources do not overlap. This table is the shortest complete statement of the tru
 | Is this caller a Giano platform admin? | The `platform_admins` table — seeded per environment into an empty table by the init step, then managed only by signed-in platform admins, with history and a guard against removing yourself or the last platform admin — and an EIP-4361 signature, for the environment's console domain, over a message the server issued, exchanged for a 30-minute platform admin session | `requirePlatformAdmin`, a lookup no tenant credential shares; platform routes refuse any request carrying an `Origin`, so no browser page can call them ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md) §4). |
 | Which chain? | The caller names it — request body, ERC-7677 params, or query — and may omit it only when exactly one chain is configured | The chain registry, built and structurally verified at boot. Unknown is `400`, unreachable is `503`. |
 | Which wallet? | The passkey. Its public key is the owner; the address is CREATE2-derived from the owner set | The chain: the account verifies the signature against its own owner list. |
-| May this operation be relayed? | The tenant's policy, merged from deployment defaults, chain descriptor, tenant base and tenant per-chain overrides | The policy gate, before the bundler ever sees the operation; every decision is written to the audit log. |
+| May this operation be relayed? | The tenant's policy, merged from deployment defaults, chain descriptor, tenant base and tenant per-chain overrides | The Relay, before the bundler ever sees the operation; every decision is written to the audit log. |
 | Should this be sponsored, and from whose money? | The tenant's sponsorship rules — deny by default, an explicit contract and function allowlist, a per-transaction cap — against `balance − reserved` | The rules engine off-chain, and the paymaster contract on-chain as a backstop that can only ever debit the tenant named in the authorisation. |
 | Does the user agree? | The user, on the wallet origin, having been shown what the operation does, who asked and on which chain | The consent gate: no signature leaves without it, and a refusal is a typed outcome the dApp can handle, not a failure. |
 
@@ -206,7 +206,7 @@ admitted value rather than the named one.
 5. The passkey signs the whole operation. This is the only signature that can move anything, and it
    is produced on the user's device, on the wallet origin, after consent.
 6. `wallet-api` receives the signed operation, resolves the chain from the registry, hashes it
-   against the *resolved* chain rather than the request body, runs the policy gate, records the
+   against the *resolved* chain rather than the request body, applies the Relay Policy, records the
    decision, and relays to that chain's bundler.
 7. The bundler submits `handleOps`. The EntryPoint validates the account's signature and the
    paymaster's authorisation, executes, and calls back into the paymaster, which debits gas plus fee
@@ -227,7 +227,7 @@ asserted for another — not "is refused", but cannot be offered. Cookies, `loca
 storage are per origin, so two tenants sharing one `wallet-web` container share nothing. The dApp
 cannot script the wallet origin, and the transport pins both ends to expected origins.
 
-**By the backend, deliberately.** Users, credentials, challenges, sessions, ROR origins, relay audit
+**By the backend, deliberately.** Users, credentials, challenges, sessions, Related Origins, relay audit
 rows, sponsorship rules, balances, reservations and settlements are all keyed on tenant, with the
 uniqueness constraints scoped per tenant rather than globally. A session presented against another
 tenant's origin, and a challenge redeemed under another tenant, are both rejected with a generic
@@ -262,7 +262,7 @@ sponsorship budgets, but cannot take assets. Its lifecycle bounds that exposure 
   wallet, and each revocation is recorded in the tenant history;
 - the wallet treats wallet-api's 401 as the end of the session: it drops the token and asks for a
   passkey sign-in, and a dApp waiting on a request gets EIP-1193 4100, not 4001. The token goes
-  only to wallet-api, so a bundler or paymaster service configured elsewhere neither sees it nor
+  only to wallet-api, so a bundler or sponsorship service configured elsewhere neither sees it nor
   can sign the user out with a 401 of its own.
 
 The idle timeout limits a token nobody uses, not one in use: a stolen token presented at least
@@ -299,7 +299,7 @@ shape rather than a separate build.
 | Sponsorship signer | HSM in production | HSM in production |
 | Data | Entirely in the client's infrastructure, in a jurisdiction of their choosing | The operator's |
 
-Adding a chain is a deployment action, never an admin API call, and it is gated by the
+Chain Adoption is a deployment action, never an admin API call, and it is gated by the
 [chain-adoption checklist](./CHAIN-ADOPTION.md) — the canonical EntryPoint, the factory
 and implementation at the class's deterministic addresses running release code, a funded executor, a staked and funded paymaster. Steps skipped there fail
 silently: contracts that work perfectly, at addresses the user's passkey does not control.
@@ -316,15 +316,15 @@ Named here rather than left to be discovered. The requirement numbers are
   losing a device. Nothing prompts them to, though: a wallet is still created with one credential,
   and a user who loses every credential loses the wallet. This is the largest gap in the product,
   and the mechanism is still an open question.
-- **Balances and history in the wallet UI (BR-34).** The wallet appears to ask for approval and is
+- **Balances and history in the Wallet Origin app (BR-34).** The wallet appears to ask for approval and is
   not yet somewhere a user can go and look.
 - **A tenant-onboarding interface (BR-35).** Tenants are provisioned only by Giano's platform admins,
   through `/v1/platform` and the console's Platform area
   ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md)); there is no tenant-facing onboarding or
   self-service.
 - **Multi-party approval (BR-36).** The account admits several owners; there is no threshold rule.
-- **Branding (BR-18, partial).** A tenant's `branding` is accepted, validated and stored. The stock
-  wallet UI shows only its `name` (else the tenant's RP name), and `logoUrl` is passed on but not
+- **Branding (BR-18, partial).** A tenant's `branding` is accepted, validated and stored. The Stock
+  Wallet shows only its `name` (else the tenant's RP name), and `logoUrl` is passed on but not
   shown.
 - **Server-side dApp allowlist.** The stock `wallet-web` reads each tenant's dApp allowlist from
   wallet-api's `Host`-resolved `/v1/tenant-config`, and the browser enforces it. wallet-api does

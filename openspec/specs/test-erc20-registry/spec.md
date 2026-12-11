@@ -21,7 +21,7 @@ their own account.
 - **THEN** its balance increases by `amount`
 
 ### Requirement: Registry publication
-The contracts package's address registry SHALL expose the test ERC-20 address per chain so operators can configure the
+giano-contracts' address registry SHALL expose the test ERC-20 address per chain so operators can configure the
 demo's default token from a single source, and the address SHALL be excluded from any production chain entry.
 
 #### Scenario: Registry lookup
@@ -52,7 +52,7 @@ A private test token SHALL exist on each chain listed for testing whose RPC enfo
 - **THEN** the token's address is identical
 
 ### Requirement: Private test token in the registry
-The contracts package's address registry SHALL expose the private test token's address for each chain that carries it, and SHALL exclude it from every production chain entry.
+giano-contracts' address registry SHALL expose the private test token's address for each chain that carries it, and SHALL exclude it from every production chain entry.
 
 #### Scenario: Registry lookup on a Silent Data testnet
 - **WHEN** an operator reads the registry entry for a testnet that carries the private test token

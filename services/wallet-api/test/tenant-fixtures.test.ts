@@ -21,7 +21,7 @@ import {
 import { stopPostgres } from "./postgres.js";
 
 /**
- * The local stacks' test tenants (services/tenant-fixtures.ts): a fixture is a create and nothing
+ * The Local Stacks' Tenant fixtures (services/tenant-fixtures.ts): a fixture is a create and nothing
  * else, passes the same cross-tenant origin check as every tenant write, and never rewrites a
  * tenant that already exists.
  */

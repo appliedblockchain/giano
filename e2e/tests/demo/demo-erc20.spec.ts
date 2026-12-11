@@ -9,7 +9,7 @@ import {
 } from "../helpers";
 
 /**
- * The Tokens tab against Giano's test ERC-20 at its CREATE2 address (R13, R14): load the default token,
+ * The Tokens tab against Giano's test ERC-20 at its Deterministic Address (R13, R14): load the default token,
  * mint (anyone can), transfer to self, and ask for an EIP-2612 permit — which this token does not
  * support, so the demo must record a clean "no permit" outcome without opening the wallet.
  */

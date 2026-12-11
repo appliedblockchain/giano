@@ -36,7 +36,7 @@ export const chainSchema = z.object({
 	name: z.string().min(1),
 	rpcUrl,
 	explorerUrl: z.string().url().optional(),
-	/** The default ERC-20 for this chain's token card — Giano's test token at its CREATE2 address. */
+	/** The default ERC-20 for this chain's token card — Giano's test token at its Deterministic Address. */
 	defaultToken: address.optional(),
 	/**
 	 * A token whose balances only the holder can read (Giano's private test token). Set it only on a

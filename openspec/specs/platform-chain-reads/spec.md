@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines wallet-api's chain read relay for platform admins: the one path through which a hosted paymaster console reads the chain. It forwards only bounded, read-only JSON-RPC calls from a signed-in platform admin, so the provider's keyed URL stays in wallet-api and its quota cannot be spent by anyone else.
+Defines wallet-api's chain read relay for platform admins: the one path through which a hosted paymaster-admin reads the chain. It forwards only bounded, read-only JSON-RPC calls from a signed-in platform admin, so the provider's keyed URL stays in wallet-api and its quota cannot be spent by anyone else.
 
 ## Requirements
 

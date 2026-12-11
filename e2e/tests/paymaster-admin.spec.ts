@@ -75,7 +75,7 @@ const configuredPaymaster = async (page: import("@playwright/test").Page) =>
 	)) as Address;
 
 /**
- * The paymaster console's wallet path, against the real console and the real devnets.
+ * paymaster-admin's wallet path, against the real console and the real devnets.
  *
  * Everything the console writes is signed by an injected browser wallet, which means the one part
  * no other suite reaches is also the part hardest to cover: a real extension cannot be driven, and

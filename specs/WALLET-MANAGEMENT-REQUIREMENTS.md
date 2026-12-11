@@ -196,7 +196,7 @@ Deferred, with reasoning in [§6](#6-accepted-limitations-and-roadmap):
   chain-independent path, and the design here must not preclude it, but no upgrade UI is built.
 - **Balances and transaction history (BR-34).**
 - **Operator-side reconciliation tooling.** MC-37 requires detecting an owner set that differs
-  between chains and a means of reconciling it; v1 owes the alert, not an operator console
+  between chains and a means of reconciling it; v1 owes the alert, not a reconciliation view in paymaster-admin
   (BR-35 covers that surface).
 
 ### 2.4 What this must not change
@@ -691,7 +691,7 @@ without the interface stating what will happen there ([Q2](#7-open-questions)).
 **WM-47** — Every operation in this document MUST be sponsorable under the existing platform
 wallet-management rule (R-05, R-65), with no tenant allowlist entry required.
 
-**WM-48** — Where a tenant has explicitly switched wallet-management sponsorship off, the interface
+**WM-48** — Where a tenant has explicitly switched off sponsorship of Wallet Management operations, the interface
 MUST say that the application's operator has disabled it, MUST NOT present it as a wallet fault, and
 MUST NOT ask the user to fund anything.
 
@@ -787,9 +787,9 @@ succeeded:
 | Rename a credential | Name persists across sessions and devices; no authorisation depends on it |
 | Multi-chain owner change | One passkey prompt; applied to every served chain; not reported complete until all confirm (WM-41, WM-44) |
 | Single-chain deployment | The chain-bound path is used; no chain-independent signature is retained (WM-42, WM-45) |
-| Wallet-management sponsorship switched off for the tenant | Stated as the operator's choice; no funding asked of the user (WM-48) |
+| Sponsorship of Wallet Management operations switched off for the tenant | Stated as the operator's choice; no funding asked of the user (WM-48) |
 | Opened from the application | The popup opens with no parameters accepted and returns no owner data (WM-39, WM-40) |
-| Bring-your-own UI | View, add and remove all reachable through a tenant's own interface (WM-61) |
+| BYO Wallet | View, add and remove all reachable through a tenant's own interface (WM-61) |
 | Both demonstration buttons | Open the interface and reach a completed change (WM-63, WM-64) |
 
 **WM-68** — Refusals MUST be asserted where the user meets them: the reason displayed **and** written
@@ -952,7 +952,7 @@ view**, alongside what BR-24 implies about erasure.
 | **Chain-independent authorisation** | A signature over a hash with no chain id, valid on every chain where the address exists. Restricted by the contract to owner management and upgrade, and used only where more than one chain is served (D6) |
 | **Replayable nonce key** | The reserved nonce lane the contract requires for chain-independent operations, which sequences them per chain |
 | **Wallet management** | Any transaction a wallet sends to itself — adding or removing an owner, upgrading. Sponsored under platform policy, detected structurally (R-05, R-65) |
-| **Bring-your-own UI** | A tenant serving its own wallet interface against the same backend (BR-18). Must be able to do everything the stock interface can (WM-60) |
+| **BYO Wallet** | A tenant serving its own wallet interface against the same backend (BR-18). Must be able to do everything the stock interface can (WM-60) |
 
 ---
 

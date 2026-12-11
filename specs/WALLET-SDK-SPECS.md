@@ -1,13 +1,13 @@
-# Giano wallet SDK — API specification
+# Giano wallet-kit — API specification
 
-The client-facing API of the wallet SDK ("the kit") specified by
+The client-facing API of wallet-kit ("the kit") specified by
 [`WALLET-SDK-REQUIREMENTS.md`](./WALLET-SDK-REQUIREMENTS.md): the functions, types and state a
-client writes against to build a Giano **wallet origin** — Giano's stock wallet and a
-bring-your-own-UI tenant alike.
+client writes against to build a Giano **wallet origin** — Giano's Stock Wallet and a
+BYO Wallet alike.
 
 This document describes **what a client calls and what it gets back**, with usage examples. It
 contains no implementation — every code block is a client using the kit, or a type the kit exports.
-The type declarations are the API contract; the surrounding examples show how a wallet UI is
+The type declarations are the API contract; the surrounding examples show how a Wallet Origin app is
 assembled from them. The kit is **headless**: it owns the orchestration and emits state and actions;
 the client owns every pixel.
 
@@ -201,7 +201,7 @@ type TransactionDescription =
     }
 ```
 
-What a wallet UI owes the user, and what the stock wallet does: lead with `intent` and `fields`;
+What a Wallet Origin app owes the user, and what the Stock Wallet does: lead with `intent` and `fields`;
 flag `source: 'generic'` as an unverified reading; show `raw.data` **only** for `kind: 'unknown'`,
 under a warning that says so; and render no approve control until this has settled *and* the
 sponsorship pre-flight has answered (§6). Nothing on this path rejects — a mapping fetch that fails
@@ -622,5 +622,5 @@ so an integrator debugging a deployment is not dependent on a transient banner.
 - [`specs/WALLET-MANAGEMENT-REQUIREMENTS.md`](./WALLET-MANAGEMENT-REQUIREMENTS.md) — the `WM-nn` the
   management controller (§5) realises
 - [`specs/INTEGRATION.md`](./INTEGRATION.md) — where this surface is documented for tenants (WK-33)
-- [`specs/MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §6 — the dApp SDK (`giano-connector`), the
+- [`specs/MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §6 — the connector (`giano-connector`), the
   wallet side's counterpart

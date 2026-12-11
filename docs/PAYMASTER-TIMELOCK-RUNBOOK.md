@@ -100,7 +100,7 @@ mainnet refuses:
 1. **Propose.** Build the proposal without hand-encoding calldata:
    - fees, withdrawal addresses and roles: the `giano-paymaster` CLI with `--timelock <address>`
      prints the proposal (operation id, delay, schedule / execute / cancel calldata), and with
-     `--safe-json <file>` writes a Safe Transaction Builder batch. The operator console's Timelock
+     `--safe-json <file>` writes a Safe Transaction Builder batch. paymaster-admin's Timelock
      panel builds the same proposal and lets you download the batch.
    - upgrades: `deploy:cli upgrade --contract paymaster --timelock <address> --safe-json upgrade.json`
      deploys the new implementation under its versioned label and writes the proposal.

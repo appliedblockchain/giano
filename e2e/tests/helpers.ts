@@ -30,8 +30,8 @@ const OWNER_SET_ABI = [
 
 /**
  * Tenant descriptors for the two-tenant e2e topology. UI labels differ per tenant on
- * purpose: asserting them proves which wallet UI actually ran the flow (tenant A serves
- * Giano's stock wallet-web; tenant B serves the BYO fixture in e2e/wallet-byo/).
+ * purpose: asserting them proves which Wallet Origin app actually ran the flow (tenant A serves
+ * the Stock Wallet, wallet-web; tenant B serves wallet-byo, in e2e/wallet-byo/).
  */
 export type Tenant = {
 	slug: "stock" | "byo";

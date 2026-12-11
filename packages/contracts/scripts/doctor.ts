@@ -114,7 +114,7 @@ const P256_VERIFIER = "0xc2b78104907F722DABAc4C69f826a522B2754De4";
  * Below this, sponsored operations start failing in ways that look like client bugs.
  *
  * This and {@link MIN_STAKE_WEI} are duplicated from `packages/paymaster-sdk/src/health.ts`, which
- * applies the same verdicts to the admin console. They are duplicated rather than imported because
+ * applies the same verdicts to paymaster-admin. They are duplicated rather than imported because
  * the SDK depends on this package — importing it back would close a workspace cycle. Change both.
  */
 const LOW_DEPOSIT_WEI = 20_000_000_000_000_000n; // 0.02 ETH
@@ -1080,7 +1080,7 @@ async function connect(
 			`RPC reports ${onChainId}, expected ${expectedChainId}`,
 		);
 	}
-	// A rehearsal's stand-in deployer is the class deployer only on an anvil fork.
+	// A rehearsal's stand-in deployer is the Canonical Deployer only on an anvil fork.
 	const rehearsal = await activateRehearsal({
 		request: ({ method, params }: { method: string; params?: unknown }) =>
 			provider.send(method, (params as unknown[] | undefined) ?? []),

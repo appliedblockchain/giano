@@ -26,7 +26,7 @@ const OPS: Array<{ value: Op; label: string }> = [
 	{ value: "permit", label: "Sign permit (EIP-2612)" },
 ];
 
-/** R13/R14: a token section with a per-chain default (Giano's test ERC-20, same CREATE2 address everywhere), anyone can mint it. */
+/** R13/R14: a token section with a per-chain default (Giano's test ERC-20, same Deterministic Address everywhere), anyone can mint it. */
 export function Erc20Card() {
 	const { registry, selected, account, run, isChainDisabled } = useDemo();
 	const entries = useSectionEntries("erc20");

@@ -98,7 +98,7 @@ async function main(): Promise<void> {
 			suggestions.bundlerExecutor,
 		],
 		// Listed so a missing key is caught here rather than three steps later, not because it needs
-		// ETH: it authorises spending against the tenant's paymaster balance and never pays gas.
+		// ETH: it authorises spending against the Tenant Balance and never pays gas.
 		[
 			"Sponsorship signer",
 			env.SPONSORSHIP_SIGNER_KEY,

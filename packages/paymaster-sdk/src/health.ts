@@ -271,7 +271,7 @@ const holdersOf = (overview: PaymasterOverview, name: string) =>
 
 /**
  * The timelocked roles and the delays (G9 R4, B2): the same judgement as `giano-doctor chain`, from
- * the contracts package's `timelockedRoleProblems` and `delayShortfalls`.
+ * giano-contracts' `timelockedRoleProblems` and `delayShortfalls`.
  */
 function timelockChecks(
 	overview: PaymasterOverview,

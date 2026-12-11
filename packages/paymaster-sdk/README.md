@@ -256,7 +256,7 @@ pnpm paymaster timelock execute <id> --timelock 0x…      # rebuild from the lo
 
 ## See also
 
-- `services/paymaster-admin` — the operator console, built on this package
+- `services/paymaster-admin` — the Platform Admins' console, built on this package
 - `packages/contracts/scripts/doctor.ts` — the deployment gate whose checks `getHealth()` mirrors
 - `packages/wallet-core`'s `paymaster/` — the *other* paymaster surface: the ERC-7677 client a
   wallet uses to request sponsorship. Unrelated to administering the contract.

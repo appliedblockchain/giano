@@ -1,5 +1,5 @@
 /**
- * A tenant's sponsorship policy as form fields (openspec K11), and back.
+ * A Tenant's own Relay Policy as form fields (openspec K11), and back.
  *
  * The shape is wallet-api's `tenantPolicySchema` (services/wallet-api/src/services/tenants.ts):
  * gas and fee caps as decimal strings and a relay rate limit, once for every chain, and per chain

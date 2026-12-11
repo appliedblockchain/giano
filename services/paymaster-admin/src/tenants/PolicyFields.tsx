@@ -33,7 +33,7 @@ type Props = {
 };
 
 /**
- * The sponsorship policy as fields (openspec K11): the caps that apply on every chain, the relay
+ * The Tenant's own Relay Policy as fields (openspec K11): the caps that apply on every chain, the relay
  * rate limit, and a section per chain for that chain's caps and allowlists. Every field is optional:
  * left empty, it inherits the deployment default.
  */
@@ -56,7 +56,7 @@ export function PolicyFields({ value, onChange, error }: Props) {
 	return (
 		<Stack gap="3">
 			<Text fontWeight="medium" fontSize="sm">
-				Sponsorship policy
+				Relay Policy
 			</Text>
 			<Text fontSize="xs" color="fg.muted">
 				Per-tenant overrides of the deployment's defaults. Leave a field empty

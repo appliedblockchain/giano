@@ -2,7 +2,7 @@
 
 One `<chainId>.json` per chain, written by the deploy CLI (`pnpm deploy:cli`, see `deploy/cli.ts`)
 and the guided wizard: the chain's network class, the address that signed (null until a signing run
-deploys something), and per contract its address, label, expected address, whether it is
+deploys something), and per contract its address, label, Deterministic Address (`expected`), whether it is
 deterministic, release, runtime codehash, release fingerprint and deploying transaction. It also
 lists the upgrade targets deployed later under versioned labels, the timelock, and every deviation
 from the deterministic addresses.

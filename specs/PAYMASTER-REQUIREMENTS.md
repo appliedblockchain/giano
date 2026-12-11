@@ -783,8 +783,8 @@ mocked one:
 
 | Scenario | MUST assert |
 |---|---|
-| Sponsored transaction, stock wallet UI | Receipt; balance debited by gas + fee + overhead; treasury credited the pinned fee; invariant intact |
-| Sponsored transaction, bring-your-own wallet UI | The same, through a tenant's own interface (R-63) |
+| Sponsored transaction, Stock Wallet | Receipt; balance debited by gas + fee + overhead; treasury credited the pinned fee; invariant intact |
+| Sponsored transaction, BYO Wallet | The same, through a tenant's own interface (R-63) |
 | Contract not on the allowlist | Refused before approval; distinct reason; nothing charged |
 | Function not allowed on an allowed contract | Refused; a reason distinguishable from the above (R-16) |
 | Cost above the tenant's per-transaction cap | Refused; distinct reason (R-04) |

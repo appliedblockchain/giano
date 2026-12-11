@@ -1,7 +1,7 @@
 # paymaster-console Specification
 
 ## Purpose
-The paymaster console (`services/paymaster-admin`) is an operator's view of a Giano sponsorship paymaster and, where the deployment enables the platform API, of wallet-api's tenant registry and platform admins. This capability covers its navigation, header and theme, the rules every write follows — shown disabled with the reason, Send or Propose for a timelocked change, confirmation before a destructive one, validation at the input, failures stated where they happen — and what each tab offers.
+paymaster-admin (`services/paymaster-admin`) is a view of a Giano sponsorship paymaster and, where the deployment enables the platform API, of wallet-api's tenant registry and platform admins. This capability covers its navigation, header and theme, the rules every write follows — shown disabled with the reason, Send or Propose for a timelocked change, confirmation before a destructive one, validation at the input, failures stated where they happen — and what each tab offers.
 
 ## Requirements
 

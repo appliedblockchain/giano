@@ -3,7 +3,7 @@
 Reviewed against main `73059bf` (27 October 2026): [#130](https://github.com/appliedblockchain/giano/pull/130)
 ports TypeScript; [#132](https://github.com/appliedblockchain/giano/pull/132) replaces Hardhat/Ignition
 with Foundry and permissioned CREATE3 through CreateX; #133–135 finish the toolchain migration;
-#157 publishes the breaking contracts package as 4.0.0 and #159 updates service dependencies.
+#157 publishes the breaking giano-contracts package as 4.0.0 and #159 updates service dependencies.
 The address break comes from #132, not from the TypeScript compiler itself.
 
 **Mainnet deployment is blocked today:** `packages/contracts/deploy/config.ts` sets the `testnet`
@@ -34,7 +34,7 @@ deterministic address, the address this run will use, the code found there and a
 the fee parameters, checks requirements, explains failures, and requires `deploy <network> <release>`
 before signing. On a mainnet profile with any deviation it first prints a warning and requires
 `deviate <profile>` (see [the mainnet guard](#the-mainnet-guard)). Cancelling sends nothing. No key is
-requested in a prompt, printed, or saved. Before execution, load the canonical deployer key for the
+requested in a prompt, printed, or saved. Before execution, load the Canonical Deployer of the
 profile's class from its 1Password item (`docs/key-ceremony.md`) into `CANONICAL_DEPLOYER_PRIVATE_KEY`
 in the deploying shell only: never into a file in the repository, a dotenv file or a client's
 configuration. A testnet run takes the testnet deployer's key, never the mainnet one.
@@ -144,7 +144,7 @@ Use `contracts:provision` for the EOA-admin bootstrap topology, then `contracts:
 admin) to the profile's `GianoTimelock` (G9; see [the timelock runbook](../../docs/PAYMASTER-TIMELOCK-RUNBOOK.md)).
 The profile's `timelock` section publishes the proposer Safe and one delay per timelocked function;
 `contracts:doctor` then asserts both. Provisioning reruns add tenant funding again. `contracts:sponsorship` installs the demo
-policy for the configured tenant through the real API; use the admin console/API for other policies.
+Sponsorship Rules for the configured Tenant through the real Admin API; use the Admin API for other Sponsorship Rules.
 On a chain without the demo ERC-20 it needs `SPONSOR_ALLOWLIST`, the tenant's contract addresses: the
 wallet-api sponsors nothing, wallet management included, for a tenant with an empty allowlist.
 The same chain-adoption/code gates apply to an added chain. A new profile is not proof of readiness.
@@ -177,7 +177,7 @@ version. Do not recut or edit a release; changed Solidity requires a new committ
 Start with **Base Sepolia**, validate it end to end, then repeat on **Ethereum Sepolia** with the
 same release, deployer and admin. Keep the old service configuration intact until cutover.
 
-Provide the public ROLE_ADMIN address and the class's canonical deployer key (from its 1Password item,
+Provide the public ROLE_ADMIN address and the class's Canonical Deployer (from its 1Password item,
 in the shell environment only); the operator, sponsorship signer,
 executor, and existing tenant UUIDs will be needed for the later provisioning stage. Use separate
 local environment files per network (for example `deploy/contracts/base-sepolia.local.env` and
@@ -220,18 +220,18 @@ low-level `deploy:cli core` has no prompt, so with a key it refuses a deviating 
 use the wizard. Runs that sign nothing (`deploy:cli core` without a key, as the Helm deployer Job
 runs it, or `deploy:guided --plan`) print the deviations and go on. A deviation the record already
 lists as confirmed, for the same contract at the same address, is shown but not confirmed again.
-`deploy:cli upgrade` refuses, on a mainnet, any key other than the canonical deployer: the upgrade
+`deploy:cli upgrade` refuses, on a mainnet, any key other than the Canonical Deployer: the upgrade
 target would land at that key's own CREATE3 address. On a testnet it records the deviation.
-On every non-local chain the paymaster `ROLE_ADMIN` must not be a deployer key (the signer or a class
-deployer).
+On every non-local chain the paymaster `ROLE_ADMIN` must not be a deployer key (the signer or a Canonical
+Deployer).
 Testnet deviations are shown in the plan and recorded; the usual confirmation is the only gate.
 
 A self-hosted install that serves one chain alone deploys from its own key with
 `deploy:cli core --self-hosted` (`SELF_HOSTED=true` in the deployer image). The key then stands in for
-the class's canonical deployer for that run: its own CREATE3 addresses are the expected ones, so it
-is not a deviation, and the mainnet canonical deployer need not be configured. Overrides and
+the class's Canonical Deployer for that run: its own CREATE3 addresses are the Deterministic Addresses, so it
+is not a deviation, and the mainnet Canonical Deployer need not be configured. Overrides and
 contracts recorded elsewhere remain deviations, and a mainnet still refuses them. The flag refuses a
-Giano canonical deployer, a local chain, a rehearsal, and every command but `core`.
+Giano Canonical Deployer, a devnet, a Rehearsal, and every command but `core`.
 
 Missing public-chain prerequisites require investigation or the upstream deployment procedure;
 never use anvil impersonation, `setCode`, or local installation commands on either network.
@@ -251,7 +251,7 @@ deviations are unchanged) after confirmation, and checkpoints
 `packages/contracts/deployments/<chainId>.json` after each completed contract. After deployment it
 checks every contract's code against the release fingerprints and the factory/proxy configuration
 again, then runs `gen:addresses`. The record holds the network class, the signer and, per contract,
-its expected address and whether it is deterministic, plus every deviation.
+its Deterministic Address (`expected`) and whether it is deterministic, plus every deviation.
 
 Review and commit the chain record and regenerated `packages/contracts/addresses.ts`. The wizard also
 writes a gitignored, **public-address-only** `deploy/contracts/<chainId>.addresses.env`, including blank
@@ -381,7 +381,7 @@ an announced testnet reset and an account/asset migration coordinated with users
 reinterpret old database addresses as newly deployed wallets. Transfer/recover old test assets before
 retiring the legacy path where needed. Do not duplicate the same chain ID as two GIANO_CHAINS entries.
 
-After both records ship in the contracts package's address registry, build/release the
+After both records ship in giano-contracts' address registry, build/release the
 dependent services and clients from the same tested revision. For the actual deployment update:
 
 - The shared `chains` secret consumed as `GIANO_CHAINS` by wallet-api, bundler and paymaster-admin:
@@ -394,7 +394,7 @@ dependent services and clients from the same tested revision. For the actual dep
 - Infrastructure explicit inputs, including `infra/iac/ecs_services.tf`'s faucet `factory_address`
   and `ecs_tasks_oneshot.tf`'s `paymaster_address`; old values in
   `deploy/infrastructure.aws.env.example` are legacy examples, not evidence of the new deployment.
-- Operator console, dApp/client package versions, sponsorship rules and stored account assumptions.
+- paymaster-admin, dApp/client package versions, sponsorship rules and stored account assumptions.
   Registry fallback is only available after the new deployment records have shipped.
 
 Roll the backend/clients in the maintenance window. `GET /v1/version` must list both chains ready.

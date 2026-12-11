@@ -171,7 +171,7 @@ async function recentRuleIds(): Promise<string[][]> {
 let sends = 0;
 
 /**
- * Opens the wallet for one `eth_sendTransaction` from the dApp. The test dApp has a button for each
+ * Opens the wallet for one `eth_sendTransaction` from the dApp. The dApp Fixture has a button for each
  * fixed call it makes; this adds one for the call given, so the popup opens on a real click. The
  * dApp logs the outcome under `label`.
  */

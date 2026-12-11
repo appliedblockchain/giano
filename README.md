@@ -7,14 +7,14 @@
 
 ## Architecture at a glance
 
-Giano is primarily a hosted, multi-tenant service owned and run by Applied Blockchain: one
-deployment serves many client applications (tenants), each with its own passkey domain (`RP_ID`),
-allowed origins, admin key and paymaster balance. The same versioned artifacts below can also be
+Giano is primarily a Hosted Deployment, owned and run by Applied Blockchain: one
+deployment serves many Tenants, each with its own passkey domain (`RP_ID`),
+allowed origins, admin key and Tenant Balance. The same versioned artifacts below can also be
 deployed on-premise, into a stack the client controls; that path is supported but no client has
 used it yet.
 
-- **Packages** (npm, GitHub Packages): `giano-contracts` (ABIs + address registry), `giano-wallet-core` (provider, passkey smart account, injection seam), `giano-wallet-transport` (popup protocol), `giano-connector` (the thin dApp SDK).
-- **Services** (Docker images, GHCR): `giano-wallet-api` (Fastify + Postgres: WebAuthn ceremonies, sessions, policied userop relay), `giano-wallet-web` (the dedicated wallet origin — passkey ceremonies + consent UI), `giano-bundler` (Giano's own ERC-4337 submission service — estimates, simulates and submits each user operation as its own `handleOps` transaction; see `services/bundler/README.md`), `giano-devnet`, `giano-contracts-deployer`.
+- **Packages** (npm, GitHub Packages): `giano-contracts` (ABIs + address registry), `giano-wallet-core` (provider, passkey smart account, injection seam), `giano-wallet-transport` (the postMessage protocol between a dApp and the Wallet Origin), `giano-connector` (the only package a dApp installs).
+- **Services** (Docker images, GHCR): `giano-wallet-api` (Fastify + Postgres: WebAuthn Ceremonies, Wallet Sessions, the Relay and its Relay Policy), `giano-wallet-web` (the Stock Wallet, the app on each Tenant's Wallet Origin — passkey Ceremonies + Consent Screens), `giano-bundler` (Giano's own ERC-4337 submission service — estimates, simulates and submits each user operation as its own `handleOps` transaction; see `services/bundler/README.md`), `giano-devnet`, `giano-contracts-deployer`.
 
 A dApp integrates only `giano-connector` + a wallet URL; all wallet trust lives on the wallet origin.
 
@@ -28,7 +28,7 @@ A dApp integrates only `giano-connector` + a wallet URL; all wallet trust lives 
   (ABIP-2), and `dhi.io` refuses anonymous pulls. Log in once with a Docker Hub account, which can be free; an
   account created through Google or GitHub sign-in has no password, so use a personal access token
   (Docker Hub → Account settings → Personal access tokens, read-only) as the password.
-- **A GitHub token with `read:packages`** in `~/.npmrc` — only for the example app
+- **A GitHub token with `read:packages`** in `~/.npmrc` — only for custom-example
   (`services/custom-example`). It is its own pnpm workspace, outside the repo's, and installs the
   published `@appliedblockchain/giano-connector` from GitHub Packages, which refuses anonymous reads:
   `//npm.pkg.github.com/:_authToken=<token>` (`gh auth token` works once `gh auth refresh -s read:packages`
@@ -76,10 +76,10 @@ unnecessary.
 | devnet SD (`sd-gateway` in front of `anvil-sd`) | http://rpc-sd.localhost | chain 31339, "Devnet SD (Silent Data)", same contracts at the same addresses. Silent Data's RPC gateway (`services/silent-data-gateway`) sits in front of the node, because only the gateway keeps the private token's balances private: anvil answers every read. The gateway refuses `eth_getStorageAt` and every `anvil_*` method, so Devnet A and B stay plain anvil. The node itself is at http://rpc-sd-node.localhost, for checks only |
 | wallet-api | http://api.localhost | serves every chain; also reached via the wallet-web `/api` proxy |
 | wallet-web | http://wallet.localhost | the wallet origin, serving every chain (open it directly for the Settings view) |
-| paymaster admin | http://paymaster.localhost | operator console: tenant balances, treasury, roles, health; its Platform area manages tenants and platform admins (anvil 0 is bootstrapped as platform admin `admin-console`) |
+| paymaster-admin | http://paymaster.localhost | the Platform Admins' console: Tenant Balances, Treasury, roles, Health; its Platform area manages tenants and platform admins (anvil 0 is bootstrapped as platform admin `admin-console`) |
 
 `*.localhost` hosts resolve to `127.0.0.1` automatically. Point a dApp at
-`http://wallet.localhost` as the wallet URL; the stack already allow-lists the example app's
+`http://wallet.localhost` as the wallet URL; the stack already allow-lists custom-example's
 origin (`http://demo.localhost`) and the test fixture's (`http://app.localhost`).
 
 Tear down with `docker compose --profile portless -f deploy/docker-compose.e2e.yml down`, and
@@ -94,15 +94,15 @@ which — they are not interchangeable:
 
 | | What it is | When to use it |
 | --- | --- | --- |
-| **The example app**<br>`services/custom-example`<br>`http://demo.localhost` | A real UI — Vite + React + Chakra UI: wallet basics, an ERC-20 panel, a gasless-sponsorship panel. | **This is the one to run.** Whenever you want to *use* Giano, show it to someone, or poke at a change by hand. See [Option C](#option-c--the-example-app). |
-| **The demo fixture**<br>`e2e/dapp`<br>`http://app.localhost` | Deliberately barebones: one static HTML page, no framework, stable element ids and nothing else. | Mostly just a Playwright target. The E2E suite starts it itself, so you rarely run it by hand — only to debug a failing test. |
+| **custom-example**<br>`services/custom-example`<br>`http://demo.localhost` | A real UI — Vite + React + Chakra UI: wallet basics, an ERC-20 panel, a gasless-sponsorship panel. | **This is the one to run.** Whenever you want to *use* Giano, show it to someone, or poke at a change by hand. See [Option C](#option-c--custom-example). |
+| **The dApp Fixture**<br>`e2e/dapp`<br>`http://app.localhost` | Deliberately barebones: one static HTML page, no framework, stable element ids and nothing else. | Mostly just a Playwright target. The E2E suite starts it itself, so you rarely run it by hand — only to debug a failing test. |
 
-Each has its own origins, so both can run at once: the example app is `demo.localhost` /
+Each has its own origins, so both can run at once: custom-example is `demo.localhost` /
 `demo-byo.localhost` (ports 4410/4411 behind portless), the fixture `app.localhost` /
 `app-byo.localhost` (4400/4401). The E2E tenants allow-list all four.
 
 ```sh
-pnpm demo:dev                                  # the example app — start here
+pnpm demo:dev                                  # custom-example — start here
 pnpm --filter @appliedblockchain/giano-e2e dapp # the barebones test fixture
 ```
 
@@ -116,14 +116,14 @@ source). The chain starts empty, so deploy the contracts first and pass the fact
 pnpm local:node                   # anvil on :8545 (separate terminal)
 pnpm local:deploy                 # CreateX, EntryPoint, P-256 verifier, factory, paymaster, fixtures
 
-# 2. bring up the API stack, pointing it at the factory (its canonical address, on every chain)
+# 2. bring up the API stack, pointing it at the factory (its Deterministic Address, on every chain)
 FACTORY_ADDRESS=$(pnpm -s --filter @appliedblockchain/giano-contracts deploy:cli addresses | awk '/factory /{print $2}') \
   docker compose -f deploy/docker-compose.dev.yml up --build
 ```
 
 Swagger UI is available at the wallet-api's `/docs` outside production.
 
-### Option C — the example app
+### Option C — custom-example
 
 **`services/custom-example` is the app to run when you want to see Giano working.** It is a
 Vite + React + Chakra UI dApp with a real UI, and it demonstrates the thin two-origin
@@ -172,7 +172,7 @@ pnpm build && pnpm typecheck
 
 # package unit tests (no Docker)
 pnpm --filter @appliedblockchain/giano-wallet-core test        # signing, fee precedence
-pnpm --filter @appliedblockchain/giano-wallet-transport test   # popup protocol, origin pinning
+pnpm --filter @appliedblockchain/giano-wallet-transport test   # postMessage protocol, origin pinning
 
 # wallet-api integration tests (spins up Postgres via testcontainers — needs Docker)
 pnpm --filter @appliedblockchain/giano-wallet-api test
@@ -191,12 +191,12 @@ pnpm --filter @appliedblockchain/giano-e2e test
 `pnpm test` registers the portless routes and starts the dApp/wallet fixtures itself (Playwright
 `globalSetup`), so the compose stack above is the only prerequisite.
 
-The dApp the suite drives is the barebones `e2e/dapp` fixture, not the example app — that is what
+The dApp the suite drives is the barebones `e2e/dapp` fixture, not custom-example — that is what
 the fixture is *for*: one static page with stable element ids and no framework to get in the way.
 
-> **Stop `pnpm demo:*` before running the suite.** The example app and the fixture compete for
-> ports 4400/4401, and Playwright's `reuseExistingServer: true` will silently adopt the example
-> app instead of the fixture — every test then fails on a missing `#connect`.
+> **Stop `pnpm demo:*` before running the suite.** custom-example and the dApp Fixture compete for
+> ports 4400/4401, and Playwright's `reuseExistingServer: true` will silently adopt
+> custom-example instead of the dApp Fixture — every test then fails on a missing `#connect`.
 
 The E2E suite drives the full flow — create wallet, connect, session resume, send a sponsored
 transaction through consent to a receipt, reject (4001), sign message / typed data, hostile-origin
@@ -359,7 +359,7 @@ the default, and the command palette's
 - `wallet-core/provider-injection` — the seam between the provider and its backend;
   `createWalletApiInjection` binds it to `giano-wallet-api`.
 
-**dApp SDK** (`packages/connector` + `packages/wallet-transport`)
+**connector** (`packages/connector` + `packages/wallet-transport`)
 
 - `thin/create-giano-wallet-provider.ts` — `createGianoWalletProvider`, the only provider a dApp
   needs; reads are answered locally, wallet actions go over the popup transport.

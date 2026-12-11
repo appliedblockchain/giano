@@ -13,7 +13,7 @@ server {
     # Cache-Control to these instead of replacing them.
     add_header_inherit merge;
 
-    # An operator console has no business being framed, and nothing here is meant to be embedded.
+    # paymaster-admin has no business being framed, and nothing here is meant to be embedded.
     add_header X-Frame-Options "DENY" always;
     # 'unsafe-inline' for styles is Emotion's runtime style injection, which Chakra is built on.
     # Everything else is self-hosted — no external fonts, no CDN — so this console works unchanged
