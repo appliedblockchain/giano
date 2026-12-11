@@ -172,7 +172,7 @@ one summary check that fails when any of its jobs fails.
 - **THEN** every security check runs on it and reports the same check names as on a PR into `main`
 
 ### Requirement: A weekly scan re-checks published state
-A scheduled workflow SHALL run at least once a week. It SHALL re-run the dependency audit on both workspaces, scan the
+A scheduled workflow SHALL run at least once a week. It SHALL re-run the dependency audit on every workspace, scan the
 latest published image of each repository image, list register entries that expire within 14 days, and report
 dismissed CodeQL alerts without a register entry. It SHALL report its result in one tracking issue.
 

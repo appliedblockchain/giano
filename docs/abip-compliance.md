@@ -67,7 +67,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
   and 3; the transitive and high cases were added to ABIP-6 on 2026-12-01, PR #378). The entry carries a comment with
   the advisory and the removal date, and the PR description gives the reason. List every active exclusion in the table
   above, and remove it once the version has aged past the window.
-- **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
+- **Lockfiles.** Every workspace lockfile is committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
 - **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in every workspace. ABIP-6
@@ -84,8 +84,8 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 
 `scripts/check-release-age.mjs` runs in CI (`ci.yml`, job "Release-age policy (ABIP-6)"). It fails on any of the
 following:
-- either workspace with `minimumReleaseAge` below 10080, or unset;
-- an exclusion that is not one exact version, other than `@appliedblockchain/*`;
+- any workspace with `minimumReleaseAge` below 10080, or unset;
+- an exclusion that is not one exact version, other than `@appliedblockchain/*` in `services/custom-example`;
 - a `pnpm install` without `--frozen-lockfile` in a workflow or a Dockerfile, except `pnpm install --lockfile-only`
   chained after `changeset version` in `release.yml` (deviation below);
 - with `--registry`, which CI passes: an excluded version older than the window, or one that does not exist.

@@ -117,7 +117,7 @@ gitleaks:
 
 pnpm:
 - A setting that hides advisories (`auditConfig`, `auditLevel`, `ignore`, …) in `pnpm-workspace.yaml`, `.npmrc` or
-  `package.json` of either workspace, and a backslash escape in `pnpm-workspace.yaml`, which could hide such a setting.
+  `package.json` of any workspace, and a backslash escape in `pnpm-workspace.yaml`, which could hide such a setting.
 
 Trivy reports:
 - A report in which Trivy detected no OS, or no OS package result. Trivy then scans no OS package, and the report would
