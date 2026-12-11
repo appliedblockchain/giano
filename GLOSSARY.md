@@ -43,6 +43,10 @@ _Avoid_: Embedded mode (the retired 0.x model, where the dApp was the wallet)
 The dedicated web origin of one Tenant. Every passkey prompt, signature, consent and Wallet Management action happens there. A dApp opens it in a popup. Wallet Management, invite links and pairing links can also open it as a page of its own.
 _Avoid_: Wallet domain, Wallet (too vague)
 
+**Wallet Origin app**:
+The web app served on a Tenant's Wallet Origin: the Stock Wallet or a BYO Wallet. It runs the Ceremonies, the Consent Screen and Wallet Management, and is built with wallet-kit.
+_Avoid_: Wallet UI, Wallet frontend
+
 ### Packages
 
 **connector**:
