@@ -2,11 +2,12 @@
 
 ## ADDED Requirements
 
-### Requirement: HSM-held keys have a rotation runbook without downtime
-The repository SHALL hold a runbook to rotate the KMS sponsorship signer and the KMS bundler executor keys with no
-downtime. Sponsorship signer: register the new address on every paymaster, switch wallet-api, then remove the old
-address. Executor: fund the new address on every chain, switch the bundler, then drain the old address. A switch
-SHALL change the configured key ARN and SHALL NOT move a KMS alias.
+### Requirement: HSM-held keys have a rotation runbook
+The repository SHALL hold a runbook to rotate the KMS sponsorship signer, with no downtime, and the KMS bundler
+executor keys, with one short, planned bundler interruption that the runbook states. Sponsorship signer: register the
+new address on every paymaster, switch wallet-api, then remove the old address. Executor: fund the new address on
+every chain, switch the bundler, then drain the old address. A switch SHALL change the configured key ARN and SHALL
+NOT move a KMS alias.
 
 #### Scenario: Sponsorship signer rotated
 - **WHEN** an operator follows the runbook to replace the sponsorship signer's KMS key
@@ -16,8 +17,14 @@ SHALL change the configured key ARN and SHALL NOT move a KMS alias.
 
 #### Scenario: Executor key rotated
 - **WHEN** an operator follows the runbook to replace a bundler executor's KMS key
-- **THEN** the new address is funded on every chain before the bundler switches to it, and the old address is drained
-  only after its pending transactions are mined
+- **THEN** the new address is funded on every chain before the bundler switches to it, the runbook states that the
+  switch stops the bundler for as long as an ordinary bundler deploy, and the old address is drained only after its
+  pending transactions are mined
+
+#### Scenario: Executor rotation interruption
+- **WHEN** the bundler restarts with the new executor key ARN
+- **THEN** the interruption is the same as an ordinary bundler deploy (one task, stopped before its replacement
+  starts), and the runbook says that a handover with no interruption waits for G14 (two bundler tasks on shared keys)
 
 #### Scenario: Switch by key ARN
 - **WHEN** an operator switches a service to a new KMS key
