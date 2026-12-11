@@ -1212,6 +1212,132 @@ describe("transactions & user operations", () => {
 		expect(hash).toBe(`0x${"ab".repeat(32)}`);
 	});
 
+	describe("wallet_sendCalls", () => {
+		const TOKEN = "0x1111111111111111111111111111111111111111" as Address;
+		const ESCROW = "0x2222222222222222222222222222222222222222" as Address;
+		const batch = (
+			from: string,
+			overrides: Record<string, unknown> = {},
+		): never =>
+			[
+				{
+					version: "2.0.0",
+					chainId: toHex(TEST_CHAIN_ID),
+					from,
+					atomicRequired: true,
+					calls: [
+						{ to: TOKEN, data: "0x095ea7b3" },
+						{ to: ESCROW, value: "0x5", data: "0xabcdef01" },
+					],
+					...overrides,
+				},
+			] as never;
+
+		it("submits a two-call batch as one executeBatch operation, signed once, and answers its hash as the id", async () => {
+			const userOpHash = `0x${"ab".repeat(32)}` as Hex;
+			const submitUserOperation = vi.fn(async () => userOpHash);
+			const { provider } = buildProvider(mock.authenticator, {
+				injection: createMockInjection(mock.authenticator, {
+					submitUserOperation,
+				}),
+			});
+			const sender = await connect(provider);
+			const account = provider.getSmartAccount();
+			if (!account) throw new Error("not connected");
+			const sign = vi.spyOn(account, "signUserOperation");
+			const prompts = countPasskeyPrompts(mock.authenticator);
+
+			const response = await provider.request({
+				method: "wallet_sendCalls",
+				params: batch(sender),
+			});
+
+			expect(response).toEqual({ id: userOpHash });
+			// One operation, one signature, one passkey prompt.
+			expect(submitUserOperation).toHaveBeenCalledOnce();
+			expect(sign).toHaveBeenCalledOnce();
+			expect(prompts.count).toBe(1);
+			const [[operation, chainId]] = submitUserOperation.mock
+				.calls as unknown as [[{ callData: Hex; signature: Hex }, number]];
+			expect(chainId).toBe(TEST_CHAIN_ID);
+			expect(operation.signature).toBe(await sign.mock.results[0].value);
+			// Both calls, in the order given, in the account's own batch call.
+			expect(
+				decodeFunctionData({
+					abi: gianoSmartWalletAbi,
+					data: operation.callData,
+				}),
+			).toEqual({
+				functionName: "executeBatch",
+				args: [
+					[
+						{ target: TOKEN, value: 0n, data: "0x095ea7b3" },
+						{ target: ESCROW, value: 5n, data: "0xabcdef01" },
+					],
+				],
+			});
+		});
+
+		it("sends the same batch through the bundler when the injection does not submit", async () => {
+			const { provider, sentUserOps } = buildProvider(mock.authenticator);
+			const sender = await connect(provider);
+			const response = await provider.request({
+				method: "wallet_sendCalls",
+				params: batch(sender, { from: undefined }),
+			});
+			expect(response).toEqual({ id: `0x${"11".repeat(32)}` });
+			expect(sentUserOps).toHaveLength(1);
+			expect(sentUserOps[0]).toMatchObject({
+				calls: [
+					{ to: TOKEN, value: 0n, data: "0x095ea7b3" },
+					{ to: ESCROW, value: 5n, data: "0xabcdef01" },
+				],
+			});
+		});
+
+		it("needs a connection, and refuses a bad request before it prepares or signs anything", async () => {
+			const submitUserOperation = vi.fn(
+				async () => `0x${"ab".repeat(32)}` as Hex,
+			);
+			const { provider } = buildProvider(mock.authenticator, {
+				injection: createMockInjection(mock.authenticator, {
+					submitUserOperation,
+				}),
+			});
+			await expect(
+				provider.request({
+					method: "wallet_sendCalls",
+					params: batch(WALLET_ADDRESS),
+				}),
+			).rejects.toThrow(/not connected/);
+
+			const sender = await connect(provider);
+			const prompts = countPasskeyPrompts(mock.authenticator);
+			await expect(
+				provider.request({
+					method: "wallet_sendCalls",
+					params: batch(sender, { chainId: "0x1" }),
+				}),
+			).rejects.toMatchObject({ code: 5710 });
+			await expect(
+				provider.request({
+					method: "wallet_sendCalls",
+					params: batch("0x3333333333333333333333333333333333333333"),
+				}),
+			).rejects.toMatchObject({ code: 4100 });
+			await expect(
+				provider.request({
+					method: "wallet_sendCalls",
+					params: batch(sender, {
+						capabilities: { paymasterService: { url: "https://pm.example" } },
+					}),
+				}),
+			).rejects.toMatchObject({ code: 5700 });
+			expect(submitUserOperation).not.toHaveBeenCalled();
+			expect(prompts.count).toBe(0);
+		});
+	});
+
 	it("eth_prepareUserOperation returns a prepared op with resolved fees", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);
