@@ -5,9 +5,9 @@ import {
 	invalidParams,
 	originNotAllowed,
 	popupBlocked as popupBlockedError,
+	refusedThenClosed,
 	selfPaidNoFunds,
 	unsupportedChain,
-	refusedThenClosed,
 	userRejected,
 } from "../lib/expected-errors";
 import type { Address, Hex } from "../lib/format";
@@ -223,7 +223,8 @@ export function FailureLabCard() {
 		run(
 			{
 				section: "failure-lab",
-				label: "Call an unlisted contract, sponsored (4001 or popup closed expected)",
+				label:
+					"Call an unlisted contract, sponsored (4001 or popup closed expected)",
 				method: "eth_sendTransaction",
 				params: [{ to: UNLISTED, value: "0x0", data: TRANSFER_SELECTOR }],
 				chainId: selected.chainId,
