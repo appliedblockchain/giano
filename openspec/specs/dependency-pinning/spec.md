@@ -10,7 +10,8 @@ shipped, and no upgrade happens without a human editing a version. This is the r
 ### Requirement: Every declared dependency is an exact version
 Every entry in `dependencies`, `devDependencies` and `optionalDependencies` SHALL be an exact version (`MAJOR.MINOR.PATCH`,
 with an optional pre-release suffix). This applies to every `package.json` in the repository: the root, `packages/*`,
-`services/*` (including the separate `services/custom-example` workspace) and `e2e`.
+`services/*` (including the separate `services/custom-example` and `services/silent-data-gateway` workspaces) and
+`e2e`.
 
 The following SHALL NOT appear:
 - range operators (`^`, `~`, `>=`, `<=`, `>`, `<`, `*`, `x`);
@@ -47,8 +48,8 @@ libraries too, every field other than `peerDependencies` SHALL be exact.
 - **THEN** the check fails
 
 ### Requirement: Override values are exact
-Every value in the `overrides` map of both `pnpm-workspace.yaml` files SHALL be an exact version. This covers the root
-workspace and `services/custom-example`. An override's selector key MAY keep the version range that scopes which
+Every value in the `overrides` map of every `pnpm-workspace.yaml` file SHALL be an exact version. This covers the root
+workspace, `services/custom-example` and `services/silent-data-gateway`. An override's selector key MAY keep the version range that scopes which
 resolutions it replaces, such as `"undici@>=5.0.0 <6.28.0"`.
 
 #### Scenario: Security floor pinned

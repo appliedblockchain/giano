@@ -86,8 +86,8 @@ CI artifacts, also when the check fails.
 - **THEN** the check fails and names the entry that matches no finding
 
 ### Requirement: Dependency audit fails on high or critical advisories
-On every pull request, the dependency audit SHALL check the lockfile of each pnpm workspace (the root and
-`services/custom-example`) against the current advisory database. It SHALL fail on a high or critical advisory that is
+On every pull request, the dependency audit SHALL check the lockfile of each pnpm workspace (the root,
+`services/custom-example` and `services/silent-data-gateway`) against the current advisory database. It SHALL fail on a high or critical advisory that is
 not in the register for that workspace. It SHALL fail when it cannot obtain the audit result.
 
 #### Scenario: New high advisory

@@ -47,6 +47,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 |-----------|---------------------|-------------------|
 | root (`pnpm-workspace.yaml`) | 10080 (7 days) | `cross-spawn@7.1.2` (GHSA-ghv9-86vm-4v8m, transitive; remove on 2026-12-06) |
 | `services/custom-example` | 10080 (7 days) | `@appliedblockchain/*` (deviation, below) |
+| `services/silent-data-gateway` | 10080 (7 days) | none |
 
 - **No exemption by name or scope for third-party packages.** The blanket entries `postcss` and
   `baseline-browser-mapping` were removed.
@@ -108,7 +109,7 @@ review date. The `dependency-freshness` capability in OpenSpec sets the rule.
 ## ABIP-7: Pin Exact Dependency Versions (adopted)
 
 Every manifest in the repository is in scope: the root, `packages/*`, `services/*` (including the separate
-`services/custom-example` workspace) and `e2e`, 14 in all. The repository-level contract is the `dependency-pinning`
+`services/custom-example` and `services/silent-data-gateway` workspaces) and `e2e`, 14 in all. The repository-level contract is the `dependency-pinning`
 capability in OpenSpec.
 
 - **Exact versions.** Every `dependencies`, `devDependencies` and `optionalDependencies` entry is an exact version.
@@ -117,7 +118,7 @@ capability in OpenSpec.
   `publishConfig`) keep semver ranges on their `peerDependencies`, for example `viem ^2.31.0` and `react >=18`, so
   integrators choose those versions themselves. That is ABIP-7's exemption, and the only one used. Every other field
   in those libraries is exact.
-- **Overrides.** The security floors in both `pnpm-workspace.yaml` files have exact values. Their selector keys keep
+- **Overrides.** The security floors in every `pnpm-workspace.yaml` file have exact values. Their selector keys keep
   the range that scopes which resolutions they replace, for example `"ws@>=8.0.0 <8.21.0": "8.21.0"`.
 - **How the pins were chosen.** Each range was replaced with the version its lockfile already resolved, and each
   override value with the version it already resolved to (or its floor, for an override nothing currently matches).
