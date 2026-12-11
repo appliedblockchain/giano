@@ -7,11 +7,11 @@ Defines how the Giano wallet client (wallet-core's wallet-api injection, wallet-
 ## Requirements
 
 ### Requirement: The session is a bearer token kept on the wallet origin
-The wallet client SHALL send the session only as an `Authorization: Bearer` header to the configured wallet-api URL. It SHALL NOT send credentialed cross-origin requests. The stock wallet SHALL persist the token in the wallet origin's `localStorage`, so it survives a reload. It SHALL remove the token from storage whenever the session ends: on sign-out, on sign-out everywhere, and when wallet-api refuses it.
+The wallet client SHALL send the session only as an `Authorization: Bearer` header to the configured wallet-api URL. It SHALL NOT send credentialed cross-origin requests. The Stock Wallet SHALL persist the token in the wallet origin's `localStorage`, so it survives a reload. It SHALL remove the token from storage whenever the session ends: on sign-out, on sign-out everywhere, and when wallet-api refuses it.
 
 #### Scenario: Reload keeps the session
 - **WHEN** a signed-in user reloads the wallet within the session's idle window
-- **THEN** the wallet restores the account without a passkey prompt
+- **THEN** the wallet restores the account without a new Ceremony
 
 #### Scenario: No credentialed requests
 - **WHEN** the wallet calls wallet-api from a different origin
@@ -26,7 +26,7 @@ The client SHALL send the session token to wallet-api and nowhere else. When wal
 A `401` from a service that is not wallet-api's, a `401` to a request that carried no session or a token a new sign-in has since replaced, and any other status, SHALL NOT end the session.
 
 #### Scenario: Idle session during sponsorship
-- **WHEN** a session has gone idle and the wallet asks the paymaster service to sponsor an operation
+- **WHEN** a session has gone idle and the wallet asks the Sponsorship Service to sponsor an operation
 - **THEN** the call rejects with the session-ended error, the stored token is gone, and the next request needing a session asks the user to sign in
 
 #### Scenario: Other errors keep the session

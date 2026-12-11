@@ -59,7 +59,7 @@ Platform-admin API keys are bearer tokens, not private keys. They SHALL be liste
 - **THEN** they find two entries, mainnet and testnet, each marked out of ABIP-8 scope and kept in 1Password
 
 #### Scenario: Deployer leak impact stated
-- **WHEN** a reader looks up what a leaked canonical deployer key allows
+- **WHEN** a reader looks up what a leaked Canonical Deployer allows
 - **THEN** the inventory says that it can take over every user's wallet address on chains of its class not yet
   adopted, and that replacing the key changes the wallet addresses of every chain adopted afterwards
 
@@ -91,7 +91,7 @@ The runbook SHALL link ABIP-8 rather than restate it.
 No repository tool, script, compose file, Helm chart or document SHALL require or instruct a developer or a client
 operator to hold an in-scope private key. The canonical deployer keys are out of scope and are held by the
 development team. The development team SHALL NOT have read access to the prd secret vault. The documented deployment
-paths SHALL NOT put a canonical deployer key in a client's Kubernetes secret or `.env` file. These are the Helm
+paths SHALL NOT put a Canonical Deployer in a client's Kubernetes secret or `.env` file. These are the Helm
 `deployer` job, `deploy/docker-compose.*.yml` and the `deploy/contracts` workflows.
 
 #### Scenario: Helm install against an adopted chain
@@ -117,7 +117,7 @@ DevOps from a ceremony, and is never exported.
 ### Requirement: Key-handling instructions point to the ceremony
 Every document that tells a reader to set an in-scope key on a command line, in an env file or in a shell SHALL be
 rewritten. It SHALL either name the ceremony and the secret store as the only source of the key, or limit itself to
-local and testnet use. Instructions for a canonical deployer key SHALL name its 1Password item as the only source, and
+local and testnet use. Instructions for a Canonical Deployer SHALL name its 1Password item as the only source, and
 SHALL load the key into the environment of the deploying shell only. They SHALL never write it to a file in the
 repository or to a client's configuration. The documents are:
 - `specs/INFRASTRUCTURE.md` (§13.1 and the runbook);
@@ -147,7 +147,7 @@ from a common seed. `docs/key-ceremony.md` SHALL name the 1Password item that ho
 - **THEN** the PR names the 1Password item that holds the matching key, and the two classes' addresses differ
 
 ### Requirement: Deploy tooling never persists a deployer key
-The deploy tooling SHALL read a canonical deployer key only from the environment at run time. It SHALL never save the
+The deploy tooling SHALL read a Canonical Deployer only from the environment at run time. It SHALL never save the
 key, print it, or write it to a deployment record or any other file.
 
 #### Scenario: Deployment output

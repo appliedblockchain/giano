@@ -35,7 +35,7 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
 - **Challenges are single-use and tenant-bound**, consumed atomically (`UPDATE … WHERE
   consumed_at IS NULL AND expires_at > now() RETURNING *`), so replay loses even under
   concurrency — and a challenge issued for one tenant cannot be redeemed on another.
-- **The EntryPoint is never taken from a request.** The relay computes the userop hash itself
+- **The EntryPoint is never taken from a request.** The Relay computes the User Operation hash itself
   against the configured EntryPoint/chain and submits only to the configured bundler.
 - **Every relayed op passes a policy pipeline** (see [Relay policy](#relay-policy)) — sender
   must match the session credential's wallet, gas/fee caps, target and paymaster allowlists —
@@ -77,7 +77,7 @@ which decides whether a tenant pays.
 | `priority-fee-cap` | Tenant and user cost: a tip far above the chain's market, paid to the bundler |
 | `target-allowlist` | Tenant: its users calling contracts it did not choose. Decoded from `execute`/`executeBatch`; undecodable calldata is refused when a list is set |
 | `paymaster-allowlist` | Tenant and operator: an operation paid by a paymaster the tenant did not choose |
-| `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the paymaster signature already binds the tenant) |
+| `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the Sponsorship Approval already binds the tenant) |
 
 **Not checked: `factory` / `factoryData`.** A mismatched factory can do nothing an attacker gains
 from. `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode` that
@@ -178,9 +178,9 @@ Swagger UI at `/docs` outside production).
 | `POST /v1/bundler/:chainId` | session; per-tenant rate limits | JSON-RPC bundler facade for wallet origins: `eth_sendUserOperation` through the same pipeline as `/v1/userops`, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
 | `POST /v1/rpc/:chainId` | `Origin` → tenant; per-tenant rate limit | JSON-RPC read relay to the chain node (allowlisted `eth_*` reads only) — so a wallet origin needs no node URL and a keyed provider URL never reaches a browser |
 | `GET /v1/userops/:hash` | session (tenant-scoped) | relay log/status incl. policy audit |
-| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (thin-SDK receipt waiting); `null` for an op this deployment did not relay |
+| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (the connector's receipt waiting); `null` for an op this deployment did not relay |
 | `GET /.well-known/webauthn` | `Host` → tenant | that tenant's Related Origin Requests document |
-| `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's ROR origins |
+| `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's Related Origins |
 | `GET/PUT/PATCH /v1/admin/sponsorship` | tenant admin key | the tenant's sponsorship settings on one chain (`enabled`, caps, wallet management), versioned: send `If-Match: "<version>"`, a stale one gets `412 version-mismatch`. Its `allowlist` field is deprecated (`specs/INTEGRATION.md` §7.1) |
 | `POST/GET /v1/admin/sponsorship/rules`, `GET/PATCH/DELETE /v1/admin/sponsorship/rules/:id`, `GET /v1/admin/sponsorship/rules/events` | tenant admin key | the contracts the tenant sponsors, one rule each: idempotent create by `clientReference`, optional `expiresAt`, at most `SPONSORSHIP_MAX_RULES_PER_CHAIN` (1000) active per chain, every change recorded |
 | `POST /v1/platform/auth/challenge`, `/verify`, `/logout` | none / platform admin session; any `Origin` refused | platform admin sign-in with a wallet (EIP-4361): a server-issued message, exchanged once for a `gps_` session |

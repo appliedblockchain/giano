@@ -1,7 +1,7 @@
 # platform-console-relay-policy Specification
 
 ## Purpose
-Lets platform admins see and edit each served chain's relay policy, with the source of every field and the chain's problems, through the platform API and the paymaster console.
+Lets platform admins see and edit each served chain's relay policy, with the source of every field and the chain's problems, through the platform API and paymaster-admin.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ Lets platform admins see and edit each served chain's relay policy, with the sou
 - **THEN** the write is refused with 400, saying to send `"any"` or addresses
 
 ### Requirement: The console shows and edits each chain's relay policy
-The paymaster console SHALL have a *Relay policy* tab for platform admins. For each served chain it SHALL show every field's effective value and source, and the chain's problems. A platform admin SHALL be able to edit the stored policy there. An overridden field SHALL be shown with its source and SHALL NOT be editable. Every save SHALL report its outcome on the page and in the browser console.
+paymaster-admin SHALL have a *Relay policy* tab for platform admins. For each served chain it SHALL show every field's effective value and source, and the chain's problems. A platform admin SHALL be able to edit the stored policy there. An overridden field SHALL be shown with its source and SHALL NOT be editable. Every save SHALL report its outcome on the page and in the browser console.
 
 #### Scenario: A save refused by wallet-api
 - **WHEN** a save is refused (validation, version conflict or session ended)

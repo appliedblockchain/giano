@@ -176,8 +176,8 @@ in it needs, or tells anyone to hold, a production key:
   `giano-contracts-deployer` image and the Helm pre-install Job run this way. The chart says never to put the key in a
   client's secret.
 - **Docs.** `packages/contracts/README.md`, `specs/INFRASTRUCTURE.md`, `specs/INTEGRATION.md`,
-  `specs/DEVELOPER-GUIDE.md` and `specs/CHAIN-ADOPTION.md` no longer hand a developer or a client the canonical
-  deployer key. Adoption is a DevOps operation.
+  `specs/DEVELOPER-GUIDE.md` and `specs/CHAIN-ADOPTION.md` no longer hand a developer or a client a Canonical
+  Deployer. Adoption is a DevOps operation.
 - **Production signing** stays in the HSM. wallet-api refuses an in-process sponsorship signer in the `production`
   class, now covered by a test.
 
@@ -239,7 +239,7 @@ DHI digest refresh (below) where one exists; otherwise the finding needs a regis
 
 ### Exceptions
 
-**`giano-devnet` (third-party image, no hardened equivalent).** The local chain is Foundry's `anvil` with a baked
+**`giano-devnet` (third-party image, no hardened equivalent).** The devnet is Foundry's `anvil` with a baked
 state. No Docker Hardened Image of Foundry or anvil exists.
 
 Mitigations:

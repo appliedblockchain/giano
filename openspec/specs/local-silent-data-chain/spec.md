@@ -29,7 +29,7 @@ wallet-api, the bundler, paymaster-admin, both wallets and the demo dApp SHALL r
 - **THEN** the bundler estimates it without a state override, submits it through the gateway, and wallet-api settles it from the receipt
 
 ### Requirement: The Silent Data chain's state comes from the shared generator
-The state of chain 31339 SHALL come from the same generator as the other local chains, with the same pinned anvil. Every local chain SHALL carry the private test token at the same address, and `e2e/devnet/addresses.json` SHALL record that address. The generator SHALL refuse to write a state whose addresses differ from the recorded ones.
+The state of chain 31339 SHALL come from the same generator as the other devnet chains, with the same pinned anvil. Every devnet chain SHALL carry the private test token at the same address, and `e2e/devnet/addresses.json` SHALL record that address. The generator SHALL refuse to write a state whose addresses differ from the recorded ones.
 
 #### Scenario: Identical addresses
 - **WHEN** the generator runs for 31339
@@ -47,7 +47,7 @@ The local stacks SHALL install the sponsorship rules of tenants `stock` and `byo
 - **THEN** the paymaster sponsors the operation, and the tenant's sponsorship balance on 31339 shows the debit
 
 ### Requirement: The BYO wallet fixture serves a list of chains
-The BYO wallet fixture SHALL accept a list of chains, each with an id and a name, and SHALL serve every chain in the list. In a devnet checkout with no chain variables, it SHALL serve every local chain. It SHALL still accept the pair `CHAIN_ID` / `CHAIN_B_ID`, and SHALL refuse to start when both forms are set.
+wallet-byo SHALL accept a list of chains, each with an id and a name, and SHALL serve every chain in the list. In a devnet checkout with no chain variables, it SHALL serve every devnet chain. It SHALL still accept the pair `CHAIN_ID` / `CHAIN_B_ID`, and SHALL refuse to start when both forms are set.
 
 #### Scenario: Three chains
 - **WHEN** the fixture starts with a list of 31337, 31338 and 31339

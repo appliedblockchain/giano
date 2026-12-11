@@ -2,14 +2,14 @@
 
 ## Purpose
 How the contracts tooling deploys Giano to a chain: each chain profile belongs to a network class (mainnet, testnet or
-local) with its own canonical deployer and deterministic CREATE3 addresses, a profile can override an address, every
+local) with its own Canonical Deployer and deterministic CREATE3 addresses, a profile can override an address, every
 deviation from the deterministic route is recorded and, on mainnet, explicitly confirmed, and deployers end the
 deployment holding no authority on the contracts.
 
 ## Requirements
 
 ### Requirement: Each chain profile declares a network class
-Every chain profile SHALL declare its network class: `mainnet` or `testnet`. Local chains (31337, 31338) are the class
+Every chain profile SHALL declare its network class: `mainnet` or `testnet`. Devnet chains (31337, 31338) are the class
 `local` implicitly and have no profile.
 
 #### Scenario: Profile without a class
@@ -22,13 +22,13 @@ Every chain profile SHALL declare its network class: `mainnet` or `testnet`. Loc
 - **THEN** it refuses before reading or signing anything else, naming both classes
 
 ### Requirement: One canonical deployer per network class
-The deploy configuration SHALL name one canonical deployer address per class. The mainnet and testnet deployers SHALL
+The deploy configuration SHALL name one Canonical Deployer address per class. The mainnet and testnet deployers SHALL
 be different addresses whenever both are set; both MAY be unset. While a class's deployer is unset, the deploy tooling SHALL refuse to sign for any chain in
 that class, and SHALL still allow a read-only plan.
 
 #### Scenario: Unset mainnet deployer
 - **WHEN** an operator runs a deployment for a mainnet profile while the mainnet deployer is unset
-- **THEN** the run prints its plan, sends nothing and exits non-zero, saying that the mainnet canonical deployer is
+- **THEN** the run prints its plan, sends nothing and exits non-zero, saying that the mainnet Canonical Deployer is
   not configured
 
 #### Scenario: Same address for both classes
@@ -41,18 +41,18 @@ that class, and SHALL still allow a read-only plan.
   blocker
 
 ### Requirement: Local chains use a fixed local deployer
-Local chains SHALL impersonate a fixed placeholder deployer that never changes. Setting or changing the testnet or
+Devnet chains SHALL impersonate a fixed placeholder deployer that never changes. Setting or changing the testnet or
 mainnet deployer SHALL NOT change any local-chain address.
 
 #### Scenario: Setting a real deployer leaves the devnet alone
 - **WHEN** the testnet or mainnet deployer address is changed
-- **THEN** the local chains' contract addresses and the committed devnet state are unchanged
+- **THEN** the devnet chains' contract addresses and the committed devnet state are unchanged
 
 ### Requirement: Expected addresses are deterministic per class
-For each contract, the expected address on a chain SHALL be the CREATE3 address of the chain's class deployer and the
-contract's fixed label, so every chain in a class shares one set of expected addresses. A deployment run SHALL print,
-for every contract, the expected address, the address it will use, and whether that is a deviation. While the class
-deployer is unset, the expected address SHALL be shown as unresolved and no deviation SHALL be derived from it.
+For each contract, the Deterministic Address on a chain SHALL be the CREATE3 address of the chain's Canonical Deployer and the
+contract's fixed label, so every chain in a class shares one set of Deterministic Addresses. A deployment run SHALL print,
+for every contract, the Deterministic Address, the address it will use, and whether that is a deviation. While the Canonical
+Deployer is unset, the Deterministic Address SHALL be shown as unresolved and no deviation SHALL be derived from it.
 
 #### Scenario: Default mainnet plan
 - **WHEN** an operator plans a deployment for a mainnet profile with no overrides
@@ -61,26 +61,26 @@ deployer is unset, the expected address SHALL be shown as unresolved and no devi
 
 ### Requirement: Canonical upgrade targets are deterministic
 An implementation the chain was upgraded to, which its deployment record lists among its upgrade targets at the
-CREATE3 address of the class deployer and the target's versioned label (`giano.paymaster.impl@v3`), SHALL have that
-address as its expected address. It is where every chain of the class has that upgrade: it SHALL be deterministic, not
+CREATE3 address of the Canonical Deployer and the target's versioned label (`giano.paymaster.impl@v3`), SHALL have that
+address as its Deterministic Address. It is where every chain of the class has that upgrade: it SHALL be deterministic, not
 a deviation, whatever release it holds.
 
 #### Scenario: Plan after a canonical paymaster upgrade
-- **WHEN** a chain's paymaster was upgraded by the class deployer, and its record lists the paymaster implementation
-  at the CREATE3 address of the class deployer and the versioned label
+- **WHEN** a chain's paymaster was upgraded by the Canonical Deployer, and its record lists the paymaster implementation
+  at the CREATE3 address of the Canonical Deployer and the versioned label
 - **THEN** the plan expects the paymaster implementation at that address, marks it deterministic, reports no
   deviation for it, and does not refuse it for holding a release other than the selected one
 
 ### Requirement: A run resolves the address it uses from the profile and the record first
 The address a run uses for a contract SHALL be, in order: the profile's override; the address the chain's deployment
-record lists; the expected address when it already holds code; otherwise the CREATE3 address of the signing key. A
-run without a signing key SHALL use the expected address only when neither an override nor a recorded address applies.
+record lists; the Deterministic Address when it already holds code; otherwise the CREATE3 address of the signing key. A
+run without a signing key SHALL use the Deterministic Address only when neither an override nor a recorded address applies.
 
 #### Scenario: Keyless verification of a recorded non-canonical deployment
 - **WHEN** a run without a signing key verifies a chain whose record lists a contract at an address other than the
-  expected one (deployed by another key, or confirmed as a deviation)
+  Deterministic Address (deployed by another key, or confirmed as a deviation)
 - **THEN** it verifies the contract at the recorded address, reports it as a deviation, and does not report it
-  missing at the expected address
+  missing at the Deterministic Address
 
 ### Requirement: Profiles can override contract addresses
 A chain profile MAY override the address of the wallet implementation, the factory, the paymaster implementation
@@ -107,20 +107,20 @@ deployment.
 - **THEN** the run refuses before signing, and names the contract and the address
 
 ### Requirement: Mainnet deployment expects the canonical deployer and deterministic addresses
-For a mainnet profile, the deploy tooling SHALL expect a signing key whose address is the mainnet canonical deployer,
+For a mainnet profile, the deploy tooling SHALL expect a signing key whose address is the mainnet Canonical Deployer,
 and deterministic addresses for every contract. Any of the following is a deviation:
 - a contract override;
-- a signing key whose address is not the mainnet canonical deployer;
-- an existing contract found at an address other than the expected one.
+- a signing key whose address is not the mainnet Canonical Deployer;
+- an existing contract found at an address other than its Deterministic Address.
 
-A key that is not the canonical deployer's SHALL deploy at its own CREATE3 addresses, never at the canonical ones.
+A key that is not the Canonical Deployer's SHALL deploy at its own CREATE3 addresses, never at the canonical ones.
 
 #### Scenario: Canonical mainnet run
-- **WHEN** a mainnet run signs with the mainnet canonical deployer's key and the profile has no overrides
+- **WHEN** a mainnet run signs with the mainnet Canonical Deployer's key and the profile has no overrides
 - **THEN** no deviation is reported, and the usual exact-text deployment confirmation is the only prompt
 
 #### Scenario: Different key on mainnet
-- **WHEN** a mainnet run is given a signing key whose address is not the mainnet canonical deployer
+- **WHEN** a mainnet run is given a signing key whose address is not the mainnet Canonical Deployer
 - **THEN** the run reports a deviation for every contract the key would deploy, showing its addresses beside the
   canonical ones
 
@@ -184,7 +184,7 @@ from `--release`, else the chain profile's `release`, else the latest.
 Each deployment record SHALL hold:
 - the chain id and network class;
 - the signing deployer, or null until a signing run deploys something;
-- per contract: its label, address, expected address, release, the raw code hash, the release fingerprint the code
+- per contract: its label, address, Deterministic Address (`expected`), release, the raw code hash, the release fingerprint the code
   matched, and the deploying transaction when deployed in that run;
 - whether each address is deterministic;
 - every deviation the operator confirmed.
@@ -198,7 +198,7 @@ Records for non-local chains SHALL be committed.
 
 ### Requirement: Deployers hold no authority on deployed contracts
 On every non-local chain, the deploy tooling SHALL refuse a paymaster `ROLE_ADMIN` that is the signing key or a
-configured canonical deployer, and SHALL refuse to adopt an existing paymaster proxy on which either holds
+configured Canonical Deployer, and SHALL refuse to adopt an existing paymaster proxy on which either holds
 `ROLE_ADMIN`.
 
 #### Scenario: Deployer given as role admin
@@ -227,7 +227,7 @@ profile, its record or the command line declares.
 
 ### Requirement: A testnet deployment can be rehearsed on a fork
 The deploy tooling SHALL let an operator rehearse a testnet-class deployment on an anvil fork of a public testnet,
-with a rehearsal deployer standing in for the class's canonical deployer. It SHALL accept a rehearsal deployer only
+with a rehearsal deployer standing in for the class's Canonical Deployer. It SHALL accept a rehearsal deployer only
 when the RPC is an anvil node running a fork, and SHALL refuse one on any other RPC. A rehearsal SHALL NOT write the
 committed deployment records, the address registry or the shipped profiles. Its record, profile copy and address
 output SHALL go to a rehearsal directory that git ignores. Apart from the deployer, a rehearsal SHALL run the same
@@ -304,8 +304,8 @@ proposals.
 ### Requirement: Every core run checks the chain's prerequisites
 Every deployment of the core contracts SHALL refuse to sign unless the chain has CreateX with its upstream runtime
 codehash and the canonical EntryPoint v0.9 runtime. This applies to the guided wizard and the low-level `deploy:cli
-core` alike. Outside local chains, the EntryPoint the paymaster is initialised with SHALL be the canonical EntryPoint
-v0.9. An override of it SHALL be accepted only on a local chain.
+core` alike. Outside devnet chains, the EntryPoint the paymaster is initialised with SHALL be the canonical EntryPoint
+v0.9. An override of it SHALL be accepted only on a devnet.
 
 #### Scenario: Low-level run against foreign CreateX code
 - **WHEN** `deploy:cli core` with a signing key targets a chain where the CreateX address holds code with another

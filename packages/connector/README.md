@@ -111,4 +111,4 @@ integration docs.
 
 | Import | Contents |
 | --- | --- |
-| `.` | thin SDK: `createGianoWalletProvider`, `createGianoConnector`, `giano`, transport errors | 
+| `.` | provider and connector: `createGianoWalletProvider`, `createGianoConnector`, `giano`, transport errors | 
