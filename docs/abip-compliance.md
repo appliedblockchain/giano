@@ -16,7 +16,7 @@ delivered as one stacked PR per ABIP.
 | ABIP-1 | Branch Protection Rules | In progress (`apply-abips`) |
 | ABIP-2 | Docker Hardened Images | Adopted, with one third-party exception (`giano-devnet`, tracked in #165) |
 | ABIP-5 | External resources in AGENTS.md file | Adopted |
-| ABIP-6 | Enforce Minimum Package Age | Adopted: 7 days in both workspaces; one deviation, `@appliedblockchain/*` excluded in the example |
+| ABIP-6 | Enforce Minimum Package Age | Adopted: 7 days in every workspace; one deviation, `@appliedblockchain/*` excluded in the example |
 | ABIP-7 | Pin Exact Dependency Versions | Adopted: every manifest entry and override exact; library peers keep ranges |
 | ABIP-8 | Key Generation Ceremony | Adopted: inventory and runbook in [`key-ceremony.md`](key-ceremony.md); no in-scope key exists yet, and DevOps creates each one by a ceremony when it is first needed |
 
@@ -69,7 +69,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 - **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
-- **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in both workspaces. ABIP-6
+- **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in every workspace. ABIP-6
   requires at least pnpm 10.16, and 10.19 for version-specific exclusions. The pnpm version itself also respects the
   window: pick a release published at least 7 days before the PR that moves the pin.
 
@@ -90,7 +90,7 @@ following:
 - with `--registry`, which CI passes: an excluded version older than the window, or one that does not exist.
 
 The dependency audit runs in CI too (`ci.yml`, job "Dependency audit (pnpm audit)"), on every pull request and in the
-CI run `release.yml` calls. It runs `pnpm audit` on both workspaces and fails on a high or critical advisory that is not
+CI run `release.yml` calls. It runs `pnpm audit` on every workspace and fails on a high or critical advisory that is not
 in the accepted-findings register, [`security/accepted-findings.json`](../security/accepted-findings.json). It also
 fails when the audit cannot run. The register is the only place an advisory left open is accepted: each entry gives the
 reason, one owner and an expiry date, and moderate and low advisories left open are recorded there too
@@ -98,7 +98,7 @@ reason, one owner and an expiry date, and moderate and low advisories left open 
 
 No bot opens version update PRs. Every Monday, the stale-pins run
 ([`.github/workflows/stale-pins.yml`](../.github/workflows/stale-pins.yml), `scripts/check-stale-pins.mjs`) compares
-each exact npm pin in both workspaces, each SHA-pinned action, and the toolchains and tools below with its newest stable
+each exact npm pin in every workspace, each SHA-pinned action, and the toolchains and tools below with its newest stable
 release that is at least 7 days old, and lists every pin behind it in one issue labelled `stale-pins`. Upgrades are
 made by hand, one PR each, so every pin stays exact (ABIP-7) and no version younger than the window is proposed. A pin
 held back on purpose has a row in [`docs/version-deferrals.md`](version-deferrals.md) with a reason, an owner and a

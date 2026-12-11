@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // ABIP-6 minimum package age check (openspec: dependency-security).
 //
-//   node scripts/check-release-age.mjs              check both pnpm workspaces, every workflow and Dockerfile
+//   node scripts/check-release-age.mjs              check every pnpm workspace, workflow and Dockerfile
 //   node scripts/check-release-age.mjs --registry   also fail on an exclusion older than the window (network)
 //
-// Both pnpm workspaces (the root and services/custom-example) must set minimumReleaseAge to at
-// least seven days, and may exclude only exact versions (name@x.y.z) — never a package by name or
-// scope, except our own @appliedblockchain/* scope (a recorded deviation from ABIP-6, see
+// Every pnpm workspace (the root, services/custom-example and services/silent-data-gateway) must
+// set minimumReleaseAge to at least seven days, and may exclude only exact versions (name@x.y.z) —
+// never a package by name or scope, except our own @appliedblockchain/* scope in the example (a
+// recorded deviation from ABIP-6, see
 // docs/abip-compliance.md). Every `pnpm install` in CI or in a Dockerfile must be frozen. No dependencies, and no
 // registry access unless --registry is given, so it runs on fork PRs too.
 
@@ -23,6 +24,7 @@ export const MIN_RELEASE_AGE_MINUTES = 10080;
 export const WORKSPACES = [
 	"pnpm-workspace.yaml",
 	"services/custom-example/pnpm-workspace.yaml",
+	"services/silent-data-gateway/pnpm-workspace.yaml",
 ];
 
 // Deviation from ABIP-6 (docs/abip-compliance.md): our own releases are built and published by

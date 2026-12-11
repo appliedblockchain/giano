@@ -3,7 +3,7 @@
 #
 # Silent Data's RPC gateway in front of the local Devnet SD chain (31339). It runs the published
 # @appliedblockchain/silentdatarollup-custom-rpc package, at the version this package's manifest
-# pins and the repository's lockfile resolves, with no change to its code. start.mjs checks the
+# pins and its own lockfile resolves, with no change to its code. start.mjs checks the
 # environment and handles the stop signals, then loads it. See README.md.
 #
 # Local-only: the infrastructure and e2e stacks build it. .github/workflows/docker.yml does not
@@ -14,11 +14,12 @@
 
 FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
 RUN corepack enable
-WORKDIR /repo
-COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
-COPY services/silent-data-gateway/package.json services/silent-data-gateway/package.json
-# Only this package and its production dependencies, from the lockfile.
-RUN pnpm install --frozen-lockfile --prod --filter @appliedblockchain/giano-silent-data-gateway
+WORKDIR /repo/services/silent-data-gateway
+# This package is its own pnpm workspace (see pnpm-workspace.yaml here): its .npmrc routes the
+# @appliedblockchain scope to npmjs, where the gateway is published, so the install needs no token.
+COPY services/silent-data-gateway/package.json services/silent-data-gateway/pnpm-lock.yaml services/silent-data-gateway/pnpm-workspace.yaml services/silent-data-gateway/.npmrc ./
+# Only the production dependencies, from the lockfile.
+RUN pnpm install --frozen-lockfile --prod
 
 FROM dhi.io/node:26-alpine3.23@sha256:d4b4f027e4dee26945c063042686fe57c522340a1fa5f08f9ab7453954ac22f5
 # The whole tree, so pnpm's symlinks into node_modules/.pnpm stay internally consistent.
