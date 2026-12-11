@@ -126,7 +126,7 @@ Other domains that the browser lets use a Tenant's Passkeys, through the WebAuth
 _Avoid_: ROR origins (the code's name, `ror_origins`; not in prose), Allowed dApp Origins (those can only send requests), Expected Origins (where wallet-api accepts a Ceremony)
 
 **Relay Policy**:
-The limits on the User Operations the Relay accepts: gas and fee caps, allowed targets and paymasters, and a rate limit. Each Served Chain has its own caps and allowlists; deployment variables can override their fields. A Tenant's own policy replaces the chain's values field by field. The rate limit is per Tenant and shared across all chains: a deployment default (`USEROP_RATE_LIMIT_PER_MINUTE`) that a Tenant's policy can override. Platform Admins edit both.
+The limits on the User Operations the Relay accepts: gas and fee caps, allowed targets and paymasters, and a rate limit. Each Served Chain has its own caps and allowlists; deployment variables can override their fields. A Tenant's own policy replaces the chain's values field by field. The rate limit is per Tenant and shared across all chains: a deployment default (`USEROP_RATE_LIMIT_PER_MINUTE`) that a Tenant's policy can override. Platform Admins edit both. The Relay Policy applies only to User Operations sent through wallet-api. A Wallet Origin app that sets its own `bundlerUrl` skips the Relay, and so skips the Relay Policy.
 _Avoid_: Sponsorship policy (paymaster-admin's label for a Tenant's own policy), Policy (too vague)
 
 **Tenant**:
