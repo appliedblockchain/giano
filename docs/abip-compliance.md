@@ -16,7 +16,7 @@ delivered as one stacked PR per ABIP.
 | ABIP-1 | Branch Protection Rules | In progress (`apply-abips`) |
 | ABIP-2 | Docker Hardened Images | Adopted, with one third-party exception (`giano-devnet`, tracked in #165) |
 | ABIP-5 | External resources in AGENTS.md file | Adopted |
-| ABIP-6 | Enforce Minimum Package Age | Adopted: 7 days in both workspaces; one deviation, `@appliedblockchain/*` excluded in the example |
+| ABIP-6 | Enforce Minimum Package Age | Adopted: 7 days in every workspace; one deviation, `@appliedblockchain/*` excluded in the example |
 | ABIP-7 | Pin Exact Dependency Versions | Adopted: every manifest entry and override exact; library peers keep ranges |
 | ABIP-8 | Key Generation Ceremony | Adopted: inventory and runbook in [`key-ceremony.md`](key-ceremony.md); no in-scope key exists yet, and DevOps creates each one by a ceremony when it is first needed |
 
@@ -47,6 +47,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 |-----------|---------------------|-------------------|
 | root (`pnpm-workspace.yaml`) | 10080 (7 days) | `cross-spawn@7.1.2` (GHSA-ghv9-86vm-4v8m, transitive; remove on 2026-12-06) |
 | `services/custom-example` | 10080 (7 days) | `@appliedblockchain/*` (deviation, below) |
+| `services/silent-data-gateway` | 10080 (7 days) | none |
 
 - **No exemption by name or scope for third-party packages.** The blanket entries `postcss` and
   `baseline-browser-mapping` were removed.
@@ -57,8 +58,9 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
     `main`, so the window guards against nothing a third-party package would bring. Without the entry the example,
     which shows what an integrator installs, lags every Giano release by 7 days, and so do the `giano-example` image
     and the e2e suite that install it.
-  - **Bounds.** The checker allows exactly `@appliedblockchain/*`; any other name or scope still fails, as does a
-    single internal package by name. Third-party dependencies of our packages still face the full window.
+  - **Bounds.** The checker allows exactly `@appliedblockchain/*`, and only in `services/custom-example`; any other
+    name or scope still fails, as does a single internal package by name, and so does the scope in any other
+    workspace. Third-party dependencies of our packages still face the full window.
   - **Approval.** Decided by the team on 2026-10-28 (PR #162). It needs the tech lead's sign-off, and it is to be
     raised with the ABIPs owners as an amendment to ABIP-6. Remove the entry if that amendment is rejected.
 - **Exclusions.** For a third-party package, one exact version (`name@x.y.z`) may be excluded when a critical or
@@ -66,10 +68,10 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
   and 3; the transitive and high cases were added to ABIP-6 on 2026-12-01, PR #378). The entry carries a comment with
   the advisory and the removal date, and the PR description gives the reason. List every active exclusion in the table
   above, and remove it once the version has aged past the window.
-- **Lockfiles.** Both lockfiles are committed, and every install in CI and in the Dockerfiles uses
+- **Lockfiles.** Every workspace lockfile is committed, and every install in CI and in the Dockerfiles uses
   `--frozen-lockfile`. pnpm checks every lockfile entry against the policy on a frozen install ("Lockfile passes
   supply-chain policies"), so the window also covers versions that are already locked.
-- **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in both workspaces. ABIP-6
+- **Package manager.** pnpm 12.26.0, pinned through `packageManager` with its sha256 in every workspace. ABIP-6
   requires at least pnpm 10.16, and 10.19 for version-specific exclusions. The pnpm version itself also respects the
   window: pick a release published at least 7 days before the PR that moves the pin.
 
@@ -83,14 +85,14 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 
 `scripts/check-release-age.mjs` runs in CI (`ci.yml`, job "Release-age policy (ABIP-6)"). It fails on any of the
 following:
-- either workspace with `minimumReleaseAge` below 10080, or unset;
-- an exclusion that is not one exact version, other than `@appliedblockchain/*`;
+- any workspace with `minimumReleaseAge` below 10080, or unset;
+- an exclusion that is not one exact version, other than `@appliedblockchain/*` in `services/custom-example`;
 - a `pnpm install` without `--frozen-lockfile` in a workflow or a Dockerfile, except `pnpm install --lockfile-only`
   chained after `changeset version` in `release.yml` (deviation below);
 - with `--registry`, which CI passes: an excluded version older than the window, or one that does not exist.
 
 The dependency audit runs in CI too (`ci.yml`, job "Dependency audit (pnpm audit)"), on every pull request and in the
-CI run `release.yml` calls. It runs `pnpm audit` on both workspaces and fails on a high or critical advisory that is not
+CI run `release.yml` calls. It runs `pnpm audit` on every workspace and fails on a high or critical advisory that is not
 in the accepted-findings register, [`security/accepted-findings.json`](../security/accepted-findings.json). It also
 fails when the audit cannot run. The register is the only place an advisory left open is accepted: each entry gives the
 reason, one owner and an expiry date, and moderate and low advisories left open are recorded there too
@@ -98,7 +100,7 @@ reason, one owner and an expiry date, and moderate and low advisories left open 
 
 No bot opens version update PRs. Every Monday, the stale-pins run
 ([`.github/workflows/stale-pins.yml`](../.github/workflows/stale-pins.yml), `scripts/check-stale-pins.mjs`) compares
-each exact npm pin in both workspaces, each SHA-pinned action, and the toolchains and tools below with its newest stable
+each exact npm pin in every workspace, each SHA-pinned action, and the toolchains and tools below with its newest stable
 release that is at least 7 days old, and lists every pin behind it in one issue labelled `stale-pins`. Upgrades are
 made by hand, one PR each, so every pin stays exact (ABIP-7) and no version younger than the window is proposed. A pin
 held back on purpose has a row in [`docs/version-deferrals.md`](version-deferrals.md) with a reason, an owner and a
@@ -107,7 +109,7 @@ review date. The `dependency-freshness` capability in OpenSpec sets the rule.
 ## ABIP-7: Pin Exact Dependency Versions (adopted)
 
 Every manifest in the repository is in scope: the root, `packages/*`, `services/*` (including the separate
-`services/custom-example` workspace) and `e2e`, 14 in all. The repository-level contract is the `dependency-pinning`
+`services/custom-example` and `services/silent-data-gateway` workspaces) and `e2e`, 14 in all. The repository-level contract is the `dependency-pinning`
 capability in OpenSpec.
 
 - **Exact versions.** Every `dependencies`, `devDependencies` and `optionalDependencies` entry is an exact version.
@@ -116,7 +118,7 @@ capability in OpenSpec.
   `publishConfig`) keep semver ranges on their `peerDependencies`, for example `viem ^2.31.0` and `react >=18`, so
   integrators choose those versions themselves. That is ABIP-7's exemption, and the only one used. Every other field
   in those libraries is exact.
-- **Overrides.** The security floors in both `pnpm-workspace.yaml` files have exact values. Their selector keys keep
+- **Overrides.** The security floors in every `pnpm-workspace.yaml` file have exact values. Their selector keys keep
   the range that scopes which resolutions they replace, for example `"ws@>=8.0.0 <8.21.0": "8.21.0"`.
 - **How the pins were chosen.** Each range was replaced with the version its lockfile already resolved, and each
   override value with the version it already resolved to (or its floor, for an override nothing currently matches).

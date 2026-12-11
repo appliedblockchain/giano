@@ -6,7 +6,7 @@
 // Ported from the toolbox's weekly freshness run (appliedblockchain/toolbox, scripts/repo-checks).
 // Every pin is compared with its latest qualifying release: the newest stable release published at
 // least 7 days ago (ABIP-6). Pins covered:
-//   - exact npm versions in every package.json of both workspaces (not overrides, which are
+//   - exact npm versions in every package.json of every workspace (not overrides, which are
 //     security floors, and not our own workspace packages);
 //   - our own @appliedblockchain/* pins in services/custom-example, against the version of the
 //     package in packages/* (the release this repository publishes; it needs no registry);
@@ -338,7 +338,11 @@ export const TOOLS = [
 	},
 	{
 		name: "pnpm",
-		files: ["package.json", "services/custom-example/package.json"],
+		files: [
+			"package.json",
+			"services/custom-example/package.json",
+			"services/silent-data-gateway/package.json",
+		],
 		pattern: /"packageManager":\s*"pnpm@(\d+\.\d+\.\d+)/,
 		source: { type: "npm", package: "pnpm" },
 	},

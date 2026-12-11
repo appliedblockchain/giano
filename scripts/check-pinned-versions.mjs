@@ -19,6 +19,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const WORKSPACES = [
 	"pnpm-workspace.yaml",
 	"services/custom-example/pnpm-workspace.yaml",
+	"services/silent-data-gateway/pnpm-workspace.yaml",
 ];
 const FIELDS = [
 	"dependencies",
@@ -108,7 +109,7 @@ export function checkOverrides(text, file) {
 		}));
 }
 
-/** Every tracked package.json of both workspaces, outside vendored code. */
+/** Every tracked package.json of every workspace, outside vendored code. */
 export function manifests() {
 	return execFileSync("git", ["ls-files", "package.json", "**/package.json"], {
 		cwd: ROOT,

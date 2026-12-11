@@ -3,6 +3,9 @@ packages:
   # Its own workspace, like an integrator's project: it installs the published connector from GitHub
   # Packages, and in this lockfile that entry would make every install here need a token.
   - "!services/custom-example"
+  # Its own workspace too: Silent Data's gateway comes from npmjs, while this workspace routes the
+  # @appliedblockchain scope to GitHub Packages (see the root .npmrc).
+  - "!services/silent-data-gateway"
   - "packages/*"
   # Committed EntryPoint v0.9 artifacts and Solidity sources, pinned by this repository.
   - "packages/contracts/vendor/account-abstraction"
@@ -35,6 +38,10 @@ overrides:
   # GHSA-gcqx-w48m-w2h4 — RainbowKit pins @vanilla-extract/css 1.20.1, which uses deepmerge 4. No fixed
   # deepmerge release exists; @vanilla-extract/css 1.21.3 replaces deepmerge with deepmerge-ts.
   "@vanilla-extract/css@>=1.0.0 <1.21.3": "1.21.3"
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — @vanilla-extract/css 1.21.3 asks
+  # for css-what 6 and only 8.1.0 is fixed. 8.x is ESM-only; Node 24 require()s it, and RainbowKit only
+  # imports @vanilla-extract/dynamic, so css-what is never loaded at runtime.
+  "css-what@>=2.0.0 <8.1.0": "8.1.0"
   # GHSA-52f5-9888-hmc6, GHSA-ph9p-34f9-6g65 — solc pins tmp 0.0.33; no fixed 0.0.x release.
   "tmp@<0.2.6": "0.2.7"
   # GHSA-vrm6-8vpv-qv8q et al. (11 advisories) — hardhat, hardhat-verify and testcontainers ask for
@@ -99,18 +106,6 @@ overrides:
   "source-map-js@>=1.0.0 <1.2.2": "1.2.2"
   # Critical — ethereum-cryptography (hardhat), create-hash/create-hmac and @coinbase/wallet-sdk.
   "sha.js@>=2.0.0 <2.4.12": "2.4.12"
-  # The Silent Data gateway (services/silent-data-gateway, local stacks only) pins express 4.21.2,
-  # body-parser 1.20.3 and http-proxy-middleware 3.0.5, and express pins path-to-regexp 0.1.12 and
-  # qs 6.13.0. Each entry moves one line to its fixed release. Drop them once a gateway release
-  # depends on fixed versions.
-  # GHSA-27r3-jxmh-p828 (high), GHSA-v422-hmwv-36x6 — 1.20.9 depends on qs ~6.16.0
-  "body-parser@>=1.20.0 <1.20.9": "1.20.9"
-  # GHSA-37ch-88jc-xwx2 (high)
-  "path-to-regexp@<0.1.13": "0.1.13"
-  # GHSA-gcq2-9pq2-cxqm (high), GHSA-64mm-vxmg-q3vj, GHSA-hvp5-3mrg-q5hg (high, fixed in 3.0.11)
-  "http-proxy-middleware@>=3.0.0 <3.0.11": "3.0.11"
-  # GHSA-6pq8-jhm2-2vcw, GHSA-4mjr-xmp4-gh2g, GHSA-q8mj-m7cp-5q26, GHSA-6rw7-vpxm-498p, GHSA-w7fw-mjwx-w883
-  "qs@>=6.7.0 <6.16.1": "6.16.2"
   # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical): cross-spawn 7.0.6 via @changesets/cli -> spawndamnit
   "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
 

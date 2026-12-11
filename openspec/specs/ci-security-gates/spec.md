@@ -86,8 +86,8 @@ CI artifacts, also when the check fails.
 - **THEN** the check fails and names the entry that matches no finding
 
 ### Requirement: Dependency audit fails on high or critical advisories
-On every pull request, the dependency audit SHALL check the lockfile of each pnpm workspace (the root and
-`services/custom-example`) against the current advisory database. It SHALL fail on a high or critical advisory that is
+On every pull request, the dependency audit SHALL check the lockfile of each pnpm workspace (the root,
+`services/custom-example` and `services/silent-data-gateway`) against the current advisory database. It SHALL fail on a high or critical advisory that is
 not in the register for that workspace. It SHALL fail when it cannot obtain the audit result.
 
 #### Scenario: New high advisory
@@ -172,7 +172,7 @@ one summary check that fails when any of its jobs fails.
 - **THEN** every security check runs on it and reports the same check names as on a PR into `main`
 
 ### Requirement: A weekly scan re-checks published state
-A scheduled workflow SHALL run at least once a week. It SHALL re-run the dependency audit on both workspaces, scan the
+A scheduled workflow SHALL run at least once a week. It SHALL re-run the dependency audit on every workspace, scan the
 latest published image of each repository image, list register entries that expire within 14 days, and report
 dismissed CodeQL alerts without a register entry. It SHALL report its result in one tracking issue.
 

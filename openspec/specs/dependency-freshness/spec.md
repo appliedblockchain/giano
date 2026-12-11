@@ -9,8 +9,8 @@ in the open, without automated upgrade PRs.
 
 ### Requirement: Every pin is compared weekly with its latest qualifying release
 Every week, and on demand, a check SHALL compare each pin with its latest qualifying release: the newest stable release
-published at least 7 days earlier (ABIP-6). The pins SHALL include every exact npm version in the manifests of both
-pnpm workspaces, every third-party action pinned to a commit SHA, Node, pnpm, Foundry, and every security tool installed
+published at least 7 days earlier (ABIP-6). The pins SHALL include every exact npm version in the manifests of every
+pnpm workspace, every third-party action pinned to a commit SHA, Node, pnpm, Foundry, and every security tool installed
 outside npm. A pin SHALL count as stale when its latest qualifying release is newer, whatever the size of the update.
 
 #### Scenario: New release older than 7 days
