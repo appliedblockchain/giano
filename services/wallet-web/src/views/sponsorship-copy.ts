@@ -109,9 +109,47 @@ const PAYMASTER_TENANT: Copy = {
 	retryable: false,
 };
 
+/**
+ * What changes when the refusal is about a batch of calls (`wallet_sendCalls`). A batch is one
+ * user operation, sponsored whole or not at all, so one call the application does not cover
+ * refuses them all: the copy says "these calls", and says that one call is enough. Reasons that
+ * do not speak of the transaction itself (the application's balance, an outage) read the same.
+ */
+const BATCH_COPY: Partial<Record<SponsorshipRefusalReason, Partial<Copy>>> = {
+	"sponsorship-disabled": {
+		body: "Fee sponsorship is switched off for this application, so these calls cannot be sent for free.",
+	},
+	"contract-not-allowed": {
+		title: "This app does not cover fees for these calls",
+		body: "One of these calls targets a contract this application has not agreed to sponsor. The calls are sent together, so the application covers none of them.",
+		action:
+			"If you expected this to work, the application’s developers need to allow every contract these calls use.",
+	},
+	"function-not-allowed": {
+		title: "This app does not cover fees for these calls",
+		body: "One of these calls uses a function this application has not agreed to sponsor. The calls are sent together, so the application covers none of them.",
+		action:
+			"If you expected this to work, the application’s developers need to allow every function these calls use.",
+	},
+	"cost-exceeds-cap": {
+		title: "These calls cost too much to be covered",
+		body: "The network fee for these calls together is above the limit this application covers per transaction.",
+	},
+	"not-your-wallet": {
+		title: "These calls are not for your wallet",
+		body: "The request names a different wallet from the one you are signed in with.",
+	},
+	"chain-or-entrypoint-mismatch": {
+		title: "These calls are for a different network",
+		body: "The application asked to send these calls on a network this wallet does not serve.",
+	},
+};
+
 export function refusalCopy(
 	reason: SponsorshipRefusalReason,
 	ruleResults: readonly SponsorshipRuleResult[] = [],
+	/** Whether the request is a batch of two or more calls. */
+	batch = false,
 ): Copy {
 	if (
 		ruleResults.some((rule) => rule.rule === "paymaster-tenant" && !rule.passed)
@@ -119,5 +157,6 @@ export function refusalCopy(
 		return PAYMASTER_TENANT;
 	// An unrecognised reason means the service is ahead of this build. Falling back to the outage
 	// copy is the safe choice: it is the one message that does not make a claim about *why*.
-	return COPY[reason] ?? COPY["temporarily-unavailable"];
+	const copy = COPY[reason] ?? COPY["temporarily-unavailable"];
+	return batch ? { ...copy, ...BATCH_COPY[reason] } : copy;
 }
