@@ -1,6 +1,7 @@
 import {
 	GianoAccountOwnerError,
 	isSessionEndedError,
+	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
 	NOT_AN_OWNER_REASON,
@@ -9,6 +10,17 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import { isPasskeyPromptCancelled } from "./passkey-cancelled";
 import type { WalletRuntime } from "./runtimes";
+
+/**
+ * One call of a 'transaction' request, normalised: `value` is a hex quantity and `data` is hex
+ * bytes, both always present. `to` is absent only for an `eth_sendTransaction` that would create
+ * a contract.
+ */
+export type RequestCall = {
+	to?: `0x${string}`;
+	value: `0x${string}`;
+	data: `0x${string}`;
+};
 
 /** A dApp request awaiting user consent in the popup UI. */
 export type PendingRequest = {
@@ -22,7 +34,15 @@ export type PendingRequest = {
 	 */
 	kind: "connect" | "transaction" | "sign" | "manage" | "invite" | "refusal";
 	method: string;
+	/** The request's parameters, as the application sent them. */
 	params: unknown;
+	/**
+	 * For 'transaction' only: the calls the request makes, in order. One entry for
+	 * `eth_sendTransaction`, every call of the batch for `wallet_sendCalls`. A view renders this
+	 * one shape for both methods: a single transaction is a batch of one. An approved
+	 * `wallet_sendCalls` is submitted with exactly these calls.
+	 */
+	calls?: readonly RequestCall[];
 	dappOrigin: string;
 	/** The chain this session negotiated — named on every consent screen (MC-80, MC-81). */
 	chainId: number;
@@ -187,6 +207,10 @@ export function toRpcError(
 	isWalletApiUrl: (url: string) => boolean = () => false,
 ): TransportRpcError {
 	if (error instanceof TransportRpcError) return error;
+	// A wallet_sendCalls request the provider refused: its EIP-5792 code is the answer.
+	if (error instanceof SendCallsRequestError) {
+		return new TransportRpcError(error.code, error.message);
+	}
 	// G5: the session ended (idle, expired or revoked). 4100, not 4001: the user did not refuse
 	// anything, and the dApp should send them back through connect.
 	if (isSessionRefusal(error, isWalletApiUrl)) {

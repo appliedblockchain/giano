@@ -109,7 +109,12 @@ export type {
 	ConsentDecision,
 	RefusalNotice,
 } from "./requests";
-export { type PendingRequest, type RequestStore, toRpcError } from "./requests";
+export {
+	type PendingRequest,
+	type RequestCall,
+	type RequestStore,
+	toRpcError,
+} from "./requests";
 // ── runtimes (WK-01…WK-05) ──
 export {
 	createWalletRuntimes,

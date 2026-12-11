@@ -1,4 +1,8 @@
-import { SessionEndedError } from "@appliedblockchain/giano-wallet-core";
+import {
+	SEND_CALLS_ERRORS,
+	SendCallsRequestError,
+	SessionEndedError,
+} from "@appliedblockchain/giano-wallet-core";
 import {
 	RPC_ERRORS,
 	TransportRpcError,
@@ -67,6 +71,51 @@ describe("the single-slot consent queue (WK-10)", () => {
 			expect.objectContaining({ kind: "connect" }),
 			null,
 		]);
+	});
+
+	it("carries the calls of a transaction request, and leaves params as the application sent them", async () => {
+		const store = createRequestStore();
+		const single = [{ to: "0x1111111111111111111111111111111111111111" }];
+		const sent = store.requestConsent(
+			input({
+				kind: "transaction",
+				method: "eth_sendTransaction",
+				params: single,
+				calls: [
+					{ to: single[0].to as `0x${string}`, value: "0x0", data: "0x" },
+				],
+			}),
+		);
+		expect(store.current?.params).toBe(single);
+		expect(store.current?.calls).toEqual([
+			{ to: single[0].to, value: "0x0", data: "0x" },
+		]);
+		pendingOf(store).approve();
+		await sent;
+
+		const calls = [
+			{ to: single[0].to as `0x${string}`, value: "0x0", data: "0x095ea7b3" },
+			{ to: single[0].to as `0x${string}`, value: "0x5", data: "0x" },
+		] as const;
+		const batch = [{ version: "2.0.0", chainId: "0x7a69", calls }];
+		const batched = store.requestConsent(
+			input({
+				kind: "transaction",
+				method: "wallet_sendCalls",
+				params: batch,
+				calls,
+			}),
+		);
+		expect(store.current?.params).toBe(batch);
+		expect(store.current?.calls).toEqual(calls);
+		pendingOf(store).approve();
+		await batched;
+
+		// Other kinds carry none.
+		const connect = store.requestConsent(input());
+		expect(store.current?.calls).toBeUndefined();
+		pendingOf(store).approve();
+		await connect;
 	});
 
 	it("maps a rejection to EIP-1193 4001 (WK-09)", async () => {
@@ -142,6 +191,20 @@ describe("toRpcError", () => {
 		expect(
 			toRpcError(Object.assign(new Error("x"), { status: 401 })).code,
 		).toBe(RPC_ERRORS.INTERNAL);
+	});
+
+	it("answers a refused wallet_sendCalls request with its own EIP-5792 code", () => {
+		const error = toRpcError(
+			new SendCallsRequestError(
+				SEND_CALLS_ERRORS.UNSUPPORTED_CHAIN,
+				"wallet_sendCalls: this wallet session is bound to chain 31337, not 1",
+			),
+		);
+		expect(error).toBeInstanceOf(TransportRpcError);
+		expect(error).toMatchObject({
+			code: 5710,
+			message: expect.stringContaining("chain 31337"),
+		});
 	});
 
 	it("passes a TransportRpcError through", () => {

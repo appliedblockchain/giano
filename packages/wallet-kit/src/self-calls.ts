@@ -7,6 +7,7 @@ import { decodeFunctionData, type Hex } from "viem";
  */
 export const OPERATION_METHODS: ReadonlySet<string> = new Set([
 	"eth_sendTransaction",
+	"wallet_sendCalls",
 	"eth_prepareUserOperation",
 	"eth_signUserOperation",
 	"eth_sendSignedUserOperation",
@@ -34,6 +35,7 @@ class Unreadable extends Error {}
  * - `params` is not an array. The provider unpacks any iterable, so a `Set` would carry a
  *   transaction this check never sees.
  * - The transaction, a call or the user operation is missing, null or not an object.
+ * - The `calls` of a wallet_sendCalls request are not an array.
  * - A `to` or `data` is not a primitive string (or absent). A `String` object compares as
  *   "not the account" here but viem still encodes it as the account.
  * - A user operation's callData is not an execute or executeBatch call.
@@ -77,6 +79,14 @@ function operationCalls(method: string, params: unknown): OperationCall[] {
 				carriesCalldata: hasData(transaction.data),
 			},
 		];
+	}
+
+	if (method === "wallet_sendCalls") {
+		// EIP-5792: one request object whose `calls` are the batch. Every call is checked: a
+		// self-call must not hide behind the calls around it.
+		const { calls } = object(params[0]);
+		if (!Array.isArray(calls)) throw new Unreadable();
+		return viemCalls(calls);
 	}
 
 	if (method === "eth_prepareUserOperation") {

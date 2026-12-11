@@ -151,13 +151,20 @@ interface WalletRuntime {
   readonly injection: WalletApiInjection
   /** Whether the account has code on this chain; null when the chain could not be read. */
   isAccountDeployed(address: `0x${string}`): Promise<boolean | null>
-  /** Answered before any approve button or passkey prompt is offered. */
-  checkSponsorship(tx: { to?: `0x${string}`; value?: bigint; data?: `0x${string}` }): Promise<SponsorshipPreflight>
+  /**
+   * Answered before any approve button or passkey prompt is offered. Given the calls of a batch,
+   * it asks once about the one user operation they make — see §6.
+   */
+  checkSponsorship(tx: TransactionRequest | readonly TransactionRequest[]): Promise<SponsorshipPreflight>
   /** What `value` is denominated in on this chain (from the chain config; ETH / 18 by default). */
   readonly nativeCurrency: { symbol: string; decimals: number; name?: string }
   /** A human-readable account of a request — see §3.1. Never rejects. */
-  describeTransaction(tx: { to?: `0x${string}`; value?: bigint | `0x${string}`; data?: `0x${string}` }): Promise<TransactionDescription>
+  describeTransaction(tx: TransactionRequest): Promise<TransactionDescription>
+  /** One description per call of a batch, in order — see §3.1. Never rejects. */
+  describeCalls(calls: readonly TransactionRequest[]): Promise<TransactionDescription[]>
 }
+
+type TransactionRequest = { to?: `0x${string}`; value?: bigint | `0x${string}`; data?: `0x${string}` }
 ```
 
 **Usage:**
@@ -212,6 +219,30 @@ sponsorship pre-flight has answered (§6). Nothing on this path rejects — a ma
 leaves the built-ins with a `mappings-unavailable` warning, a token read that fails leaves an
 unscaled amount with `token-unresolved`.
 
+**Batches.** `describeCalls(calls)` is the same operation for the calls of a batch
+(`wallet_sendCalls`, §4). It resolves to one description per call, in the order given, each exactly
+as `describeTransaction` would describe that call alone. It fetches the tenant's mappings at most
+once for the whole batch and shares the cache with `describeTransaction`. It never rejects: a call
+that cannot be described comes back as `kind: 'unknown'`, and the other calls keep their
+descriptions.
+
+```ts
+const descriptions = await pending.runtime.describeCalls(pending.calls ?? [])
+// descriptions[i] describes pending.calls[i]
+const unknown = descriptions.flatMap((d, i) => (d.kind === 'unknown' ? [i + 1] : []))
+if (unknown.length > 0) warnAboveTheBatch(unknown)   // "cannot explain call 2", before any approve control
+```
+
+What a wallet UI owes the user for a batch, and what the stock wallet does:
+
+- show the number of calls, then each call in order with its own description;
+- show the network, the requesting origin, the sponsorship status and the approve control once;
+- show the total native value when any call carries value;
+- when any call is `unknown`, show the "cannot explain" warning above the batch, naming each
+  unknown call by its position, and show that call's raw data;
+- render no approve control until every description has settled and the pre-flight has answered
+  for the whole batch (§6).
+
 ---
 
 ## 4. The host and consent
@@ -245,7 +276,10 @@ interface PendingRequest {
    *  the others gate a ceremony. */
   kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite'
   method: string
+  /** The request's parameters, as the application sent them. */
   params: unknown
+  /** For 'transaction' only: the calls the request makes, in order — see "Batches" below. */
+  calls?: readonly RequestCall[]
   dappOrigin: string
   chainId: number
   chainName: string           // every consent screen names the chain
@@ -264,6 +298,9 @@ type ConnectOffer =
   | { primary: 'session' }
   | { primary: 'held-passkey'; alternative: 'new-wallet' }
   | { primary: 'default'; alternative: 'held-passkey' }
+
+/** One call, normalised. `to` is absent only for an eth_sendTransaction that creates a contract. */
+type RequestCall = { to?: `0x${string}`; value: `0x${string}`; data: `0x${string}` }
 ```
 
 **Usage — a vanilla wallet origin's whole request loop:**
@@ -276,7 +313,7 @@ host.requests.subscribe((pending) => {
   if (!pending) return renderIdle()
   switch (pending.kind) {
     case 'connect':     return renderConnect(pending)      // "Connect your wallet" → pending.approve()
-    case 'transaction': return renderReview(pending)       // describeTransaction (§3.1) + sponsorship pre-flight (§6)
+    case 'transaction': return renderReview(pending)       // describeCalls(pending.calls) (§3.1) + sponsorship pre-flight (§6)
     case 'sign':        return renderSign(pending)         // show the payload
     case 'manage':      return renderManagement(pending)   // mount the management controller (§5)
   }
@@ -286,6 +323,40 @@ host.requests.subscribe((pending) => {
 The client decides what a consent screen looks like; the kit decides *when* one is required and what
 it is about. A `manage` request resolves — `pending.approve()` — when the user closes the management
 view, which is what returns nothing to the calling application (WM-40).
+
+**Batches (`wallet_sendCalls`, EIP-5792).** An application can ask for several calls as one atomic
+batch. The host treats the request as a `transaction` consent, exactly like `eth_sendTransaction`:
+it needs the origin's connection grant, it restores a lost account without a prompt (WK-12), and it
+refuses a batch in which any call targets the account itself with calldata, before consent and
+again after it.
+
+A `transaction` request carries `calls` for both methods: one entry for `eth_sendTransaction`,
+every call of the batch for `wallet_sendCalls`. A view therefore renders one shape, and a single
+transaction is a batch of one. `params` stays as the application sent it.
+
+Before it raises consent for a batch, the host checks the request with wallet-core's
+`checkSendCallsRequest`, so the user is never shown an approve control for a request that would
+fail. A refusal carries the EIP-5792 code:
+
+| Refused when | Code |
+|---|---|
+| the request is malformed, or its `version` is not `2.0.0` | `-32602` |
+| `chainId` is not the session's chain | `5710` |
+| `from` names an account other than the connected one | `4100` |
+| it has no call, or more than 10 (`MAX_BATCH_CALLS`) | `5740` |
+| a call has no `to` (a contract creation) | `-32602` |
+| it carries an `id` chosen by the application | `-32602` |
+| a capability, on the request or on a call, is not marked `optional` | `5700` |
+
+A capability marked `optional: true` is ignored. That includes `paymasterService` (ERC-7677): the
+tenant's sponsorship rules decide who pays, not the application. `atomicRequired` may be true or
+false, because every batch is atomic.
+
+After approval the host does not forward the application's request. It forwards a request built
+from the calls the consent screen showed, with `from` set to the account they were checked against,
+so the provider submits exactly what the user saw and refuses the batch if it holds another account
+by then. The provider submits the calls as one user operation (`executeBatch`), signed with one
+passkey prompt, and answers `{ id }`, where `id` is the user operation's hash.
 
 **Connection grants (WK-34).** The host keeps the dApp origins the user connected in the wallet
 origin's `localStorage`, one key per origin (`giano:connection-grant:<origin>`). A grant and a
@@ -591,6 +662,19 @@ if (preflight.state === 'refused') {
   showApprove(() => pending.approve())
 }
 ```
+
+**Batches.** `checkSponsorship` also takes the calls of a batch, and a `transaction` request always
+carries them (§4), so one call covers both methods:
+
+```ts
+const preflight = await pending.runtime.checkSponsorship(pending.calls ?? [])
+```
+
+The runtime encodes the calls with the account's own encoder, as the provider will submit them
+(WK-14): one call as `execute`, two or more as `executeBatch`. It asks the sponsorship service
+once, about that one user operation, and the answer has the same states as for a single
+transaction. A batch is sponsored whole or refused whole: when one call is not allowed, the answer
+is `refused` for the batch, and the screen offers no approve control.
 
 ---
 

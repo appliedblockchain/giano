@@ -1,6 +1,9 @@
 import {
 	type ConnectChoice,
+	checkSendCallsRequest,
 	createWalletManagementApi,
+	SEND_CALLS_VERSION,
+	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
 	invalidParamsReason,
@@ -20,6 +23,7 @@ import {
 	type ConsentDecision,
 	createRequestStore,
 	type RefusalNotice,
+	type RequestCall,
 	type RequestStore,
 	toRpcError,
 } from "./requests";
@@ -28,11 +32,17 @@ import { checkSelfCall, OPERATION_METHODS } from "./self-calls";
 
 const CONSENT_METHODS = new Set([
 	"eth_sendTransaction",
+	"wallet_sendCalls",
 	"personal_sign",
 	"eth_sign",
 	"eth_signTypedData_v4",
 	"eth_signUserOperation",
 	"signed_eth_call",
+]);
+/** Methods whose consent is a 'transaction' request, carrying its calls. */
+const TRANSACTION_METHODS = new Set([
+	"eth_sendTransaction",
+	"wallet_sendCalls",
 ]);
 /** Methods that use the account, and so need the origin's connection grant (WK-34). */
 const ACCOUNT_METHODS = new Set([
@@ -377,8 +387,17 @@ export function createHostRequestHandler({
 		// are added or removed and how the account is upgraded. Refused before consent, so the
 		// user is never shown an Approve button for one, and checked again after consent, because
 		// the account can change while the user decides.
+		// A batch is checked first (EIP-5792: version, chain, sender, size, contract creation, id,
+		// required capabilities), so a malformed one gets its own error code, and the user is never
+		// shown an approve control for a request the provider would refuse.
+		const batch =
+			method === "wallet_sendCalls" ? checkBatch(runtime, params) : undefined;
 		const checked = assertNoSelfCall(runtime, method, params);
 		if (checked) pinSender(method, params, checked);
+		// What a 'transaction' consent shows: one call for eth_sendTransaction, every call of a batch.
+		const calls: readonly RequestCall[] | undefined =
+			batch ??
+			(method === "eth_sendTransaction" ? transactionCalls(params) : undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const connect =
 			method === "eth_requestAccounts" ? connectOfferFor(runtime) : undefined;
@@ -388,11 +407,12 @@ export function createHostRequestHandler({
 				kind:
 					method === "eth_requestAccounts"
 						? "connect"
-						: method === "eth_sendTransaction"
+						: TRANSACTION_METHODS.has(method)
 							? "transaction"
 							: "sign",
 				method,
 				params,
+				...(calls ? { calls } : {}),
 				dappOrigin: context.dappOrigin,
 				// The chain is material to the decision the user is making, so every consent
 				// screen names it (MC-80) — by name, not by number (MC-81).
@@ -408,8 +428,15 @@ export function createHostRequestHandler({
 			// the provider call. A revoke that arrives while the provider itself awaits (during the
 			// passkey ceremony) is not seen: the request has already started.
 			if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
+			// A batch is checked again too: its `from` must still be the account it will run with.
+			if (batch) checkBatch(runtime, params);
 			const account = assertNoSelfCall(runtime, method, params);
 			if (account) forwarded = pinSender(method, params, account);
+			// The provider gets the calls the user was shown, bound to the account they were
+			// checked against. Capabilities are not passed on: the optional ones are ignored.
+			if (batch && account) {
+				forwarded = pinBatch(batch, runtime.chainId, account);
+			}
 		}
 		// The user's choice travels with this connect alone, as its params: no other request on the
 		// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
@@ -525,6 +552,86 @@ function assertNoSelfCall(
 }
 
 /**
+ * Checks a wallet_sendCalls request against the session's chain and the connected account, and
+ * returns its calls. A refusal carries the EIP-5792 code (5710 wrong chain, 5740 batch size,
+ * 5700 required capability, 4100 wrong sender, -32602 anything malformed).
+ */
+function checkBatch(runtime: WalletRuntime, params: unknown): RequestCall[] {
+	const account = runtime.provider.getSmartAccount();
+	// The same answer as assertNoSelfCall gives: without an account, `from` cannot be checked.
+	if (!account) {
+		throw new TransportRpcError(
+			RPC_ERRORS.DISCONNECTED,
+			"Wallet session expired — reconnect",
+		);
+	}
+	try {
+		return checkSendCallsRequest(params, {
+			chainId: runtime.chainId,
+			account: account.address,
+		});
+	} catch (error) {
+		if (error instanceof SendCallsRequestError) {
+			throw new TransportRpcError(error.code, error.message);
+		}
+		throw error;
+	}
+}
+
+/**
+ * The wallet_sendCalls request the provider gets after approval: the calls the consent screen
+ * showed and the pre-flight asked about, and nothing else of the application's request. `from`
+ * is the account the calls were checked against, so the provider refuses the batch if it holds
+ * another account by the time it submits.
+ */
+function pinBatch(
+	calls: readonly RequestCall[],
+	chainId: number,
+	account: string,
+): unknown {
+	return [
+		{
+			version: SEND_CALLS_VERSION,
+			chainId: `0x${chainId.toString(16)}`,
+			from: account,
+			atomicRequired: true,
+			calls,
+		},
+	];
+}
+
+/**
+ * The one call of an eth_sendTransaction request, normalised for the consent screen.
+ * assertNoSelfCall has already required an array whose first entry is an object, with `to` and
+ * `data` absent or strings. A `value` that is not a number shows as zero: the provider refuses
+ * such a request when it runs.
+ */
+function transactionCalls(params: unknown): RequestCall[] {
+	const [transaction] = params as [Record<string, unknown>];
+	const { to, value, data } = transaction;
+	let amount = 0n;
+	try {
+		if (value !== undefined && value !== null) {
+			amount = BigInt(value as string | number | bigint);
+		}
+	} catch {
+		amount = 0n;
+	}
+	return [
+		{
+			...(typeof to === "string" && to !== ""
+				? { to: to as `0x${string}` }
+				: {}),
+			value: `0x${amount.toString(16)}`,
+			data:
+				typeof data === "string" && data !== ""
+					? (data as `0x${string}`)
+					: "0x",
+		},
+	];
+}
+
+/**
  * Binds a user operation to be signed to the account it was checked against. The provider
  * awaits before it signs, and it signs with whatever account it holds by then. It also refuses
  * a `sender` that is not that account. So with `sender` set to the checked account, a change of
@@ -558,7 +665,8 @@ function pinSender(method: string, params: unknown, account: string): unknown {
 /**
  * Wires the popup transport to the Giano provider with a consent gate (WK-08):
  * - eth_requestAccounts → a 'connect' request; approval records the origin's connection grant
- * - eth_sendTransaction → a 'transaction' request
+ * - eth_sendTransaction → a 'transaction' request, carrying its one call
+ * - wallet_sendCalls → checked (EIP-5792), then a 'transaction' request carrying every call
  * - personal_sign / eth_sign / eth_signTypedData_v4 → a 'sign' request
  * - giano_openWalletManagement → a 'manage' request (resolves when the view closes)
  * - giano_inviteMember → an 'invite' request; approval opens a member invite and returns its link
