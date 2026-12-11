@@ -57,8 +57,9 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
     `main`, so the window guards against nothing a third-party package would bring. Without the entry the example,
     which shows what an integrator installs, lags every Giano release by 7 days, and so do the `giano-example` image
     and the e2e suite that install it.
-  - **Bounds.** The checker allows exactly `@appliedblockchain/*`; any other name or scope still fails, as does a
-    single internal package by name. Third-party dependencies of our packages still face the full window.
+  - **Bounds.** The checker allows exactly `@appliedblockchain/*`, and only in `services/custom-example`; any other
+    name or scope still fails, as does a single internal package by name, and so does the scope in any other
+    workspace. Third-party dependencies of our packages still face the full window.
   - **Approval.** Decided by the team on 2026-10-28 (PR #162). It needs the tech lead's sign-off, and it is to be
     raised with the ABIPs owners as an amendment to ABIP-6. Remove the entry if that amendment is rejected.
 - **Exclusions.** For a third-party package, one exact version (`name@x.y.z`) may be excluded when a critical or
