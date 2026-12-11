@@ -9,8 +9,8 @@ import {
 } from "./helpers";
 
 /**
- * Full two-origin flows for tenant "stock" (Giano's stock wallet-web UI): the dApp
- * fixture uses ONLY the thin SDK; the popup page on the wallet origin runs the
+ * Full two-origin flows for tenant "stock" (the Stock Wallet, wallet-web): the dApp
+ * Fixture uses ONLY the connector; the popup page on the wallet origin runs the
  * ceremonies against a CDP virtual authenticator.
  * Requires the e2e stack (deploy/docker-compose.e2e.yml) to be up.
  *

@@ -2,7 +2,7 @@
 // Post-build bundle scan (design.md D2, demo-deployment spec "Bundle scan").
 //
 // Fails the build when the public browser artifact carries something it must not:
-//   * `navigator.credentials` — WebAuthn code. The thin SDK keeps every ceremony on the wallet
+//   * `navigator.credentials` — WebAuthn code. The connector keeps every ceremony on the wallet
 //     origin; its presence here means a workspace internal leaked into the demo.
 //   * a `VITE_` value — build-time configuration baked into a build-once image (R16). The demo
 //     reads `GIANO_*` at runtime from /config.js; the only tolerated dev fallbacks are listed below.

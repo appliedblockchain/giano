@@ -387,7 +387,7 @@ describe("toGianoSmartAccount — signing (real webauthn crypto)", () => {
 	});
 
 	it("hashes a static call the same way as AuthenticatedStaticCaller.staticCallHash", () => {
-		// Same vector as testStaticCallHashMatchesTheSdkVector in the contracts package.
+		// Same vector as testStaticCallHashMatchesTheSdkVector in giano-contracts.
 		expect(
 			staticCallHash({
 				target: "0x1111111111111111111111111111111111111111",

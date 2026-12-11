@@ -249,7 +249,7 @@ describe("the CHAIN_ID / CHAIN_B_ID pair", () => {
 });
 
 describe("devnet checkout", () => {
-	it("defaults to every local chain with no chain variable", () => {
+	it("defaults to every devnet chain with no chain variable", () => {
 		assert.deepEqual(resolveChains({}, DEVNET, LOCAL_CHAINS), [
 			{ chainId: 31337, name: "Devnet A" },
 			{ chainId: 31338, name: "Devnet B" },
@@ -294,7 +294,7 @@ describe("devnet checkout", () => {
 		]);
 	});
 
-	it("defaults to every local chain when CHAINS is empty", () => {
+	it("defaults to every devnet chain when CHAINS is empty", () => {
 		assert.equal(resolveChains({ CHAINS: "" }, DEVNET, LOCAL_CHAINS).length, 3);
 	});
 

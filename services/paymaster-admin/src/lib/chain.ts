@@ -227,7 +227,7 @@ export function isUserRejection(error: unknown): boolean {
 /**
  * Prompts the injected wallet for an account and binds a wallet client to it.
  *
- * The chain is checked rather than silently switched: an admin console that quietly moved a
+ * The chain is checked rather than silently switched: a console that quietly moved a
  * hardware wallet to another network would be a good way to sign a treasury withdrawal against
  * the wrong deployment. A mismatch comes back as {@link ChainMismatchError} so the caller can
  * offer {@link switchChain} as a deliberate second step.

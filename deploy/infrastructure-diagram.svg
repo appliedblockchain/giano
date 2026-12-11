@@ -51,7 +51,7 @@
   <g>
     <rect class="box" x="300" y="230" width="200" height="64" rx="6"/>
     <text x="400" y="253" class="title" text-anchor="middle">wallet-web</text>
-    <text x="400" y="268" class="sub" text-anchor="middle">stock wallet UI + shared host</text>
+    <text x="400" y="268" class="sub" text-anchor="middle">Stock Wallet + shared host</text>
     <text x="400" y="282" class="sub" text-anchor="middle">wallet.stock / wallet.giano</text>
   </g>
 

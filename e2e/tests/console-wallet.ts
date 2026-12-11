@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { CHAINS, ORIGINS } from "../origins.mjs";
 
 /**
- * The scripted browser wallet the paymaster console is driven with, shared by the console's
+ * The scripted browser wallet paymaster-admin is driven with, shared by the console's
  * specs (paymaster-admin.spec.ts, platform-console.spec.ts).
  *
  * A real extension cannot be driven, so an EIP-1193 wallet is injected before any page script

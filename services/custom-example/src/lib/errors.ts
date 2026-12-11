@@ -103,7 +103,7 @@ export function describeError(
 				record.meaning =
 					"Member invites are off for this tenant (or this wallet has no wallet origin to put in a link), so the wallet refused before showing any screen.";
 				record.action =
-					"A Giano platform admin turns member invites on for the tenant in the paymaster console (Tenants, Edit, Member invites).";
+					"A Giano Platform Admin turns member invites on for the tenant in paymaster-admin (Tenants, Edit, Member invites).";
 			} else {
 				record.meaning =
 					"Expected. Giano binds one chain per provider instance; a switch or add is refused with 4200.";

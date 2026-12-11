@@ -14,7 +14,7 @@ import {
 } from "./setup.js";
 
 /**
- * The platform chain read relay (openspec platform-chain-reads): what a hosted paymaster console
+ * The platform chain read relay (openspec platform-chain-reads): what a hosted paymaster-admin
  * reads the chain through. Runs against a node stub that records every call, because most of what
  * this route promises is that a refused request never reaches the node.
  */

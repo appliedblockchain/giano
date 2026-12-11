@@ -11,7 +11,7 @@ import { renderManage } from "./manage";
 import { render } from "./views";
 
 /**
- * A tenant-built ("bring your own") wallet UI: framework-free reference implementation of
+ * A BYO Wallet, built by the tenant: framework-free reference implementation of
  * a wallet origin ON THE KIT'S CORE (WK-31) — the same consent semantics as the stock
  * wallet-web, a visibly different everything else. Everything below the pixels — config
  * validation, per-chain runtimes, the transport host, the consent queue, the management

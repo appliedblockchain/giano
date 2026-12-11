@@ -59,7 +59,7 @@ export function roleAdmin(value: string): Address {
 
 /**
  * Refuses a deployer as the paymaster's ROLE_ADMIN on a non-local chain: the signing key or a
- * configured class deployer. A deployer key is a development-team key outside ABIP-8 only because it
+ * configured Canonical Deployer. A deployer key is a development-team key outside ABIP-8 only because it
  * holds no role on what it deploys (docs/key-ceremony.md).
  */
 export function assertRoleAdminNotDeployer(
@@ -311,7 +311,7 @@ export type InspectOptions = {
 	/** The signing key's address; null for a plan without a key. */
 	signer: Address | null;
 	record?: DeploymentRecord;
-	/** For tests: the class deployer instead of deploy/config.ts. */
+	/** For tests: the Canonical Deployer instead of deploy/config.ts. */
 	deployer?: Address | null;
 	/** Accept a paymaster implementation read from `Upgraded` logs (see `PlanInput`). */
 	acceptUnverifiedImplementation?: boolean;

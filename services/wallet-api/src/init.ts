@@ -8,7 +8,7 @@
  * 1. Applies pending migrations.
  * 2. Writes the environment's bootstrap platform admins (src/environments.ts; for `reference`, from
  *    GIANO_BOOTSTRAP_ADMINS) — only into an empty platform admins table. Once a database has a platform admin, the table is the platform admins' to manage.
- * 3. On a local stack only, creates the test tenants in TENANT_FIXTURES that do not exist yet
+ * 3. On a Local Stack only, creates the Tenant fixtures in TENANT_FIXTURES that do not exist yet
  *    (services/tenant-fixtures.ts). Refused anywhere else, so no live configuration creates a tenant.
  *
  * Every step is safe to repeat and to run from several tasks at once. Exits non-zero on any
@@ -75,7 +75,7 @@ try {
 	if (fixtures.length > 0) {
 		const { created, existing } = await loadTenantFixtures(db, fixtures);
 		if (created.length > 0)
-			console.log(`Created fixture tenants: ${created.join(", ")}`);
+			console.log(`Created Tenant fixtures: ${created.join(", ")}`);
 		if (existing.length > 0)
 			console.log(`Already present, left as they are: ${existing.join(", ")}`);
 	}

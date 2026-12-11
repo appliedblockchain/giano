@@ -351,7 +351,7 @@ const envSchema = z
 			.default(20),
 
 		/**
-		 * UserOp policy overrides. Each chain's relay policy lives in the database and is edited in the
+		 * Relay Policy overrides. Each chain's Relay Policy lives in the database and is edited in the
 		 * console (services/chain-policy.ts); a variable set here overrides that field on every chain
 		 * whose GIANO_CHAINS descriptor does not set it. No defaults: an unset variable overrides
 		 * nothing. What each cap protects: README, "Relay policy".
@@ -504,10 +504,10 @@ const envSchema = z
 		 * Which peers may tell wallet-api the client's address in X-Forwarded-For. Fastify's
 		 * trustProxy: a comma-separated list of IPs, CIDRs and the named ranges loopback, linklocal
 		 * and uniquelocal. Unset trusts no one, and request.ip is then the address of whatever
-		 * connected, which behind the ALB or the wallet UI's nginx is the proxy for every user.
+		 * connected, which behind the ALB or wallet-web's nginx is the proxy for every user.
 		 *
 		 * The proxies' own networks (the VPC CIDR in AWS), not a hop count: a request reaches
-		 * wallet-api through one proxy (the ALB) or two (the ALB, then the wallet UI's nginx), so
+		 * wallet-api through one proxy (the ALB) or two (the ALB, then wallet-web's nginx), so
 		 * no single hop count is right for both paths. Never `true`: that trusts every peer, and
 		 * any client could then choose its own address by sending the header.
 		 */
@@ -561,7 +561,7 @@ const envSchema = z
 			.default(600),
 		/**
 		 * The public receipt lookup (GET /v1/userops/:hash/receipt), per client IP per minute. The
-		 * route is unauthenticated and tenant-free, so the IP is the only key. The thin SDK polls it
+		 * route is unauthenticated and tenant-free, so the IP is the only key. The connector polls it
 		 * every 2 s per pending operation and retries after a 429.
 		 */
 		USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE: z.coerce

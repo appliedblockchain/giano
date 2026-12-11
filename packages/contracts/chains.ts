@@ -1,5 +1,5 @@
 // The chain descriptor — the ONE configuration shape naming a chain a Giano deployment
-// serves, carried identically by the wallet origin, the backend and the operator console
+// serves, carried identically by the wallet origin, wallet-api and paymaster-admin
 // (specs/MULTICHAIN_SPECS.md §3, MC-95). Each consumer validates the same core and extends
 // it with what only it needs.
 
@@ -408,7 +408,7 @@ export function validateChainList<T extends ChainDescriptor>(
  * local (deploy/config.ts), and provision:paymaster signs with the Anvil key on them. Code that
  * cannot import this package keeps a copy that names this constant: the deployer image's entry
  * point (scripts/deployer-entrypoint.mjs, kept in step by a test), e2e/devnet/upgrade-paymaster.mjs
- * and services/paymaster-admin (LOCAL_DEVNET_CHAIN_IDS). Add a local chain here, in those copies,
+ * and services/paymaster-admin (LOCAL_DEVNET_CHAIN_IDS). Add a devnet chain here, in those copies,
  * and in KNOWN_CHAIN_NAMES below.
  */
 export const LOCAL_CHAIN_IDS = [31337, 31338, 31339] as const;

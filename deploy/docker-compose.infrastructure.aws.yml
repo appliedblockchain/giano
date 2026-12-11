@@ -273,7 +273,7 @@ services:
       GIANO_ENVIRONMENT: ${GIANO_ENVIRONMENT:-dev}
 
       # [tfvar] vpc_cidr for the workspace (dev 10.40.0.0/16, stg 10.41, prd 10.42). The ALB and
-      # the wallet UI's nginx connect from inside it, so wallet-api trusts their X-Forwarded-For
+      # wallet-web's nginx connect from inside it, so wallet-api trusts their X-Forwarded-For
       # and the per-IP ceremony rate limit sees the real client, not the proxy.
       TRUST_PROXY: ${TRUST_PROXY:-10.40.0.0/16}
 
@@ -312,7 +312,7 @@ services:
 
       # ── Tenants (§14.2) ─────────────────────────────────────────────────────────────────
       # Not configured here. Tenants live in the database and are managed by Giano's platform admins
-      # in the paymaster console's Platform area; the service boots fine with none. The
+      # in paymaster-admin's Platform area; the service boots fine with none. The
       # environment's existing tenants (`example`, `byoui`) were written by the retired
       # TENANTS_SEED and have since been handed to the platform admins.
       #
@@ -487,7 +487,7 @@ services:
     environment:
       # The chains this dApp can address (src/config.ts). Each rpcUrl is `/rpc/<chainId>`, a
       # same-origin path nginx proxies to the keyed upstream below — the API key never reaches
-      # the browser (R17). `defaultToken` is Giano's test ERC-20 at its CREATE2 address; unset
+      # the browser (R17). `defaultToken` is Giano's test ERC-20 at its Deterministic Address; unset
       # until task 8 deploys it to the testnets (the ERC-20 card then opens empty for that chain).
       GIANO_CHAINS: |
         [
@@ -771,6 +771,6 @@ services:
       # Overridden per run — one invocation per tenant. `example` and `byoui` here.
       TENANT_SLUG: ${TENANT_SLUG:-}
       # The tenant's admin key, which is what authorises PUT /v1/admin/sponsorship. Overridden
-      # per run like TENANT_SLUG: issue one for the run in the paymaster console and revoke it
+      # per run like TENANT_SLUG: issue one for the run in paymaster-admin and revoke it
       # afterwards.
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}

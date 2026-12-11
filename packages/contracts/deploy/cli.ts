@@ -619,7 +619,7 @@ async function deployerContext({
 
 /**
  * Prints the plan and refuses what must not be signed: a blocker (an override without release
- * code, foreign code, a class deployer that is not configured), or, when signing, a mainnet
+ * code, foreign code, a Canonical Deployer that is not configured), or, when signing, a mainnet
  * deviation the record does not already list as confirmed (see deviationGate). Returns the plan
  * and the addresses deployCore must use.
  */
@@ -954,7 +954,7 @@ async function main(): Promise<void> {
 			});
 			if (receipt.status !== "success")
 				throw new Error(`upgradeToAndCall reverted (${hash})`);
-			// Recorded with its placement: at CREATE3(class deployer, versioned label) the upgrade is
+			// Recorded with its placement: at CREATE3(Canonical Deployer, versioned label) the upgrade is
 			// deterministic, and planCore and doctor read it as expected, not as a deviation.
 			ctx.record.contracts.paymasterImplementation = {
 				...target,

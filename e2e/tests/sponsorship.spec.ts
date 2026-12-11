@@ -27,7 +27,7 @@ import {
  * is right, so every scenario checks the tenant's balance fell by gas + fee + overhead, the fee
  * reached the treasury, and the invariant still holds. Second, refusals are asserted *where the
  * user meets them* — no approve button, no passkey prompt, the reason both displayed and written to
- * the console — because that is wallet-side behaviour, and it is the part a bring-your-own UI has
+ * the console — because that is wallet-side behaviour, and it is the part a BYO Wallet has
  * to get right separately.
  */
 
@@ -321,7 +321,7 @@ function captureConsole(page: Page): string[] {
 for (const slug of ["stock", "byo"] as const) {
 	const tenant = TENANTS[slug];
 
-	test.describe(`sponsored path — ${slug} wallet UI`, () => {
+	test.describe(`sponsored path — ${slug} Wallet Origin app`, () => {
 		test("debits the tenant for gas + fee + overhead and credits the fee to the treasury", async ({
 			page,
 		}) => {
@@ -403,7 +403,7 @@ for (const slug of ["stock", "byo"] as const) {
 		});
 	});
 
-	test.describe(`pre-approval refusals — ${slug} wallet UI`, () => {
+	test.describe(`pre-approval refusals — ${slug} Wallet Origin app`, () => {
 		const refusalLocator =
 			slug === "stock"
 				? "[data-testid=sponsorship-refusal]"
@@ -511,7 +511,7 @@ for (const slug of ["stock", "byo"] as const) {
 		// `#send` is a plain value transfer to the wallet's own address (no calldata). The rules
 		// sponsor it as wallet management, next to the owner functions, with nothing about the wallet
 		// in the tenant's allowlist. The owner change itself is covered under "wallet management"
-		// below, on the stock wallet UI, which has the management view.
+		// below, on the Stock Wallet, which has the management view.
 		test("sponsors a plain value transfer to self as wallet management", async ({
 			page,
 		}) => {
@@ -584,7 +584,7 @@ async function sponsoredOperationHashes(address: string): Promise<string[]> {
 	return logs.map((log) => log.args.userOpHash.toLowerCase());
 }
 
-test.describe("wallet management — stock wallet UI", () => {
+test.describe("wallet management — Stock Wallet", () => {
 	const tenant = TENANTS.stock;
 
 	// The case wallet management is sponsored for: a user adding a passkey on a new device holds no

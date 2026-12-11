@@ -14,7 +14,7 @@ const SIGNER = "0x2222222222222222222222222222222222222222" as const;
 const IMPLEMENTATION = "0x4444444444444444444444444444444444444444" as const;
 /** An address whose checksum has letters in both cases. */
 const MIXED_CASE = "0xf274De14171Ab928A5Ec19928cE35FaD91a42B64" as const;
-/** Stands in for the runtime code of a release; the real matching is the contracts package's. */
+/** Stands in for the runtime code of a release; the real matching is giano-contracts'. */
 const V2_CODE = "0x6080600101" as const;
 
 vi.mock("@appliedblockchain/giano-contracts", async (importOriginal) => {

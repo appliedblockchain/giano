@@ -355,8 +355,8 @@ export function EditTenantDialog({
 											: fieldError("branding")}
 									</Field.ErrorText>
 									<Field.HelperText>
-										Stored, but not yet read by any wallet UI — changing it
-										changes nothing on screen (O-7).
+										Stored, but not yet read by any Wallet Origin app — changing
+										it changes nothing on screen (O-7).
 									</Field.HelperText>
 								</Field.Root>
 								{error && !error.issues && error.status !== 412 && (

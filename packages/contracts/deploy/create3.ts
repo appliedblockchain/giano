@@ -7,7 +7,7 @@
  * deploying this way; see the "Canonical addresses" section of packages/contracts/README.md.
  *
  * The salt is CreateX's *permissioned* shape: `deployer (20 bytes) ‖ 0x00 ‖ 11 bytes`. CreateX
- * refuses that salt from any other sender, so nobody else can occupy a canonical address on a
+ * refuses that salt from any other sender, so nobody else can occupy a Deterministic Address on a
  * chain we have not adopted yet. The `0x00` flag turns off CreateX's cross-chain redeploy
  * protection — on purpose, because the same label has to give the same address on every chain.
  * The 11 trailing bytes are the first 11 bytes of `keccak256(label)`.
@@ -64,7 +64,7 @@ export function create3AddressFromGuardedSalt(
 	return getAddress(slice(keccak256(concat(["0xd694", proxy, "0x01"])), 12));
 }
 
-/** The canonical address of `label` deployed by `deployer`, on any chain. */
+/** The Deterministic Address of `label` deployed by `deployer`, on any chain. */
 export function create3Address(deployer: Address, label: string): Address {
 	return create3AddressFromGuardedSalt(
 		guardedSalt(deployer, create3Salt(deployer, label)),

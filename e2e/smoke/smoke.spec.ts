@@ -60,7 +60,7 @@ const onlyChains = (process.env.SMOKE_CHAINS ?? "")
 	.map(Number);
 const allowProduction = process.env.SMOKE_ALLOW_PRODUCTION === "1";
 
-// Both wallet UIs a tenant can serve: Giano's stock wallet-web, and the BYO fixture.
+// Both Wallet Origin apps a tenant can serve: the Stock Wallet (wallet-web), and wallet-byo.
 const either = (a: string, b: string) => new RegExp(`^(${a}|${b})$`);
 const CONNECT = either(TENANTS.stock.ui.connect, TENANTS.byo.ui.connect);
 const APPROVE = either(TENANTS.stock.ui.approveTx, TENANTS.byo.ui.approveTx);

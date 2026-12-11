@@ -7,7 +7,7 @@ import { loadAdminConfig } from "./config";
 
 /**
  * Configuration is loaded before the first render, and a failure to load it renders an
- * explanation rather than an empty page: an admin console that cannot tell you which chain it is
+ * explanation rather than an empty page: a console that cannot tell you which chain it is
  * pointed at should not render controls that write to one.
  */
 const container = document.getElementById("root");

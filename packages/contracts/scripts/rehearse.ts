@@ -417,7 +417,7 @@ const steps: Step[] = [
 		name: "upgrade-propose",
 		needs: ["handoff"],
 		run: () => {
-			// The class deployer places the upgrade target, as on a real chain; the timelock proposal
+			// The Canonical Deployer places the upgrade target, as on a real chain; the timelock proposal
 			// goes to the proposer.
 			command(
 				"upgrade-propose",

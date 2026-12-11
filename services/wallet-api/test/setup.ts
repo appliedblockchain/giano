@@ -18,7 +18,7 @@ import {
 import { stopPostgres } from "./postgres.js";
 
 /**
- * Two fixture tenants. Tenant A keeps the pre-tenancy test values (origin
+ * Two tenants for the tests. Tenant A keeps the pre-tenancy test values (origin
  * localhost:4000, rpId localhost) so the webauthn fixtures and most assertions carry
  * over; tenant B exists to prove isolation and runs with closed registration.
  */

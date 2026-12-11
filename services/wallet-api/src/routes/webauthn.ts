@@ -417,7 +417,7 @@ export default async function webauthnRoutes(
 			const { x, y } = coseToXY(info.credential.publicKey);
 			// The wallet address is obtained from a served chain's own factory (MC-22). ANY ready
 			// chain answers identically: the derivation has no chain-dependent term (MC-18), the
-			// factory sits at the canonical address on every served chain (MC-19, verified at
+			// factory sits at its Deterministic Address on every Served Chain (MC-19, verified at
 			// boot), and exactly ONE address is stored per credential (MC-24) — the schema cannot
 			// even represent a per-chain answer.
 			const derivation = opts.registry.anyReady();

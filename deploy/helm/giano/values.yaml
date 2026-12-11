@@ -6,7 +6,7 @@ global:
 
 # --- chain / RP config shared by wallet-api and wallet-web ---
 config:
-  # an entry of services/wallet-api/src/environments.ts; `reference` has no platform console
+  # an entry of services/wallet-api/src/environments.ts; `reference` has no paymaster-admin
   environment: reference
   # SINGLE-CHAIN (on-premises profile, MC-88): the scalars below are the complete
   # configuration. MULTI-CHAIN (standalone profile): set `chains` / `walletWeb.chains`
@@ -29,7 +29,7 @@ config:
   # give each entry a walletApi.bundlerUrl.
   chains: []
   chainId: 8453
-  # node RPC and bundler for wallet-api; the wallet UI reaches both through wallet-api's relays
+  # node RPC and bundler for wallet-api; the Wallet Origin app reaches both through wallet-api's relays
   # (/api/v1/rpc/<chainId>, /api/v1/bundler/<chainId>), so neither URL is published to a browser.
   rpcUrl: "" # e.g. https://mainnet.base.org (a keyed provider URL is fine here)
   bundlerUrl: "" # leave empty to use the in-chart bundler service

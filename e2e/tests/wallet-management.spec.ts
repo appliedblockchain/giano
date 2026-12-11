@@ -202,7 +202,7 @@ test("remove a credential: gone on-chain; last owner cannot be removed (WM-27, W
 	expect(after.owners[0].kind).toBe("passkey");
 });
 
-test("bring-your-own UI: view, add and remove reachable through the tenant’s own interface (WM-61)", async ({
+test("BYO Wallet: view, add and remove reachable through the tenant’s own interface (WM-61)", async ({
 	browser,
 }) => {
 	const byo = TENANTS.byo;

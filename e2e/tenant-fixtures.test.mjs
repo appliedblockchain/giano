@@ -1,5 +1,5 @@
 // Keeps DAPP_ORIGINS in origins.mjs in step with TENANT_FIXTURES in deploy/docker-compose.e2e.yml.
-// wallet-api reads the tenants' allowlists from TENANT_FIXTURES. The BYO wallet fixture and the
+// wallet-api reads the tenants' allowlists from TENANT_FIXTURES. wallet-byo and the
 // tests read them from DAPP_ORIGINS. Compose cannot import origins.mjs, so this test links the two.
 
 import assert from "node:assert/strict";

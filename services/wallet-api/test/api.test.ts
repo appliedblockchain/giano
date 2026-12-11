@@ -140,7 +140,7 @@ describe("admin + well-known", () => {
 		expect(res.statusCode).toBe(401);
 	});
 
-	it("manages ROR origins and serves them on /.well-known/webauthn by Host", async () => {
+	it("manages Related Origins and serves them on /.well-known/webauthn by Host", async () => {
 		const created = await ctx.app.inject({
 			method: "POST",
 			url: "/v1/admin/ror-origins",

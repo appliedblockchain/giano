@@ -19,7 +19,7 @@ const errorSchema = z
 	.passthrough();
 
 /**
- * The platform chain read relay: the only way a hosted paymaster console reads the chain
+ * The platform chain read relay: the only way a hosted paymaster-admin reads the chain
  * (openspec platform-chain-reads). The console has no backend and used to proxy each chain's keyed
  * provider URL straight from its nginx, which handed that quota to anyone who could reach the page.
  * Here the same read core as the tenant relay sits behind a platform admin session instead of a
