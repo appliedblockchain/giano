@@ -70,10 +70,100 @@ export type GianoWalletProvider = {
 	readonly supportedChainIds: readonly number[];
 };
 
+/**
+ * What Giano reports for its own chain (EIP-5792): a batch sent with `wallet_sendCalls` is one
+ * user operation, so its calls all execute or none does. No other capability is reported.
+ */
+export const GIANO_CAPABILITIES: {
+	readonly atomic: { readonly status: "supported" };
+} = { atomic: { status: "supported" } };
+
+/** EIP-5792 "unknown bundle id": the id is not one `wallet_sendCalls` returns. */
+const UNKNOWN_BUNDLE_ID = 5730;
+
+/** One receipt of `wallet_getCallsStatus` (EIP-5792). */
+export type GianoCallsReceipt = {
+	logs: { address: string; data: string; topics: string[] }[];
+	/** `0x1` when the user operation succeeded, `0x0` when it reverted. */
+	status: "0x1" | "0x0";
+	blockHash: string;
+	blockNumber: string;
+	gasUsed: string;
+	/** The bundle transaction that included the user operation. */
+	transactionHash: string;
+};
+
+/** What `wallet_getCallsStatus` answers (EIP-5792 2.0.0). */
+export type GianoCallsStatus = {
+	version: "2.0.0";
+	/** The batch id: the user operation's hash. */
+	id: string;
+	/** The provider's chain, as hex. */
+	chainId: string;
+	/** Always true: a batch is one user operation. */
+	atomic: true;
+	/** 100 while there is no receipt, 200 when the operation succeeded, 500 when it reverted. */
+	status: 100 | 200 | 500;
+	receipts: GianoCallsReceipt[];
+};
+
+/** A JSON-RPC quantity, whether the bundler wrote it as hex or as a number. */
+const quantity = (value: unknown): string =>
+	typeof value === "number" || typeof value === "bigint"
+		? `0x${value.toString(16)}`
+		: String(value);
+
+/**
+ * The EIP-5792 status of a batch, from its user operation's receipt (ERC-4337
+ * `eth_getUserOperationReceipt`), or from null when there is none yet.
+ *
+ * The operation's own `success` decides, not the bundle transaction's status: an operation that
+ * reverts sits inside a bundle transaction that succeeded. The receipt carries the bundle
+ * transaction's hash, block and gas used, and the operation's own logs, not the whole bundle's.
+ */
+function toCallsStatus(
+	id: string,
+	chainId: string,
+	receipt: unknown,
+): GianoCallsStatus {
+	const base = { version: "2.0.0", id, chainId, atomic: true } as const;
+	if (typeof receipt !== "object" || receipt === null) {
+		return { ...base, status: 100, receipts: [] };
+	}
+	const operation = receipt as {
+		success?: unknown;
+		logs?: unknown;
+		receipt?: Record<string, unknown>;
+	};
+	const succeeded = operation.success === true;
+	const bundle = operation.receipt ?? {};
+	const logs = Array.isArray(operation.logs) ? operation.logs : [];
+	return {
+		...base,
+		status: succeeded ? 200 : 500,
+		receipts: [
+			{
+				logs: logs.map((log: Record<string, unknown>) => ({
+					address: String(log.address),
+					data: String(log.data),
+					topics: Array.isArray(log.topics) ? log.topics.map(String) : [],
+				})),
+				status: succeeded ? "0x1" : "0x0",
+				blockHash: String(bundle.blockHash),
+				blockNumber: quantity(bundle.blockNumber),
+				gasUsed: quantity(bundle.gasUsed),
+				transactionHash: String(bundle.transactionHash),
+			},
+		],
+	};
+}
+
 /** Methods that always go to the wallet popup (user action / signing / credentials). */
 const WALLET_METHODS = new Set([
 	"eth_requestAccounts",
 	"eth_sendTransaction",
+	// EIP-5792: a batch of calls, reviewed on one screen and sent as one user operation.
+	"wallet_sendCalls",
 	"personal_sign",
 	"eth_sign",
 	"eth_signTypedData_v4",
@@ -99,7 +189,10 @@ type CachedSession = { accounts: string[]; chainId: string };
  *
  * - reads (`eth_call`, `eth_chainId`, …) are answered locally over `transport`
  * - `eth_accounts` answers from the cached session without opening a popup
- * - wallet methods open the popup transport (call from a user gesture)
+ * - wallet methods open the popup transport (call from a user gesture), `wallet_sendCalls`
+ *   (EIP-5792) among them
+ * - `wallet_getCapabilities` and `wallet_getCallsStatus` are answered here, with no popup: the
+ *   status comes from the wallet-api's public receipt endpoint, read once per call
  * - `waitForUserOperationReceipt` polls the wallet-api's public receipt endpoint —
  *   dApps never need a bundler URL
  */
@@ -236,6 +329,74 @@ export function createGianoWalletProvider(
 		);
 	};
 
+	const hexChainId = `0x${chain.id.toString(16)}`;
+
+	/**
+	 * EIP-5792 `wallet_getCapabilities([address, chainIds?])`: a constant, keyed by this provider's
+	 * chain. With `chainIds`, only the chains asked about are answered, so a question about another
+	 * chain alone gets an empty answer. It needs no session and never opens the popup.
+	 */
+	const getCapabilities = (
+		requestParams: unknown,
+	): Record<string, typeof GIANO_CAPABILITIES> => {
+		const chainIds = Array.isArray(requestParams)
+			? requestParams[1]
+			: undefined;
+		if (
+			Array.isArray(chainIds) &&
+			!chainIds.some((id) => {
+				try {
+					return BigInt(id as string) === BigInt(chain.id);
+				} catch {
+					return false;
+				}
+			})
+		) {
+			return {};
+		}
+		return { [hexChainId]: GIANO_CAPABILITIES };
+	};
+
+	/**
+	 * EIP-5792 `wallet_getCallsStatus([id])`. The id is the user operation's hash, so the status is
+	 * read from the same public receipt route `waitForUserOperationReceipt` polls: one fetch per
+	 * call, no polling here (the application, or viem's `waitForCallsStatus`, decides how often).
+	 *
+	 * The route answers "no receipt" both for an operation that is not included yet and for a hash
+	 * this deployment never relayed, so an id that looks like a hash but is not ours reads as
+	 * pending. Only an id that cannot be a hash is refused as unknown (5730).
+	 */
+	const getCallsStatus = async (
+		requestParams: unknown,
+	): Promise<GianoCallsStatus> => {
+		const id = Array.isArray(requestParams) ? requestParams[0] : undefined;
+		if (typeof id !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(id)) {
+			throw new TransportRpcError(
+				UNKNOWN_BUNDLE_ID,
+				"wallet_getCallsStatus: unknown batch id; pass the id wallet_sendCalls returned",
+			);
+		}
+		const url = `${walletOrigin}${walletApiPath}/v1/userops/${id}/receipt`;
+		let response: Response;
+		try {
+			response = await fetch(url);
+		} catch (cause) {
+			throw new TransportRpcError(
+				RPC_ERRORS.INTERNAL,
+				`wallet_getCallsStatus: the wallet service could not be reached: ${cause instanceof Error ? cause.message : String(cause)}`,
+			);
+		}
+		// Not "pending": a failed read says nothing about the batch, and the caller may retry.
+		if (!response.ok) {
+			throw new TransportRpcError(
+				RPC_ERRORS.INTERNAL,
+				`wallet_getCallsStatus: the wallet service answered HTTP ${response.status}`,
+			);
+		}
+		const { receipt } = (await response.json()) as { receipt: unknown };
+		return toCallsStatus(id, hexChainId, receipt);
+	};
+
 	const provider: GianoWalletProvider = {
 		chainId: chain.id,
 		get supportedChainIds() {
@@ -335,6 +496,20 @@ export function createGianoWalletProvider(
 					return waitForUserOperationReceipt(
 						requestParams as [string],
 					) as Promise<T>;
+				}
+				// EIP-5792. Answered here: neither opens the popup, and neither may fall through to
+				// the read path, where the chain's RPC node would answer "method not found".
+				case "wallet_getCapabilities": {
+					return getCapabilities(requestParams) as T;
+				}
+				case "wallet_getCallsStatus": {
+					return getCallsStatus(requestParams) as Promise<T>;
+				}
+				case "wallet_showCallsStatus": {
+					throw new TransportRpcError(
+						RPC_ERRORS.UNSUPPORTED_METHOD,
+						"Giano has no status screen for a batch; read it with wallet_getCallsStatus",
+					);
 				}
 				default: {
 					if (WALLET_METHODS.has(method)) {

@@ -286,6 +286,42 @@ against the tenant's `allowedPaymasters` and cross-checks the tenant the operati
 on-chain sponsorship decision (`validatePaymasterUserOp`) happens at bundler validation / EntryPoint
 execution time, not in the browser.
 
+## Batches (`wallet_sendCalls`)
+
+An application sends several calls as one atomic batch with EIP-5792 `wallet_sendCalls`. The flow
+is the one above, with these differences:
+
+1. **dApp → wallet origin.** The connector sends `wallet_sendCalls` to the popup, like
+   `eth_sendTransaction`, and closes the popup when the request settles.
+2. **Checks before consent.** The wallet-kit host requires the origin's connection grant and
+   restores a lost account without a prompt. It then checks the request with wallet-core's
+   `checkSendCallsRequest`: the version (`2.0.0`), the chain (`5710`), `from` (`4100`), 1 to 10 calls
+   (`5740`), no contract creation and no application-chosen `id` (`-32602`), and no required
+   capability (`5700`). It refuses a batch in which any call targets the account itself with
+   calldata. None of these shows a consent screen.
+3. **One review.** The host raises one `transaction` consent that carries every call. The review
+   screen calls `runtime.describeCalls(calls)` (one description per call, the tenant's mappings
+   fetched once) and `runtime.checkSponsorship(calls)` (one answer for the batch). It offers the
+   approve control only when every description has settled and the pre-flight allows it.
+4. **One user operation.** After approval the host forwards the calls the screen showed, bound to
+   the account they were checked against. The provider checks the request again, then passes the
+   calls to the same `submitUserOperation` as `eth_sendTransaction`. The account encodes two or more
+   calls as `executeBatch`, so there is one prepare, one paymaster authorisation, one signature and
+   one passkey prompt. The pre-flight encoded the same calls with the same encoder, so it asked
+   about byte-identical callData.
+5. **The id.** `wallet_sendCalls` answers `{ id }`, where `id` is the user operation's hash.
+6. **The status.** `wallet_getCallsStatus([id])` is answered by the connector, with one read of
+   `GET /v1/userops/:hash/receipt`: no receipt is `100`, `success: true` is `200`, `success: false`
+   is `500`. The single receipt carries the bundle transaction's hash, block and gas used, the
+   operation's own logs, and a status of `0x1` or `0x0` taken from the operation's `success`. The
+   bundle transaction's own status is not used: a reverted operation sits inside a bundle
+   transaction that succeeded.
+
+Nothing changes in wallet-api, the paymaster or the contracts. The relay policy and the sponsorship
+rules already decode every call of an `executeBatch`, and one call that no rule allows refuses the
+whole operation. The paymaster signs the hash of the whole `callData`, so a batch cannot be partly
+sponsored. `maxCostPerTxWei` caps the whole operation, not each call.
+
 ## Sponsorship (the `service` mode)
 
 The decision is taken **before** the user is asked to approve, and enforced **on chain** — so a
@@ -353,4 +389,7 @@ paymaster prefund and trips `AA31 paymaster deposit too low`.
 `tenant-isolation.spec.ts` exercises the cross-tenant rejection branch of step 6;
 `sponsorship.spec.ts` walks the sponsored path and every pre-approval refusal for **both** wallet
 interfaces, asserting the accounting from chain events rather than from the service's own books —
-because a sponsored transaction that lands is not evidence that the ledger is right.
+because a sponsored transaction that lands is not evidence that the ledger is right;
+`batch-calls.spec.ts` walks the batch path: a sponsored two-call batch through one review and one
+passkey prompt to status `200`, a batch refused because one call is not sponsored, a batch refused
+because it hides a self-call, and the same batch in the bring-your-own wallet.

@@ -20,5 +20,8 @@ export { giano } from "./gianoWallet";
 export {
 	type CreateGianoWalletProviderParams,
 	createGianoWalletProvider,
+	GIANO_CAPABILITIES,
+	type GianoCallsReceipt,
+	type GianoCallsStatus,
 	type GianoWalletProvider,
 } from "./thin/create-giano-wallet-provider";

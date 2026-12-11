@@ -209,6 +209,7 @@ export const JOBS = [
 			pnpmFilter("wallet-transport", "build"),
 			pnpmFilter("wallet-transport", "test"),
 			pnpmFilter("connector", "build"),
+			pnpmFilter("connector", "test"),
 			pnpmFilter("tx-describe", "build"),
 			pnpmFilter("tx-describe", "test"),
 			pnpmFilter("wallet-kit", "build"),
