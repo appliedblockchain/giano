@@ -55,7 +55,7 @@
 
 ## 6. Integration checks
 
-- [ ] 6.1 Run `node scripts/ci-local.mjs` on the branch and fix what it reports. Verify that the run is green.
+- [x] 6.1 Run `node scripts/ci-local.mjs` on the branch and fix what it reports. Verify that the run is green.
 - [x] 6.2 Run `openspec validate wallet-send-calls --strict`. Verify that it reports valid.
 
 ## Workflow follow-up
