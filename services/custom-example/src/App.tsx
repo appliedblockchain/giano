@@ -86,7 +86,7 @@ const TAB_INTRO: Record<TabId, string> = {
 	transactions:
 		"Send value or call a contract, and sign messages. Declare who you expect to pay for gas; the receipt says who did.",
 	tokens:
-		"Giano's test ERC-20, deployed at the same address on every chain: mint it, move it, approve a spender, sign a permit. On a chain that names one, a private token whose balance only the holder can read.",
+		"Giano's test token (PrivateERC20, shown as Private ERC20 · PE2), a standard ERC-20 deployed at the same address on every chain: mint it, move it, approve a spender, sign a permit. On a chain that names one, a private token whose balance only the holder can read.",
 	advanced:
 		"The pieces behind the simple buttons: the raw user-operation pipeline, and the wagmi and RainbowKit adapters.",
 	"failure-lab":

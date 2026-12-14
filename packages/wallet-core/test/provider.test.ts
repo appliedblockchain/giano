@@ -436,6 +436,50 @@ describe("explicit smart account address (secondary owner)", () => {
 		});
 	});
 
+	it.each([
+		["the credential lookup fails", "lookup"],
+		["the passkey prompt is cancelled", "prompt"],
+	] as const)(
+		"keeps the connected account when the user asks for another passkey and %s",
+		async (_label, where) => {
+			const { credentialId, ownerBytes } = await registerCredential();
+			const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+			const getCredentialInfo = vi.fn(base.getCredentialInfo);
+			const { provider } = buildProvider(mock.authenticator, {
+				injection: { ...base, getCredentialInfo },
+				transportOptions: { isOwner: ownsSharedAccount(ownerBytes) },
+			});
+			const accountsChanged: unknown[] = [];
+			provider.on("accountsChanged", (p) => accountsChanged.push(p));
+			expect(await provider.request({ method: "eth_requestAccounts" })).toEqual(
+				[SHARED_ADDRESS],
+			);
+
+			const cancelled = Object.assign(new Error("The operation was aborted"), {
+				name: "NotAllowedError",
+			});
+			if (where === "lookup")
+				getCredentialInfo.mockRejectedValueOnce(cancelled);
+			else vi.spyOn(mock.authenticator, "get").mockRejectedValueOnce(cancelled);
+
+			await expect(
+				provider.request({
+					method: "eth_requestAccounts",
+					params: [{ connectChoice: "other-passkey" }],
+				} as never),
+			).rejects.toThrow();
+
+			// The session's account is still connected, and nothing told the app it changed.
+			expect(await provider.request({ method: "eth_accounts" })).toEqual([
+				SHARED_ADDRESS,
+			]);
+			expect(await provider.getSmartAccount()?.getAddress()).toBe(
+				SHARED_ADDRESS,
+			);
+			expect(accountsChanged).toEqual([[SHARED_ADDRESS]]);
+		},
+	);
+
 	it("treats anything but a known connect choice as none", async () => {
 		const { credentialId, ownerBytes } = await registerCredential();
 		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
@@ -826,6 +870,66 @@ describe("a secondary owner on the stock wallet-api injection", () => {
 			provider.request({ method: "eth_requestAccounts" }),
 		).rejects.toThrow(GianoAccountOwnerError);
 		expect(await provider.request({ method: "eth_accounts" })).toEqual([]);
+	});
+
+	it("puts the session back when another passkey signs in but is not an owner on the chain", async () => {
+		const secondary = await registerSecondary();
+		const OTHER_WALLET =
+			"0x0000000000000000000000000000000000006b6b" as Address;
+		const verify = {
+			verified: true,
+			walletAddress: SHARED as Address,
+			externalUserId: "u-a",
+			credentialId: secondary.id,
+			session: { token: "tok-a" },
+		};
+		const fetch = walletApiFetch({
+			"/v1/webauthn/options": options([secondary.id]),
+			"/v1/webauthn/authentication/verify": verify,
+			[`/v1/me/credentials/${encodeURIComponent(secondary.id)}/public-key`]:
+				secondary.xy,
+		});
+		const injection = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u-a",
+			fetch: fetch as never,
+		});
+		const { provider } = buildProvider(mock.authenticator, {
+			injection,
+			transportOptions: { isOwner: ownsShared(secondary.ownerBytes) },
+		});
+		expect(await provider.request({ method: "eth_requestAccounts" })).toEqual([
+			SHARED,
+		]);
+		expect(injection.getSessionToken()).toBe("tok-a");
+
+		// The passkey picked now signs in to wallet B, where it is not an owner on this chain.
+		Object.assign(verify, {
+			walletAddress: OTHER_WALLET,
+			externalUserId: "u-b",
+			session: { token: "tok-b" },
+		});
+		await expect(
+			provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "other-passkey" }],
+			} as never),
+		).rejects.toThrow(GianoAccountOwnerError);
+
+		// The session and the user are wallet A's again, matching the account still connected.
+		expect(injection.getSessionToken()).toBe("tok-a");
+		expect(injection.getExternalUserId()).toBe("u-a");
+		expect(await provider.request({ method: "eth_accounts" })).toEqual([
+			SHARED,
+		]);
+		// Wallet B's session is revoked on the server, not just forgotten here.
+		// The mock's signature names only the url; the injection passes the init too.
+		const logout = (
+			fetch.mock.calls as unknown as [string, RequestInit?][]
+		).find(([url]) => url.endsWith("/v1/sessions/logout"));
+		expect(new Headers(logout?.[1]?.headers).get("authorization")).toBe(
+			"Bearer tok-b",
+		);
 	});
 });
 

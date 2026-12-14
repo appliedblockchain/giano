@@ -273,7 +273,10 @@ view, which is what returns nothing to the calling application (WM-40).
 **Connection grants (WK-34).** The host keeps the dApp origins the user connected in the wallet
 origin's `localStorage`, one key per origin (`giano:connection-grant:<origin>`). A grant and a
 revoke each write only their own key, so two popups cannot overwrite each other's change. A grant is
-recorded when the user approves a `connect` request and the provider returns an account. If the
+recorded when the user approves a `connect` request and the provider returns an account. It names
+the wallet in use then (its external user id), and holds only while that wallet is still the one in
+use: after a sign-in with another passkey, every origin connected to the previous wallet has no
+grant until it connects again. A grant saved before grants named a wallet is not honoured. If the
 storage refuses that write, the host answers `-32603` and records nothing: a grant kept only in the
 popup's memory would outlive a revoke made in another popup. `wallet_revokePermissions` from that
 origin removes the grant; if the storage refuses that write, the host answers `-32603`, and the popup

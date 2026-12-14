@@ -34,11 +34,11 @@ describe("the single-slot consent queue (WK-10)", () => {
 		await expect(plain).resolves.toBe("primary");
 
 		const session = store.requestConsent(
-			input({ connect: { primary: "session" } }),
+			input({ connect: { primary: "session", alternative: "other-passkey" } }),
 		);
-		expect(store.current?.approveAlternative).toBeUndefined();
+		expect(store.current?.approveAlternative).toBeDefined();
 		pendingOf(store).approve();
-		await session;
+		await expect(session).resolves.toBe("primary");
 
 		const choice = store.requestConsent(
 			input({

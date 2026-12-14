@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LuLayers, LuRefreshCw, LuWallet } from "react-icons/lu";
 import { DEFAULT_PROVIDER_OPTIONS, type ProviderOptions } from "../lib/chains";
+import { unsupportedMethod } from "../lib/expected-errors";
 import { type Address, formatEth } from "../lib/format";
 import { useDemo, useSectionEntries, useSettledCount } from "../state/store";
 import {
@@ -48,12 +49,13 @@ export function ChainCard() {
 	const settled = useSettledCount();
 	const session = state.sessions[selected.chainId];
 
-	// The wallet-advertised chain list is known once any provider has completed a handshake.
+	// The chains the wallet serves: advertised in a handshake, or, before one (a session resumed from
+	// cache does no handshake), what wallet-api's /v1/version reported to the preflight.
 	const advertised = useMemo(() => {
 		for (const s of Object.values(state.sessions))
 			if (s.supportedChainIds.length) return s.supportedChainIds;
-		return undefined;
-	}, [state.sessions]);
+		return state.preflight?.servedChainIds;
+	}, [state.sessions, state.preflight]);
 	const served = advertised ? advertised.includes(selected.chainId) : undefined;
 
 	const [balance, setBalance] = useState<bigint | undefined>();
@@ -133,6 +135,7 @@ export function ChainCard() {
 				method,
 				params,
 				expected: true,
+				expectedError: unsupportedMethod,
 				noBalances: true,
 			},
 			async (api) => {
@@ -213,7 +216,7 @@ export function ChainCard() {
 					tone={served === undefined ? "gray" : served ? "green" : "orange"}
 				>
 					{advertised === undefined
-						? "served by the wallet: unknown until a handshake"
+						? "served by the wallet: unknown until a handshake or the preflight answers"
 						: served
 							? "served by the wallet"
 							: `not served by the wallet (it serves ${advertised.join(", ")})`}
@@ -250,23 +253,30 @@ export function ChainCard() {
 				{session?.grantedChainId && (
 					<HStack gap="2">
 						<Text fontSize="sm" color="fg.muted">
-							Granted
+							Chain granted by the wallet
 						</Text>
-						<Mono size="sm">{session.grantedChainId}</Mono>
+						<Mono size="sm">
+							{grantedLabel(
+								session.grantedChainId,
+								(id) => registry.get(id)?.config.name,
+							)}
+						</Mono>
 					</HStack>
 				)}
 			</HStack>
 
-			<HStack gap="2" flexWrap="wrap">
-				<Button
-					colorPalette="brand"
-					onClick={() => void connect(selected.chainId)}
-					disabled={isChainDisabled(selected.chainId)}
-					data-testid="connect-chain"
-				>
-					<LuWallet /> Connect on {selected.config.name}
-				</Button>
-			</HStack>
+			{!account && (
+				<HStack gap="2" flexWrap="wrap">
+					<Button
+						colorPalette="brand"
+						onClick={() => void connect(selected.chainId)}
+						disabled={isChainDisabled(selected.chainId)}
+						data-testid="connect-chain"
+					>
+						<LuWallet /> Connect on {selected.config.name}
+					</Button>
+				</HStack>
+			)}
 
 			<Disclosure label="Developer controls">
 				<Stack gap="4">
@@ -468,3 +478,14 @@ function ProviderOptionsPanel({
 }
 
 export type { Address };
+
+/** The granted chain id as `eth_chainId` returns it (hex), with its decimal value and name. */
+function grantedLabel(
+	hex: string,
+	nameOf: (chainId: number) => string | undefined,
+): string {
+	const id = Number.parseInt(hex, 16);
+	if (Number.isNaN(id)) return hex;
+	const name = nameOf(id);
+	return `${name ? `${name} · ` : ""}${id} (${hex})`;
+}

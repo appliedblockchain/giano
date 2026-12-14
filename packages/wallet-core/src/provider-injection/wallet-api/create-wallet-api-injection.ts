@@ -67,8 +67,11 @@ export type CreateWalletApiInjectionOptions = {
  *   The passkey names its own user and wallet, whatever user this device last knew.
  * - `new`: create a passkey and a new wallet, under a fresh external user id if the one this
  *   device holds already has a wallet.
+ * - `other-passkey`: like `existing`, but also when this device has a session: the user chose a
+ *   passkey other than the session's (a device holding passkeys of two wallets). The sign-in
+ *   replaces the session.
  */
-export type ConnectChoice = "existing" | "new";
+export type ConnectChoice = "existing" | "new" | "other-passkey";
 
 export type WalletApiInjection = GianoProviderInjection & {
 	/**
@@ -460,6 +463,14 @@ export function createWalletApiInjection(
 			// back to that user's list would connect to the address derived from someone else's key.
 			// The challenge is discoverable for the same reason: one bound to the stored user would
 			// refuse the session's credential when the two differ.
+			// The user asked for another passkey than the session's: the browser lists every passkey
+			// this device holds for the wallet origin, and the sign-in replaces the session.
+			if (choice === "other-passkey") {
+				return {
+					credentialId: "user-pick" as const,
+					challenge: await discoverableChallenge(),
+				};
+			}
 			const session = await sessionAccount();
 			if (session !== null && session !== "unknown") {
 				return {
@@ -557,6 +568,29 @@ export function createWalletApiInjection(
 			// The wallet the credential is bound to. A credential added from another device derives
 			// a different, empty account, so the provider must not derive it (WM-15).
 			return result.walletAddress ?? true;
+		},
+
+		snapshotSession: () => {
+			const token = sessionToken;
+			const userId = externalUserId;
+			return () => {
+				const replacement = sessionToken;
+				if (replacement === token && externalUserId === userId) return;
+				// The sign-in's own session names a wallet the provider never connected: revoke it
+				// on the server too, so the token can't be reused, and put the previous one back.
+				if (replacement !== null && replacement !== token) {
+					void fetchImpl(`${base}/v1/sessions/logout`, {
+						method: "POST",
+						headers: { authorization: `Bearer ${replacement}` },
+						keepalive: true,
+					}).catch(() => undefined);
+				}
+				setSession(token);
+				if (externalUserId !== userId) {
+					externalUserId = userId;
+					onExternalUserIdChanged?.(userId);
+				}
+			};
 		},
 
 		getPublicKeyByCredentialId: async (rawId): Promise<XYVector> => {

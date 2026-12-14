@@ -5,10 +5,12 @@ import type {
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
 import {
+	AppliedChainsNote,
 	addedFromLabel,
 	ChainProgressList,
 	ChainsNotice,
 	FlowShell,
+	formatClaimCode,
 	inputStyle,
 	PairingQr,
 	RefusalNotice,
@@ -54,21 +56,22 @@ export function AddFlow({
 	}
 
 	if (flow.step === "claim-code") {
-		const formatted = `${flow.claimCode.slice(0, 4)}-${flow.claimCode.slice(4)}`;
+		const formatted = formatClaimCode(flow.claimCode);
 		return (
 			<FlowShell title="On your other device…">
 				{flow.pairingUrl ? (
 					<>
 						<p>
 							1. Scan this code with the other device's camera. It opens{" "}
-							<b>{window.location.origin}</b> with the code filled in.
+							<b className="url">{window.location.origin}</b> with the code
+							filled in.
 						</p>
 						<PairingQr url={flow.pairingUrl} />
 					</>
 				) : null}
 				<p>
 					{flow.pairingUrl ? "Or open " : "Open "}
-					<b>{window.location.origin}</b> there, choose{" "}
+					<b className="url">{window.location.origin}</b> there, choose{" "}
 					<b>“Add this device to an existing wallet”</b>, and enter:
 				</p>
 				<div
@@ -174,6 +177,17 @@ export function AddFlow({
 				<ChainsNotice chains={state.chains} />
 				{nameInput}
 				<div className="actions">
+					{flow.cancel ? (
+						// Not a mismatch: the user does not want this addition (not theirs, started by
+						// mistake). Declined without being recorded as a refused fingerprint.
+						<button
+							type="button"
+							onClick={flow.cancel}
+							data-testid="manage-fingerprint-cancel"
+						>
+							Cancel
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="danger"
@@ -309,9 +323,12 @@ export function AddFlow({
 						will show the difference until it is reconciled.
 					</p>
 				) : null}
-				{variant === "second-device" && flow.ok ? (
-					<p>The other device can now sign in with its new passkey.</p>
-				) : null}
+				<AppliedChainsNote
+					subject={
+						variant === "second-device" ? "The other device" : "The new passkey"
+					}
+					progress={flow.chains}
+				/>
 				<div className="actions">
 					<button
 						type="button"

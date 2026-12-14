@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TransportClient } from "../src/client";
 import { isNotConnectedError, TransportRpcError } from "../src/errors";
-import { TransportHost } from "../src/host";
+import { type RequestContext, TransportHost } from "../src/host";
 import { PopupManager } from "../src/popup-manager";
 import {
+	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
+	PENDING_ERROR_EVENT,
 	PROTOCOL_VERSION,
 	RPC_ERRORS,
 } from "../src/protocol";
@@ -16,7 +18,11 @@ const WALLET = "https://wallet.example.com";
 function setup(
 	options: {
 		allowedOrigins?: string[];
-		onRequest?: (method: string, params: unknown) => Promise<unknown>;
+		onRequest?: (
+			method: string,
+			params: unknown,
+			context: RequestContext,
+		) => Promise<unknown>;
 		chainId?: number;
 		servedChainIds?: number[];
 		onConnected?: (context: { chainId: number }) => void;
@@ -462,5 +468,99 @@ describe("teardown", () => {
 		// popup close watcher polls every 400ms; attach the rejection handler immediately
 		// (a detached sleep here used to surface as an unhandled rejection)
 		await expect(request).rejects.toMatchObject({ code: "POPUP_CLOSED" });
+	});
+});
+
+describe("request timeouts (QA-1 bug 7)", () => {
+	it("a request with timeoutMs null outlives the client's request timeout", async () => {
+		let answer: ((value: unknown) => void) | undefined;
+		const { client, connect } = setup({
+			onRequest: () =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		});
+		await connect();
+		const request = client.request("giano_openWalletManagement", undefined, {
+			timeoutMs: null,
+		});
+		// Past the client's 1 s request timeout.
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
+		answer?.(null);
+		await expect(request).resolves.toBeNull();
+	});
+
+	it("other requests still time out", async () => {
+		const { client, connect } = setup({
+			onRequest: () => new Promise(() => {}),
+		});
+		await connect();
+		await expect(client.request("eth_chainId")).rejects.toMatchObject({
+			code: "REQUEST_TIMEOUT",
+		});
+	});
+});
+
+describe("an announced error (QA-1 refusal screen)", () => {
+	const refusal = {
+		code: RPC_ERRORS.UNAUTHORIZED,
+		message: "not an owner",
+		data: { reason: NOT_AN_OWNER_REASON },
+	};
+
+	it("settles with the announced error when the user closes the popup", async () => {
+		const { pair, client, connect } = setup({
+			onRequest: (_method, _params, context) => {
+				context.announceError?.(refusal);
+				return new Promise(() => {});
+			},
+		});
+		await connect();
+		const request = client.request("eth_requestAccounts");
+		await flush();
+		pair.popupHandle.close();
+		await expect(request).rejects.toMatchObject({
+			code: RPC_ERRORS.UNAUTHORIZED,
+			data: { reason: NOT_AN_OWNER_REASON },
+		});
+	});
+
+	it("settles with the announced error when the request times out", async () => {
+		const { client, connect } = setup({
+			onRequest: (_method, _params, context) => {
+				context.announceError?.(refusal);
+				return new Promise(() => {});
+			},
+		});
+		await connect();
+		await expect(client.request("eth_requestAccounts")).rejects.toMatchObject({
+			code: RPC_ERRORS.UNAUTHORIZED,
+			data: { reason: NOT_AN_OWNER_REASON },
+		});
+	});
+
+	it("keeps POPUP_CLOSED for a request nothing was announced for", async () => {
+		const { pair, client, connect } = setup({
+			onRequest: () => new Promise(() => {}),
+		});
+		await connect();
+		const request = client.request("eth_requestAccounts");
+		await flush();
+		pair.popupHandle.close();
+		await expect(request).rejects.toMatchObject({ code: "POPUP_CLOSED" });
+	});
+
+	it("does not hand the announcement to event listeners", async () => {
+		const { client, connect } = setup({
+			onRequest: (_method, _params, context) => {
+				context.announceError?.(refusal);
+				return Promise.resolve("done");
+			},
+		});
+		await connect();
+		const seen: string[] = [];
+		client.on(PENDING_ERROR_EVENT, () => seen.push("event"));
+		await expect(client.request("eth_requestAccounts")).resolves.toBe("done");
+		expect(seen).toEqual([]);
 	});
 });

@@ -383,7 +383,11 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 		// CI installs it with a GitHub Packages token first; locally the preflight checks that
 		// services/custom-example is installed from its own lockfile.
 		needs: { tools: [pnpm], workspaces: [EXAMPLE_WS] },
-		run: [step("Unit tests", ["pnpm", "test"], EXAMPLE_WS)],
+		run: [
+			step("Lint", ["pnpm", "lint"], EXAMPLE_WS),
+			step("Typecheck", ["pnpm", "typecheck"], EXAMPLE_WS),
+			step("Unit tests", ["pnpm", "test"], EXAMPLE_WS),
+		],
 	},
 	{
 		id: "generated-drift",

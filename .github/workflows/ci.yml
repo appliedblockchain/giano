@@ -301,6 +301,14 @@ jobs:
           pnpm install --frozen-lockfile
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The demo's own Biome config and tsconfig: without these here, its lint and type errors
+      # first surfaced in docker.yml's image build, which drafts skip.
+      - name: Lint
+        working-directory: services/custom-example
+        run: pnpm lint
+      - name: Typecheck
+        working-directory: services/custom-example
+        run: pnpm typecheck
       - name: Unit tests
         working-directory: services/custom-example
         run: pnpm test

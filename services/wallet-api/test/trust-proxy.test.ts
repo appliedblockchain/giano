@@ -135,4 +135,30 @@ describe("per-IP rate limits behind a trusted proxy", () => {
 		}
 		expect(codes).toEqual([200, 200, 429]);
 	});
+
+	// The new device polls /claim for the other device's decision; the approving device is often on
+	// the same IP. The poll has its own bucket, so it cannot 429 the other ceremony routes.
+	it("keeps the claim poll's budget apart from the other ceremony routes", async () => {
+		const claim = () =>
+			ctx.app
+				.inject({
+					method: "POST",
+					url: "/v1/wallet/pending-additions/claim",
+					remoteAddress: PROXY,
+					headers: {
+						origin: TENANT_A.walletOrigin,
+						"x-forwarded-for": "198.51.100.40",
+					},
+					payload: { claimCode: "NOSUCHCD" },
+				})
+				.then((res) => res.statusCode);
+
+		const polls = [];
+		for (let i = 0; i <= LIMIT; i++) polls.push(await claim());
+		expect(polls[LIMIT]).toBe(429);
+		expect(polls.slice(0, LIMIT)).not.toContain(429);
+
+		// Same tenant and client: another ceremony route still answers.
+		expect(await options(PROXY, "198.51.100.40")).toBe(200);
+	});
 });

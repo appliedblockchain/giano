@@ -1,4 +1,5 @@
 import {
+	invalidParamsReason,
 	isNotConnectedError,
 	RPC_ERRORS,
 	TransportClient,
@@ -192,12 +193,13 @@ export function createGianoWalletProvider(
 	const requestViaWallet = async <T>(
 		method: string,
 		requestParams: unknown,
+		options?: { timeoutMs?: number | null },
 	): Promise<T> => {
 		if (!transportClient.isConnected) {
 			await transportClient.connect();
 		}
 		try {
-			return await transportClient.request<T>(method, requestParams);
+			return await transportClient.request<T>(method, requestParams, options);
 		} catch (error) {
 			// The wallet couldn't restore the account (e.g. the persisted session expired), or
 			// it holds no connection grant for this origin (WK-34): our cached session is stale,
@@ -244,7 +246,12 @@ export function createGianoWalletProvider(
 		openWalletManagement: async () => {
 			try {
 				// Deliberately parameterless (WM-39) and result-discarding (WM-40).
-				await requestViaWallet<void>("giano_openWalletManagement", undefined);
+				// No timeout: the user may spend as long as they need in the view (adding a device
+				// alone can take the whole lifetime of its pairing code), and a timeout here reported
+				// a failure for changes that went through. Closing the popup still ends the request.
+				await requestViaWallet<void>("giano_openWalletManagement", undefined, {
+					timeoutMs: null,
+				});
 			} finally {
 				transportClient.dismissPopup();
 			}
@@ -331,6 +338,11 @@ export function createGianoWalletProvider(
 				}
 				default: {
 					if (WALLET_METHODS.has(method)) {
+						// A malformed request is refused here, before a popup opens for it.
+						const invalid = invalidParamsReason(method, requestParams);
+						if (invalid) {
+							throw new TransportRpcError(RPC_ERRORS.INVALID_PARAMS, invalid);
+						}
 						try {
 							return await requestViaWallet<T>(method, requestParams);
 						} finally {

@@ -1,8 +1,13 @@
-import { isSessionEndedError } from "@appliedblockchain/giano-wallet-core";
 import {
+	GianoAccountOwnerError,
+	isSessionEndedError,
+} from "@appliedblockchain/giano-wallet-core";
+import {
+	NOT_AN_OWNER_REASON,
 	RPC_ERRORS,
 	TransportRpcError,
 } from "@appliedblockchain/giano-wallet-transport";
+import { isPasskeyPromptCancelled } from "./passkey-cancelled";
 import type { WalletRuntime } from "./runtimes";
 
 /** A dApp request awaiting user consent in the popup UI. */
@@ -11,8 +16,11 @@ export type PendingRequest = {
 	 * 'manage' opens the wallet-management view (WM-54); it resolves when the user closes it.
 	 * 'invite' asks the signed-in admin to invite a member (giano_inviteMember, openspec
 	 * member-invites); its params are `{ label }`, display text from the application.
+	 * 'refusal' is not a request for consent: it tells the user why the wallet refused a request
+	 * they already approved, before the application hears of it. Its params are a
+	 * {@link RefusalNotice}; approve and reject both just close it.
 	 */
-	kind: "connect" | "transaction" | "sign" | "manage" | "invite";
+	kind: "connect" | "transaction" | "sign" | "manage" | "invite" | "refusal";
 	method: string;
 	params: unknown;
 	dappOrigin: string;
@@ -39,16 +47,28 @@ export type PendingRequest = {
 
 /**
  * How a connect signs in, so the screen can label its buttons.
- * - `session`: this device is signed in; approving continues with the session's passkey. No alternative.
+ * - `session`: this device is signed in; approving continues with the session's passkey. The
+ *   alternative signs in with another passkey the device holds (one of another wallet, say), which
+ *   replaces the session.
  * - `held-passkey`: this device is known to hold a passkey; approving signs in with whichever one the
  *   browser offers (any user, any wallet it belongs to). The alternative creates a new wallet.
  * - `default`: nothing is known; approving signs in with this device's stored user's passkeys, or
  *   creates a wallet when it has none. The alternative signs in with a passkey the device holds.
  */
 export type ConnectOffer =
-	| { primary: "session" }
+	| { primary: "session"; alternative: "other-passkey" }
 	| { primary: "held-passkey"; alternative: "new-wallet" }
 	| { primary: "default"; alternative: "held-passkey" };
+
+/**
+ * Why the wallet refused a request the user approved, for the 'refusal' screen.
+ * - `not-an-owner-on-chain`: the passkey the user signed in with is not an owner of the wallet on
+ *   this chain (added on another chain while the wallet was not deployed here).
+ */
+export type RefusalNotice = {
+	reason: typeof NOT_AN_OWNER_REASON;
+	message: string;
+};
 
 /** Which button the user pressed on a consent screen. */
 export type ConsentDecision = "primary" | "alternative";
@@ -98,8 +118,7 @@ export function createRequestStore() {
 					notify();
 					resolve(decision);
 				};
-				const hasAlternative =
-					input.connect !== undefined && input.connect.primary !== "session";
+				const hasAlternative = input.connect !== undefined;
 				current = {
 					...input,
 					approve: () => decide("primary"),
@@ -178,7 +197,17 @@ export function toRpcError(
 	}
 	const name = (error as { name?: string })?.name;
 	const message = error instanceof Error ? error.message : "request failed";
-	if (name === "NotAllowedError" || name === "AbortError") {
+	// The passkey is not an owner of the wallet on this chain. Not a session to restore and not
+	// an outage: a typed refusal the application can tell its user about.
+	if (
+		error instanceof GianoAccountOwnerError ||
+		name === "GianoAccountOwnerError"
+	) {
+		return new TransportRpcError(RPC_ERRORS.UNAUTHORIZED, message, {
+			reason: NOT_AN_OWNER_REASON,
+		});
+	}
+	if (isPasskeyPromptCancelled(error)) {
 		return new TransportRpcError(
 			RPC_ERRORS.USER_REJECTED,
 			"User cancelled the passkey ceremony",
