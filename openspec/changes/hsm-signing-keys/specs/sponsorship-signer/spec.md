@@ -14,11 +14,10 @@ KMS `ECC_SECG_P256K1` key whose key ARN is stored for it. It SHALL need no custo
 The signature SHALL be a 65-byte `(r, s, v)` value with a low `s`, which the paymaster's `ecrecover` accepts. A KMS
 key SHALL be named by its key ARN, never by an alias ARN.
 
-#### Scenario: KMS signer seeded from configuration
-- **WHEN** wallet-api starts for the first time with `SPONSORSHIP_ENABLED=true`, `SPONSORSHIP_SIGNER_KIND=hsm` and
-  `SPONSORSHIP_SIGNER_KEY_REF` set to the ARN of a KMS secp256k1 key
-- **THEN** it starts, stores that key as the active signer, and logs the signer kind, the key reference and the key's
-  address
+#### Scenario: KMS signer from configuration
+- **WHEN** wallet-api starts with `SPONSORSHIP_ENABLED=true`, `SPONSORSHIP_SIGNER_KIND=hsm`,
+  `SPONSORSHIP_SIGNER_KEY_REF` set to the ARN of a KMS secp256k1 key, and no stored signer
+- **THEN** it starts, signs with that key, and logs the signer kind, the key reference and the key's address
 
 #### Scenario: Signature recovers to the key's address
 - **WHEN** wallet-api signs a sponsorship authorisation with the KMS signer
@@ -52,62 +51,64 @@ role, and SHALL NOT require static access keys. The database SHALL never hold a 
 
 ### Requirement: The active signer is stored in the database
 wallet-api SHALL store the active sponsorship signer (its kind, its KMS key ARN when it has one, and its address) in
-the database, with a version and an append-only history of every change. A stored change SHALL apply on every replica
-from its next sponsorship request, with no restart.
+the database when a platform admin switches it, with a version and an append-only history of every change. A stored
+change SHALL apply on every replica from its next sponsorship request, with no restart.
 
 #### Scenario: Switch reaches every replica
 - **WHEN** a platform admin switches the signer while two replicas run
 - **THEN** each replica signs its next sponsorship request with the new key, with no restart
 
-### Requirement: An empty store is seeded from the environment
-When no signer is stored, wallet-api SHALL store one at boot from `SPONSORSHIP_SIGNER_KIND` and
-`SPONSORSHIP_SIGNER_KEY_REF`. Once a signer is stored, these variables SHALL NOT change which key signs, except in an
-environment with no admin app (`reference`, `local-dev` and `local-sepolia`).
+### Requirement: The stored signer comes first, then the environment's
+wallet-api SHALL NOT write the signer at boot. In an environment with an admin app, it SHALL sign with the stored
+signer when one exists, otherwise with the signer that `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF`
+name, and otherwise SHALL refuse sponsorship. Once a signer is stored, these variables SHALL NOT change which key
+signs there.
 
 #### Scenario: Existing deployment upgraded
 - **WHEN** a deployment with `SPONSORSHIP_SIGNER_KIND=local` and no stored signer starts the new release
-- **THEN** wallet-api stores the local signer with its address and a `seed` history entry, and signs as before
+- **THEN** wallet-api signs with the local key as before, and writes no signer and no history entry
 
 #### Scenario: Replicas start together
 - **WHEN** two replicas start at the same time with no stored signer
-- **THEN** exactly one signer and one `seed` history entry are stored
+- **THEN** both sign with the environment's signer, and no signer and no history entry are stored
 
 #### Scenario: HSM deployment with no key yet
 - **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm`, no `SPONSORSHIP_SIGNER_KEY_REF` and no stored signer
 - **THEN** it starts, `/readyz` reports the sponsorship signer unavailable, and every sponsorship request is refused
   with `temporarily-unavailable` until a platform admin sets a key
 
-#### Scenario: Key service down at the first boot
-- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm`, a key ARN, no stored signer, and KMS does not answer
-- **THEN** it starts with sponsorship unavailable, and stores the signer once KMS answers, with no restart
+#### Scenario: Key service down with no stored signer
+- **WHEN** wallet-api runs with `SPONSORSHIP_SIGNER_KIND=hsm`, a key ARN, no stored signer, and KMS does not answer
+- **THEN** sponsorship is refused with `temporarily-unavailable` while KMS does not answer, and resumes once it answers,
+  with no restart
 
-#### Scenario: Environment changed after the seed
+#### Scenario: First switch
+- **WHEN** a platform admin switches the signer while none is stored
+- **THEN** the signer is stored with version 1, and its history entry records the environment's signer as the
+  signer before
+
+#### Scenario: Environment changed after a switch
 - **WHEN** a signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
 - **THEN** it keeps signing with the stored signer, and logs a warning that names both keys
 
 ### Requirement: In an environment with no admin app the environment chooses the signer
 In the environments that run no paymaster-admin (`reference`, `local-dev` and `local-sepolia`), each wallet-api replica
-SHALL sign with the key from its own environment. The stored signer SHALL only record it: at boot, when the environment
-names another signer than the stored one, wallet-api SHALL store the environment's signer with an `environment` history
-entry. The rule SHALL come from each environment's entry in `environments.ts`, with no new variable.
+SHALL sign with the key from its own environment, and SHALL NOT read or write the stored signer. The rule SHALL come
+from each environment's entry in `environments.ts`, with no new variable.
 
 #### Scenario: Self-hosted rotation by environment
 - **WHEN** a Self-Hosted Deployment's operator sets `SPONSORSHIP_SIGNER_KEY_REF` to a new key and rolls wallet-api
-- **THEN** each new replica signs with the new key, the stored signer records the new key with an `environment`
-  history entry, and an old replica signs with its own key until it stops
-
-#### Scenario: Environment unchanged
-- **WHEN** an environment with no admin app restarts with the same signer as the stored one
-- **THEN** wallet-api writes no history entry
+- **THEN** each new replica signs with the new key, an old replica signs with its own key until it stops, and nothing
+  is stored
 
 #### Scenario: Local key changed in a local stack
-- **WHEN** a developer changes the local signer key of a `local-dev` stack after the seed and restarts wallet-api
-- **THEN** wallet-api signs with the new local key, and the stored signer records its address
+- **WHEN** a developer changes the local signer key of a `local-dev` stack and restarts wallet-api
+- **THEN** wallet-api signs with the new local key, and writes nothing
 
 #### Scenario: Environment with an admin app keeps the stored signer
 - **WHEN** an environment with an admin app, such as `dev` or `e2e`, starts with `SPONSORSHIP_SIGNER_KEY_REF` naming
   another key than the stored one
-- **THEN** it signs with the stored signer, as in "Environment changed after the seed"
+- **THEN** it signs with the stored signer, as in "Environment changed after a switch"
 
 ### Requirement: A stored local signer needs a local key
 wallet-api SHALL sign with a stored local signer only when it has a local key with the stored address. Whether it
@@ -117,8 +118,8 @@ with the signer from its environment instead.
 
 #### Scenario: Production TEE install with a local key
 - **WHEN** a self-hosted install with `GIANO_DEPLOYMENT_CLASS=production`, `GIANO_KEY_CUSTODY=tee` and
-  `SPONSORSHIP_SIGNER_KIND=local` starts with no stored signer
-- **THEN** wallet-api stores the local signer with its address, and signs with the local key
+  `SPONSORSHIP_SIGNER_KIND=local` starts
+- **THEN** wallet-api signs with the local key, and stores nothing
 
 #### Scenario: Stored local signer without a local key
 - **WHEN** the stored signer is local and wallet-api has no local key, or a local key with another address

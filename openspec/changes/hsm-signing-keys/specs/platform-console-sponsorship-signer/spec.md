@@ -8,14 +8,22 @@ signer and read its history, through the platform API and paymaster-admin.
 ## ADDED Requirements
 
 ### Requirement: Platform admins can read the sponsorship signer
-`GET /v1/platform/sponsorship-signer` SHALL return the stored signer (kind, KMS key ARN when it has one, address,
-version, and who changed it and when), or none with version 0. It SHALL also return the signer's health, the
-registration of its address on each sponsoring chain (yes, no or unknown), and whether wallet-api has a local key,
-with that key's address. It SHALL require a platform admin session.
+`GET /v1/platform/sponsorship-signer` SHALL return the active signer (kind, KMS key ARN, address, version, and
+whether it is stored or from the environment), its health, the registration of its address on each sponsoring chain
+(yes, no or unknown), and the local key's address when wallet-api has one. With none stored, the version SHALL be 0.
+It SHALL require a platform admin session.
 
 #### Scenario: Signer registered on one chain only
 - **WHEN** the stored KMS signer's address is a signer on chain 8453's paymaster and not on chain 84532's
 - **THEN** the response reports chain 8453 as registered and chain 84532 as not registered
+
+#### Scenario: Environment's signer before the first switch
+- **WHEN** no signer is stored and the environment names a local key
+- **THEN** the response gives the local key's address as the active signer, from the environment, with version 0
+
+#### Scenario: Stored signer
+- **WHEN** a platform admin has switched the signer
+- **THEN** the response gives the stored signer, its version, and who changed it and when
 
 #### Scenario: No session
 - **WHEN** the route is called without a platform admin session
@@ -134,5 +142,5 @@ names both addresses. Every switch SHALL report its outcome on the page and in t
 - **THEN** the tab shows wallet-api's message, and nothing is reported as switched
 
 #### Scenario: Not configured
-- **WHEN** no signer is stored
+- **WHEN** no signer is stored and the environment names none
 - **THEN** the tab says that sponsorship is not configured and offers the switch form
