@@ -29,7 +29,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       the fake client never answers.
 - [x] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
       `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api test`.
-- [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
+- [x] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
       (design D3), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
       or plain string.
 - [ ] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to

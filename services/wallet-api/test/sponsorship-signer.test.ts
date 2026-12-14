@@ -264,6 +264,60 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 				.SPONSORSHIP_SIGNER_KIND,
 		).toBe("local");
 	});
+
+	describe("an hsm key is a KMS key ARN (OpenSpec hsm-signing-keys, design D3)", () => {
+		const KEY_ARN =
+			"arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+
+		it("accepts a KMS key ARN, also in a production deployment", () => {
+			for (const GIANO_DEPLOYMENT_CLASS of ["testnet", "production"]) {
+				const config = loadConfig(
+					env({
+						GIANO_DEPLOYMENT_CLASS,
+						SPONSORSHIP_SIGNER_KIND: "hsm",
+						SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
+					}),
+				);
+				expect(config.SPONSORSHIP_SIGNER_KIND).toBe("hsm");
+				expect(config.SPONSORSHIP_SIGNER_KEY_REF).toBe(KEY_ARN);
+			}
+		});
+
+		it("refuses an alias ARN, a hex key and a plain string, naming the variable and the format", () => {
+			for (const value of [
+				"arn:aws:kms:eu-west-2:111122223333:alias/giano-sponsorship-signer",
+				KEY,
+				"giano-sponsorship-signer",
+			]) {
+				const load = () =>
+					loadConfig(
+						env({
+							GIANO_DEPLOYMENT_CLASS: "testnet",
+							SPONSORSHIP_SIGNER_KIND: "hsm",
+							SPONSORSHIP_SIGNER_KEY_REF: value,
+						}),
+					);
+				expect(load).toThrow(/SPONSORSHIP_SIGNER_KEY_REF/);
+				expect(load).toThrow(
+					/must be a KMS key ARN \(arn:<partition>:kms:<region>:<account>:key\/<key id>\)/,
+				);
+			}
+		});
+
+		it("still requires the key reference when sponsorship is on", () => {
+			expect(() =>
+				loadConfig(
+					env({
+						GIANO_DEPLOYMENT_CLASS: "testnet",
+						SPONSORSHIP_SIGNER_KIND: "hsm",
+						SPONSORSHIP_SIGNER_KEY_REF: "",
+					}),
+				),
+			).toThrow(
+				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED/s,
+			);
+		});
+	});
 });
 
 describe("config: the /metrics bearer token", () => {
