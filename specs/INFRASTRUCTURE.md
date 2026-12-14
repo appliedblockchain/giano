@@ -130,7 +130,7 @@ tenant: it brings its own SPA and its own dApp allowlist, so dev runs both shape
 ### 2.2 What `dev` is not
 
 Not staging, not production. Single task per service, no WAF, no multi-region, no disaster recovery,
-no HSM, and RDS single-AZ. The *network* is two-AZ throughout — see [§5](#5-vpc-and-networking) —
+no dedicated HSM (the sponsorship signer uses KMS keys, [§10.4](#104-the-sponsorship-signer-constraint)), and RDS single-AZ. The *network* is two-AZ throughout — see [§5](#5-vpc-and-networking) —
 because that is not where the savings are and because a one-AZ network is not a thing you retrofit.
 `dev` is sized and priced as a development environment; its Terraform is written so `stg` and `prd`
 are workspace selections rather than forks ([§20](#20-non-goals-and-the-path-to-staging)), but
@@ -155,7 +155,7 @@ nothing in the `dev` workspace values should be mistaken for a production postur
 | D13 | Secret handling in Terraform | **`ephemeral` resources + write-only arguments everywhere** | `lifecycle { ignore_changes = [value] }`; `data "onepassword_item"` | No secret value reaches the state file at all — not the DB master password, not the signer keys. `ignore_changes` does not achieve this; refresh still writes the value ([§12](#12-1password)). |
 | D14 | Observability | **Datadog — Agent sidecar in every task definition, logs via AWS FireLens** | CloudWatch Logs + Container Insights; Prometheus | The org already runs Datadog, so metrics, traces and logs land where the team already looks rather than in a per-project console nobody opens. Fargate has no host to run an Agent on, so the Agent is a container in each task ([§17.3](#173-observability)). Costs two sidecars per task — ~350 MB — which is why every task's memory doubles in [§9.2](#92-the-services). |
 | D20 | Log shipping | **FireLens / Fluent Bit → Datadog only** | `awslogs` to CloudWatch; dual-ship to both | The stock `aws-for-fluent-bit` image with inline options and no config file to maintain. One CloudWatch group survives — the log router's own stdout — so a broken router is still diagnosable. Dual-shipping would need a Giano-owned router image and a seventh ECR repository to protect logs nobody would read twice. |
-| D15 | Sponsorship signer | **`local` key in ASM, `GIANO_DEPLOYMENT_CLASS=testnet`** | `hsm` | The `hsm` path requires an `HsmSignerAdapter` passed to `buildApp`, which the published image does not wire ([§10.4](#104-the-sponsorship-signer-constraint)). `testnet` is the honest deployment class and it is what makes `local` legal. |
+| D15 | Sponsorship signer | **A pool of KMS keys, switched in paymaster-admin; a `local` key in ASM until the first switch; `GIANO_DEPLOYMENT_CLASS=testnet`** | The environment chooses the KMS key | wallet-api signs with the environment's `local` key until a platform admin stores a KMS key in paymaster-admin's *Sponsorship signer* tab. The stored key then comes first, and a switch needs no redeploy ([§10.4](#104-the-sponsorship-signer-constraint)). `testnet` is the honest deployment class, and it is what makes `local` legal. |
 | D16 | Registry & CI | **ECR + GitHub Actions OIDC** | GHCR with a pull secret | Same-region pulls, no egress, no long-lived AWS credentials and no PAT to rotate. |
 | D17 | Tenant roster | **Two: `example` on the stock UI, `byoui` bringing its own** | One tenant; two stock-UI tenants | The two supported wallet-UI topologies (`DEVELOPER-GUIDE.md` §5.5a) are the thing most likely to be got wrong by an integrator, and only a deployment that runs both proves both. A second *stock-UI* tenant needs only a DNS record, a certificate and a tenant row, because the stock wallet reads each tenant's allowlist from wallet-api ([§16.4](#164-a-host-resolved-tenant-config-endpoint)). It also makes cross-tenant isolation observable, which one tenant cannot. |
 | D18 | Tenant wallet hostnames | **One shared wallet-web; tenants `CNAME` to it, one SNI certificate per tenant host** | One wallet-web container per tenant (`DEVELOPER-GUIDE.md` §5.5) | Onboarding a tenant should cost a DNS record and a certificate, not a container, a task definition, a target group and a listener rule. wallet-api resolves tenants per request from `Origin`/`Host`, and the stock wallet reads its RP ID, dApp allowlist and brand name from wallet-api by `Host` ([§16.4](#164-a-host-resolved-tenant-config-endpoint)) — so the shared path needs no new tenancy concept, and no tenant value is per container. |
@@ -2406,7 +2406,7 @@ other. Seven roles cost nothing and keep the answer to "what can this container 
 | Role | Permissions |
 |---|---|
 | `<service>-exec` | `ecr:GetAuthorizationToken` (`*`, as AWS requires); `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`, `ecr:BatchCheckLayerAvailability` on **that service's repository ARN only**; `logs:CreateLogStream` + `logs:PutLogEvents` on **its own log-router group ARN only**; `secretsmanager:GetSecretValue` on **exactly the secret ARNs in its `secrets` block, plus `datadog-api-key`**; `kms:Decrypt` on the ASM CMK |
-| `<service>-task` | nothing by default. `ssmmessages:*` for Session Manager only when `enable_execute_command` is true |
+| `<service>-task` | nothing by default. `ssmmessages:*` for Session Manager only when `enable_execute_command` is true. `wallet-api-task` also gets `kms:Sign` and `kms:GetPublicKey` on the sponsorship signer pool's keys only ([§10.4](#104-the-sponsorship-signer-constraint)) |
 | `giano-dev-scheduler` | `ecs:UpdateService` on this cluster's services only ([§17.2](#172-scheduling)) |
 | `giano-dev-gha-deploy` | ECR push to the six repositories; `ecs:UpdateService` and `ecs:DescribeServices` on this cluster; `iam:PassRole` on **the execution and task roles only** |
 
@@ -2515,16 +2515,26 @@ deployment. If a service ever appears to need one, the answer is a task-role per
 ### 10.4 The sponsorship signer constraint
 
 `services/wallet-api/src/config.ts` refuses `SPONSORSHIP_SIGNER_KIND=local` when
-`GIANO_DEPLOYMENT_CLASS=production`, and the `hsm` alternative requires an `HsmSignerAdapter`
-instance passed to `buildApp` — supplied by the deployment, not by the published image. The
-published `dist/index.js` does not wire one, so **`hsm` is not reachable from the stock container
-today.**
+`GIANO_DEPLOYMENT_CLASS=production`. The stock image supports `hsm`: wallet-api signs with an AWS KMS
+key through `packages/evm-hsm` (OpenSpec change `hsm-signing-keys`).
 
-Therefore this environment declares itself `testnet`, which is what it is, and uses a `local` key
-held in Secrets Manager. The key authorises spending against the paymaster's deposit on **either**
-chain and nothing else — it is the same key for both, since it signs paymaster data rather than
-holding funds itself. Any environment that would need to declare `production` needs the HSM adapter
-wired first; that is a code change and it is out of scope here.
+`kms.tf` creates a pool of `ECC_SECG_P256K1` signing keys in each workspace,
+`var.sponsorship_signer_keys` (2 by default), with the aliases
+`alias/giano-<workspace>-sponsorship-signer-<n>` and `prevent_destroy`. KMS generates each key, and
+it never leaves KMS. The key policy grants `kms:Sign` to `wallet-api-task` only, and an
+`aws_iam_role_policy` on that role grants `kms:Sign` and `kms:GetPublicKey` on the pool's keys only.
+
+The environment names the signer before the first switch only: `SPONSORSHIP_SIGNER_KIND=local`, with
+the key held in Secrets Manager. A platform admin then switches to a pool key, by key ARN, in
+paymaster-admin's *Sponsorship signer* tab. The stored key comes first from then on, and every replica
+uses it from its next request, with no redeploy and no alias move. The rotation runbook is
+[`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). The key inventory for
+each workspace is in [`docs/key-ceremony.md`](../docs/key-ceremony.md).
+
+This environment declares itself `testnet`, which is what it is. The signer authorises spending
+against the paymaster's deposit on **either** chain and nothing else: it is the same key for both,
+since it signs paymaster data rather than holding funds itself. An environment that declares
+`production` must switch to a pool key first, and its environment must stop naming a `local` key.
 
 ### 10.5 The GitHub Actions OIDC role
 
@@ -4817,7 +4827,7 @@ third is the guarantee everything else in §12 rests on.
 | R11 | **wallet-byo proxies `/bundler` unconditionally.** `e2e/wallet-byo/serve.mjs` relays `/bundler` and `/bundler-b` to `BUNDLER_UPSTREAM`, and its task can reach the private bundler on 4337. | A public unauthenticated bundler relay on a wallet origin, bypassing every wallet-api policy check and draining the Alto executor | **Closed.** The proxy locations, `BUNDLER_UPSTREAM` and `BYO_BUNDLER_PROXY_ENABLED` are removed; the SPA's bundler client goes to wallet-api's `/v1/bundler/:chainId` relay through `/api` (first bullet of [§16.5](#165-a-deployable-byo-wallet-reference)). Runbook step 13 now guards against the route coming back. `wallet-byo` is deployable. |
 | R12 | **The RDS KMS key cannot be changed after creation.** Re-keying means snapshot, copy, restore — an outage and a new endpoint. | A wrong key at bring-up is expensive to correct | Get it right at step 5. The key is created in the same apply as the instance, so there is no window in which it can be got wrong quietly ([§8.2](#82-encryption)). |
 | R13 | **The NAT gateways are $70/mo and cannot be scheduled away.** They dominate the bill and run at 3am on a Sunday. | The cost-control story is weaker than it looks | Accepted, and stated plainly in [§17.1](#171-cost) so nobody discovers it from an invoice. Revisit only if the environment's total becomes a problem, and then by destroying the workspace rather than by re-architecting the network. |
-| R14 | **The `hsm` signer path is unreachable from the published image.** | Blocks a `production` deployment class, not this one | Out of scope; flagged so it is not discovered during a production build ([§10.4](#104-the-sponsorship-signer-constraint)). |
+| R14 | **A workspace keeps signing with its `local` key until a platform admin switches it to a KMS key.** | Blocks a `production` deployment class, not this one | The stock image supports `hsm`, and `kms.tf` creates the pool of keys. Before a workspace declares `production`, a platform admin switches it to a pool key ([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)) and its environment stops naming a `local` key ([§10.4](#104-the-sponsorship-signer-constraint)). |
 | R15 | **1Password account-wide limit is 5,000 requests/day across all service accounts.** Another project's tooling can exhaust it. | Plans fail with a rate-limit error that looks like an outage | The bundle design keeps this deployment at ~4 reads/cycle. If it bites, 1Password Connect is the answer and it is an env-var change ([§12.7](#127-if-the-limits-bite)). |
 | R16 | **`DD_SITE` and the FireLens `Host` can disagree.** They are set in two different container definitions from the same variable, but nothing validates that they match. | Metrics arrive, logs vanish — the most confusing failure in the observability path, because the service *looks* monitored | Both derive from `var.datadog_site` in one module, so they cannot drift once written correctly. Runbook step 8a checks logs and metrics separately for exactly this reason. |
 | R17 | **The Datadog Agent is `essential = false`.** A dead Agent leaves the task serving with no telemetry. | Silent loss of monitoring on one service | **Closed.** `essential = false` stays — the alternative is a monitoring failure causing an outage ([§17.3.3](#1733-the-sidecars)) — and the gap is covered instead by two monitors that do not depend on the Agent: a `notify_no_data` check that fires when a service goes quiet, and a task-count monitor built on the AWS integration's control-plane metrics rather than the Agent's ([§17.3.5](#1735-monitors)). This is also why Container Insights is not needed ([§9.1](#91-the-cluster)). |
@@ -4843,7 +4853,7 @@ third is the guarantee everything else in §12 rests on.
 
 Explicitly not in this document: WAF, CloudFront, multi-AZ RDS in `dev`, read replicas, autoscaling,
 blue/green deployments, disaster recovery, cross-account separation, SOC2-shaped audit logging, and
-an HSM.
+a dedicated HSM. The sponsorship signer's KMS keys are in scope ([§10.4](#104-the-sponsorship-signer-constraint)).
 
 `stg` and `prd` are **workspace selections, not forks** — every environment-varying value in this
 document is already a map keyed by `terraform.workspace` ([§4.1](#41-one-root-module-environments-as-workspaces)).
@@ -4853,8 +4863,8 @@ What a production workspace changes, and nothing else:
 - `ecs_desired_count = 2` and `enable_schedule = false`
 - `ecs_enable_execute_command = false`
 - `enable_deletion_protection = true` on the ALB
-- `GIANO_DEPLOYMENT_CLASS = "production"` — which requires [§10.4](#104-the-sponsorship-signer-constraint)
-  resolved first
+- `GIANO_DEPLOYMENT_CLASS = "production"` — which requires a switch to a pool KMS key first
+  ([§10.4](#104-the-sponsorship-signer-constraint))
 - `openRegistration: false` and server-to-server registration through tenant admin keys
 - `gha_allowed_refs = ["main"]`
 - its own DNS prefix, its own tenant hostnames, its own passkeys, its own 1Password note
