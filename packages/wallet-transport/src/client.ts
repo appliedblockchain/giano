@@ -7,8 +7,10 @@ import {
 } from "./errors";
 import { PopupManager } from "./popup-manager";
 import {
+	PENDING_ERROR_EVENT,
 	PROTOCOL_VERSION,
 	parseTransportMessage,
+	rpcErrorSchema,
 	type TransportMessage,
 } from "./protocol";
 
@@ -62,6 +64,8 @@ export class TransportClient {
 			resolve: (value: unknown) => void;
 			reject: (error: Error) => void;
 			timer: ReturnType<typeof setTimeout> | undefined;
+			/** What the wallet said this request ends with (PENDING_ERROR_EVENT), if it said. */
+			announced?: TransportRpcError;
 		}
 	>();
 	private readonly eventHandlers = new Map<string, Set<EventHandler>>();
@@ -158,7 +162,9 @@ export class TransportClient {
 				timeoutMs === null
 					? undefined
 					: setTimeout(() => {
+							const announced = this.pending.get(id)?.announced;
 							this.pending.delete(id);
+							if (announced) return reject(announced);
 							reject(
 								new TransportError(
 									"REQUEST_TIMEOUT",
@@ -292,6 +298,10 @@ export class TransportClient {
 				return;
 			}
 			case "event": {
+				if (message.payload.event === PENDING_ERROR_EVENT) {
+					this.recordAnnouncedError(message.payload.data);
+					return;
+				}
 				this.eventHandlers.get(message.payload.event)?.forEach((handler) => {
 					handler(message.payload.data);
 				});
@@ -319,6 +329,17 @@ export class TransportClient {
 		}, 400);
 	}
 
+	/** Remembers the error the wallet announced for a pending request (PENDING_ERROR_EVENT). */
+	private recordAnnouncedError(data: unknown): void {
+		if (typeof data !== "object" || data === null) return;
+		const { id, error } = data as { id?: unknown; error?: unknown };
+		if (typeof id !== "string") return;
+		const parsed = rpcErrorSchema.safeParse(error);
+		if (!parsed.success) return;
+		const waiter = this.pending.get(id);
+		if (waiter) waiter.announced = TransportRpcError.from(parsed.data);
+	}
+
 	private teardown(error: Error): void {
 		if (this.closeWatcher) {
 			clearInterval(this.closeWatcher);
@@ -336,7 +357,10 @@ export class TransportClient {
 		}
 		for (const [, waiter] of this.pending) {
 			clearTimeout(waiter.timer);
-			waiter.reject(error);
+			// A popup the user closed is the answer the wallet already announced, not a transport fault.
+			const closed =
+				error instanceof TransportError && error.code === "POPUP_CLOSED";
+			waiter.reject(closed && waiter.announced ? waiter.announced : error);
 		}
 		this.pending.clear();
 		if (wasConnected) {

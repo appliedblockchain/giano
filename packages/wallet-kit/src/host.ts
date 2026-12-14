@@ -7,6 +7,7 @@ import {
 	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
+	type RpcError,
 	TransportHost,
 	TransportRpcError,
 } from "@appliedblockchain/giano-wallet-transport";
@@ -71,7 +72,11 @@ export type CreateWalletHostOptions = {
 	walletVersion: string;
 };
 
-type RequestContext = { dappOrigin: string; chainId: number };
+type RequestContext = {
+	dappOrigin: string;
+	chainId: number;
+	announceError?: (error: RpcError) => void;
+};
 
 /** The `data.reason` of the 4200 a wallet answers `giano_inviteMember` with when invites are off. */
 export const INVITES_NOT_ENABLED_REASON: string = "invites-not-enabled";
@@ -436,6 +441,13 @@ export function createHostRequestHandler({
 					reason: NOT_AN_OWNER_REASON,
 					message: rpcError.message,
 				};
+				// If the user closes the window instead of pressing Close, or leaves it open until the
+				// request times out, the application still gets this refusal, not a transport error.
+				context.announceError?.({
+					code: rpcError.code,
+					message: rpcError.message,
+					data: rpcError.data,
+				});
 				await requests
 					.requestConsent({
 						kind: "refusal",
