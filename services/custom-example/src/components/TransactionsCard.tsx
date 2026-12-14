@@ -1,7 +1,25 @@
-import { Button, HStack, Input, SegmentGroup, Text } from "@chakra-ui/react";
+import {
+	Button,
+	HStack,
+	IconButton,
+	Input,
+	SegmentGroup,
+	Stack,
+	Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
-import { LuFuel, LuRefreshCw, LuSend } from "react-icons/lu";
-import { getAddress, isAddress, isHex, parseEther, toHex } from "viem";
+import { LuFuel, LuPlus, LuRefreshCw, LuSend, LuTrash2 } from "react-icons/lu";
+import {
+	encodeFunctionData,
+	getAddress,
+	isAddress,
+	isHex,
+	parseEther,
+	parseUnits,
+	toHex,
+} from "viem";
+import { type BatchCall, submitCalls } from "../lib/batch";
+import { erc20Abi, testErc20Abi } from "../lib/erc20";
 import { type Address, formatEth, type Hex } from "../lib/format";
 import type { Payer } from "../lib/receipt";
 import { submitTransaction, waitForReceipt } from "../lib/run";
@@ -16,14 +34,38 @@ import {
 import { ClipboardIconButton, ClipboardRoot } from "./ui/clipboard";
 import { Field } from "./ui/field";
 
-type Preset = "self" | "value" | "unlisted" | "custom";
+type Preset =
+	| "self"
+	| "value"
+	| "unlisted"
+	| "custom"
+	| "batch"
+	| "batch-unlisted";
 
 const PRESETS: Array<{ value: Preset; label: string }> = [
 	{ value: "self", label: "Send 0 ETH to self" },
 	{ value: "value", label: "Send value to an address" },
 	{ value: "unlisted", label: "Call an unlisted contract (refusal expected)" },
 	{ value: "custom", label: "Arbitrary target + calldata" },
+	{ value: "batch", label: "Batch: several calls, one approval" },
+	{
+		value: "batch-unlisted",
+		label: "Batch with an unlisted contract (refusal expected)",
+	},
 ];
+
+const isBatch = (preset: Preset) =>
+	preset === "batch" || preset === "batch-unlisted";
+
+/** One editable row of the batch: the inputs as typed, checked only when the batch is sent. */
+type CallRow = { key: number; to: string; value: string; data: string };
+let nextRowKey = 0;
+const row = (to = "", value = "0", data = ""): CallRow => ({
+	key: nextRowKey++,
+	to,
+	value,
+	data,
+});
 
 function presetLabel(preset: Preset): string {
 	const option = PRESETS.find((candidate) => candidate.value === preset);
@@ -40,7 +82,8 @@ const TRANSFER_SELECTOR: Hex = "0xa9059cbb";
  * R7: refusal and insufficient balance are first-class outcomes, not omissions.
  */
 export function TransactionsCard() {
-	const { state, selected, account, run, isChainDisabled } = useDemo();
+	const { state, registry, selected, account, run, isChainDisabled } =
+		useDemo();
 	const entries = useSectionEntries("transactions");
 	const [preset, setPreset] = useState<Preset>("self");
 	const [payer, setPayer] = useState<Payer>("sponsored");
@@ -48,6 +91,71 @@ export function TransactionsCard() {
 	const [value, setValue] = useState("0");
 	const [data, setData] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [calls, setCalls] = useState<CallRow[]>([]);
+	const [filling, setFilling] = useState(false);
+	const defaultToken = selected.config.defaultToken;
+
+	/**
+	 * The batch's starting point: mint 100 demo tokens to this account, then transfer 1 of them to it.
+	 * The token is the chain's default (Giano's test ERC-20, which every tenant sponsors); the second
+	 * call spends what the first one mints, so it only succeeds because both run in one operation.
+	 * The unlisted variant adds a call to a contract no tenant allow-lists, so the whole batch is refused.
+	 */
+	const fillBatch = useCallback(
+		async (withUnlisted: boolean) => {
+			if (!account) return;
+			const extra = withUnlisted ? [row(UNLISTED, "0", TRANSFER_SELECTOR)] : [];
+			const entry = registry.get(selected.chainId);
+			if (!defaultToken || !entry) {
+				setCalls([row(account), ...extra]);
+				return;
+			}
+			setFilling(true);
+			try {
+				const decimals = await entry.publicClient
+					.readContract({
+						address: defaultToken,
+						abi: erc20Abi,
+						functionName: "decimals",
+					})
+					.catch(() => 18);
+				setCalls([
+					row(
+						defaultToken,
+						"0",
+						encodeFunctionData({
+							abi: testErc20Abi,
+							functionName: "mint",
+							args: [parseUnits("100", decimals)],
+						}),
+					),
+					row(
+						defaultToken,
+						"0",
+						encodeFunctionData({
+							abi: testErc20Abi,
+							functionName: "transfer",
+							args: [account, parseUnits("1", decimals)],
+						}),
+					),
+					...extra,
+				]);
+			} finally {
+				setFilling(false);
+			}
+		},
+		[account, defaultToken, registry, selected.chainId],
+	);
+	// A chain switch or a reconnect may change the token and the account: start the batch over.
+	useEffect(() => {
+		if (isBatch(preset)) void fillBatch(preset === "batch-unlisted");
+	}, [preset, fillBatch]);
+	const updateRow = (key: number, patch: Partial<CallRow>) =>
+		setCalls((rows) =>
+			rows.map((candidate) =>
+				candidate.key === key ? { ...candidate, ...patch } : candidate,
+			),
+		);
 
 	useEffect(() => {
 		if (preset === "self" && account) setTo(account);
@@ -61,8 +169,75 @@ export function TransactionsCard() {
 	const disabled = !account || busy || isChainDisabled(selected.chainId);
 	const receiptsAtRisk = state.preflight?.receiptsAtRisk ?? false;
 
+	/** Every call checked before the wallet is asked: one bad row refuses the whole batch here. */
+	const sendBatch = async () => {
+		if (!account) return;
+		const parsed: BatchCall[] = [];
+		const problems: string[] = [];
+		calls.forEach((call, index) => {
+			const n = index + 1;
+			if (!isAddress(call.to)) {
+				problems.push(`call ${n}: "${call.to}" is not a valid address`);
+				return;
+			}
+			if (call.data && !isHex(call.data)) {
+				problems.push(`call ${n}: calldata "${call.data}" is not hex`);
+				return;
+			}
+			try {
+				parsed.push({
+					to: getAddress(call.to),
+					value: toHex(parseEther(call.value || "0")),
+					...(call.data ? { data: call.data as Hex } : {}),
+				});
+			} catch {
+				problems.push(`call ${n}: "${call.value}" is not a valid ETH amount`);
+			}
+		});
+		if (parsed.length === 0 && problems.length === 0)
+			problems.push("the batch has no calls");
+		if (problems.length > 0) {
+			await run(
+				{
+					section: "transactions",
+					label: "Batch (invalid calls)",
+					method: "wallet_sendCalls",
+					params: [{ calls }],
+					account,
+					noBalances: true,
+				},
+				async () => {
+					throw new Error(
+						`${problems.join("; ")} — refused before reaching the wallet`,
+					);
+				},
+			);
+			return;
+		}
+		setBusy(true);
+		try {
+			await run(
+				{
+					section: "transactions",
+					label: `${presetLabel(preset)} (${parsed.length} call${parsed.length === 1 ? "" : "s"})`,
+					method: "wallet_sendCalls",
+					params: [{ calls: parsed }],
+					account,
+					declaredPayer: payer,
+					expected: preset === "batch-unlisted",
+					sponsoredSend: payer === "sponsored",
+					token: defaultToken,
+				},
+				(api) => submitCalls(api, account, selected.chainId, parsed),
+			);
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const send = async () => {
 		if (!account) return;
+		if (isBatch(preset)) return sendBatch();
 		if (!isAddress(to)) {
 			await run(
 				{
@@ -176,6 +351,14 @@ export function TransactionsCard() {
 					"polls the wallet origin's public receipt endpoint; the receipt carries the paymaster that paid",
 				],
 				[
+					"wallet_sendCalls",
+					"EIP-5792: the wallet shows every call on one screen, asks for the passkey once and sends them as one user operation, so all run or none does; returns the batch id (the user operation's hash)",
+				],
+				[
+					"wallet_getCapabilities / wallet_getCallsStatus",
+					"answered by the connector without a popup: whether atomic batches are supported, then the batch's status (100 pending, 200 success, 500 reverted) until it is final",
+				],
+				[
 					"publicClient.getBalance",
 					"native balance before and after, read dApp-side",
 				],
@@ -257,6 +440,92 @@ export function TransactionsCard() {
 					Calls a contract no tenant allow-lists. The wallet refuses sponsorship
 					before asking for your passkey; closing the popup returns 4001 here.
 				</Text>
+			)}
+			{isBatch(preset) && (
+				<Stack gap="3" data-testid="batch-calls">
+					<Text fontSize="sm" color="fg.muted">
+						{preset === "batch"
+							? "Mints 100 demo tokens, then transfers 1 of them to yourself: the transfer spends what the mint creates, so it only works because both calls run in one operation."
+							: "The last call targets a contract no tenant allow-lists. The batch is one user operation, so the whole batch is refused sponsorship; closing the popup returns 4001 here."}{" "}
+						Edit, add or remove calls; the wallet reviews them on one screen and
+						asks for your passkey once.
+					</Text>
+					{calls.map((call, index) => (
+						<HStack
+							key={call.key}
+							gap="3"
+							align="flex-end"
+							flexWrap="wrap"
+							data-testid="batch-call"
+						>
+							<Field label={`Call ${index + 1}: to`} flex="2" minW="64">
+								<Input
+									fontFamily="mono"
+									value={call.to}
+									placeholder="0x…"
+									onChange={(event) =>
+										updateRow(call.key, { to: event.target.value })
+									}
+								/>
+							</Field>
+							<Field label="Value (ETH)" w="28">
+								<Input
+									fontFamily="mono"
+									value={call.value}
+									onChange={(event) =>
+										updateRow(call.key, { value: event.target.value })
+									}
+								/>
+							</Field>
+							<Field label="Calldata (hex)" flex="2" minW="48">
+								<Input
+									fontFamily="mono"
+									value={call.data}
+									placeholder="0x"
+									onChange={(event) =>
+										updateRow(call.key, { data: event.target.value })
+									}
+								/>
+							</Field>
+							<IconButton
+								aria-label={`Remove call ${index + 1}`}
+								variant="ghost"
+								colorPalette="gray"
+								onClick={() =>
+									setCalls((rows) =>
+										rows.filter((candidate) => candidate.key !== call.key),
+									)
+								}
+							>
+								<LuTrash2 />
+							</IconButton>
+						</HStack>
+					))}
+					<HStack gap="2">
+						<Button
+							size="sm"
+							variant="outline"
+							onClick={() => setCalls((rows) => [...rows, row(account ?? "")])}
+						>
+							<LuPlus /> Add call
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							colorPalette="gray"
+							loading={filling}
+							onClick={() => void fillBatch(preset === "batch-unlisted")}
+						>
+							<LuRefreshCw /> Reset calls
+						</Button>
+						{!defaultToken && (
+							<StatusText tone="orange">
+								This chain has no demo token: the batch starts with one empty
+								call to yourself.
+							</StatusText>
+						)}
+					</HStack>
+				</Stack>
 			)}
 
 			<HStack gap="4" flexWrap="wrap">
