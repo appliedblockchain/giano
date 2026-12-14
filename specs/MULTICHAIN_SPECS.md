@@ -1591,7 +1591,9 @@ parameter, so a test that used the wrong one fails rather than passes.
 |---|---|---|
 | `GIANO_CHAINS` | wallet-api, giano-bundler, wallet-web, paymaster-admin (as `GIANO_DEPLOYMENTS`) | JSON array of chain descriptors (§3). One core shape across all (MC-95); wallet-api, the bundler and paymaster-admin read the same backend document, each validating its own section |
 | `BUNDLER_BASE_URL` | wallet-api | With `GIANO_CHAINS` only: each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set |
-| `BUNDLER_EXECUTOR_PRIVATE_KEYS` | giano-bundler | Never in the document. One key serves every chain (nonces are per chain), funded on each |
+| `BUNDLER_EXECUTOR_KIND` | giano-bundler | `local` (default): private keys in `BUNDLER_EXECUTOR_PRIVATE_KEYS`. `hsm`: AWS KMS keys in `BUNDLER_EXECUTOR_KEY_REFS` |
+| `BUNDLER_EXECUTOR_PRIVATE_KEYS` | giano-bundler | With `local`. Never in the document. One key serves every chain (nonces are per chain), funded on each |
+| `BUNDLER_EXECUTOR_KEY_REFS` | giano-bundler | With `hsm`: the AWS KMS key ARNs, never alias ARNs. Never in the document. One key serves every chain, funded on each |
 | `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` | wallet-api | Single-chain shorthand, normalised to a one-entry list (§3.4). Supplying both these and `GIANO_CHAINS` is a configuration **error**, not a merge |
 | `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | wallet-api | Move **into** the chain descriptor's `walletApi.policy`. Address-valued deployment defaults cannot be chain-agnostic (MC-61) |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | wallet-api | Moves into the descriptor; the deployment-wide `SPONSORSHIP_ENABLED` master switch stays |

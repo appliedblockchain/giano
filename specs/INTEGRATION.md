@@ -81,8 +81,9 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   `GIANO_BUNDLER_URL` exist only to dial them directly in development).
 - **bundler** (optional in-stack, `giano-bundler`) — `GIANO_CHAINS`, the same backend chain
   document wallet-api reads (`packages/contracts/chains.ts`; each RPC needs `eth_call` state
-  overrides, not `debug_traceCall`), and `BUNDLER_EXECUTOR_PRIVATE_KEYS` (from a secret, funded on
-  every chain served). One process serves every chain at `POST /<chainId>`; a multi-chain wallet-api
+  overrides, not `debug_traceCall`), and the executor keys, funded on every chain served:
+  `BUNDLER_EXECUTOR_PRIVATE_KEYS` from a secret with `BUNDLER_EXECUTOR_KIND=local` (the default), or
+  the AWS KMS key ARNs in `BUNDLER_EXECUTOR_KEY_REFS` with `BUNDLER_EXECUTOR_KIND=hsm`. One process serves every chain at `POST /<chainId>`; a multi-chain wallet-api
   points `BUNDLER_BASE_URL` at it. The old `BUNDLER_RPC_URL` and `ALTO_*` variables are refused.
   `bundler.lookupRpcUrl` moves `eth_getUserOperationReceipt` and `eth_getUserOperationByHash` to
   another RPC. These two answer anyone, so give them an RPC users may read through when submission

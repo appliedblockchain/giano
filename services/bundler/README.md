@@ -29,7 +29,7 @@ endpoint per chain: `POST /<chainId>`.
 | `eth_sendUserOperation` `[op, entryPoint]` | Checks, simulates against the real EntryPoint, broadcasts, then returns the hash. Refuses a `maxFeePerGas` of 0 on the same rule as estimation. |
 | `eth_getUserOperationReceipt` `[hash]` | Alto's receipt shape. `null` while pending. |
 | `eth_getUserOperationByHash` `[hash]` | Alto's shape, decoded from the `handleOps` input. `null` while pending, and `null` when the RPC hides the transaction's calldata (input `0x`). |
-| `giano_executors` | Not ERC-4337: for wallet-api's chain status (`GET /v1/platform/chains`). The chain's gas price and, for each executor key, its address, balance (read when asked), whether its lane holds a transaction (`busySince`, and `heldSeconds` counted by the bundler's own clock), and its latest and pending nonces, all as hex. Addresses only; a key never leaves the bundler. |
+| `giano_executors` | Not ERC-4337: for wallet-api's chain status (`GET /v1/platform/chains`). The chain's gas price and, for each executor key, its address, balance (read when asked), whether its lane holds a transaction (`busySince`, and `heldSeconds` counted by the bundler's own clock), its latest and pending nonces, all as hex, and whether the lane is `available` (false while its KMS key does not sign). A KMS key whose address is not known yet is listed apart, in `pendingLanes`, by its key ARN only. Addresses only; a key never leaves the bundler. |
 
 Receipts come from the chain: an operation this process submitted is found by its transaction,
 any other by its `UserOperationEvent` in the last `maxBlockRange` blocks. Lookups therefore survive
@@ -42,8 +42,10 @@ chain's outage, or a fresh devnet still waiting for its contracts, never holds u
 **Health.**
 - `GET /health` lists each chain's status (`ready`, or `connecting` with what it is waiting for)
   and the operations in flight.
-- It answers 200 while **any** chain is ready. The container healthcheck uses it, so one chain going
-  down never gets the whole process restarted.
+- It answers 200 while **any** chain is ready and at least one executor lane is in service. The
+  container healthcheck uses it, so one chain going down never gets the whole process restarted.
+- It answers 503 with status `no-executor-lane` while no lane is in service, because then every
+  submission fails. It lists each lane's address and availability, and the pending lanes apart.
 - `GET /metrics` serves Prometheus metrics (`giano_bundler_*`), labelled by chain:
   `giano_bundler_chain_ready` and each executor's balance on each chain, among others.
 
@@ -191,13 +193,29 @@ hold the keys that fund submission.
 | Variable | Default | |
 | --- | --- | --- |
 | `GIANO_CHAINS` | — | Required. Every RPC must support `eth_call` state overrides, unless its chain sets `bundler.stateOverride: false`. |
-| `BUNDLER_EXECUTOR_PRIVATE_KEYS` | — | Required. Comma-separated; one lane per key on every chain (nonces are per chain). Fund each key on each chain. |
+| `BUNDLER_EXECUTOR_KIND` | `local` | `local`: the executor keys are private keys in `BUNDLER_EXECUTOR_PRIVATE_KEYS`. `hsm`: they are AWS KMS keys listed in `BUNDLER_EXECUTOR_KEY_REFS`. One kind per process: the bundler refuses to start with both variables set. |
+| `BUNDLER_EXECUTOR_PRIVATE_KEYS` | — | Required with `local`. Comma-separated; one lane per key on every chain (nonces are per chain). Fund each key on each chain. |
+| `BUNDLER_EXECUTOR_KEY_REFS` | — | Required with `hsm`. Comma-separated key ARNs of AWS KMS `ECC_SECG_P256K1` signing keys, `arn:aws:kms:<region>:<account>:key/<key id>`; one lane per key on every chain. A key ARN, never an alias ARN, and no ARN twice: the bundler refuses to start otherwise. The region comes from each ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on each key), never from static keys. Fund each key's address on each chain. |
 | `BUNDLER_PORT` / `BUNDLER_HOST` | `4337` / `0.0.0.0` | |
 | `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` | `30` | |
 | `BUNDLER_MAX_REPLACEMENTS` | `3` | |
 | `BUNDLER_POLL_INTERVAL_MS` | `1000` | |
 | `BUNDLER_LOG_LEVEL` | `info` | |
 | `GIANO_DEV_MODE` | `false` | Must be `true` to start with a well-known Anvil key (any of Hardhat's 20 default accounts of the public test mnemonic, which include Anvil's 10). |
+
+**Executor keys in AWS KMS** (`BUNDLER_EXECUTOR_KIND=hsm`). The bundler sends KMS only each
+transaction's 32-byte signing hash; the private keys never enter the process. Every KMS call fails
+after 5 seconds. A KMS failure takes one lane out of service on every chain, never the process:
+
+- A key that does not answer at boot is a pending lane. It takes no operation until a background
+  check, every 30 seconds, reads its address. It joins only if no other lane has that address.
+- A key that does not sign a transaction takes its lane out of service, and the operation is tried
+  once on another lane. With no lane in service, a new operation fails at once with the internal
+  error, and `/health` answers 503.
+- The background check signs a fixed probe digest with each lane out of service, and returns the
+  lane when the signature recovers to its address.
+- A lane that holds a pending transaction keeps watching it through a KMS outage. A replacement
+  that KMS does not sign uses none of the re-pricing or cancellation budget.
 
 The single-chain variables `GIANO_CHAINS` replaced are refused at boot, so a stale deployment
 fails loudly rather than half-configured:
