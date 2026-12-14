@@ -38,6 +38,8 @@ import {
 	switchBlocker,
 	switchConfirmation,
 	switchOutcome,
+	switchUnanswered,
+	type UnknownSwitchOutcome,
 	unregisteredChains,
 } from "../lib/sponsorship-signer";
 import { ActionDialog, usePlatformAction } from "./LifecycleDialogs";
@@ -538,7 +540,9 @@ function CheckResult({
 function OutcomeNote({ outcome }: { outcome: SwitchOutcome & { at: string } }) {
 	return (
 		<Alert.Root
-			status={outcome.switched ? "success" : "error"}
+			status={
+				outcome.switched ? "success" : outcome.unknown ? "warning" : "error"
+			}
 			size="sm"
 			data-testid="sponsorship-signer-outcome"
 		>
@@ -574,11 +578,12 @@ function ConfirmSwitchDialog({
 	onRefresh: () => void;
 }) {
 	const { act, busy, error } = usePlatformAction();
-	const [noAnswer, setNoAnswer] = useState<string>();
+	// A switch that wallet-api may have stored: the dialog and the page both say to refresh first.
+	const [unknown, setUnknown] = useState<UnknownSwitchOutcome>();
 
 	const confirm = async () => {
 		log("switching", { version: view.version, input: checked.input });
-		setNoAnswer(undefined);
+		setUnknown(undefined);
 		let result: ApiResult<SponsorshipSignerSwitched> | undefined;
 		try {
 			result = await act((api) =>
@@ -590,7 +595,9 @@ function ConfirmSwitchDialog({
 				"[paymaster-admin] sponsorship signer: switch failed",
 				cause,
 			);
-			return setNoAnswer(failure(cause));
+			const outcome = switchUnanswered(failure(cause));
+			setUnknown(outcome);
+			return onOutcome(outcome);
 		}
 		const outcome = switchOutcome(result);
 		if (!outcome.switched) {
@@ -598,6 +605,7 @@ function ConfirmSwitchDialog({
 				`[paymaster-admin] sponsorship signer: ${outcome.title}`,
 				result && !result.ok ? result.error : outcome.message,
 			);
+			if (outcome.unknown) setUnknown(outcome);
 			return onOutcome(outcome);
 		}
 		log("switched", result?.ok ? result.value : undefined);
@@ -623,16 +631,27 @@ function ConfirmSwitchDialog({
 					Keep the current address on each paymaster until the previous signer
 					is removable: operations it signed may still be in progress.
 				</Text>
-				{noAnswer && (
-					<Alert.Root status="error" size="sm">
+				{unknown && (
+					<Alert.Root status="warning" size="sm">
 						<Alert.Indicator />
 						<Alert.Content>
-							<Alert.Title>The switch did not get an answer</Alert.Title>
+							<Alert.Title>{unknown.title}</Alert.Title>
 							<Alert.Description overflowWrap="anywhere">
-								{noAnswer}. The signer may already be switched: close this
-								dialog and refresh before trying again.
+								{/* With an answer, the dialog already shows wallet-api's message above. */}
+								{error ? unknown.hint : `${unknown.message} ${unknown.hint}`}
 							</Alert.Description>
 						</Alert.Content>
+						<Button
+							size="xs"
+							variant="outline"
+							alignSelf="center"
+							onClick={() => {
+								onClose();
+								onRefresh();
+							}}
+						>
+							Refresh
+						</Button>
 					</Alert.Root>
 				)}
 				{error?.error === "version-mismatch" && (

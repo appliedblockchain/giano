@@ -1,4 +1,5 @@
 import type {
+	ApiError,
 	ApiResult,
 	SponsorshipSignerChain,
 	SponsorshipSignerCheck,
@@ -193,7 +194,36 @@ export type SwitchOutcome =
 			description: string;
 			unconfirmedChains: number[];
 	  }
-	| { switched: false; title: string; message: string; hint?: string };
+	| {
+			switched: false;
+			unknown: false;
+			title: string;
+			message: string;
+			hint?: string;
+	  }
+	| {
+			/** wallet-api may have stored the new signer: the page must be refreshed before a new switch. */
+			switched: false;
+			unknown: true;
+			title: string;
+			message: string;
+			hint: string;
+	  };
+
+/** A switch whose answer does not say whether wallet-api stored the new signer. */
+export type UnknownSwitchOutcome = Extract<SwitchOutcome, { unknown: true }>;
+
+const REFRESH_BEFORE_RETRY =
+	"The signer may already be switched. Refresh to read the current signer before you switch again.";
+
+/**
+ * Whether a refusal proves that nothing was stored. Every refusal wallet-api sends before it writes is a 4xx,
+ * or a 503 `environment-signer-unavailable` from the write itself. Any other 5xx can come after the write
+ * (wallet-api reads the view again before it answers), or from a proxy in front of it.
+ */
+function definiteRefusal(error: ApiError): boolean {
+	return error.status < 500 || error.error === "environment-signer-unavailable";
+}
 
 /**
  * What a switch's answer means for the page and the console. `undefined` is the session that ended:
@@ -205,12 +235,22 @@ export function switchOutcome(
 	if (!result)
 		return {
 			switched: false,
+			unknown: false,
 			title: "Not switched: the session ended",
 			message: "Sign in again, then check the key and switch again.",
+		};
+	if (!result.ok && !definiteRefusal(result.error))
+		return {
+			switched: false,
+			unknown: true,
+			title: "Switch outcome unknown: refresh before trying again",
+			message: `wallet-api answered ${result.error.status}: ${result.error.message}`,
+			hint: REFRESH_BEFORE_RETRY,
 		};
 	if (!result.ok)
 		return {
 			switched: false,
+			unknown: false,
 			title: "Not switched",
 			message: result.error.message,
 			hint:
@@ -230,6 +270,20 @@ export function switchOutcome(
 			`Version ${view.version}.` +
 			unconfirmedNote(unconfirmed, view.signer?.kind ?? "hsm"),
 		unconfirmedChains: unconfirmed,
+	};
+}
+
+/**
+ * A switch that got no answer it can read: the request failed in the network, or the answer was not JSON.
+ * wallet-api may have stored the new signer, so the page says so until the next switch.
+ */
+export function switchUnanswered(failure: string): UnknownSwitchOutcome {
+	return {
+		switched: false,
+		unknown: true,
+		title: "Switch outcome unknown: refresh before trying again",
+		message: `The switch did not get an answer: ${failure}.`,
+		hint: REFRESH_BEFORE_RETRY,
 	};
 }
 

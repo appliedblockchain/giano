@@ -14,6 +14,7 @@ import {
 	switchBlocker,
 	switchConfirmation,
 	switchOutcome,
+	switchUnanswered,
 } from "./sponsorship-signer";
 
 const KEY_ARN =
@@ -139,6 +140,52 @@ describe("The console shows and switches the sponsorship signer", () => {
 		const outcome = switchOutcome(undefined);
 		expect(outcome.switched).toBe(false);
 		expect(outcome.title).toMatch(/session ended/);
+	});
+
+	it("Scenario: A switch refused by wallet-api — an unavailable environment key is a refusal, not an unknown outcome", () => {
+		const message =
+			"KMS does not give the address of the environment's signer key, so the first switch is refused";
+		const outcome = switchOutcome({
+			ok: false,
+			error: { status: 503, error: "environment-signer-unavailable", message },
+		});
+		expect(outcome).toMatchObject({ switched: false, unknown: false, message });
+		expect(outcome.title).toBe("Not switched");
+	});
+
+	it("Scenario: A switch whose outcome is unknown — an unexpected 5xx says to refresh, not that nothing was switched", () => {
+		// wallet-api stores the signer, then reads the view again: a failure there answers 500 after the write.
+		const internal = switchOutcome({
+			ok: false,
+			error: {
+				status: 500,
+				error: "Internal Server Error",
+				message: "connection terminated",
+			},
+		});
+		expect(internal).toMatchObject({ switched: false, unknown: true });
+		expect(internal.title).not.toMatch(/^Not switched/);
+		expect(internal.title).toMatch(/unknown/);
+		expect(!internal.switched && internal.message).toMatch(
+			/500: connection terminated/,
+		);
+		expect(!internal.switched && internal.hint).toMatch(
+			/may already be switched.*Refresh/,
+		);
+		// A proxy in front of wallet-api: no JSON code, so the client names it `request`.
+		const proxy = switchOutcome({
+			ok: false,
+			error: { status: 502, error: "request", message: "502 Bad Gateway" },
+		});
+		expect(proxy).toMatchObject({ switched: false, unknown: true });
+	});
+
+	it("Scenario: A switch whose outcome is unknown — no answer says the signer may be switched and to refresh", () => {
+		const outcome = switchUnanswered("Failed to fetch");
+		expect(outcome).toMatchObject({ switched: false, unknown: true });
+		expect(outcome.title).toMatch(/unknown/);
+		expect(outcome.message).toMatch(/did not get an answer: Failed to fetch/);
+		expect(outcome.hint).toMatch(/may already be switched.*Refresh/);
 	});
 
 	it("Scenario: Not configured — the tab says so and offers the switch form", () => {
