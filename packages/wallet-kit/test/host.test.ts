@@ -1065,11 +1065,6 @@ describe("the host request handler (WK-08…WK-12)", () => {
 				{ value: "0x0", data: "0x6080" },
 			],
 			["an empty request", {}, { value: "0x0", data: "0x" }],
-			[
-				"a value that is not a number",
-				{ to: DAPP_CONTRACT, value: "lots" },
-				{ to: DAPP_CONTRACT, value: "0x0", data: "0x" },
-			],
 		])(
 			"is one normalised call for %s",
 			async (_name, transaction, expected) => {
@@ -1086,6 +1081,24 @@ describe("the host request handler (WK-08…WK-12)", () => {
 				expect(
 					calls.find((entry) => entry.method === "eth_sendTransaction")?.params,
 				).toBe(params);
+			},
+		);
+
+		it.each([["lots"], [null], [{}], [1.5]])(
+			"refuses a value that is not a number (%j) before any consent screen",
+			async (value) => {
+				const { handler, requests, calls, context } = harness();
+				await expect(
+					handler(
+						"eth_sendTransaction",
+						[{ to: DAPP_CONTRACT, value }],
+						context,
+					),
+				).rejects.toMatchObject({ code: -32602 });
+				expect(requests.current).toBeNull();
+				expect(
+					calls.find((entry) => entry.method === "eth_sendTransaction"),
+				).toBeUndefined();
 			},
 		);
 

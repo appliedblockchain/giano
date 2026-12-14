@@ -606,19 +606,23 @@ function pinBatch(
 /**
  * The one call of an eth_sendTransaction request, normalised for the consent screen.
  * assertNoSelfCall has already required an array whose first entry is an object, with `to` and
- * `data` absent or strings. A `value` that is not a number shows as zero: the provider refuses
- * such a request when it runs.
+ * `data` absent or strings. A `value` that is not a number is refused (-32602) before consent: the
+ * provider cannot submit such a request, so the user is never asked to approve a zero-value
+ * review of it.
  */
 function transactionCalls(params: unknown): RequestCall[] {
 	const [transaction] = params as [Record<string, unknown>];
 	const { to, value, data } = transaction;
 	let amount = 0n;
-	try {
-		if (value !== undefined && value !== null) {
+	if (value !== undefined) {
+		try {
 			amount = BigInt(value as string | number | bigint);
+		} catch {
+			throw new TransportRpcError(
+				-32602,
+				"eth_sendTransaction: `value` is not a number",
+			);
 		}
-	} catch {
-		amount = 0n;
 	}
 	return [
 		{
