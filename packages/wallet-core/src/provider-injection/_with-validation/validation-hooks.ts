@@ -100,6 +100,14 @@ export const validationHooks: {
 		const hookFn = this.implementation[hookKey];
 		return await hookFn.apply(this.implementation, args);
 	},
+	snapshotSession: function (hookKey, ...args) {
+		const hookFn = this.implementation[hookKey];
+		const restore = hookFn.apply(this.implementation, args);
+		if (typeof restore !== "function") {
+			throw new Error("snapshotSession must return a function");
+		}
+		return restore;
+	},
 	submitUserOperation: async function (hookKey, ...args) {
 		const hookFn = this.implementation[hookKey];
 		const hash = await hookFn.apply(this.implementation, args);

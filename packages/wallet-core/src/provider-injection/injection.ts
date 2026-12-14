@@ -79,6 +79,13 @@ export type GianoProviderInjection<
 	 *          `addOwnerPublicKey` derives a different, empty account.
 	 */
 	onCredentialSignedIn(credential: PublicKeyCredential): Promise<boolean | Hex>;
+	/**
+	 * Optional. Called before a connect that may replace the session (the `other-passkey` choice).
+	 * Returns a function the provider calls when that connect fails after the sign-in (a passkey
+	 * that is not an owner on the chain, say): it puts back the session and user that were in
+	 * force, so the session never names a wallet other than the account the provider still holds.
+	 */
+	snapshotSession?(): () => void;
 	getPublicKeyByCredentialId(rawId: ArrayBuffer): Promise<XYVector>;
 	onCredentialKey(rawId: ArrayBuffer, xyVector: XYVector): Promise<void>;
 	/**
@@ -118,6 +125,8 @@ export const isGianoProviderInjection = (
 		typeof typed.getPublicKeyByCredentialId === "function" &&
 		typeof typed.onCredentialKey === "function" &&
 		(typeof typed.submitUserOperation === "function" ||
-			typeof typed.submitUserOperation === "undefined")
+			typeof typed.submitUserOperation === "undefined") &&
+		(typeof typed.snapshotSession === "function" ||
+			typeof typed.snapshotSession === "undefined")
 	);
 };

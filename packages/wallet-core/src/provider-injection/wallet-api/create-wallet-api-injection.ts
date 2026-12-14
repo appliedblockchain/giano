@@ -570,6 +570,29 @@ export function createWalletApiInjection(
 			return result.walletAddress ?? true;
 		},
 
+		snapshotSession: () => {
+			const token = sessionToken;
+			const userId = externalUserId;
+			return () => {
+				const replacement = sessionToken;
+				if (replacement === token && externalUserId === userId) return;
+				// The sign-in's own session names a wallet the provider never connected: revoke it
+				// on the server too, so the token can't be reused, and put the previous one back.
+				if (replacement !== null && replacement !== token) {
+					void fetchImpl(`${base}/v1/sessions/logout`, {
+						method: "POST",
+						headers: { authorization: `Bearer ${replacement}` },
+						keepalive: true,
+					}).catch(() => undefined);
+				}
+				setSession(token);
+				if (externalUserId !== userId) {
+					externalUserId = userId;
+					onExternalUserIdChanged?.(userId);
+				}
+			};
+		},
+
 		getPublicKeyByCredentialId: async (rawId): Promise<XYVector> => {
 			const credentialId = encodeURIComponent(toBase64Url(rawId));
 			const result = await api<{ x: Hex; y: Hex }>(

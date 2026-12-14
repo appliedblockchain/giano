@@ -826,24 +826,36 @@ export const createGianoProvider = (
 			});
 
 			if (credentialInfo.credentialId !== null) {
-				const signedIn = await signInWithWebAuthn(
-					credentialInfo,
-					injection,
-					preference,
-				);
-				if (!signedIn) {
-					throw new Error("Invalid credential");
+				// The sign-in replaces the session before the account connects. If the connect then
+				// fails (a passkey that is not an owner on this chain), the session must go back to
+				// the account still held, or it would name a wallet the provider never connected.
+				const restoreSession = replacing
+					? injection.snapshotSession?.()
+					: undefined;
+				let connected: SmartAccount<GianoSmartAccountImplementation>;
+				try {
+					const signedIn = await signInWithWebAuthn(
+						credentialInfo,
+						injection,
+						preference,
+					);
+					if (!signedIn) {
+						throw new Error("Invalid credential");
+					}
+					connected = adopt(
+						await connectGianoSmartAccount({
+							client: requireClient(),
+							owner: signedIn.account,
+							factoryAddress: requireFactoryAddress(),
+							// The account the sign-in bound the credential to comes first: when several
+							// credentials were offered, only the sign-in knows which one the user chose.
+							address: signedIn.address ?? credentialInfo.address,
+						}),
+					);
+				} catch (error) {
+					restoreSession?.();
+					throw error;
 				}
-				const connected = adopt(
-					await connectGianoSmartAccount({
-						client: requireClient(),
-						owner: signedIn.account,
-						factoryAddress: requireFactoryAddress(),
-						// The account the sign-in bound the credential to comes first: when several
-						// credentials were offered, only the sign-in knows which one the user chose.
-						address: signedIn.address ?? credentialInfo.address,
-					}),
-				);
 				const smartAccountAddress = await connected.getAddress();
 
 				emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
