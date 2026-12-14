@@ -41,7 +41,8 @@ The wallet origin SHALL refuse a `wallet_sendCalls` request before showing any c
 - its `version` is not `2.0.0`;
 - its `chainId` is not the session's chain (5710);
 - its `from` names an account other than the connected one (4100);
-- it has no call, or more calls than the batch limit (5740);
+- it has no call (-32602);
+- it has more calls than the batch limit (5740);
 - a call has no `to`, which would be a contract creation (-32602);
 - it carries an application-chosen `id` (-32602);
 - it marks a capability as required that Giano does not support (5700).

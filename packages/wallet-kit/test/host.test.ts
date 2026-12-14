@@ -860,7 +860,7 @@ describe("the host request handler (WK-08…WK-12)", () => {
 				{ from: "0x4444444444444444444444444444444444444444" },
 				4100,
 			],
-			["no call", { calls: [] }, 5740],
+			["no call", { calls: [] }, -32602],
 			[
 				"more calls than the limit",
 				{ calls: Array(11).fill({ to: TOKEN, data: APPROVE }) },

@@ -109,8 +109,8 @@ function assertCapabilitiesOptional(capabilities: unknown, where: string) {
  *
  * - `version` must be "2.0.0", and `chainId` the session's chain (5710).
  * - `from`, when given, must be the connected account (4100).
- * - 1 to {@link MAX_BATCH_CALLS} calls (5740). Each needs a `to`: a call without one would create
- *   a contract (-32602).
+ * - At least one call (-32602), and no more than {@link MAX_BATCH_CALLS} (5740). Each needs a
+ *   `to`: a call without one would create a contract (-32602).
  * - An `id` chosen by the application is refused (-32602): the id is the user operation's hash.
  * - A capability, on the request or on a call, must be marked `optional` (5700). An optional one
  *   is ignored. This covers `paymasterService`: who pays is the tenant's decision, through its
@@ -165,7 +165,11 @@ export function checkSendCallsRequest(
 	if (!Array.isArray(calls)) {
 		throw invalid("wallet_sendCalls: calls must be an array");
 	}
-	if (calls.length === 0 || calls.length > MAX_BATCH_CALLS) {
+	// EIP-5792's 5740 means "batch too large". An empty batch is not too large, only malformed.
+	if (calls.length === 0) {
+		throw invalid("wallet_sendCalls: a batch takes at least one call");
+	}
+	if (calls.length > MAX_BATCH_CALLS) {
 		throw new SendCallsRequestError(
 			SEND_CALLS_ERRORS.BATCH_TOO_LARGE,
 			`wallet_sendCalls: a batch takes 1 to ${MAX_BATCH_CALLS} calls, got ${calls.length}`,

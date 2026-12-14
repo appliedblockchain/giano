@@ -343,7 +343,8 @@ fail. A refusal carries the EIP-5792 code:
 | the request is malformed, or its `version` is not `2.0.0` | `-32602` |
 | `chainId` is not the session's chain | `5710` |
 | `from` names an account other than the connected one | `4100` |
-| it has no call, or more than 10 (`MAX_BATCH_CALLS`) | `5740` |
+| it has no call | `-32602` |
+| it has more than 10 calls (`MAX_BATCH_CALLS`) | `5740` |
 | a call has no `to` (a contract creation) | `-32602` |
 | it carries an `id` chosen by the application | `-32602` |
 | a capability, on the request or on a call, is not marked `optional` | `5700` |

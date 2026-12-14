@@ -556,8 +556,9 @@ function assertNoSelfCall(
 
 /**
  * Checks a wallet_sendCalls request against the session's chain and the connected account, and
- * returns its calls. A refusal carries the EIP-5792 code (5710 wrong chain, 5740 batch size,
- * 5700 required capability, 4100 wrong sender, -32602 anything malformed).
+ * returns its calls. A refusal carries the EIP-5792 code (5710 wrong chain, 5740 more calls than
+ * the limit, 5700 required capability, 4100 wrong sender, -32602 anything malformed, an empty
+ * batch included).
  */
 function checkBatch(runtime: WalletRuntime, params: unknown): RequestCall[] {
 	const account = runtime.provider.getSmartAccount();

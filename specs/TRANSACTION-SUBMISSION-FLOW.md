@@ -295,8 +295,9 @@ is the one above, with these differences:
    `eth_sendTransaction`, and closes the popup when the request settles.
 2. **Checks before consent.** The wallet-kit host requires the origin's connection grant and
    restores a lost account without a prompt. It then checks the request with wallet-core's
-   `checkSendCallsRequest`: the version (`2.0.0`), the chain (`5710`), `from` (`4100`), 1 to 10 calls
-   (`5740`), no contract creation and no application-chosen `id` (`-32602`), and no required
+   `checkSendCallsRequest`: the version (`2.0.0`), the chain (`5710`), `from` (`4100`), at least one
+   call (`-32602`) and at most 10 (`5740`), no contract creation and no application-chosen `id`
+   (`-32602`), and no required
    capability (`5700`). It refuses a batch in which any call targets the account itself with
    calldata. None of these shows a consent screen.
 3. **One review.** The host raises one `transaction` consent that carries every call. The review

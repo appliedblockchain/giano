@@ -511,7 +511,8 @@ not included yet. Use the id `wallet_sendCalls` returned, and give your wait a t
 | the request is malformed, or its `version` is not `2.0.0` | `-32602` |
 | `chainId` is not the provider's chain | `5710` |
 | `from` is not the connected account | `4100` |
-| the batch has no call, or more than **10** | `5740` |
+| the batch has no call | `-32602` |
+| the batch has more than **10** calls | `5740` |
 | a call has no `to` (a contract creation) | `-32602` |
 | the request carries an `id` of your own | `-32602` |
 | a capability is not marked `optional: true` | `5700` |

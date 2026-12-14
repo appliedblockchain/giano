@@ -62,7 +62,7 @@ The host checks the request before raising consent, so a user is never shown an 
 - shape and `version: "2.0.0"`;
 - chain (5710);
 - `from` (4100);
-- size (5740);
+- no call (-32602), too many calls (5740);
 - missing `to` (-32602);
 - `id` (-32602);
 - required capabilities (5700).

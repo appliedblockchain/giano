@@ -111,9 +111,9 @@ describe("checkSendCallsRequest", () => {
 		expect(refusal(request({ from: 1 }))).toBe(-32602);
 	});
 
-	it("refuses an empty batch and one over the limit (5740)", () => {
+	it("refuses an empty batch (-32602) and one over the limit (5740)", () => {
 		const call = { to: TOKEN, data: "0x095ea7b3" };
-		expect(refusal(request({ calls: [] }))).toBe(5740);
+		expect(refusal(request({ calls: [] }))).toBe(-32602);
 		expect(
 			refusal(request({ calls: Array(MAX_BATCH_CALLS + 1).fill(call) })),
 		).toBe(5740);
@@ -222,7 +222,14 @@ describe("checkSendCallsRequest", () => {
 			5710,
 		);
 		expect(refusal(request({ from: ESCROW, calls: [] }))).toBe(4100);
-		expect(refusal(request({ calls: [], id: "x" }))).toBe(5740);
+		expect(
+			refusal(
+				request({
+					calls: Array(MAX_BATCH_CALLS + 1).fill({ to: TOKEN }),
+					id: "x",
+				}),
+			),
+		).toBe(5740);
 		expect(
 			refusal(
 				request({ id: "x", capabilities: { paymasterService: { url: "" } } }),
