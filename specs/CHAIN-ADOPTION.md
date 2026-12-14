@@ -182,6 +182,12 @@ no code change:
       wallet-api re-verifies every configured chain at boot and refuses to start on any
       structural failure (MC-20, MC-49); a merely unreachable chain starts 'unavailable'
       and is retried (MC-54).
+      Relay policy: wallet-api seeds the chain's row in chain_relay_policy at start
+      (allowedPaymasters = the chain's sponsorshipPaymaster). Fee caps are seeded only for
+      chains in KNOWN_CHAIN_FEE_CAPS (services/wallet-api/src/services/chain-fee-caps.ts:
+      1, 11155111, 10, 8453, 84532). On a production deployment, for any other chain set
+      maxFeePerGas / maxPriorityFeePerGas in the console's Relay policy tab, or every
+      operation on it is refused under 'chain-policy'.
 
 10. Verify end to end.
       GET /v1/version lists the chain as ready; a sponsored transaction succeeds on it.
