@@ -299,7 +299,9 @@ Three routes, with the platform-admin session and the per-session rate limit of 
 5. The row and a history entry are written in one transaction, which checks the version again. The checks above are
    network calls, so they run before the transaction and hold no row lock. With no row, the first switch inserts it
    (version 0 in `If-Match`), and its history entry's `before` is the environment's signer, or null when the
-   environment names none.
+   environment names none. When the environment names a KMS key and KMS does not give its address, the first switch
+   is refused with 503 (`environment-signer-unavailable`) and nothing is stored: a null `before` would hide the key
+   that signed until then, and the view would give no previous signer and no `removableAfter`.
 
 The response is the same view as `GET`. wallet-api logs the switch at info level with the actor, the old address and
 the new address.

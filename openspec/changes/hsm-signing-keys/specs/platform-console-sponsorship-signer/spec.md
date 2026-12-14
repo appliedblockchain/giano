@@ -92,6 +92,17 @@ In an environment with no admin app (`reference`, `local-dev`, `local-sepolia`),
   to the local key
 - **THEN** the switch is not refused because of the deployment class
 
+### Requirement: The first switch needs the address of the environment's key
+On the first switch, when the environment names a KMS key and KMS does not give that key's address,
+`PUT /v1/platform/sponsorship-signer` SHALL refuse the switch with 503 and the code `environment-signer-unavailable`,
+and store nothing. Otherwise the history would lose the key that signed until then.
+
+#### Scenario: First switch while KMS does not give the environment key's address
+- **WHEN** no signer is stored, `SPONSORSHIP_SIGNER_KEY_REF` names a KMS key, and a platform admin switches the signer
+  while KMS does not give that key's address
+- **THEN** the switch is refused with 503 and `environment-signer-unavailable`, saying to try again, and no signer and
+  no history entry are stored
+
 ### Requirement: Every switch is recorded
 Each switch SHALL be added to the history with the platform admin and the session.
 `GET /v1/platform/sponsorship-signer/history` SHALL list the changes, newest first.

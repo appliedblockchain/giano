@@ -87,6 +87,12 @@ signs there.
 - **THEN** the signer is stored with version 1, and its history entry records the environment's signer as the
   signer before
 
+#### Scenario: First switch while KMS does not give the environment key's address
+- **WHEN** a platform admin switches the signer while none is stored, the environment names a KMS key, and KMS does not
+  give that key's address
+- **THEN** the switch is refused, and no signer and no history entry are stored, so the history never loses the key
+  that signed until then
+
 #### Scenario: Environment changed after a switch
 - **WHEN** a signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
 - **THEN** it keeps signing with the stored signer, and logs a warning that names both keys
