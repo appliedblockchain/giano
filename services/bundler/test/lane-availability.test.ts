@@ -502,6 +502,45 @@ describe("only a key-service error changes a lane's availability", () => {
 		expect(lanes.list().every((lane) => lane.available)).toBe(true);
 	});
 
+	it("fails a submitted operation whose re-pricing signTransaction throws, keeps the lane available with its nonce, and cancels that nonce", async () => {
+		const account = privateKeyToAccount(generatePrivateKey());
+		let signings = 0;
+		const once: LocalAccount = toAccount({
+			address: account.address,
+			signMessage: account.signMessage,
+			signTypedData: account.signTypedData,
+			// Signs the first broadcast, throws on the first re-pricing, then signs again.
+			signTransaction: async (transaction) => {
+				signings++;
+				if (signings === 2) throw new Error("the signer has a bug");
+				return account.signTransaction(transaction);
+			},
+		});
+		const lanes = localLanes([once]);
+		const { node, submitter } = chain(lanes, {
+			resubmitTimeoutMs: 20,
+			maxReplacements: 100,
+		});
+		const hash = await submitter.send(userOp(10n));
+
+		await until(() => submitter.get(hash)?.status === "failed", "the failure");
+		expect(submitter.get(hash)?.error).toBe(
+			"the bundler could not sign its transaction",
+		);
+		expect(lanes.list().every((lane) => lane.available)).toBe(true);
+
+		// The lane keeps its nonce: the next transaction cancels it, it does not re-price the operation.
+		await until(() => node.sent.length > 1, "the cancellation");
+		const [original, cancellation] = node.sent;
+		expect(cancellation.nonce).toBe(original.nonce);
+		expect(isAddressEqual(cancellation.to as Address, account.address)).toBe(
+			true,
+		);
+		expect(submitter.get(hash)?.error).toBe(
+			"the bundler could not sign its transaction",
+		);
+	});
+
 	it("fails the operation on a KMS lane whose signature does not recover, with no retry and the lane still available", async () => {
 		const keys = [new FakeKmsKey(), new FakeKmsKey()];
 		const { lanes } = await kmsLanes(keys);

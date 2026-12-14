@@ -558,6 +558,14 @@ export function createSubmitter(options: SubmitterOptions) {
 		let replacements = 0;
 		let cancelled = false;
 		let cancelBumps = 0;
+		/** The operation's result is "failed": by its cancellation, or by an ordinary signing error. */
+		let failed = false;
+		const fail = (error: string) => {
+			if (failed) return;
+			failed = true;
+			metrics.userOperations.inc({ chain, outcome: "dropped" });
+			finish(entry, "failed", { error });
+		};
 		const sentHashes: Hex[] = [first.hash];
 		try {
 			for (;;) {
@@ -605,7 +613,8 @@ export function createSubmitter(options: SubmitterOptions) {
 					maxPriorityFeePerGas:
 						scale(latest.maxPriorityFeePerGas, REPLACEMENT_BUMP_PERCENT) + 1n,
 				};
-				let stillValid = !cancelled && replacements < options.maxReplacements;
+				let stillValid =
+					!cancelled && !failed && replacements < options.maxReplacements;
 				if (stillValid) {
 					stillValid = await simulate(entry.op, executor.address).then(
 						() => true,
@@ -625,6 +634,7 @@ export function createSubmitter(options: SubmitterOptions) {
 				// The budgets and the "cancelled" result change only once a transaction is signed: a key
 				// that does not sign (a KMS outage) keeps the pending transaction and uses no budget, and
 				// the next interval tries again (design D5).
+				let signed = false;
 				try {
 					if (stillValid) {
 						latest = await send(executor, {
@@ -634,6 +644,7 @@ export function createSubmitter(options: SubmitterOptions) {
 							legacy: latest.legacy,
 							nonce: latest.nonce,
 							onSigned: () => {
+								signed = true;
 								replacements++;
 							},
 							onHash,
@@ -666,15 +677,10 @@ export function createSubmitter(options: SubmitterOptions) {
 							legacy: latest.legacy,
 							nonce: latest.nonce,
 							onSigned: () => {
+								signed = true;
 								cancelBumps++;
-								if (!cancelled) {
-									cancelled = true;
-									metrics.userOperations.inc({ chain, outcome: "dropped" });
-									finish(entry, "failed", {
-										error:
-											"not included in time; the transaction was cancelled",
-									});
-								}
+								cancelled = true;
+								fail("not included in time; the transaction was cancelled");
 							},
 							onHash,
 							...bumped,
@@ -693,6 +699,13 @@ export function createSubmitter(options: SubmitterOptions) {
 						{ userOpHash: entry.hash, err: error },
 						"could not re-price the stuck transaction",
 					);
+					// Any signing error other than the key service's would repeat at every interval: it
+					// fails the operation with the internal error and leaves the lane in service, which
+					// keeps its pending nonce and goes on to cancel it within the cancellation budget.
+					if (!signed && !isKeyServiceFailure(executor, error)) {
+						if (!stillValid) cancelBumps++;
+						fail("the bundler could not sign its transaction");
+					}
 				}
 				lastSentAt = Date.now();
 			}
