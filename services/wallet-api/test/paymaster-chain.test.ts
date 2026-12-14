@@ -60,7 +60,10 @@ import {
 	packUints,
 	type SponsorshipService,
 } from "../src/services/sponsorship-service.js";
-import { createLocalSponsorshipSigner } from "../src/services/sponsorship-signer.js";
+import {
+	createLocalSponsorshipSigner,
+	fixedSignerSource,
+} from "../src/services/sponsorship-signer.js";
 import { stopPostgres } from "./postgres.js";
 
 /**
@@ -354,9 +357,9 @@ describe.skipIf(!hasState)("sponsorship against a real chain", () => {
 			chainId: CHAIN_ID,
 			paymaster,
 			ledger,
-			signer: createLocalSponsorshipSigner(
-				devnet.sponsorshipSignerKey,
-				"chain-test",
+			signer: fixedSignerSource(
+				createLocalSponsorshipSigner(devnet.sponsorshipSignerKey, "chain-test"),
+				"local",
 			),
 			entryPoint: ENTRY_POINT,
 			validitySeconds: 600,

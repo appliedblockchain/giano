@@ -482,13 +482,19 @@ export function createFakePaymasterReader(state: FakePaymasterState) {
 }
 
 export type SponsorshipTestContext = TestContext & {
+	/** The first chain's paymaster. */
 	paymasterState: FakePaymasterState;
+	/** Each chain's paymaster, by chain id. */
+	paymasterStates: Map<number, FakePaymasterState>;
 };
 
 /** A stack with gas sponsorship enabled and the chain faked out. */
 export async function startSponsorshipStack(
 	envOverrides: Record<string, string> = {},
-	options: Pick<BuildAppOptions, "hsmSignerAdapter"> = {},
+	options: Pick<BuildAppOptions, "hsmSignerAdapterFor"> & {
+		/** Serve these chains (GIANO_CHAINS), each with its own fake paymaster. Default: chain 31337 alone. */
+		chainIds?: number[];
+	} = {},
 ): Promise<SponsorshipTestContext> {
 	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
 	const databaseUrl = container.getConnectionUri();
@@ -497,7 +503,43 @@ export async function startSponsorshipStack(
 	const chainState = createMockChainState();
 	const rpc = await startMockRpc(chainState);
 	const { fetchImpl, calls } = createMockBundlerFetch();
-	const paymasterState = createFakePaymasterState();
+	const chainIds = options.chainIds ?? [31337];
+	const paymasterStates = new Map(
+		chainIds.map((chainId) => [chainId, createFakePaymasterState()]),
+	);
+	const paymasterState = paymasterStates.get(chainIds[0] ?? 31337);
+	if (!paymasterState) throw new Error("startSponsorshipStack needs a chain");
+	const readers = new Map(
+		[...paymasterStates].map(([chainId, state]) => [
+			chainId,
+			createFakePaymasterReader(state),
+		]),
+	);
+	// GIANO_CHAINS and the scalar shorthand are mutually exclusive: a stack with its own chains drops the scalars.
+	const chainEnv: Record<string, string> = options.chainIds
+		? {
+				GIANO_CHAINS: JSON.stringify(
+					chainIds.map((chainId) => ({
+						chainId,
+						name: `Devnet ${chainId}`,
+						rpcUrl: rpc.url,
+						entryPoint: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
+						sponsorshipPaymaster: TEST_PAYMASTER_ADDRESS,
+						walletApi: {
+							bundlerUrl: `http://bundler-${chainId}.test`,
+							factory: "0x2222222222222222222222222222222222222222",
+						},
+					})),
+				),
+			}
+		: {
+				CHAIN_ID: "31337",
+				RPC_URL: rpc.url,
+				BUNDLER_URL: "http://bundler.test",
+				ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
+				FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+				SPONSORSHIP_PAYMASTER_ADDRESS: TEST_PAYMASTER_ADDRESS,
+			};
 
 	const config = loadConfig({
 		NODE_ENV: "test",
@@ -505,15 +547,10 @@ export async function startSponsorshipStack(
 		GIANO_ENVIRONMENT: "test",
 		LOG_LEVEL: "error",
 		DATABASE_URL: databaseUrl,
-		CHAIN_ID: "31337",
-		RPC_URL: rpc.url,
-		BUNDLER_URL: "http://bundler.test",
-		ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-		FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+		...chainEnv,
 		CEREMONY_RATE_LIMIT_PER_MINUTE: "1000",
 		USEROP_RATE_LIMIT_PER_MINUTE: "1000",
 		SPONSORSHIP_ENABLED: "true",
-		SPONSORSHIP_PAYMASTER_ADDRESS: TEST_PAYMASTER_ADDRESS,
 		SPONSORSHIP_SIGNER_KIND: "local",
 		SPONSORSHIP_SIGNER_KEY_REF: TEST_SPONSORSHIP_SIGNER_KEY,
 		SPONSORSHIP_RATE_LIMIT_PER_MINUTE: "10000",
@@ -527,8 +564,9 @@ export async function startSponsorshipStack(
 		config,
 		db,
 		fetchImpl,
-		paymasterReader: createFakePaymasterReader(paymasterState),
-		hsmSignerAdapter: options.hsmSignerAdapter,
+		paymasterReader: (chainId) =>
+			readers.get(chainId) ?? createFakePaymasterReader(paymasterState),
+		hsmSignerAdapterFor: options.hsmSignerAdapterFor,
 	});
 	return {
 		container,
@@ -540,7 +578,29 @@ export async function startSponsorshipStack(
 		bundlerCalls: calls,
 		chainState,
 		paymasterState,
+		paymasterStates,
 	};
+}
+
+/**
+ * A second wallet-api replica over a stack's database and fake chain, for tests of what every replica
+ * sees (a switch of the stored sponsorship signer, for example). Closed by the caller.
+ */
+export async function buildReplica(
+	ctx: SponsorshipTestContext,
+	options: Pick<BuildAppOptions, "hsmSignerAdapterFor"> = {},
+) {
+	const { fetchImpl } = createMockBundlerFetch();
+	return buildApp({
+		config: ctx.config,
+		db: ctx.db,
+		fetchImpl,
+		paymasterReader: (chainId) =>
+			createFakePaymasterReader(
+				ctx.paymasterStates.get(chainId) ?? ctx.paymasterState,
+			),
+		hsmSignerAdapterFor: options.hsmSignerAdapterFor,
+	});
 }
 
 // ── Platform admin fixtures ──────────────────────────────────────────────────────────

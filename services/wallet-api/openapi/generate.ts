@@ -55,13 +55,13 @@ const app = await buildApp({
 	config,
 	db,
 	// No database behind `db`: generating the document touches no route handler and seeds nothing.
-	seedChainPolicies: false,
+	seedDatabase: false,
 	// Never called: generating the document touches no route handler.
-	hsmSignerAdapter: {
+	hsmSignerAdapterFor: () => ({
 		keyId: "openapi-codegen",
 		getAddress: async () => "0x0000000000000000000000000000000000000002",
 		signDigest: async () => `0x${"00".repeat(65)}`,
-	},
+	}),
 });
 await app.ready();
 const spec = `${JSON.stringify(app.swagger(), null, 2)}\n`;

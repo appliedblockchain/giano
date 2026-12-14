@@ -23,7 +23,6 @@ import {
 	HOUSEKEEPING_INTERVAL_MS,
 	pruneExpiredChallenges,
 } from "./services/housekeeping.js";
-import { sponsorshipSignerAdapterFor } from "./services/kms-signer-adapter.js";
 import {
 	createPaymasterWatcher,
 	type PaymasterWatcher,
@@ -54,13 +53,10 @@ if (tenantCount === 0) {
 	);
 }
 
-// With SPONSORSHIP_SIGNER_KIND=hsm, the sponsorship key is the AWS KMS key SPONSORSHIP_SIGNER_KEY_REF
-// names. Building the adapter makes no network call.
-const app = await buildApp({
-	config,
-	db,
-	hsmSignerAdapter: sponsorshipSignerAdapterFor(config),
-});
+// The sponsorship signer is stored in the database, seeded from SPONSORSHIP_SIGNER_KIND and
+// SPONSORSHIP_SIGNER_KEY_REF (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS key
+// through its default adapter, for the key ARN the stored signer names.
+const app = await buildApp({ config, db });
 const registry = app.chains;
 
 /**
@@ -185,6 +181,16 @@ await registry.checkSignerSet();
 // (MC-54), keeping what it found on each chain for GET /v1/platform/chains (B3). After each probe it
 // runs the signer-set check on the chain again, so a signer added or removed while this runs is found.
 const prober = setInterval(() => {
+	// A seed that KMS did not answer at boot is tried again here, so the signer is stored once KMS
+	// answers, with no restart (design D3).
+	app.sponsorshipSigner
+		?.seedIfPending()
+		.catch((error: Error) =>
+			app.log.warn(
+				{ error: error.message },
+				"the sponsorship signer seed failed",
+			),
+		);
 	for (const chain of registry.all)
 		void probeChain(chain, {
 			log: app.log,

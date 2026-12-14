@@ -17,13 +17,13 @@ import {
 	createPaymasterReader,
 	type PaymasterReader,
 } from "./paymaster-contract.js";
-import { createSignerSetCheck } from "./signer-set.js";
+import { createSignerSetCheck, type SignerSet } from "./signer-set.js";
 import type { LedgerService } from "./sponsorship-ledger.js";
 import {
 	createSponsorshipService,
 	type SponsorshipService,
 } from "./sponsorship-service.js";
-import type { SponsorshipSigner } from "./sponsorship-signer.js";
+import type { SignerSource } from "./sponsorship-signer.js";
 
 /**
  * The chain registry: the ONLY way the backend reaches a chain (MC-96). One entry per
@@ -63,11 +63,13 @@ export type ChainServices = {
 	/** The prober's last reachability probe; unset until one has run (B3). */
 	lastProbe?: ChainProbeRecord;
 	/**
-	 * Whether the sponsorship signer's address is in this chain's paymaster signer set (`isSigner`), from
-	 * the signer-set check at boot and on every prober pass (`signer-set.ts`). Unset while unknown. With
-	 * `SPONSORSHIP_SIGNER_KIND=hsm`, sponsorship on the chain is refused unless it is `true`.
+	 * Whether the active sponsorship signer's address is in this chain's paymaster signer set
+	 * (`isSigner`), for one signer key (`ActiveSigner.setKey`: the stored signer's version, or the address
+	 * where the environment chooses the signer), from the signer-set check (`signer-set.ts`). Unset while
+	 * unknown. With an `hsm` signer, sponsorship on the chain is refused unless it is `true` for the
+	 * request's signer.
 	 */
-	signerRegistered?: boolean;
+	signerSet?: { key: string; rank: number; registered: boolean };
 };
 
 /**
@@ -123,6 +125,8 @@ export type ChainRegistry = {
 	 * answer on its entry. Never throws, and does nothing without a sponsorship signer.
 	 */
 	checkSignerSet: (chains?: readonly ChainServices[]) => Promise<void>;
+	/** The signer-set results themselves; absent without a sponsorship signer. */
+	signerSet?: SignerSet;
 };
 
 export type BuildChainRegistryOptions = {
@@ -130,10 +134,13 @@ export type BuildChainRegistryOptions = {
 	db: Db;
 	ledger: LedgerService;
 	fetchImpl?: typeof fetch;
-	/** Built once and shared: authorisations are separated per chain and per paymaster (MC-72). */
-	signer?: SponsorshipSigner;
-	/** Test override, applied to every sponsoring chain. */
-	paymasterReader?: PaymasterReader;
+	/**
+	 * The active sponsorship signer, resolved for each request (the stored signer, design D3). Shared by
+	 * every chain: authorisations are separated per chain and per paymaster (MC-72).
+	 */
+	signer?: SignerSource;
+	/** Test override: one reader for every sponsoring chain, or one for each chain. */
+	paymasterReader?: PaymasterReader | ((chainId: number) => PaymasterReader);
 	onDecision?: (
 		chainId: number,
 	) => Parameters<typeof createSponsorshipService>[0]["onDecision"];
@@ -165,6 +172,8 @@ export function buildChainRegistry(
 	} = options;
 
 	const entries = new Map<number, ChainServices>();
+	const signerSet =
+		signer && log ? createSignerSetCheck({ signer, log }) : undefined;
 
 	// One bound for every call to an upstream we do not control (G37).
 	const limits = {
@@ -194,7 +203,9 @@ export function buildChainRegistry(
 			signer
 		) {
 			paymaster =
-				paymasterReader ??
+				(typeof paymasterReader === "function"
+					? paymasterReader(descriptor.chainId)
+					: paymasterReader) ??
 				createPaymasterReader({
 					client: publicClient,
 					address: descriptor.sponsorshipPaymaster,
@@ -217,10 +228,12 @@ export function buildChainRegistry(
 					: undefined,
 				// An HSM key's address must be confirmed in the signer set first (design D4); a local key
 				// is only warned about, so the dev and e2e stacks keep their start-up order.
-				signerRegistered:
-					config.SPONSORSHIP_SIGNER_KIND === "hsm"
-						? () => entries.get(descriptor.chainId)?.signerRegistered
-						: undefined,
+				signerRegistered: signerSet
+					? async (active) => {
+							const entry = entries.get(descriptor.chainId);
+							return entry ? signerSet.ensure(entry, active) : undefined;
+						}
+					: undefined,
 			});
 		}
 
@@ -241,14 +254,6 @@ export function buildChainRegistry(
 
 	const all = [...entries.values()];
 	const servedChainIds = () => all.map((entry) => entry.chainId);
-	const signerSetCheck =
-		signer && log
-			? createSignerSetCheck({
-					signer,
-					kind: config.SPONSORSHIP_SIGNER_KIND,
-					log,
-				})
-			: undefined;
 
 	return {
 		get(chainId) {
@@ -278,7 +283,8 @@ export function buildChainRegistry(
 			return ready;
 		},
 		checkSignerSet: async (chains = all) => {
-			await signerSetCheck?.(chains);
+			await signerSet?.check(chains);
 		},
+		signerSet,
 	};
 }

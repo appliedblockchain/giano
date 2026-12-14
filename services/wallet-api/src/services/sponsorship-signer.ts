@@ -175,3 +175,62 @@ export function createHsmSponsorshipSigner(
 		},
 	};
 }
+
+/**
+ * The signer one sponsorship request uses (openspec hsm-signing-keys, design D3). A request resolves it
+ * once, and uses its address for `paymasterData.signer` and its key for the signature, so a switch
+ * between the two steps cannot give an authorisation that names another key than the one that signed.
+ */
+export type ActiveSigner = {
+	kind: "local" | "hsm";
+	signer: SponsorshipSigner;
+	address: Address;
+	/**
+	 * What a signer-set result is kept for (design D4): `version:<n>`, the stored signer's version, or
+	 * `address:<address>` where the environment chooses the signer. A result never applies to another key.
+	 */
+	setKey: string;
+	/** Orders the keys: the stored signer's version, or 0 where the environment chooses the signer. */
+	rank: number;
+};
+
+/** Why no signer can sign now; the store has logged the cause. */
+export type SignerUnavailable = {
+	reason:
+		| "not-configured"
+		| "no-local-key"
+		| "address-mismatch"
+		| "key-unavailable";
+};
+
+export type SignerResolution =
+	| ({ ok: true } & ActiveSigner)
+	| ({ ok: false } & SignerUnavailable);
+
+/** Resolves the active signer; read once for each sponsorship request. */
+export type SignerSource = () => Promise<SignerResolution>;
+
+/**
+ * A source that always gives the same signer, for a caller with no stored signer (a test, or a tool
+ * that signs with one key). Its signer-set results are kept for its address.
+ */
+export function fixedSignerSource(
+	signer: SponsorshipSigner,
+	kind: ActiveSigner["kind"],
+): SignerSource {
+	return async () => {
+		try {
+			const address = await signer.address();
+			return {
+				ok: true,
+				kind,
+				signer,
+				address,
+				setKey: `address:${address.toLowerCase()}`,
+				rank: 0,
+			};
+		} catch {
+			return { ok: false, reason: "key-unavailable" };
+		}
+	};
+}

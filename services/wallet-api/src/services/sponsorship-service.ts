@@ -29,7 +29,11 @@ import {
 	type SponsorshipRefusalReason,
 	type SponsorshipRuleResult,
 } from "./sponsorship-rules.js";
-import type { SponsorshipSigner } from "./sponsorship-signer.js";
+import type {
+	ActiveSigner,
+	SignerResolution,
+	SignerSource,
+} from "./sponsorship-signer.js";
 
 /**
  * The sponsorship decision, end to end.
@@ -89,7 +93,11 @@ export type SponsorshipServiceOptions = {
 	chainId: number;
 	paymaster: PaymasterReader;
 	ledger: LedgerService;
-	signer: SponsorshipSigner;
+	/**
+	 * The active signer, resolved once for each request (OpenSpec `hsm-signing-keys`, design D3): its
+	 * address goes in `paymasterData.signer` and its key signs, so the two always match.
+	 */
+	signer: SignerSource;
 	/** `validUntil` window. Minutes, not hours: an authorisation is a commitment of real money. */
 	validitySeconds: number;
 	/** Deliberately longer than the validity window, so a reservation outlives its authorisation. */
@@ -115,12 +123,13 @@ export type SponsorshipServiceOptions = {
 		Pick<ResolvedChainPolicy, "problems" | "paymasterProblems">
 	>;
 	/**
-	 * Whether the signer's address is confirmed in this chain's paymaster signer set (`signer-set.ts`).
-	 * When given, sponsorship is refused with `temporarily-unavailable` unless it answers `true`: the
-	 * paymaster would reject every authorisation from a key it does not know. Given for an HSM signer
-	 * only (OpenSpec `hsm-signing-keys`, design D4).
+	 * Whether the request's signer is confirmed in this chain's paymaster signer set (`signer-set.ts`),
+	 * checking the chain when no result is kept for the signer's key. With an HSM signer, sponsorship is
+	 * refused with `temporarily-unavailable` unless it answers `true`: the paymaster would reject every
+	 * authorisation from a key it does not know. A local signer is never refused for it (OpenSpec
+	 * `hsm-signing-keys`, design D4). Without it, the check is skipped.
 	 */
-	signerRegistered?: () => boolean | undefined;
+	signerRegistered?: (signer: ActiveSigner) => Promise<boolean | undefined>;
 	/**
 	 * Receives the raw error behind a "temporarily-unavailable" refusal. The refusal itself carries
 	 * only a fixed detail string: an internal error message can name hosts, RPC URLs or signer
@@ -156,6 +165,17 @@ const CHAIN_SCOPED_REASONS: ReadonlySet<SponsorshipRefusalReason> = new Set([
 	"insufficient-balance",
 	"tenant-in-deficit",
 ]);
+
+/** The refusal detail for each reason no signer can sign; fixed text, since it reaches the client. */
+const SIGNER_UNAVAILABLE_DETAIL: Record<
+	Extract<SignerResolution, { ok: false }>["reason"],
+	string
+> = {
+	"not-configured": "no sponsorship signer is configured",
+	"no-local-key": "the sponsorship signer is unavailable",
+	"address-mismatch": "the sponsorship signer is unavailable",
+	"key-unavailable": "the sponsorship signer is unavailable",
+};
 
 /** How often a chain's relay-policy problem is logged at error level, as the relay does. */
 const CHAIN_POLICY_LOG_INTERVAL_MS = 5 * 60_000;
@@ -255,7 +275,10 @@ export function createSponsorshipService(
 	return {
 		getConfig,
 
-		health: () => signer.health(),
+		health: async () => {
+			const active = await signer();
+			return active.ok ? active.signer.health() : "unavailable";
+		},
 
 		async decide(request) {
 			const { session, candidate, method } = request;
@@ -322,10 +345,35 @@ export function createSponsorshipService(
 				}
 			}
 
-			// The signer next: a key the paymaster does not have in its signer set would buy only an on-chain
-			// rejection, and a reservation held until its TTL. The signer-set check logged the cause; the
-			// refusal carries a fixed detail, and counts as a signer outage.
-			if (options.signerRegistered && options.signerRegistered() !== true) {
+			// The signer next, resolved once: this request names and signs with this key only (design D3).
+			// With no usable signer (none stored, no local key, an address that does not match, or the key
+			// service down), the store logged the cause; the refusal carries a fixed detail.
+			const active = await signer();
+			if (!active.ok) {
+				return refuse({
+					session,
+					method,
+					sender: candidate.sender,
+					reason: "temporarily-unavailable",
+					message: "the sponsorship signer is unavailable",
+					ruleResults: [
+						{
+							rule: "signer",
+							passed: false,
+							detail: SIGNER_UNAVAILABLE_DETAIL[active.reason],
+						},
+					],
+				});
+			}
+
+			// A key the paymaster does not have in its signer set would buy only an on-chain rejection, and a
+			// reservation held until its TTL. The signer-set check logged the cause; the refusal carries a
+			// fixed detail, and counts as a signer outage. A local key is only warned about (design D4).
+			if (
+				active.kind === "hsm" &&
+				options.signerRegistered &&
+				(await options.signerRegistered(active)) !== true
+			) {
 				return refuse({
 					session,
 					method,
@@ -478,7 +526,7 @@ export function createSponsorshipService(
 						feeWei,
 						// A plausible-looking dummy: the real signer's address is not a secret, but the stub
 						// must not be mistaken for an authorisation, and a zero signature never verifies.
-						signer: await signer.address(),
+						signer: active.address,
 					}),
 					paymasterVerificationGasLimit:
 						candidate.paymasterVerificationGasLimit,
@@ -527,7 +575,7 @@ export function createSponsorshipService(
 
 			let signature: Hex;
 			try {
-				signature = await signer.signAuthorisation({
+				signature = await active.signer.signAuthorisation({
 					chainId,
 					paymaster: paymaster.address,
 					sender: candidate.sender,
@@ -572,7 +620,7 @@ export function createSponsorshipService(
 				validUntil,
 				validAfter,
 				feeWei,
-				signer: await signer.address(),
+				signer: active.address,
 				signature,
 			});
 
@@ -623,7 +671,7 @@ export function createSponsorshipService(
 				tenantId: session.tenantId,
 				method,
 				outcome: "allowed",
-				keyId: signer.keyId,
+				keyId: active.signer.keyId,
 			});
 
 			return {

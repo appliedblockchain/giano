@@ -304,17 +304,29 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			}
 		});
 
-		it("still requires the key reference when sponsorship is on", () => {
-			expect(() =>
+		it("requires the key reference only where no admin app can set the key (design D5)", () => {
+			// An admin app runs here: a platform admin sets the key, so wallet-api starts without one.
+			expect(
 				loadConfig(
 					env({
 						GIANO_DEPLOYMENT_CLASS: "testnet",
 						SPONSORSHIP_SIGNER_KIND: "hsm",
 						SPONSORSHIP_SIGNER_KEY_REF: "",
 					}),
+				).SPONSORSHIP_SIGNER_KIND,
+			).toBe("hsm");
+			// The environment chooses the signer here, so nothing could ever set the key.
+			expect(() =>
+				loadConfig(
+					env({
+						GIANO_ENVIRONMENT: "local-dev",
+						GIANO_DEPLOYMENT_CLASS: "development",
+						SPONSORSHIP_SIGNER_KIND: "hsm",
+						SPONSORSHIP_SIGNER_KEY_REF: "",
+					}),
 				),
 			).toThrow(
-				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED/s,
+				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED=true in GIANO_ENVIRONMENT=local-dev/s,
 			);
 		});
 	});
