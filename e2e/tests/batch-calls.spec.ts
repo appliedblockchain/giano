@@ -172,14 +172,18 @@ test.describe("stock wallet", () => {
 	}) => {
 		const { credentials } = await connectWallet(page, tenant);
 
+		// Registered on the context before the popup opens: the refusal is logged once, and a fast
+		// response can log it before a listener attached to the popup itself exists.
+		const popupLogs: string[] = [];
+		page
+			.context()
+			.on("console", (message) =>
+				popupLogs.push(`${message.type()}: ${message.text()}`),
+			);
 		const { popup, assertions } = await openCountingPopup(
 			page,
 			"#send-batch-unlisted",
 			credentials,
-		);
-		const popupLogs: string[] = [];
-		popup.on("console", (message) =>
-			popupLogs.push(`${message.type()}: ${message.text()}`),
 		);
 
 		// One refusal for the batch, in batch wording, naming who can act.
