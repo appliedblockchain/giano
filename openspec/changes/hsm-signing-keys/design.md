@@ -336,7 +336,8 @@ session.
 A tab for platform admins, next to *Relay policy*, over the D5 routes:
 
 - The active signer: kind, key ARN, address, health, and who changed it and when. With no row, it shows the
-  environment's signer. With no signer at all, it says that sponsorship is not configured.
+  environment's signer. With no signer at all, it says why, from the view's `signerMissing`: sponsorship is not
+  configured, or KMS does not give the address of the key the environment names.
 - For each sponsoring chain: the paymaster and whether the active address is a signer, with a link to the
   *Paymaster* tab, where a signer admin adds or removes signers.
 - The previous signer, with `removableAfter`. Before that time, the tab warns that removing its address from the

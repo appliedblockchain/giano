@@ -167,3 +167,7 @@ names both addresses. Every switch SHALL report its outcome on the page and in t
 #### Scenario: Not configured
 - **WHEN** no signer is stored and the environment names none
 - **THEN** the tab says that sponsorship is not configured and offers the switch form
+
+#### Scenario: Environment's key unavailable
+- **WHEN** no signer is stored, the environment names a KMS key, and KMS does not give that key's address
+- **THEN** the tab says that the environment's KMS key is unavailable, not that sponsorship is not configured
