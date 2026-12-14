@@ -25,13 +25,13 @@ import {
 } from "viem/account-abstraction";
 import type { WalletChainConfig, WalletConfig } from "./config";
 import { createTransactionDescriber } from "./describe";
+import { USER_ID_KEY } from "./grants";
 import {
 	forgetPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
 } from "./passkey-on-device";
 
-const USER_ID_KEY = "giano:external-user-id";
 const SESSION_KEY = "giano:session-token";
 
 /**
