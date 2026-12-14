@@ -5,11 +5,11 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 
 ## 1. Shared package: `packages/evm-hsm` (PR 1)
 
-- [ ] 1.1 Add `packages/evm-hsm` (`@appliedblockchain/giano-evm-hsm`, `"private": true`) with exact-version
+- [x] 1.1 Add `packages/evm-hsm` (`@appliedblockchain/giano-evm-hsm`, `"private": true`) with exact-version
       dependencies on `@aws-sdk/client-kms`, `@noble/curves` and `@noble/hashes` (each published at least 7 days ago),
       peer `viem`, and run `pnpm install`. Commit the manifest and the lockfile alone. Verify:
       `pnpm install --frozen-lockfile` passes and `node scripts/check-pinned-versions.mjs` passes.
-- [ ] 1.2 Copy the `core`, `aws`, `viem` and `mock` sources and tests from `appliedblockchain/toolbox`
+- [x] 1.2 Copy the `core`, `aws`, `viem` and `mock` sources and tests from `appliedblockchain/toolbox`
       `packages/evm-hsm` at a recorded commit into `src/core`, `src/aws`, `src/viem` and `src/mock`, leaving out the
       ethers adapters. Apply only format and import changes. Write a README with the upstream commit, version 2.0.2
       and the replacement plan. Verify: `pnpm -F @appliedblockchain/giano-evm-hsm test` and `typecheck` pass.

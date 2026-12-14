@@ -1,0 +1,9 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		// Every export declares its type, as upstream: the tsdown oxc declaration generator needs it.
+		"isolatedDeclarations": true,
+		"types": ["node"]
+	},
+	"include": ["src"]
+}
