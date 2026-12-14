@@ -40,8 +40,10 @@ role, and SHALL NOT require static access keys. The database SHALL never hold a 
 - **THEN** it signs with the task role's credentials
 
 #### Scenario: Only digests leave the process
-- **WHEN** wallet-api signs a sponsorship authorisation with the KMS signer
-- **THEN** the only request it sends to the key service is a signature over the 32-byte EIP-712 digest
+- **WHEN** wallet-api uses a KMS key, to sign a sponsorship authorisation, to read the key's address or to probe the
+  key
+- **THEN** it sends the key service only 32-byte digests to sign (the authorisation's EIP-712 digest, or the fixed
+  probe digest) and public-key reads, and it never sends or receives private key material
 
 #### Scenario: Local signer stored
 - **WHEN** the active signer is a local key
@@ -83,8 +85,14 @@ When no signer is stored, wallet-api SHALL store one at boot from `SPONSORSHIP_S
 - **THEN** it keeps signing with the stored signer, and logs a warning that names both keys
 
 ### Requirement: A stored local signer needs a local key
-wallet-api SHALL sign with a stored local signer only when it has a local key with the stored address. A
-production-class deployment never has a local key.
+wallet-api SHALL sign with a stored local signer only when it has a local key with the stored address. Whether it
+has a local key SHALL follow from its configuration, not from the deployment class. A production-class deployment has
+one only in a self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`).
+
+#### Scenario: Production TEE install with a local key
+- **WHEN** a self-hosted install with `GIANO_DEPLOYMENT_CLASS=production`, `GIANO_KEY_CUSTODY=tee` and
+  `SPONSORSHIP_SIGNER_KIND=local` starts with no stored signer
+- **THEN** wallet-api stores the local signer with its address, and signs with the local key
 
 #### Scenario: Stored local signer without a local key
 - **WHEN** the stored signer is local and wallet-api has no local key, or a local key with another address

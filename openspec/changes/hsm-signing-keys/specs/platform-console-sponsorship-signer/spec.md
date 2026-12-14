@@ -23,11 +23,22 @@ with that key's address. It SHALL require a platform admin session.
 
 ### Requirement: The view says when the previous signer can be removed
 The signer view SHALL give the signer that the last switch replaced, with the time after which its address can be
-removed from the paymasters: the switch time plus `SPONSORSHIP_VALIDITY_SECONDS` plus one minute.
+removed from the paymasters: the switch time plus `SPONSORSHIP_VALIDITY_SECONDS` plus one minute. It SHALL take the
+newest switch whose replaced address differs from the active address, and SHALL never give the active address as the
+previous signer.
 
 #### Scenario: After a switch
 - **WHEN** a platform admin switched the signer at 12:00 and `SPONSORSHIP_VALIDITY_SECONDS` is 180
 - **THEN** the view gives the previous signer's address and 12:04 as the time after which it can be removed
+
+#### Scenario: The active key saved again
+- **WHEN** the active address is 0xB after a switch from 0xA at 12:00, and a platform admin saves the same key again at
+  13:00
+- **THEN** the view gives 0xA as the previous signer with 12:04 as its removal time, and never gives 0xB
+
+#### Scenario: Only switches to the same address
+- **WHEN** every switch in the history kept the address that it replaced
+- **THEN** the view gives no previous signer
 
 ### Requirement: Platform admins can check a key before a switch
 `POST /v1/platform/sponsorship-signer/check` SHALL take the same body as a switch and run the same checks. It SHALL
@@ -53,9 +64,15 @@ has none.
 - **WHEN** a platform admin switches to a KMS alias ARN
 - **THEN** the switch is refused with 400, saying that a key ARN is required
 
-#### Scenario: Local key in production
-- **WHEN** a platform admin of a production-class deployment asks to switch to the local key
+#### Scenario: No local key
+- **WHEN** a platform admin asks to switch to the local key, and wallet-api has no local key, for example in a
+  production-class deployment without `GIANO_KEY_CUSTODY=tee`
 - **THEN** the switch is refused with 400, because wallet-api has no local key
+
+#### Scenario: Local key in a production TEE install
+- **WHEN** a platform admin of a production-class install with `GIANO_KEY_CUSTODY=tee` and a local key asks to switch
+  to the local key
+- **THEN** the switch is not refused because of the deployment class
 
 ### Requirement: Every switch is recorded
 Each switch SHALL be added to the history with the platform admin and the session.

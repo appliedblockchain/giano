@@ -126,8 +126,11 @@ The configuration follows the chain relay policy (migration 0018). Migration `00
 
 **No private key in the database.** A `local` row has no key reference. It signs with the private key in
 `SPONSORSHIP_SIGNER_KEY_REF`, as today. wallet-api accepts a `local` row only when it has a local key
-(`SPONSORSHIP_SIGNER_KIND=local` with a private key). `loadConfig` already refuses `local` in a production class, so a
-production deployment can only use `hsm`.
+(`SPONSORSHIP_SIGNER_KIND=local` with a private key). The configuration decides whether wallet-api has a local key,
+not the deployment class. `loadConfig` already refuses `local` in a production class, with one exception: a
+self-hosted install (`GIANO_ENVIRONMENT=reference`) with `GIANO_KEY_CUSTODY=tee`, whose operator creates the key inside
+a TEE. So a production deployment of Giano's own environments can only use `hsm`, and a production TEE install can
+also use `local`.
 
 **Seed.** When the table has no row, wallet-api writes one at boot from the environment, with `system:seed` as the
 actor and a `seed` history entry. The insert does nothing when a row exists, so concurrent replicas are safe, as with
@@ -248,15 +251,20 @@ The response is the same view as `GET`. wallet-api logs the switch at info level
 the new address.
 
 **Previous signer.** The view gives the signer that the last switch replaced, from the history: its kind, key ARN,
-address, the switch time, and `removableAfter`. `removableAfter` is the switch time plus
+address, the switch time, and `removableAfter`. The view takes the newest history entry whose `before` address
+differs from the active address. It skips an entry whose `before` address equals the active address, for example
+when a platform admin saves the active key ARN again, or switches to `local` with the same address. Such an entry
+replaced no key that could be removed. So the view never shows the active address as the previous signer, and with no
+such entry it shows no previous signer. `removableAfter` is the switch time of the entry it takes plus
 `SPONSORSHIP_VALIDITY_SECONDS` plus one minute. After the switch, no replica signs with the old key, except a request
 that read the row just before the switch. That request signs within the KMS deadline, and its authorisation expires
 `SPONSORSHIP_VALIDITY_SECONDS` later. `GianoPaymaster` rejects an authorisation as soon as its signer leaves the signer
 set, so removing the old address before `removableAfter` can fail operations already handed to a client.
 
 A stolen platform-admin session can only switch to a key that the task role may sign with and that is registered on
-the paymaster, so it cannot bring in a key that the attacker holds. Outside production it can also switch to
-`local`. Every switch is in the history with the session.
+the paymaster, so it cannot bring in a key that the attacker holds. Where wallet-api has a local key (outside
+production, or in a production TEE install), it can also switch to `local`. Every switch is in the history with the
+session.
 
 ### D6. paymaster-admin: a *Sponsorship signer* tab
 
@@ -289,12 +297,16 @@ shows wallet-api's message.
   configures such a key's address links that record, as for any in-scope key.
 - The key policy has two statements. The account statement lists the key administration actions only (for example
   `kms:Describe*`, `kms:List*`, `kms:Put*`, `kms:Update*`, `kms:Enable*`, `kms:Disable*`, `kms:TagResource`,
-  `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`). It is not the usual root `kms:*`
-  statement, and it does not list `kms:Sign`, `kms:GetPublicKey` or `kms:CreateGrant`. With a root `kms:*`
-  statement, any IAM principal in the account with `kms:Sign` on `*` could sign as the paymaster signer. The second
-  statement lets only wallet-api's task role call `kms:Sign` and `kms:GetPublicKey`. An `aws_iam_role_policy` on
-  wallet-api's task role grants the same two actions on the pool's keys only. The module gains a `task_role_name`
-  output for this.
+  `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`). It also lists the actions that the
+  Terraform itself needs on the key: `kms:GetKeyPolicy` and `kms:GetKeyRotationStatus`, which every plan reads, and
+  `kms:CreateAlias` and `kms:DeleteAlias`, which the aliases need. It lists these two `Get` actions by name, not
+  `kms:Get*`, because `kms:Get*` would include `kms:GetPublicKey`. With no root `kms:*` statement, an IAM policy
+  cannot add an action that the key policy leaves out, so without them the apply fails at the alias and every later
+  plan fails at the key. The account statement is not the usual root `kms:*` statement, and it does not list
+  `kms:Sign`, `kms:GetPublicKey` or `kms:CreateGrant`. With a root `kms:*` statement, any IAM principal in the account
+  with `kms:Sign` on `*` could sign as the paymaster signer. The second statement lets only wallet-api's task role
+  call `kms:Sign` and `kms:GetPublicKey`. An `aws_iam_role_policy` on wallet-api's task role grants the same two
+  actions on the pool's keys only. The module gains a `task_role_name` output for this.
 - A switch between the pool's keys needs no Terraform change. A key beyond the pool is a Terraform change and a new
   ceremony record, which is right for a new production key.
 - Keys are created in every workspace, so any workspace can switch in the admin app once the Terraform is applied.
@@ -352,8 +364,8 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 3. To switch a workspace (later, starting with `dev` for R6): a platform admin checks a pool key in the *Sponsorship
    signer* tab to get its address, a signer admin registers that address on each paymaster in the *Paymaster* tab,
    and the platform admin switches. No redeploy.
-4. Rollback: switch back in the tab, to the previous KMS key or, outside production, to `local`. Keep the previous
-   address registered until `removableAfter` of the last switch.
+4. Rollback: switch back in the tab, to the previous KMS key or, where wallet-api has a local key, to `local`. Keep
+   the previous address registered until `removableAfter` of the last switch.
 
 ## Open Questions
 

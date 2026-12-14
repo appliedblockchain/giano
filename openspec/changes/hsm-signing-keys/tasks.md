@@ -78,8 +78,9 @@ to 6 are PRs 2 to 5.
       key ARN from a cache kept for the process, or the local signer, check that the key's address equals the row's
       address, and use the row's address for `paymasterData.signer` and that signer for the signature. Point
       `/readyz` and `GET /v1/platform/chains` at the row's signer, and report "not configured" with no row. Verify:
-      tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key", "HSM
-      deployment with no key yet" and "Switch reaches every replica" (two apps over one database).
+      tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key",
+      "Production TEE install with a local key", "HSM deployment with no key yet" and "Switch reaches every replica"
+      (two apps over one database).
 - [ ] 3.4 Signer-set check for each chain and address (design D4): the boot check and the prober use the row's
       address at the time of the check, and a sponsorship request with no value for the row's address on its chain
       checks `isSigner` itself, with one shared check per chain and address. Keep the ordering rule of PR 1 (a late
@@ -88,9 +89,10 @@ to 6 are PRs 2 to 5.
 - [ ] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with
       `If-Match`, and `GET .../history` with a `before` cursor, behind the platform-admin session and the per-session
       rate limit. The switch runs the probe and the signer-set checks before its transaction, and checks the version
-      again inside it. The view gives the previous signer and `removableAfter`. Verify: tests for each scenario of
-      "Platform admins can read the sponsorship signer", "Platform admins can check a key before a switch" and
-      "Platform admins can switch the sponsorship signer".
+      again inside it. The view gives the previous signer and `removableAfter`, from the newest history entry whose
+      `before` address differs from the active address. Verify: tests for each scenario of "Platform admins can read
+      the sponsorship signer", "The view says when the previous signer can be removed", "Platform admins can check a
+      key before a switch" and "Platform admins can switch the sponsorship signer".
 - [ ] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that
       the environment variables do not switch the key once a row exists, and the platform routes. Verify: the
       generated-code drift check passes, and `grep` finds the routes in the README.
@@ -116,8 +118,11 @@ to 6 are PRs 2 to 5.
 - [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
       sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
       account statement of each key policy lists administration actions only, with no `kms:Sign`,
-      `kms:GetPublicKey` or `kms:CreateGrant`. Verify: `terraform validate`, the repository's Terraform CI check, and
-      the rendered policy grants `kms:Sign` to wallet-api's task role only.
+      `kms:GetPublicKey` or `kms:CreateGrant`. It includes `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus`,
+      `kms:CreateAlias` and `kms:DeleteAlias` by name (not `kms:Get*`), which the Terraform needs to create the
+      aliases and to read the keys in a plan. Verify: `terraform validate`, the repository's Terraform CI check, the
+      rendered policy grants `kms:Sign` to wallet-api's task role only, and a second `terraform plan` after the apply
+      on `dev` (if the developer can run it) refreshes the keys and aliases with no error and no change.
 - [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
       wallet-api task definition.
