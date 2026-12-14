@@ -117,7 +117,7 @@ to 6 are PRs 2 to 5.
 
 ## 4. paymaster-admin: the *Sponsorship signer* tab (PR 3)
 
-- [ ] 4.1 Add the four routes to the platform API client (`src/lib/platform-api.ts`), with the version sent in
+- [x] 4.1 Add the four routes to the platform API client (`src/lib/platform-api.ts`), with the version sent in
       `If-Match`. Verify: client tests for a switch, a 412 and a 422.
 - [ ] 4.2 Add `src/platform/SponsorshipSignerTab.tsx` and the tab in the router and the tab bar (design D6): the
       active signer and its health, the registration on each chain with a link to the *Paymaster* tab, the previous
