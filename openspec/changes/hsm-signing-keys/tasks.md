@@ -125,8 +125,9 @@ to 6 are PRs 2 to 5.
       addresses, and the history. Every switch reports its outcome on the page and in the browser console. Verify:
       tests for each scenario of "The console shows and switches the sponsorship signer", and `pnpm -F
       @appliedblockchain/giano-paymaster-admin test` and `typecheck` pass.
-- [ ] 4.3 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 3 as a draft, stacked on
-      PR 2.
+- [x] 4.3 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 3 as a draft, stacked on
+      PR 2. Done: lint, typecheck and 212 tests passed; local CI: skipped (developer's choice); PR 3 is #437, a draft
+      stacked on #436.
 
 ## 5. Terraform: the key pool and IAM (PR 4)
 
