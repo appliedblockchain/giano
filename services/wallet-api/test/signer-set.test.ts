@@ -454,9 +454,34 @@ describe("the signer-set check", () => {
 			const { chain, state } = fakeChain(8453);
 			const stored = storedSource({ address: OTHER, version: 4 });
 			const signerSet = createSignerSetCheck({ signer: stored.source, log });
-			signerSet.record(chain, await stored.active(), true);
+			signerSet.record(
+				chain,
+				await stored.active(),
+				true,
+				signerSet.reserve(chain),
+			);
 			expect(await signerSet.ensure(chain, await stored.active())).toBe(true);
 			expect(state.isSignerCalls).toBe(0);
+		});
+
+		it("does not let a switch's own check replace a newer check of the new version that answered first", async () => {
+			const { log } = fakeLog();
+			const { chain, state } = fakeChain(8453);
+			const stored = storedSource({ address: OTHER, version: 4 });
+			const signerSet = createSignerSetCheck({ signer: stored.source, log });
+			// The switch numbers its check, then reads `true` before it stores version 4.
+			const reserved = signerSet.reserve(chain);
+			// The address is removed, and a check of version 4 that started later answers first.
+			await signerSet.check([chain]);
+			expect(chain.signerSet?.registered).toBe(false);
+			expect(state.isSignerCalls).toBe(1);
+			// The switch's own result, read before, arrives last and is not kept.
+			signerSet.record(chain, await stored.active(), true, reserved);
+			expect(chain.signerSet).toEqual({
+				key: "version:4",
+				rank: 4,
+				registered: false,
+			});
 		});
 	});
 });

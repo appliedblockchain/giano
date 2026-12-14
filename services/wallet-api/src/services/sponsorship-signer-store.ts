@@ -60,6 +60,15 @@ export class SignerWriteError extends Error {
 	}
 }
 
+/** The refusal of a switch that names another version than the stored one. */
+export const versionMismatch = (version: number, expectedVersion: number) =>
+	new SignerWriteError(
+		412,
+		"version-mismatch",
+		`the sponsorship signer is at version ${version}, not ${expectedVersion}: someone else changed it. Reload and try again`,
+		{ version },
+	);
+
 type Logger = {
 	info: (obj: object, msg: string) => void;
 	warn: (obj: object, msg: string) => void;
@@ -414,12 +423,7 @@ export function createSponsorshipSignerStore({
 					.where(eq(sponsorshipSigner.id, 1))
 					.for("update");
 				const mismatch = (version: number) =>
-					new SignerWriteError(
-						412,
-						"version-mismatch",
-						`the sponsorship signer is at version ${version}, not ${expectedVersion}: someone else changed it. Reload and try again`,
-						{ version },
-					);
+					versionMismatch(version, expectedVersion);
 				const currentVersion = current?.version ?? 0;
 				if (currentVersion !== expectedVersion) throw mismatch(currentVersion);
 				const [written] = current

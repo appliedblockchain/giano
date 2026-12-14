@@ -10,6 +10,7 @@ import {
 	type SignerSnapshot,
 	SignerWriteError,
 	type SponsorshipSignerStore,
+	versionMismatch,
 } from "../services/sponsorship-signer-store.js";
 import { actorOf } from "../services/tenant-admin.js";
 import { ifMatchVersion } from "./if-match.js";
@@ -320,10 +321,31 @@ export default async function platformSponsorshipSignerRoutes(
 					message:
 						'If-Match must carry the sponsorship signer version, e.g. "3"',
 				});
+			// A stale version is refused before the key and chain checks; the transaction checks it again
+			// for a switch that lands meanwhile.
+			const current = (await store.read())?.version ?? 0;
+			if (current !== version) {
+				const mismatch = versionMismatch(current, version);
+				return reply.code(mismatch.status).send({
+					error: mismatch.code,
+					message: mismatch.message,
+					...mismatch.detail,
+				});
+			}
 			// 2. The body; the schema refused an unknown field or a value that is not a key ARN.
 			const { body } = request;
 			if (body.kind === "local" && !store.localAddress)
 				return reply.code(400).send(noLocalKey);
+			// Each chain's check is numbered before its read, so a newer check of the new version that
+			// answers before this switch records its own is not replaced by it (design D4).
+			const reserved = new Map(
+				registry.signerSet
+					? sponsoringChains(registry).map((chain) => [
+							chain.chainId,
+							registry.signerSet?.reserve(chain) ?? 0,
+						])
+					: [],
+			);
 			// 3 and 4. The probe and the signer set, before the transaction: network calls hold no row lock.
 			const { probe, chains } = await check(body);
 			if (!probe.passed || !probe.address)
@@ -369,9 +391,16 @@ export default async function platformSponsorshipSignerRoutes(
 			// This replica keeps its own check for the new version, so it sponsors at once (design D4).
 			const active = await store.resolve();
 			if (active.ok && active.rank === written.row.version)
-				for (const { chain, view: registration } of chains)
-					if (registration.registered !== null)
-						registry.signerSet?.record(chain, active, registration.registered);
+				for (const { chain, view: registration } of chains) {
+					const reservedCheck = reserved.get(chain.chainId);
+					if (registration.registered !== null && reservedCheck !== undefined)
+						registry.signerSet?.record(
+							chain,
+							active,
+							registration.registered,
+							reservedCheck,
+						);
+				}
 			request.log.info(
 				{
 					actor: actorOf(admin),

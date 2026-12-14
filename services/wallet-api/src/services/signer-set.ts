@@ -59,11 +59,22 @@ export type SignerSet = {
 		chain: ChainServices,
 		signer: SignerKey,
 	) => Promise<boolean | undefined>;
-	/** Keeps a result read elsewhere: a switch's own check, before it stored the new version (design D5). */
+	/**
+	 * Numbers a check that runs elsewhere, when it starts: a switch's own check (design D5). Take the
+	 * number before the read, and give it to {@link SignerSet.record}, so the result is ordered by when
+	 * its read started, as every other check is.
+	 */
+	reserve: (chain: ChainServices) => number;
+	/**
+	 * Keeps a result read elsewhere: a switch's own check, before it stored the new version (design D5).
+	 * `check` is the number {@link SignerSet.reserve} gave before the read. A newer check of the same
+	 * version that started after it and has already answered is not replaced.
+	 */
 	record: (
 		chain: ChainServices,
 		signer: SignerKey,
 		registered: boolean,
+		check: number,
 	) => void;
 };
 
@@ -212,8 +223,12 @@ export function createSignerSetCheck({
 			return pending;
 		},
 
-		record(chain, active, registered) {
-			settle(chain, active, nextCheck(chain.chainId), registered);
+		reserve(chain) {
+			return nextCheck(chain.chainId);
+		},
+
+		record(chain, active, registered, check) {
+			settle(chain, active, check, registered);
 		},
 	};
 }

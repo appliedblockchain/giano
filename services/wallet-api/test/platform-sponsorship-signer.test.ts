@@ -196,6 +196,21 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 			expect(stale.json()).toMatchObject({ error: "version-mismatch" });
 		});
 
+		it("refuses a stale version with 412 before the key and chain checks", async () => {
+			// The key is not a signer on any chain, so the chain check alone would refuse it with 422.
+			const stale = await put(
+				ctx.app,
+				token,
+				{ kind: "hsm", keyRef: OTHER_ARN },
+				7,
+			);
+			expect(stale.statusCode).toBe(412);
+			expect(stale.json()).toMatchObject({
+				error: "version-mismatch",
+				version: 0,
+			});
+		});
+
 		it("refuses the first switch with 503 while KMS does not give the environment key's address, and stores nothing", async () => {
 			// A replica that has not read the environment key's address yet, and whose KMS does not give it.
 			const replica = await buildReplica(ctx, {
@@ -260,8 +275,9 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				1,
 			);
 			expect(unknown.statusCode).toBe(400);
-			// An hsm deployment in a production class has no local key.
-			const local = await put(ctx.app, token, { kind: "local" }, 1);
+			// An hsm deployment in a production class has no local key. The current version, so the version
+			// check passes and the body is what refuses it.
+			const local = await put(ctx.app, token, { kind: "local" }, 0);
 			expect(local.statusCode).toBe(400);
 			expect(local.json()).toMatchObject({ error: "no-local-key" });
 		});
