@@ -88,8 +88,9 @@ export function createKmsSignerAdapter(
 
 	const arn = parseKmsKeyArn(keyRef);
 	if (!arn) {
+		// Not echoed: a mistaken value could be a private key (as in `config.ts`).
 		throw new Error(
-			`the KMS signer needs a key ARN (${KMS_KEY_ARN_FORMAT}), got "${keyRef}"`,
+			`the KMS signer needs a key ARN (${KMS_KEY_ARN_FORMAT}); the value given is not one`,
 		);
 	}
 	const signer = new HsmSigner(
