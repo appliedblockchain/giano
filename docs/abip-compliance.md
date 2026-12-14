@@ -45,7 +45,7 @@ Giano is a wallet, so it takes the ABIP's 7-day tier for projects that handle fi
 
 | Workspace | `minimumReleaseAge` | Active exclusions |
 |-----------|---------------------|-------------------|
-| root (`pnpm-workspace.yaml`) | 10080 (7 days) | `cross-spawn@7.1.2` (GHSA-ghv9-86vm-4v8m, transitive; remove on 2026-12-06) |
+| root (`pnpm-workspace.yaml`) | 10080 (7 days) | none |
 | `services/custom-example` | 10080 (7 days) | `@appliedblockchain/*` (deviation, below) |
 | `services/silent-data-gateway` | 10080 (7 days) | none |
 

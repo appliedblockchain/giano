@@ -1897,7 +1897,9 @@ Both flip for `stg` and `prd`, and they are keyed by workspace precisely so that
 map edit rather than a code edit.
 
 The parameter group sets `log_min_duration_statement = 1000`, so anything over a second lands in the
-logs. Its `family` is derived — `"postgres${split(".", tostring(var.engine_version))[0]}"` — not
+logs. It also loads pgaudit for ISO 27001 audit logging: `shared_preload_libraries =
+pg_stat_statements,pg_tle,pgaudit` (static, so it applies only after the instance reboots) and
+`pgaudit.log = ddl,role,write`. Its `family` is derived — `"postgres${split(".", tostring(var.engine_version))[0]}"` — not
 hardcoded, so a major-version bump does not need two edits.
 
 ### 8.2 Encryption
@@ -3031,8 +3033,7 @@ others' as-is. `entryPoint`, `factory` and `sponsorshipPaymaster` are the same a
     "entryPoint": "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
     "sponsorshipPaymaster": "<sponsorshipPaymaster from getGianoDeployment(chainId)>",
     "walletApi": {
-      "factory": "<factory from getGianoDeployment(chainId)>",
-      "policy": { "allowedPaymasters": ["<sponsorshipPaymaster from getGianoDeployment(chainId)>"] }
+      "factory": "<factory from getGianoDeployment(chainId)>"
     }
   },
   {
@@ -3041,8 +3042,7 @@ others' as-is. `entryPoint`, `factory` and `sponsorshipPaymaster` are the same a
     "entryPoint": "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
     "sponsorshipPaymaster": "<sponsorshipPaymaster from getGianoDeployment(chainId)>",
     "walletApi": {
-      "factory": "<factory from getGianoDeployment(chainId)>",
-      "policy": { "allowedPaymasters": ["<sponsorshipPaymaster from getGianoDeployment(chainId)>"] }
+      "factory": "<factory from getGianoDeployment(chainId)>"
     }
   }
 ]
@@ -3073,8 +3073,10 @@ It has to be one apply:
 Between steps 2 and 3 **nobody else applies**. Any apply would push the sectioned value to ASM while
 the old images, which need the flat shape, are still the ones that start.
 
-`allowedPaymasters` is per chain by design: only ops sponsored by our own paymaster on that chain
-reach that chain's bundler path through the relay. Because the whole array — including the two embedded
+The relay's paymaster allowlist is not in this document: wallet-api seeds each chain's
+`chain_relay_policy` row with that chain's `sponsorshipPaymaster`, so only ops sponsored by our own
+paymaster on that chain reach its bundler path, and platform admins edit it in the console's Relay
+policy tab. A `walletApi.policy` value here overrides the stored one field by field. Because the whole array — including the two embedded
 `rpcUrl`s — is one hand-authored secret rather than something Terraform composes from literals plus
 references, `entryPoint`/`factory`/`sponsorshipPaymaster` are typed here directly rather than left to
 default from the contracts registry the way a single-chain shorthand deployment would; getting one
@@ -3634,15 +3636,15 @@ convention CI is trusted to keep:
 | The lifecycle policy expires on `tagStatus: any` ([§15.1](#151-the-deployed-version-is-declared)) | Attestations spend retention meant for deployable commits. Before ABIP-2 this was `provenance: false`. Since ABIP-2, each published image carries SBOM and `mode=min` provenance plus a cosign signature, about six ECR images per commit, and `var.ecr_lifecycle_image_count` stays 10, so retention covers only about one to two commits and the pinned tag must be watched |
 
 **Hardened images (ABIP-2).** Every image `docker.yml` publishes builds on a digest-pinned Docker Hardened Image, with
-two exceptions: `giano-devnet`, a recorded exception, and `giano-contracts-deployer`, which is out of scope. The disposition,
+one exception: `giano-devnet`, a recorded exception. The disposition,
 exceptions, SPA start-up tools (and the busybox deviation) and digest-refresh procedure are in [`docs/abip-compliance.md`](../docs/abip-compliance.md).
 
 What changes for operators:
 - **No shell in the Node runtimes.** wallet-api, wallet-byo, the bundler and the deployer have none. Start commands
   and probes call `node` directly. `docker exec … sh` no longer works; use the image's own commands, or a debug
   sidecar.
-- **The SPA images** (wallet-web, paymaster-admin, giano-example) run DHI nginx as UID 65532, with only `sh`,
-  `envsubst` and `jq` added for the start-up script. Their in-image healthcheck is a liveness check from shell
+- **The SPA images** (wallet-web, paymaster-admin, giano-example) run DHI nginx Alpine as UID 65532. The start-up
+  script adds only `envsubst` and `jq`, and runs under the base's busybox `sh` (a recorded deviation). Their in-image healthcheck is a liveness check from shell
   built-ins: the PID file and the rendered config. The HTTP check remains the ALB's.
 - **Builds need a `docker login dhi.io`.** CI uses `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`, and it verifies Docker's
   signature on each base before building.
