@@ -211,23 +211,23 @@ rotated** (ops task) — treat them as public.
 
 ## Releasing
 
-The six publishable packages — `giano-contracts`, `giano-wallet-transport`, `giano-wallet-core`,
-`giano-connector`, `giano-wallet-kit`, `giano-paymaster-sdk` — go to GitHub Packages
+The seven publishable packages — `giano-contracts`, `giano-wallet-transport`, `giano-wallet-core`,
+`giano-connector`, `giano-tx-describe`, `giano-wallet-kit`, `giano-paymaster-sdk` — go to GitHub Packages
 (`https://npm.pkg.github.com`) under one shared version. Everything under `services/` and `e2e/` is
 private and never published.
 
 **Merging the version pull request publishes.** Every merge to `main` that carries a changeset opens
-or updates `changeset-release/main`, titled *chore: version packages*, holding the bump for all six
+or updates `changeset-release/main`, titled *chore: version packages*, holding the bump for all seven
 plus their CHANGELOGs. Cutting a release is merging it — nothing to run locally, no tag to push:
 
 ```fish
 gh pr list --head changeset-release/main
 ```
 
-That merge leaves `main` with no changesets pending, so the Release workflow publishes `3.0.0` for
-all six under `latest`, pushes a `v3.0.0` tag, and builds container images at it — one Giano version
+That merge leaves `main` with no changesets pending, so the Release workflow publishes the new version
+(for example `9.1.0`) for all seven under `latest`, pushes a `v<version>` tag, and builds container images at it — one Giano version
 across packages and images. A published tarball pins its Giano siblings to that exact version, so
-installing one of the six installs that release rather than a resolution across two.
+installing one of the seven installs that release rather than a resolution across two.
 
 Every other merge to `main` runs CI and Determinism and publishes nothing. There is no prerelease
 line and nothing installable between releases; a consumer who needs the tip of `main` builds from
@@ -246,7 +246,7 @@ after the merge, and nothing publishes that CI and Determinism have not passed a
   `pnpm changeset --empty`.
 - A single changeset may not name both a publishable package and an ignored one (the four services
   and `e2e`); Changesets rejects a mixed changeset. Write two.
-- The six publishable packages are in a `fixed` group: bumping one bumps all of them to the same
+- The seven publishable packages are in a `fixed` group: bumping one bumps all of them to the same
   version.
 
 ### A published version is permanent
