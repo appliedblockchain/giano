@@ -2,43 +2,30 @@
 
 ## ADDED Requirements
 
-### Requirement: HSM-held keys have a rotation runbook
-The repository SHALL hold a runbook to rotate the KMS sponsorship signer, with no downtime, and the KMS bundler
-executor keys, with one short, planned bundler interruption that the runbook states. Sponsorship signer: register the
-new address on every paymaster, switch wallet-api, then remove the old address. Executor: fund the new address on
-every chain, switch the bundler, then drain the old address. A switch SHALL change the configured key ARN and SHALL
-NOT move a KMS alias.
+### Requirement: The KMS sponsorship signer has a rotation runbook
+The repository SHALL hold a runbook to rotate the KMS sponsorship signer with no downtime: register the new address on
+every paymaster, switch the signer in paymaster-admin, then remove the old address. A switch SHALL change the stored
+key ARN in paymaster-admin. It SHALL NOT move a KMS alias, change an environment variable or need a redeploy.
 
 #### Scenario: Sponsorship signer rotated
 - **WHEN** an operator follows the runbook to replace the sponsorship signer's KMS key
-- **THEN** the new address is a signer on every sponsoring chain's paymaster before wallet-api switches to it, and
-  the old address is removed only after no running wallet-api task uses it and a further `SPONSORSHIP_VALIDITY_SECONDS`
-  has passed, so every authorisation signed with the old key has expired or been included
-
-#### Scenario: Executor key rotated
-- **WHEN** an operator follows the runbook to replace a bundler executor's KMS key
-- **THEN** the new address is funded on every chain before the bundler switches to it, the runbook states that the
-  switch stops the bundler for as long as an ordinary bundler deploy, and the old address is drained only after its
-  pending transactions are mined
-
-#### Scenario: Executor rotation interruption
-- **WHEN** the bundler restarts with the new executor key ARN
-- **THEN** the interruption is the same as an ordinary bundler deploy (one task, stopped before its replacement
-  starts), and the runbook says that a handover with no interruption waits for G14 (two bundler tasks on shared keys)
+- **THEN** the new address is a signer on every sponsoring chain's paymaster before the switch, and the old address is
+  removed only after the time that the *Sponsorship signer* tab gives for it, so every authorisation signed with the
+  old key has expired or been included
 
 #### Scenario: Switch by key ARN
-- **WHEN** an operator switches a service to a new KMS key
-- **THEN** the operator changes the service's configured key ARN and restarts it, and no KMS alias is moved
+- **WHEN** an operator switches the sponsorship signer to another KMS key
+- **THEN** the operator sets the new key ARN in the *Sponsorship signer* tab, no KMS alias is moved, and no service is
+  restarted
 
-### Requirement: The key inventory gives each workspace's store of the HSM-held keys
-For the sponsorship signer and the bundler executor, the key inventory SHALL give the store that each workspace uses
-today, and the KMS key that a workspace uses once its kind is `hsm`.
+### Requirement: The key inventory gives each workspace's store of the sponsorship signer
+For the sponsorship signer, the key inventory SHALL give the store that each workspace uses today, the KMS keys that
+the workspace can switch to, and where to read which key is active.
 
 #### Scenario: Inventory lookup
-- **WHEN** a reader looks up the bundler executor in `docs/key-ceremony.md`
-- **THEN** it names, for each workspace, the store in use today (the Secrets Manager key while the workspace's
-  `bundler_executor_kind` is `local`), and the KMS key (`BUNDLER_EXECUTOR_KIND=hsm`) that the workspace uses once it
-  switches
+- **WHEN** a reader looks up the sponsorship signer in `docs/key-ceremony.md`
+- **THEN** it names, for each workspace, the store in use today (the Secrets Manager key while the workspace signs
+  with a local key), the workspace's KMS keys, and the *Sponsorship signer* tab as the place that shows the active key
 
 ### Requirement: A ceremony key from multichain-keygen is random and goes straight to its store
 An in-scope key generated outside KMS SHALL be generated with `multichain-keygen` and `--rng openssl`, on a
@@ -56,8 +43,8 @@ An in-scope key MAY be generated inside AWS KMS, as a non-exportable key that th
 `infra/iac` Terraform. The key SHALL never leave KMS. Its ceremony record SHALL hold its key ARN and its address.
 
 #### Scenario: Key generated inside KMS adopted
-- **WHEN** the address of an in-scope key that the Terraform generated inside KMS is configured in the repository or
-  on a contract role
+- **WHEN** the address of an in-scope key that the Terraform generated inside KMS is configured in the repository, in
+  paymaster-admin, or on a contract role
 - **THEN** the change links the ABIP-8 ceremony record that holds that key's ARN and an address equal to the
   configured value
 

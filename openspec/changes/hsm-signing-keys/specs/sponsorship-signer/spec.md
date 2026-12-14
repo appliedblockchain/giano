@@ -3,21 +3,22 @@
 ## Purpose
 
 Defines how wallet-api holds and uses the key that signs sponsorship authorisations for `GianoPaymaster`: where the
-key may live, how wallet-api proves at boot that the paymaster accepts it, and how it behaves when the key service is
-down.
+key may live, where the choice of key is stored and how a change takes effect, how wallet-api checks that the
+paymaster accepts the key, and how it behaves when the key service is down.
 
 ## ADDED Requirements
 
-### Requirement: The stock image signs with a KMS key by configuration
-With `SPONSORSHIP_SIGNER_KIND=hsm`, the published wallet-api image SHALL sign sponsorship authorisations with the AWS
-KMS `ECC_SECG_P256K1` key whose key ARN is `SPONSORSHIP_SIGNER_KEY_REF`. It SHALL need no custom build and no code
-outside the image. The signature SHALL be a 65-byte `(r, s, v)` value with a low `s`, which the paymaster's
-`ecrecover` accepts.
+### Requirement: The stock image signs with a KMS key
+When the active signer is a KMS key, the published wallet-api image SHALL sign sponsorship authorisations with the AWS
+KMS `ECC_SECG_P256K1` key whose key ARN is stored for it. It SHALL need no custom build and no code outside the image.
+The signature SHALL be a 65-byte `(r, s, v)` value with a low `s`, which the paymaster's `ecrecover` accepts. A KMS
+key SHALL be named by its key ARN, never by an alias ARN.
 
-#### Scenario: KMS signer boots from configuration
-- **WHEN** wallet-api starts with `SPONSORSHIP_ENABLED=true`, `SPONSORSHIP_SIGNER_KIND=hsm` and
-  `SPONSORSHIP_SIGNER_KEY_REF` set to the ARN of a registered KMS secp256k1 key
-- **THEN** it starts, and logs the signer kind, the key reference and the key's address
+#### Scenario: KMS signer seeded from configuration
+- **WHEN** wallet-api starts for the first time with `SPONSORSHIP_ENABLED=true`, `SPONSORSHIP_SIGNER_KIND=hsm` and
+  `SPONSORSHIP_SIGNER_KEY_REF` set to the ARN of a KMS secp256k1 key
+- **THEN** it starts, stores that key as the active signer, and logs the signer kind, the key reference and the key's
+  address
 
 #### Scenario: Signature recovers to the key's address
 - **WHEN** wallet-api signs a sponsorship authorisation with the KMS signer
@@ -30,55 +31,120 @@ outside the image. The signature SHALL be a 65-byte `(r, s, v)` value with a low
 - **THEN** it refuses to start, and the message names `SPONSORSHIP_SIGNER_KEY_REF` and the expected format
 
 ### Requirement: The HSM signing key never enters the process
-With `SPONSORSHIP_SIGNER_KIND=hsm`, wallet-api SHALL receive only the key reference. It SHALL NOT read private key
-material from its environment, files or the key service. It SHALL reach the key service with the credentials of its
-runtime role, and SHALL NOT require static access keys.
+With a KMS signer, wallet-api SHALL hold only the key reference. It SHALL NOT read private key material from its
+environment, files, database or the key service. It SHALL reach the key service with the credentials of its runtime
+role, and SHALL NOT require static access keys. The database SHALL never hold a private key of any kind.
 
 #### Scenario: No credentials in the environment
-- **WHEN** wallet-api runs as an ECS task with `SPONSORSHIP_SIGNER_KIND=hsm` and no AWS access key variables
+- **WHEN** wallet-api runs as an ECS task with a KMS signer and no AWS access key variables
 - **THEN** it signs with the task role's credentials
 
 #### Scenario: Only digests leave the process
 - **WHEN** wallet-api signs a sponsorship authorisation with the KMS signer
 - **THEN** the only request it sends to the key service is a signature over the 32-byte EIP-712 digest
 
+#### Scenario: Local signer stored
+- **WHEN** the active signer is a local key
+- **THEN** the database holds its kind and address only, and wallet-api signs with the private key from its
+  environment
+
+### Requirement: The active signer is stored in the database
+wallet-api SHALL store the active sponsorship signer (its kind, its KMS key ARN when it has one, and its address) in
+the database, with a version and an append-only history of every change. A stored change SHALL apply on every replica
+from its next sponsorship request, with no restart.
+
+#### Scenario: Switch reaches every replica
+- **WHEN** a platform admin switches the signer while two replicas run
+- **THEN** each replica signs its next sponsorship request with the new key, with no restart
+
+### Requirement: An empty store is seeded from the environment
+When no signer is stored, wallet-api SHALL store one at boot from `SPONSORSHIP_SIGNER_KIND` and
+`SPONSORSHIP_SIGNER_KEY_REF`. Once a signer is stored, these variables SHALL NOT change which key signs.
+
+#### Scenario: Existing deployment upgraded
+- **WHEN** a deployment with `SPONSORSHIP_SIGNER_KIND=local` and no stored signer starts the new release
+- **THEN** wallet-api stores the local signer with its address and a `seed` history entry, and signs as before
+
+#### Scenario: Replicas start together
+- **WHEN** two replicas start at the same time with no stored signer
+- **THEN** exactly one signer and one `seed` history entry are stored
+
+#### Scenario: HSM deployment with no key yet
+- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm`, no `SPONSORSHIP_SIGNER_KEY_REF` and no stored signer
+- **THEN** it starts, `/readyz` reports the sponsorship signer unavailable, and every sponsorship request is refused
+  with `temporarily-unavailable` until a platform admin sets a key
+
+#### Scenario: Key service down at the first boot
+- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm`, a key ARN, no stored signer, and KMS does not answer
+- **THEN** it starts with sponsorship unavailable, and stores the signer once KMS answers, with no restart
+
+#### Scenario: Environment changed after the seed
+- **WHEN** a signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
+- **THEN** it keeps signing with the stored signer, and logs a warning that names both keys
+
+### Requirement: A stored local signer needs a local key
+wallet-api SHALL sign with a stored local signer only when it has a local key with the stored address. A
+production-class deployment never has a local key.
+
+#### Scenario: Stored local signer without a local key
+- **WHEN** the stored signer is local and wallet-api has no local key, or a local key with another address
+- **THEN** wallet-api refuses sponsorship with `temporarily-unavailable`, reports the signer unavailable on
+  `/readyz`, and logs the stored and the local address at error level
+
+### Requirement: One sponsorship is signed by the key it names
+For each sponsorship request, wallet-api SHALL use one stored signer for both the signer address in `paymasterData`
+and the signature. It SHALL refuse the request with `temporarily-unavailable` when the key's address differs from
+the stored address.
+
+#### Scenario: Switch during a request
+- **WHEN** a platform admin switches the signer while a sponsorship request is being signed
+- **THEN** the request's authorisation names the address of the key that signed it
+
+#### Scenario: Stored address does not match the key
+- **WHEN** the stored address differs from the address of the stored KMS key
+- **THEN** the request is refused with `temporarily-unavailable`, and wallet-api logs both addresses at error level
+
 ### Requirement: The signer is in the paymaster's signer set before a chain is sponsored
-wallet-api SHALL check that the signer's address is in the paymaster's signer set on each chain it sponsors, at boot
-and again in the background. The check SHALL never stop wallet-api. With `hsm`, wallet-api SHALL refuse sponsorship
-with `temporarily-unavailable` on a chain until the address is confirmed there, and SHALL log a missing address at
-error level with the chain, the paymaster and the address. With `local`, the check SHALL only log a warning and SHALL
-NOT block sponsorship.
+wallet-api SHALL check that the active signer's address is in the paymaster's signer set on each chain it sponsors,
+and SHALL never stop because of the check. With a KMS signer, it SHALL refuse sponsorship with
+`temporarily-unavailable` on a chain until the address is confirmed there, and SHALL log a missing address at error
+level with the chain, the paymaster and the address. With a local signer, the check SHALL only log a warning.
 
 #### Scenario: Unregistered HSM key
-- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and the key's address is not a signer on one
-  reachable sponsoring chain's paymaster
+- **WHEN** wallet-api starts with a KMS signer whose address is not a signer on one reachable sponsoring chain's
+  paymaster
 - **THEN** it starts, refuses sponsorship on that chain with `temporarily-unavailable`, logs that chain, its paymaster
   and the address at error level, and serves the other chains
 
 #### Scenario: Registered HSM key
-- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and the key's address is a signer on every reachable
-  sponsoring chain's paymaster
+- **WHEN** wallet-api starts with a KMS signer whose address is a signer on every reachable sponsoring chain's
+  paymaster
 - **THEN** it starts and serves sponsorship on those chains
 
 #### Scenario: HSM key registered after boot
-- **WHEN** the `hsm` key's address is added to a chain's signer set while wallet-api runs
+- **WHEN** the KMS signer's address is added to a chain's signer set while wallet-api runs
 - **THEN** wallet-api starts to sponsor on that chain after the next background check, with no restart
 
 #### Scenario: HSM key removed while running
-- **WHEN** the `hsm` key's address is removed from a chain's signer set while wallet-api runs
+- **WHEN** the KMS signer's address is removed from a chain's signer set while wallet-api runs
 - **THEN** wallet-api refuses sponsorship on that chain with `temporarily-unavailable` after the next background
   check, logs it once at error level, and keeps serving the other chains
 
 #### Scenario: Chain unreachable at boot
-- **WHEN** wallet-api runs with `SPONSORSHIP_SIGNER_KIND=hsm`, and a sponsoring chain is unreachable at boot and
-  becomes reachable later
+- **WHEN** wallet-api runs with a KMS signer, and a sponsoring chain is unreachable at boot and becomes reachable
+  later
 - **THEN** wallet-api checks the signer set on that chain before it sponsors there, and refuses sponsorship on that
   chain with `temporarily-unavailable` while the address is missing
 
+#### Scenario: First request after a switch on another replica
+- **WHEN** a replica that did not write the switch receives a sponsorship request on a chain where the new KMS
+  address is registered
+- **THEN** it checks the address on that chain and signs the request, without waiting for the background check
+
 #### Scenario: Local key not yet registered
-- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=local` and the key's address is not yet a signer
-- **THEN** it starts, logs a warning that names the chain and the address, and does not refuse sponsorship because
-  of the check
+- **WHEN** wallet-api runs with a local signer whose address is not yet a signer
+- **THEN** it logs a warning that names the chain and the address, and does not refuse sponsorship because of the
+  check
 
 ### Requirement: A key-service outage degrades sponsorship without a crash
 When the key service cannot be reached, refuses a request, or does not answer within the call's deadline, wallet-api
@@ -107,6 +173,6 @@ recover without a restart.
 - **THEN** `/readyz` reports ready and sponsorship requests are signed, with no restart
 
 #### Scenario: Key service down at boot
-- **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and the KMS key cannot be reached
+- **WHEN** wallet-api starts with a stored KMS signer and the KMS key cannot be reached
 - **THEN** wallet-api starts with sponsorship unavailable, runs the signer-set check once the key can be reached, and
   does not sponsor on a chain where the address is missing

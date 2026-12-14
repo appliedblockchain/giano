@@ -1,0 +1,111 @@
+# Spec Delta
+
+## Purpose
+
+Lets platform admins see the active sponsorship signer and its registration on each chain, check a key, switch the
+signer and read its history, through the platform API and paymaster-admin.
+
+## ADDED Requirements
+
+### Requirement: Platform admins can read the sponsorship signer
+`GET /v1/platform/sponsorship-signer` SHALL return the stored signer (kind, KMS key ARN when it has one, address,
+version, and who changed it and when), or none with version 0. It SHALL also return the signer's health, the
+registration of its address on each sponsoring chain (yes, no or unknown), and whether wallet-api has a local key,
+with that key's address. It SHALL require a platform admin session.
+
+#### Scenario: Signer registered on one chain only
+- **WHEN** the stored KMS signer's address is a signer on chain 8453's paymaster and not on chain 84532's
+- **THEN** the response reports chain 8453 as registered and chain 84532 as not registered
+
+#### Scenario: No session
+- **WHEN** the route is called without a platform admin session
+- **THEN** it is refused with 401
+
+### Requirement: The view says when the previous signer can be removed
+The signer view SHALL give the signer that the last switch replaced, with the time after which its address can be
+removed from the paymasters: the switch time plus `SPONSORSHIP_VALIDITY_SECONDS` plus one minute.
+
+#### Scenario: After a switch
+- **WHEN** a platform admin switched the signer at 12:00 and `SPONSORSHIP_VALIDITY_SECONDS` is 180
+- **THEN** the view gives the previous signer's address and 12:04 as the time after which it can be removed
+
+### Requirement: Platform admins can check a key before a switch
+`POST /v1/platform/sponsorship-signer/check` SHALL take the same body as a switch and run the same checks. It SHALL
+return the key's address, whether the key signed the probe, and the key's registration on each sponsoring chain. It
+SHALL store nothing.
+
+#### Scenario: New key not registered yet
+- **WHEN** a platform admin checks a KMS key that signs the probe and is not a signer on any paymaster
+- **THEN** the response gives the key's address, a passed probe, and each chain as not registered, and the stored
+  signer does not change
+
+### Requirement: Platform admins can switch the sponsorship signer
+`PUT /v1/platform/sponsorship-signer` SHALL replace the stored signer with a KMS key, named by its key ARN, or with
+the local key. It SHALL require `If-Match` with the current version (428 without it, 412 for another version). It
+SHALL refuse with 400 an unknown field, a key reference that is not a KMS key ARN, and the local key when wallet-api
+has none.
+
+#### Scenario: Concurrent switch
+- **WHEN** two platform admins switch the signer with the same version
+- **THEN** one switch is stored and the other is refused with 412
+
+#### Scenario: Alias ARN
+- **WHEN** a platform admin switches to a KMS alias ARN
+- **THEN** the switch is refused with 400, saying that a key ARN is required
+
+#### Scenario: Local key in production
+- **WHEN** a platform admin of a production-class deployment asks to switch to the local key
+- **THEN** the switch is refused with 400, because wallet-api has no local key
+
+### Requirement: Every switch is recorded
+Each switch SHALL be added to the history with the platform admin and the session.
+`GET /v1/platform/sponsorship-signer/history` SHALL list the changes, newest first.
+
+#### Scenario: History after a switch
+- **WHEN** a platform admin switches the signer
+- **THEN** the history's newest entry is an `update` with the admin, the session, and the signer before and after
+
+### Requirement: A switch to a KMS key is checked before it is stored
+Before it stores a KMS key, wallet-api SHALL check that the key signs the probe within its deadline, and that its
+address is a signer on every sponsoring chain that answers. When a check fails, it SHALL refuse the switch with 422,
+naming the reason or each such chain, and store nothing. A sponsoring chain that does not answer SHALL NOT refuse the
+switch, and the response SHALL list it as unconfirmed.
+
+#### Scenario: Valid switch
+- **WHEN** a platform admin switches to a KMS key that signs the probe and is a signer on every sponsoring chain, with
+  the current version
+- **THEN** the signer is stored with a new version, the history gains an `update` entry with the admin and the
+  session, and the next sponsorship request on any replica is signed with the new key
+
+#### Scenario: Key not registered on a chain
+- **WHEN** a platform admin switches to a KMS key whose address is not a signer on chain 8453's paymaster
+- **THEN** the switch is refused with 422 naming chain 8453 and its paymaster, and the stored signer does not change
+
+#### Scenario: Key the service may not use
+- **WHEN** a platform admin switches to a KMS key that wallet-api's role may not sign with
+- **THEN** the switch is refused with 422 saying that the key did not sign the probe, and the stored signer does not
+  change
+
+#### Scenario: Chain unreachable during the switch
+- **WHEN** a platform admin switches to a KMS key that is a signer on every reachable chain, and chain 84532 does not
+  answer
+- **THEN** the switch is stored, the response lists chain 84532 as unconfirmed, and chain 84532 is not sponsored until
+  the address is confirmed there
+
+### Requirement: The console shows and switches the sponsorship signer
+paymaster-admin SHALL have a *Sponsorship signer* tab for platform admins. It SHALL show the active signer, its health,
+its registration on each chain with a way to the *Paymaster* tab, the previous signer with its removal time, and the
+history. A platform admin SHALL be able to check a key, see its address, and switch to it after a confirmation that
+names both addresses. Every switch SHALL report its outcome on the page and in the browser console.
+
+#### Scenario: Previous signer not yet removable
+- **WHEN** the previous signer's removal time has not passed
+- **THEN** the tab warns that removing its address from a paymaster can fail operations already in progress
+
+#### Scenario: A switch refused by wallet-api
+- **WHEN** a switch is refused (a check failed, a version conflict or the session ended)
+- **THEN** the tab shows wallet-api's message, and nothing is reported as switched
+
+#### Scenario: Not configured
+- **WHEN** no signer is stored
+- **THEN** the tab says that sponsorship is not configured and offers the switch form

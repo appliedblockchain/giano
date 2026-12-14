@@ -1,7 +1,7 @@
 # Tasks
 
-PR 0 of the stack (design D7) holds only this change, so it has no tasks here. Groups 1 and 2 are PR 1, and groups 3,
-4 and 5 are PRs 2, 3 and 4.
+PR 0 of the stack (design D8) holds only this change, so it has no tasks here. Groups 1 and 2 are PR 1, and groups 3
+to 6 are PRs 2 to 5.
 
 ## 1. Shared package: `packages/evm-hsm` (PR 1)
 
@@ -30,7 +30,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 - [ ] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
       `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api test`.
 - [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
-      (design D3), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
+      (design D2), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
       or plain string.
 - [ ] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
       `buildApp`. Update the error text in `app.ts` `createSigner`. Verify: a test or boot check that `hsm` with a
@@ -53,7 +53,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 - [ ] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
       README or `.env.example`, wherever the variable is documented today). Verify: `grep` finds the ARN format in
       that document.
-- [ ] 2.10 Deployment templates (design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
+- [ ] 2.10 Deployment templates (the seed of design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
       `deploy/infrastructure.aws.env.example`, make `SPONSORSHIP_SIGNER_KIND` selectable (default `local`) and
       document a KMS ARN for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm`. Check that the Helm chart passes both
       variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Verify: `docker compose config`
@@ -62,94 +62,95 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 - [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
 
-## 3. bundler: executor keys in KMS (PR 2)
+## 3. wallet-api: the signer in the database (PR 2)
 
-- [ ] 3.1 `config.ts`: add `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`, return executor descriptions
-      instead of accounts (design D3), refuse a mixed configuration, a value that is not a KMS key ARN (an alias ARN
-      included) and a repeated ARN. Verify: config tests
-      for each spec scenario of "Executor keys come from the environment or from KMS".
-- [ ] 3.2 Replace `PrivateKeyAccount` with `LocalAccount` in `config.ts`, `registry.ts` and `submitter.ts`. Verify:
-      `pnpm -F @appliedblockchain/giano-bundler typecheck` and the existing tests pass unchanged.
-- [ ] 3.3 `index.ts`: resolve descriptions into lanes at boot, with the 5-second KMS deadline (design D5). A KMS key
-      that does not answer becomes a pending lane, kept out of the submitters, the registry's balance reads and
-      metrics, and the estimator. Refuse two references that resolve to the same address at boot. Wrap the KMS key
-      provider so its errors reach the submitter as `KeyServiceError`. Verify: tests with the `mock` provider, a
-      failing fake provider and a fake provider that never answers.
-- [ ] 3.4 `submitter.ts`: lane availability (design D5). `acquire` rejects at once when no lane is available, and
-      rejects the waiting operations when the last available lane becomes unavailable. `release` keeps an
-      unavailable lane out of the idle pool and away from waiting operations. A `KeyServiceError` on an `hsm` lane
-      marks it unavailable, and a first broadcast is retried once on another lane. Any other signing error fails the
-      operation and leaves the lane available, with no retry. In `watch`, a `KeyServiceError` keeps the pending
-      transaction, and `replacements`, `cancelBumps` and the "cancelled" result change only after a signature
-      succeeds. A 30-second background check runs the signing probe and returns lanes to service on every chain. On
-      a chain where the lane is still held, it stays with its holder until released. Elsewhere it goes to a waiting
-      operation first. The check also resolves pending lanes, with the duplicate-address check before a pending lane
-      joins. Verify: tests for each scenario of "A key-service failure takes a lane out of service, not the process",
-      including a KMS outage longer than `(maxReplacements + MAX_CANCEL_BUMPS) × resubmitTimeoutMs` with a pending
-      transaction, a lane that recovers while `watch` still holds it (no second holder, no second nonce), a key that
-      answers `GetPublicKey` but refuses `Sign`, a `signTransaction` error on a `local` lane, and a late address
-      that duplicates another lane.
-- [ ] 3.5 `rpc.ts`: an `available` field for each lane with an address in `/health` and `giano_executors`, pending
-      lanes in a separate `pendingLanes` field (design D5), and `/health` 503 while no lane is available. Verify: RPC
-      tests for both responses, and a wallet-api `platform-chains` test where the bundler answer has both pending
-      and healthy lanes: `GET /v1/platform/chains` still shows the gas price and the healthy lanes.
-- [ ] 3.6 Copy and build `packages/evm-hsm` in `services/bundler/Dockerfile`, and document the two new variables
-      wherever `BUNDLER_EXECUTOR_PRIVATE_KEYS` is documented today. Verify: the image builds in the local CI image job,
-      and `grep` finds both variables in that document.
-- [ ] 3.7 Deployment templates (design D3): in `deploy/helm/giano/templates/bundler.yaml` and `values.yaml`, set
-      `BUNDLER_EXECUTOR_PRIVATE_KEYS` from the Secret only when the executor kind is `local`, and add
-      `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`. In `deploy/docker-compose.infrastructure.aws.yml` and
-      `deploy/infrastructure.aws.env.example`, do the same, with the `${…:?…}` requirement on the private keys only
-      for `local`. Verify: `helm template` and `docker compose config` render the same bundler environment as before
-      with the defaults, and `hsm` renders the key references and no private keys.
-- [ ] 3.8 Run `pnpm lint`, the bundler tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass, then
-      open PR 2 as a draft, stacked on PR 1.
+- [ ] 3.1 Migration `0019_sponsorship_signer.sql` and `src/db/schema.ts` (design D3): `sponsorship_signer` with one
+      row (`id = 1`), `kind`, `key_ref` (set only for `hsm`), `address`, `version`, `updated_at`, `updated_by`, and
+      the append-only `sponsorship_signer_history`. Verify: the migration applies on an empty database and on a copy
+      of the current schema, and a row with `kind = 'local'` and a `key_ref` is refused.
+- [ ] 3.2 A signer configuration service: the seed at boot (insert only when no row exists, with a `seed` history
+      entry, safe on concurrent replicas), the seed retried by the background prober while KMS does not answer, the
+      warning when the environment names another key than the row, and a read by primary key. Make
+      `SPONSORSHIP_SIGNER_KEY_REF` optional with `hsm` in `config.ts`, still checked as a key ARN when set. Verify:
+      tests for each scenario of "The active signer is stored in the database" that the service decides, including
+      two seeds at once.
+- [ ] 3.3 Resolve the signer once for each sponsorship request (design D3): read the row, take the adapter for its
+      key ARN from a cache kept for the process, or the local signer, check that the key's address equals the row's
+      address, and use the row's address for `paymasterData.signer` and that signer for the signature. Point
+      `/readyz` and `GET /v1/platform/chains` at the row's signer, and report "not configured" with no row. Verify:
+      tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key", "HSM
+      deployment with no key yet" and "Switch reaches every replica" (two apps over one database).
+- [ ] 3.4 Signer-set check for each chain and address (design D4): the boot check and the prober use the row's
+      address at the time of the check, and a sponsorship request with no value for the row's address on its chain
+      checks `isSigner` itself, with one shared check per chain and address. Keep the ordering rule of PR 1 (a late
+      answer never replaces a newer one). Verify: the PR 1 tests still pass, and a test for "First request after a
+      switch on another replica".
+- [ ] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with
+      `If-Match`, and `GET .../history` with a `before` cursor, behind the platform-admin session and the per-session
+      rate limit. The switch runs the probe and the signer-set checks before its transaction, and checks the version
+      again inside it. The view gives the previous signer and `removableAfter`. Verify: tests for each scenario of
+      "Platform admins can read the sponsorship signer", "Platform admins can check a key before a switch" and
+      "Platform admins can switch the sponsorship signer".
+- [ ] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that
+      the environment variables do not switch the key once a row exists, and the platform routes. Verify: the
+      generated-code drift check passes, and `grep` finds the routes in the README.
+- [ ] 3.7 Run `pnpm lint`, the wallet-api tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass,
+      then open PR 2 as a draft, stacked on PR 1.
 
-## 4. Terraform: keys, IAM and per-workspace settings (PR 3)
+## 4. paymaster-admin: the *Sponsorship signer* tab (PR 3)
 
-- [ ] 4.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
-- [ ] 4.2 Add the KMS keys and aliases for the sponsorship signer and `bundler_executor_lanes[workspace]` executors,
-      with key policies limited to each service's task role, and `prevent_destroy` (design D6). The account statement
-      of each key policy lists administration actions only, with no `kms:Sign`, `kms:GetPublicKey` or
-      `kms:CreateGrant`. Verify: `terraform validate`, the repository's Terraform CI check, and the rendered policy
-      grants `kms:Sign` to the task role only.
-- [ ] 4.3 Add the task-role policies with `kms:Sign` and `kms:GetPublicKey` on each service's own keys only. Verify:
-      `terraform plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies.
-- [ ] 4.4 Add the `giano_deployment_class`, `sponsorship_signer_kind` and `bundler_executor_kind` maps with the
-      current values for every workspace, and switch the environment and secrets of wallet-api and the bundler on
-      them. Verify: `terraform plan` on `dev` shows no change to either task definition.
-- [ ] 4.5 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the hard-coded
-      class and signer kind. Verify: `grep` finds no claim that the values are hard-coded. Open PR 3 as a draft,
-      stacked on PR 2.
+- [ ] 4.1 Add the four routes to the platform API client (`src/lib/platform-api.ts`), with the version sent in
+      `If-Match`. Verify: client tests for a switch, a 412 and a 422.
+- [ ] 4.2 Add `src/platform/SponsorshipSignerTab.tsx` and the tab in the router and the tab bar (design D6): the
+      active signer and its health, the registration on each chain with a link to the *Paymaster* tab, the previous
+      signer with `removableAfter` and its warning, the check and switch form with a confirmation that names both
+      addresses, and the history. Every switch reports its outcome on the page and in the browser console. Verify:
+      tests for each scenario of "The console shows and switches the sponsorship signer", and `pnpm -F
+      @appliedblockchain/giano-paymaster-admin test` and `typecheck` pass.
+- [ ] 4.3 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 3 as a draft, stacked on
+      PR 2.
 
-## 5. Docs: runbook and stale names (PR 4)
+## 5. Terraform: the key pool and IAM (PR 4)
 
-- [ ] 5.1 Write the rotation runbook for the sponsorship signer and the executor keys (spec "HSM-held keys have a
-      rotation runbook"), linked from `docs/key-ceremony.md`. A switch changes the configured key
-      ARN and never moves an alias. The old sponsorship signer address stays registered until the last task with the
-      old key has stopped and a further `SPONSORSHIP_VALIDITY_SECONDS` (at most 1800 seconds) has passed:
-      `GianoPaymaster` rejects an authorisation as soon as its signer leaves the signer set, even before its
-      `validUntil`. The executor steps state that the switch stops the bundler for as long as an ordinary bundler
-      deploy, and that a handover with no interruption waits for G14. Verify: each step names who does it and the
-      command or console action.
-- [ ] 5.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
+- [ ] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
+- [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
+      sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
+      account statement of each key policy lists administration actions only, with no `kms:Sign`,
+      `kms:GetPublicKey` or `kms:CreateGrant`. Verify: `terraform validate`, the repository's Terraform CI check, and
+      the rendered policy grants `kms:Sign` to wallet-api's task role only.
+- [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
+      plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
+      wallet-api task definition.
+- [ ] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
+      it is the seed, and the active key is in the database. Verify: `grep` finds no claim that the environment
+      chooses the active key. Open PR 4 as a draft, stacked on PR 3.
+
+## 6. Docs: runbook and stale names (PR 5)
+
+- [ ] 6.1 Write the rotation runbook for the sponsorship signer (spec "The KMS sponsorship signer has a rotation
+      runbook"), linked from `docs/key-ceremony.md`: check a pool key in the *Sponsorship signer* tab to get its
+      address, register the address on each paymaster in the *Paymaster* tab (`SIGNER_ADMIN_ROLE`), switch, then
+      remove the old address after the time the tab gives. A switch never moves an alias and never changes an
+      environment variable. Add the rollback: switch back in the tab before rolling the code back to before PR 2.
+      Verify: each step names who does it and the console action.
+- [ ] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
       inside KMS is a ceremony form"): DevOps creates the key with the Terraform and records an ABIP-8 Notion page
       with the key ARN and the address. Verify: the runbook names this form, and the "Runbook lookup" scenario reads
       true.
-- [ ] 5.3 Update the key inventory in `docs/key-ceremony.md` for the bundler executor and the sponsorship signer:
-      for each workspace, the store in use today (Secrets Manager while its kind is `local`) and the KMS key it uses
-      once it switches to `hsm` (`SPONSORSHIP_SIGNER_KEY_REF` and `BUNDLER_EXECUTOR_KEY_REFS` are KMS ARNs). Verify:
-      the "Inventory lookup" scenario reads true for every workspace.
-- [ ] 5.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
+- [ ] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
+      store in use today (Secrets Manager while it signs with a local key), its pool of KMS keys, and the *Sponsorship
+      signer* tab as the place that shows the active key. Verify: the "Inventory lookup" scenario reads true for
+      every workspace.
+- [ ] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
-- [ ] 5.5 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 4 as a draft, stacked on
-      PR 3.
+- [ ] 6.5 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
+      PR 4.
 
 ## Workflow follow-up
 
-- Archive this change in PR 4, the last PR of the stack that touches it.
+- Archive this change in PR 5, the last PR of the stack that touches it.
 - Later, not in this change: decide who applies the Terraform (proposal: DevOps), and prove R6 on the `dev`
-  workspace with `sponsorship_signer_kind = "hsm"` and class `testnet`.
+  workspace by switching it to a pool key in the admin app, with class `testnet`.
 - Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
 - Follow-up ticket: an alert on unexpected `kms:Sign` callers.
-- Follow-up: show lane availability and pending lanes in `GET /v1/platform/chains` and the platform console.
+- The bundler executor keys: Notion ticket G60.
