@@ -1,0 +1,18 @@
+{
+  "rev": "9172ad10773152cce891ccd9cb1c843e80b3cd33",
+  "exit": 0,
+  "stderr": "",
+  "config": {
+    "deployments": [
+      {
+        "name": "chain 8453",
+        "chainId": 8453,
+        "rpcUrl": "/rpc/8453",
+        "sponsorshipPaymaster": "0x00000000000000000000000000000000000000bb",
+        "refreshSeconds": 15
+      }
+    ],
+    "platformApi": false
+  },
+  "conf": "map \"\" $giano_rpc_limit_key { default rpc; }\nlimit_req_zone $giano_rpc_limit_key zone=giano_rpc:1m rate=600r/m;\nserver {\nlisten 8080;\nserver_name _;\nroot /usr/share/nginx/html;\nindex index.html;\nadd_header_inherit merge;\nadd_header X-Frame-Options \"DENY\" always;\nadd_header Content-Security-Policy \"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ; frame-ancestors 'none'; base-uri 'self'; form-action 'self'\" always;\nadd_header X-Content-Type-Options \"nosniff\" always;\nadd_header Referrer-Policy \"no-referrer\" always;\nlocation = /rpc/8453 {\nproxy_pass https://base.example/v2/SECRETKEY;\nproxy_http_version 1.1;\nproxy_ssl_server_name on;\nproxy_set_header Host $proxy_host;\nclient_max_body_size 16k;\nlimit_req zone=giano_rpc burst=20 nodelay;\nlimit_req_status 429;\n}\nlocation = /config.json {\nadd_header Cache-Control \"no-store\" always;\n}\nlocation /assets/ {\nadd_header Cache-Control \"public, max-age=31536000, immutable\" always;\n}\nlocation / {\ntry_files $uri $uri/ /index.html;\n}\n}"
+}
