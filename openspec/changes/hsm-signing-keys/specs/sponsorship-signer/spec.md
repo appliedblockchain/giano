@@ -172,6 +172,12 @@ level with the chain, the paymaster and the address. With a local signer, the ch
   address is registered
 - **THEN** it checks the address on that chain and signs the request, without waiting for the background check
 
+#### Scenario: Switch back on another replica
+- **WHEN** replica R2 holds results for address A, a platform admin switches from A to B and back to A on replica R1,
+  and R2 then receives a sponsorship request on a chain
+- **THEN** R2 does not use a result from before the switches: it uses a result for the new version, or checks the
+  address on that chain itself before it signs
+
 #### Scenario: Local key not yet registered
 - **WHEN** wallet-api runs with a local signer whose address is not yet a signer
 - **THEN** it logs a warning that names the chain and the address, and does not refuse sponsorship because of the

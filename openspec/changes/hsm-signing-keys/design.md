@@ -208,8 +208,12 @@ Alternatives considered:
 ### D4. The signer-set check
 
 After chain verification, wallet-api reads the row's address and, for each sponsoring chain that is `ready`, calls
-`paymaster.isSigner(address)`. The result is kept for each chain and each address: `true`, `false`, or unknown.
-wallet-api never exits because of this check.
+`paymaster.isSigner(address)`. The result is kept for each chain and each version of the row: `true`, `false`, or
+unknown. A result never applies to another version, even one with the same address. Otherwise a switch from A to B
+and back to A would let a replica reuse a result for A from before the switches: an old `false` would refuse
+sponsorship after a valid switch, and an old `true` would sponsor a chain that the switch left unconfirmed. In a
+Self-Hosted Deployment, where the row does not choose the key (D3), the result is kept for each chain and the
+replica's own address. wallet-api never exits because of this check.
 
 - `hsm`: the sponsorship service refuses with `temporarily-unavailable` (metric cause `signer`) on a chain whose
   value for the row's address is not `true`. For `false`, wallet-api logs the chain, the paymaster and the address at
@@ -219,15 +223,17 @@ wallet-api never exits because of this check.
   after wallet-api starts, so sponsorship there behaves as it does today.
 - Unknown (the chain or KMS is unreachable): start, and let the background prober check later.
 
-The existing background prober (`chain-probe.ts`) runs the check on every pass for each sponsoring chain, with the
-row's address at the time of the pass. It is one `eth_call` per chain per interval. It finds a chain that recovered,
-a KMS that recovered, an address that was added to the signer set after boot, and an address that was removed from
-the signer set while wallet-api was running. A change of value is logged once, at error level for `false` with `hsm`.
+The existing background prober (`chain-probe.ts`) runs the check on every pass for each sponsoring chain, with the row's
+address and version at the time of the pass. It is one `eth_call` per chain per interval. It finds a chain that
+recovered, a KMS that recovered, an address that was added to the signer set after boot, and an address that was removed
+from the signer set while wallet-api was running. A change of value is logged once, at error level for `false` with
+`hsm`.
 
 **After a switch.** The replica that wrote the switch keeps the results of its pre-check (D5). Another replica has no
-value yet for the new address. So when a sponsorship request finds the value unknown for the row's address on its
-chain, it checks `isSigner` itself, with the chain's read deadline, before it signs. Requests on the same chain and
-address share one check. With `hsm`, a check that fails or does not answer refuses the request with
+value yet for the new version. So when a sponsorship request finds the value unknown for the row's version on its
+chain, it checks `isSigner` for the row's address itself, with the chain's read deadline, before it signs. Requests on
+the same chain and version share one check. A check that answers after a newer version was read never sets the value
+of the newer version. With `hsm`, a check that fails or does not answer refuses the request with
 `temporarily-unavailable`. Without this, the other replicas would refuse every sponsorship for up to one prober
 interval after each switch.
 
@@ -278,15 +284,20 @@ The response is the same view as `GET`. wallet-api logs the switch at info level
 the new address.
 
 **Previous signer.** The view gives the signer that the last switch replaced, from the history: its kind, key ARN,
-address, the switch time, and `removableAfter`. The view takes the newest history entry whose `before` address
-differs from the active address. It skips an entry whose `before` address equals the active address, for example
-when a platform admin saves the active key ARN again, or switches to `local` with the same address. Such an entry
-replaced no key that could be removed. So the view never shows the active address as the previous signer, and with no
-such entry it shows no previous signer. `removableAfter` is the switch time of the entry it takes plus
-`SPONSORSHIP_VALIDITY_SECONDS` plus one minute. After the switch, no replica signs with the old key, except a request
-that read the row just before the switch. That request signs within the KMS deadline, and its authorisation expires
-`SPONSORSHIP_VALIDITY_SECONDS` later. `GianoPaymaster` rejects an authorisation as soon as its signer leaves the signer
-set, so removing the old address before `removableAfter` can fail operations already handed to a client.
+address, the switch time, and `removableAfter`. The view takes the newest history entry whose `before` address differs
+from the active address. It skips an entry whose `before` address equals the active address, for example when a platform
+admin saves the active key ARN again, or switches to `local` with the same address. Such an entry replaced no key that
+could be removed. So the view never shows the active address as the previous signer, and with no such entry it shows no
+previous signer. `removableAfter` is the switch time of the entry it takes plus the largest value that
+`SPONSORSHIP_VALIDITY_SECONDS` may have (1800 seconds, the limit in `config.ts`) plus one minute. After the switch, no
+replica signs with the old key, except a request that read the row just before the switch. That request signs within the
+KMS deadline, and its authorisation expires `SPONSORSHIP_VALIDITY_SECONDS` later. The view does not use the current
+`SPONSORSHIP_VALIDITY_SECONDS` of the replica that answers. Replicas can run with different values, and the value can be
+lowered after the switch, so the current value could give a time before an old authorisation expires. The limit covers
+every value that any replica can have used. A rotation then waits about 31 minutes before the old address can be
+removed, which is short next to the rest of a rotation. `GianoPaymaster` rejects an authorisation as soon as its signer
+leaves the signer set, so removing the old address before `removableAfter` can fail operations already handed to a
+client.
 
 A stolen platform-admin session can only switch to a key that the task role may sign with and that is registered on
 the paymaster, so it cannot bring in a key that the attacker holds. Where wallet-api has a local key (outside

@@ -23,18 +23,24 @@ with that key's address. It SHALL require a platform admin session.
 
 ### Requirement: The view says when the previous signer can be removed
 The signer view SHALL give the signer that the last switch replaced, with the time after which its address can be
-removed from the paymasters: the switch time plus `SPONSORSHIP_VALIDITY_SECONDS` plus one minute. It SHALL take the
+removed from the paymasters: the switch time plus the largest allowed `SPONSORSHIP_VALIDITY_SECONDS` (1800 seconds)
+plus one minute, whatever value the replicas use now. It SHALL take the
 newest switch whose replaced address differs from the active address, and SHALL never give the active address as the
 previous signer.
 
 #### Scenario: After a switch
-- **WHEN** a platform admin switched the signer at 12:00 and `SPONSORSHIP_VALIDITY_SECONDS` is 180
-- **THEN** the view gives the previous signer's address and 12:04 as the time after which it can be removed
+- **WHEN** a platform admin switched the signer at 12:00
+- **THEN** the view gives the previous signer's address and 12:31 as the time after which it can be removed
+
+#### Scenario: Validity lowered after a switch
+- **WHEN** a platform admin switched the signer at 12:00 while replicas issued authorisations valid for 1800 seconds,
+  and `SPONSORSHIP_VALIDITY_SECONDS` was then lowered to 180
+- **THEN** the view still gives 12:31 as the time after which the previous signer can be removed
 
 #### Scenario: The active key saved again
 - **WHEN** the active address is 0xB after a switch from 0xA at 12:00, and a platform admin saves the same key again at
   13:00
-- **THEN** the view gives 0xA as the previous signer with 12:04 as its removal time, and never gives 0xB
+- **THEN** the view gives 0xA as the previous signer with 12:31 as its removal time, and never gives 0xB
 
 #### Scenario: Only switches to the same address
 - **WHEN** every switch in the history kept the address that it replaced

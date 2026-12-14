@@ -90,11 +90,13 @@ to 6 are PRs 2 to 5.
       tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key",
       "Production TEE install with a local key", "HSM deployment with no key yet" and "Switch reaches every replica"
       (two apps over one database).
-- [ ] 3.4 Signer-set check for each chain and address (design D4): the boot check and the prober use the row's
-      address at the time of the check, and a sponsorship request with no value for the row's address on its chain
-      checks `isSigner` itself, with one shared check per chain and address. Keep the ordering rule of PR 1 (a late
+- [ ] 3.4 Signer-set check for each chain and row version (design D4): the boot check and the prober use the row's
+      address and version at the time of the check, a result applies only to the version it was checked for, and a
+      sponsorship request with no value for the row's version on its chain checks `isSigner` itself, with one shared
+      check per chain and version. In a Self-Hosted Deployment, results are kept for each chain and the replica's own
+      address. Keep the ordering rule of PR 1 (a late
       answer never replaces a newer one). Verify: the PR 1 tests still pass, and a test for "First request after a
-      switch on another replica".
+      switch on another replica" and "Switch back on another replica".
 - [ ] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with
       `If-Match`, and `GET .../history` with a `before` cursor, behind the platform-admin session and the per-session
       rate limit. The switch runs the probe and the signer-set checks before its transaction, and checks the version
@@ -161,12 +163,12 @@ to 6 are PRs 2 to 5.
       every workspace.
 - [ ] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
-- [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment,
-      keep the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then
-      remove the old key no earlier than `SPONSORSHIP_VALIDITY_SECONDS` plus one minute after the last old replica
-      stopped. Say that the stored signer only records the key there. For a Hosted Deployment, link the runbook of
-      task 6.1 and say that the environment variable does not switch the key. Verify: the section names both
-      deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
+- [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
+      the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the
+      old key no earlier than the largest `SPONSORSHIP_VALIDITY_SECONDS` that an old replica used plus one minute after
+      the last old replica stopped. Say that the stored signer only records the key there. For a Hosted Deployment, link
+      the runbook of task 6.1 and say that the environment variable does not switch the key. Verify: the section names
+      both deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
 - [ ] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
       PR 4.
 
