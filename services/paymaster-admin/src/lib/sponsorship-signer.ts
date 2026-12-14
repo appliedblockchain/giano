@@ -215,13 +215,29 @@ export function switchOutcome(
 		title: `Sponsorship signer switched to ${address}`,
 		description:
 			`Version ${view.version}.` +
-			(unconfirmed.length === 1
-				? ` Chain ${unconfirmed[0]} did not answer the signer check: it is not sponsored until the address is confirmed there.`
-				: unconfirmed.length > 1
-					? ` Chains ${unconfirmed.join(", ")} did not answer the signer check: they are not sponsored until the address is confirmed there.`
-					: ""),
+			unconfirmedNote(unconfirmed, view.signer?.kind ?? "hsm"),
 		unconfirmedChains: unconfirmed,
 	};
+}
+
+/**
+ * What the chains that did not answer the signer check mean. wallet-api waits for the check only for a
+ * KMS key; a local key is only warned about and keeps being sponsored (design D4).
+ */
+function unconfirmedNote(
+	unconfirmed: number[],
+	kind: SponsorshipSignerSnapshot["kind"],
+): string {
+	if (unconfirmed.length === 0) return "";
+	const chains =
+		unconfirmed.length === 1
+			? `Chain ${unconfirmed[0]} did not answer the signer check`
+			: `Chains ${unconfirmed.join(", ")} did not answer the signer check`;
+	if (kind === "hsm")
+		return unconfirmed.length === 1
+			? ` ${chains}: it is not sponsored until the address is confirmed there.`
+			: ` ${chains}: they are not sponsored until the address is confirmed there.`;
+	return ` ${chains}. wallet-api still sponsors with a local key there: where the address is not a signer, the paymaster rejects the operations.`;
 }
 
 /**

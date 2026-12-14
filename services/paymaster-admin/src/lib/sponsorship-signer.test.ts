@@ -348,6 +348,36 @@ describe("sponsorship signer switch", () => {
 			/Chains 84532, 11155111 did not answer the signer check: they are not/,
 		);
 	});
+
+	it("does not say a local key's unconfirmed chains are not sponsored: wallet-api only warns for it", () => {
+		const switched = view({
+			version: 4,
+			signer: {
+				kind: "local",
+				keyRef: null,
+				address: NEW,
+				source: "stored",
+				updatedAt: "2026-12-14T11:00:00.000Z",
+				updatedBy: "platform-admin:alice",
+			},
+		});
+		const one = switchOutcome({
+			ok: true,
+			value: { ...switched, unconfirmedChains: [84532] },
+		});
+		expect(one.switched && one.description).toMatch(
+			/Chain 84532 did not answer the signer check\. wallet-api still sponsors with a local key there/,
+		);
+		expect(one.switched && one.description).not.toMatch(/not sponsored/);
+		const two = switchOutcome({
+			ok: true,
+			value: { ...switched, unconfirmedChains: [84532, 11155111] },
+		});
+		expect(two.switched && two.description).toMatch(
+			/Chains 84532, 11155111 did not answer the signer check\. wallet-api still sponsors/,
+		);
+		expect(two.switched && two.description).not.toMatch(/not sponsored/);
+	});
 });
 
 describe("sponsorship signer reads", () => {
