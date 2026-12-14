@@ -16,6 +16,10 @@ import type { SponsorshipSigner } from "./sponsorship-signer.js";
  * not `true` (`temporarily-unavailable`), and a missing address is logged at error level. With `local`,
  * it only warns: the dev and e2e stacks register their local signer in a provisioning step that may run
  * after wallet-api starts.
+ *
+ * Checks may overlap: the prober starts one per chain on every pass without waiting for the last, and a
+ * slow `isSigner` read can outlast the probe interval. Only the answer of the latest check started on a
+ * chain is kept, so a late `true` from before a signer was removed never replaces the newer `false`.
  */
 
 export type SignerSetCheckOptions = {
@@ -34,8 +38,14 @@ export function createSignerSetCheck({
 	log,
 }: SignerSetCheckOptions): SignerSetCheck {
 	let loggedAddress: Address | undefined;
+	// The number of the latest check started on each chain. An answer from an older check is dropped.
+	const latestCheck = new Map<number, number>();
 
-	async function checkChain(chain: ChainServices, address: Address) {
+	async function checkChain(
+		chain: ChainServices,
+		address: Address,
+		check: number,
+	) {
 		const { paymaster } = chain;
 		if (!paymaster || !chain.sponsorship || chain.status !== "ready") return;
 		let registered: boolean;
@@ -46,6 +56,8 @@ export function createSignerSetCheck({
 			// reports the chain itself.
 			return;
 		}
+		// A newer check started while this one waited: its answer is the current one, even if it failed.
+		if (latestCheck.get(chain.chainId) !== check) return;
 		const previous = chain.signerRegistered;
 		chain.signerRegistered = registered;
 		if (previous === registered) return;
@@ -79,6 +91,12 @@ export function createSignerSetCheck({
 			(chain) => chain.paymaster && chain.sponsorship,
 		);
 		if (sponsoring.length === 0) return;
+		// Numbered before any wait, so the order is the order in which the checks were started.
+		const checks = sponsoring.map((chain) => {
+			const check = (latestCheck.get(chain.chainId) ?? 0) + 1;
+			latestCheck.set(chain.chainId, check);
+			return check;
+		});
 		let address: Address;
 		try {
 			address = await signer.address();
@@ -93,6 +111,8 @@ export function createSignerSetCheck({
 				"sponsorship signer",
 			);
 		}
-		await Promise.all(sponsoring.map((chain) => checkChain(chain, address)));
+		await Promise.all(
+			sponsoring.map((chain, i) => checkChain(chain, address, checks[i] ?? 0)),
+		);
 	};
 }
