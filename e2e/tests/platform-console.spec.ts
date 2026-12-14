@@ -7,6 +7,7 @@ import {
 	openConsole,
 	tab,
 } from "./console-wallet";
+import { connectWallet, TENANTS } from "./helpers";
 import { platformCall, platformSignIn } from "./platform-api";
 
 /** Waits for the console's next refresh: the header's "updated" time moves on. */
@@ -471,8 +472,19 @@ test.describe("paymaster-admin", () => {
 	});
 
 	test("the Overview shows the chain's usage over the last seven days, from wallet-api", async ({
+		browser,
 		page,
 	}) => {
+		// Sponsor an operation of its own: connecting a fresh wallet deploys its smart account, and
+		// that deployment is a sponsored operation on chain A. The suite is sharded by single test,
+		// so the earlier suites that sponsor operations may run on the other leg. A separate context,
+		// as the tenant dApp's popup must not meet the console's injected wallet.
+		const dapp = await browser.newContext();
+		try {
+			await connectWallet(await dapp.newPage(), TENANTS.stock);
+		} finally {
+			await dapp.close();
+		}
 		await tab(page, /Overview/).click();
 		const usage = page.getByTestId("usage");
 		await expect(usage).toBeVisible({ timeout: 30_000 });
@@ -485,9 +497,12 @@ test.describe("paymaster-admin", () => {
 			"Overhead",
 		])
 			await expect(usage).toContainText(label);
-		// the earlier suites sponsored real operations on this devnet. The value's own element:
+		// the deployment above was allowed. The value's own element:
 		// the card's text runs the figures together ("Allowed0Refused…"), so a regex over it cannot fail.
-		await expect(usage.getByTestId("usage-allowed")).not.toHaveText("0");
+		// The console may have read the usage before that deployment: wait for its next refresh.
+		await expect(usage.getByTestId("usage-allowed")).not.toHaveText("0", {
+			timeout: 60_000,
+		});
 	});
 
 	test("Health shows what wallet-api sees of each chain it serves", async ({
