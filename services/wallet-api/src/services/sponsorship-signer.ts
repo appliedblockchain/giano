@@ -8,8 +8,8 @@ import { privateKeyToAccount } from "viem/accounts";
  * is the highest-value secret in the system, and where it lives is a security decision that must
  * be changeable without touching the API or the ledger.
  *
- * Two implementations. Production signs with a key held in an AWS HSM, driven through Applied
- * Blockchain's `evm-hsm-signer` behind `HsmSignerAdapter`, so the key never enters this process.
+ * Two implementations. Production signs with a key held in AWS KMS, through Applied Blockchain's
+ * evm-hsm code (`kms-signer-adapter.ts`) behind `HsmSignerAdapter`, so the key never enters this process.
  * Local development, tests, the e2e stack and testnet sign with a key in an environment variable,
  * which `loadConfig` refuses for a production deployment.
  *
@@ -129,11 +129,10 @@ export function createLocalSponsorshipSigner(
 /**
  * A signer backed by a hardware-held key.
  *
- * Production uses an AWS HSM key through `evm-hsm-signer`, which is an implementation of the
- * adapter below rather than anything this module needs to know about. The signing call is
- * deliberately left to the deployment's SDK rather than pinned to one vendor here: what this
- * codebase guarantees is that the key material never enters this process, and that is a property
- * of the interface, not of the vendor.
+ * Production uses an AWS KMS key through `createKmsSignerAdapter` (`kms-signer-adapter.ts`), which is
+ * an implementation of the adapter below rather than anything this module needs to know about. The
+ * vendor stays behind the adapter: what this codebase guarantees is that the key material never
+ * enters this process, and that is a property of the interface, not of the vendor.
  *
  * `signDigest` is the whole boundary — this module builds the EIP-712 digest itself and asks only
  * for a signature over it, which is the shape every remote key service offers.

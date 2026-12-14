@@ -13,6 +13,7 @@ import {
 	serializeSignature,
 	stringToHex,
 } from "viem";
+import type { AppConfig } from "../config.js";
 import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "./kms-key-arn.js";
 import type { HsmSignerAdapter } from "./sponsorship-signer.js";
 
@@ -179,4 +180,25 @@ export function createKmsSignerAdapter(
 	}
 
 	return { keyId: keyRef, getAddress, signDigest, ping };
+}
+
+/**
+ * The adapter the stock entry point passes to `buildApp`: a KMS adapter when sponsorship is on with
+ * `SPONSORSHIP_SIGNER_KIND=hsm`, otherwise none. `loadConfig` has already checked the key ARN.
+ */
+export function sponsorshipSignerAdapterFor(
+	config: Pick<
+		AppConfig,
+		| "SPONSORSHIP_ENABLED"
+		| "SPONSORSHIP_SIGNER_KIND"
+		| "SPONSORSHIP_SIGNER_KEY_REF"
+	>,
+	options: Omit<KmsSignerAdapterOptions, "keyRef"> = {},
+): HsmSignerAdapter | undefined {
+	if (!config.SPONSORSHIP_ENABLED || config.SPONSORSHIP_SIGNER_KIND !== "hsm")
+		return undefined;
+	return createKmsSignerAdapter({
+		...options,
+		keyRef: config.SPONSORSHIP_SIGNER_KEY_REF ?? "",
+	});
 }
