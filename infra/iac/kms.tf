@@ -52,6 +52,11 @@ locals {
 # read a key's address. CreateAlias and DeleteAlias are for the aliases below. Without a root
 # kms:* statement an IAM policy cannot add an action this policy leaves out, so dropping any of
 # these breaks the apply or every later plan. Only wallet-api's task role may sign.
+#
+# A limit of this policy: kms:Put* includes kms:PutKeyPolicy, so any IAM principal whose IAM
+# policy allows PutKeyPolicy on these keys (for example AdministratorAccess) can rewrite this
+# policy and grant itself kms:Sign. Key administration is therefore as trusted as signing.
+# CloudTrail logs every PutKeyPolicy, and the next plan shows a rewritten policy as drift.
 data "aws_iam_policy_document" "sponsorship_signer_key_policy" {
   statement {
     sid = "AccountKeyAdministration"
