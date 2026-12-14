@@ -53,7 +53,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 - [x] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
       README or `.env.example`, wherever the variable is documented today). Verify: `grep` finds the ARN format in
       that document.
-- [ ] 2.10 Deployment templates (design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
+- [x] 2.10 Deployment templates (design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
       `deploy/infrastructure.aws.env.example`, make `SPONSORSHIP_SIGNER_KIND` selectable (default `local`) and
       document a KMS ARN for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm`. Check that the Helm chart passes both
       variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Verify: `docker compose config`

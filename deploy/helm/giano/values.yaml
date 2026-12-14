@@ -67,6 +67,15 @@ walletApi:
   # open. It may also hold wallet-api's optional secrets. The migrations Job reads only its
   # DATABASE_URL. Never put BUNDLER_EXECUTOR_PRIVATE_KEYS or DEPLOYER_PRIVATE_KEY in it:
   # wallet-api faces the internet.
+  # Gas sponsorship is configured here too: SPONSORSHIP_ENABLED, SPONSORSHIP_SIGNER_KIND and
+  # SPONSORSHIP_SIGNER_KEY_REF.
+  #   - SPONSORSHIP_SIGNER_KIND=local (the default): SPONSORSHIP_SIGNER_KEY_REF is a 32-byte hex
+  #     private key. Refused when GIANO_DEPLOYMENT_CLASS=production.
+  #   - SPONSORSHIP_SIGNER_KIND=hsm: SPONSORSHIP_SIGNER_KEY_REF is the key ARN of an AWS KMS
+  #     ECC_SECG_P256K1 key, arn:aws:kms:<region>:<account>:key/<key id> (never an alias ARN), and
+  #     the Secret holds no private key. The pod needs AWS credentials from its runtime role with
+  #     kms:Sign and kms:GetPublicKey on that key (on EKS, for example, IRSA or EKS Pod Identity;
+  #     this chart creates no service account), never static access keys.
   existingSecret: ""
   runMigrationsJob: true # run a pre-install/upgrade Job instead of RUN_MIGRATIONS on the pod
   # TRUST_PROXY: the peers allowed to set X-Forwarded-For (IPs, CIDRs, loopback, linklocal,
