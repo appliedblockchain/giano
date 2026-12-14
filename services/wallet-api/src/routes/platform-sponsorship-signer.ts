@@ -294,6 +294,8 @@ export default async function platformSponsorshipSignerRoutes(
 						unconfirmedChains: z.array(z.number().int()),
 					}),
 					...errors,
+					/** The first switch, while KMS does not give the address of the environment's key. */
+					503: errorSchema,
 				},
 			},
 		},

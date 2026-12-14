@@ -50,8 +50,8 @@ export const REMOVAL_MARGIN_SECONDS = 60;
 /** A refused write, with the HTTP status and code the platform API answers with. */
 export class SignerWriteError extends Error {
 	constructor(
-		readonly status: 412,
-		readonly code: "version-mismatch",
+		readonly status: 412 | 503,
+		readonly code: "version-mismatch" | "environment-signer-unavailable",
 		message: string,
 		readonly detail: Record<string, unknown> = {},
 	) {
@@ -381,8 +381,9 @@ export function createSponsorshipSignerStore({
 		/**
 		 * Replaces the row with `next`, guarded by its version, and adds an `update` history entry, in one
 		 * transaction (design D5, rule 5). The first switch inserts the row, and its entry's `before` is the
-		 * environment's signer, which signed until then. Throws a {@link SignerWriteError} for another
-		 * version.
+		 * environment's signer, which signed until then, or null when the environment names none. Throws a
+		 * {@link SignerWriteError} for another version, and on the first switch when KMS does not give the
+		 * address of the environment's key: the history must not lose the key that signed until then.
 		 */
 		async write(
 			next: SignerSnapshot,
@@ -390,10 +391,22 @@ export function createSponsorshipSignerStore({
 			actor: { actor: string; platformAdminSessionId: string },
 		): Promise<{ row: StoredSigner; before: SignerSnapshot | null }> {
 			// Read before the transaction: a KMS call holds no row lock. Used only when no row exists.
-			const fromEnvironment =
-				expectedVersion === 0
-					? await environmentSnapshot().catch(() => undefined)
-					: undefined;
+			let fromEnvironment: SignerSnapshot | undefined;
+			if (expectedVersion === 0) {
+				try {
+					fromEnvironment = await environmentSnapshot();
+				} catch (error) {
+					log.warn(
+						{ error: messageOf(error) },
+						"the first sponsorship signer switch was refused: KMS did not give the address of the environment's key",
+					);
+					throw new SignerWriteError(
+						503,
+						"environment-signer-unavailable",
+						"KMS did not give the address of the environment's key (SPONSORSHIP_SIGNER_KEY_REF), which signs until the first switch, so the switch was not stored. Try again",
+					);
+				}
+			}
 			return db.transaction(async (tx) => {
 				const [current] = await tx
 					.select()

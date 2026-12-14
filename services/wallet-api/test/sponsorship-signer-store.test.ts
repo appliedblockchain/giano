@@ -260,6 +260,41 @@ describe("the stored sponsorship signer", () => {
 			);
 			expect(await history()).toMatchObject([{ before: null }]);
 		});
+
+		it("refuses the first switch while KMS does not give the environment key's address, and stores nothing", async () => {
+			kms[KEY_ARN] = { key: KEY, failGetPublicKey: true };
+			const { store: replica, lines } = store({ kind: "hsm", keyRef: KEY_ARN });
+			const refused = await replica
+				.write(
+					{ kind: "hsm", keyRef: OTHER_ARN, address: address(OTHER_KEY) },
+					0,
+					switchActor(),
+				)
+				.catch((error: unknown) => error);
+			expect(refused).toBeInstanceOf(SignerWriteError);
+			expect(refused).toMatchObject({
+				status: 503,
+				code: "environment-signer-unavailable",
+			});
+			expect(await rows()).toEqual([]);
+			expect(await history()).toEqual([]);
+			expect(lines).toContainEqual(
+				expect.objectContaining({
+					level: "warn",
+					msg: expect.stringContaining("the first sponsorship signer switch"),
+				}),
+			);
+			// Once KMS answers, the switch records the environment's key as the signer before.
+			(kms[KEY_ARN] as FakeKmsOptions).failGetPublicKey = false;
+			await replica.write(
+				{ kind: "hsm", keyRef: OTHER_ARN, address: address(OTHER_KEY) },
+				0,
+				switchActor(),
+			);
+			expect(await history()).toMatchObject([
+				{ before: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) } },
+			]);
+		});
 	});
 
 	describe("once a signer is stored", () => {

@@ -196,6 +196,47 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 			expect(stale.json()).toMatchObject({ error: "version-mismatch" });
 		});
 
+		it("refuses the first switch with 503 while KMS does not give the environment key's address, and stores nothing", async () => {
+			// A replica that has not read the environment key's address yet, and whose KMS does not give it.
+			const replica = await buildReplica(ctx, {
+				hsmSignerAdapterFor: (keyRef) =>
+					createKmsSignerAdapter({
+						keyRef,
+						client: fakeKms(
+							keyRef === KEY_ARN
+								? { key: KEY, failGetPublicKey: true }
+								: (kms[keyRef] ?? { failGetPublicKey: true }),
+						).client,
+						deadlineMs: 300,
+						pingCacheMs: 0,
+					}),
+			});
+			// The new key passes every check, so only the environment key's address refuses the switch.
+			for (const chainId of [31337, 31338])
+				chain(chainId).signers = new Set([A, B]);
+			try {
+				const response = await put(
+					replica,
+					token,
+					{ kind: "hsm", keyRef: OTHER_ARN },
+					0,
+				);
+				expect(response.statusCode).toBe(503);
+				expect(response.json()).toMatchObject({
+					error: "environment-signer-unavailable",
+					message: expect.stringMatching(
+						/SPONSORSHIP_SIGNER_KEY_REF.*Try again/,
+					),
+				});
+				expect(await ctx.db.select().from(sponsorshipSigner)).toEqual([]);
+				expect(await ctx.db.select().from(sponsorshipSignerHistory)).toEqual(
+					[],
+				);
+			} finally {
+				await replica.close();
+			}
+		});
+
 		it("refuses an alias ARN, an unknown field and the local key with 400", async () => {
 			const alias = await put(
 				ctx.app,
