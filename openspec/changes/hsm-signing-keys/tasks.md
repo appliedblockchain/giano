@@ -67,6 +67,9 @@ to 6 are PRs 2 to 5.
       unavailable and 503 when the database or every chain fails.
 - [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
+      Status: PR 1 is #424. Local CI on its head: 13 of 14 jobs pass. `ci-local-manifest` fails on one test of the
+      local CI tool (`systemProbes reads each remote's fetch URL`), because the developer's global git config
+      rewrites GitHub HTTPS URLs to SSH. PR 1 does not change that tool.
 
 ## 3. wallet-api: the signer in the database (PR 2)
 
@@ -131,9 +134,9 @@ to 6 are PRs 2 to 5.
 
 ## 5. Terraform: the key pool and IAM (PR 4)
 
-- [ ] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
-      Status: done in PR 4, not ticked. `terraform` is not installed on the developer's machine, so `terraform
-      validate` runs in the Terraform CI check of PR 4 only.
+- [x] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
+      Status: `terraform validate` passed in the "fmt + validate" CI check of PR 4 (#439). `terraform` is not
+      installed on the developer's machine.
 - [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
       sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
       account statement of each key policy lists administration actions only, with no `kms:Sign` or
@@ -144,19 +147,18 @@ to 6 are PRs 2 to 5.
       task role only, `aws kms get-public-key` works for DevOps after the apply on `dev` (if the developer can run
       it), and a second `terraform plan` after the apply
       on `dev` (if the developer can run it) refreshes the keys and aliases with no error and no change.
-      Status: done in PR 4, not ticked. Not run yet: `terraform validate` (the Terraform CI check of PR 4 runs it),
-      and the developer's steps: the apply on `dev`, `aws kms get-public-key` and the second plan.
+      Status: done in PR 4, not ticked. `terraform validate` passed in the "fmt + validate" CI check of PR 4 (#439).
+      Not run yet: the developer's steps: the apply on `dev`, `aws kms get-public-key` and the second plan.
 - [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
       wallet-api task definition.
       Status: done in PR 4, not ticked. Not run yet: the developer's plan on `dev`.
-- [ ] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
+- [x] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
       wallet-api signs with the environment's signer until a platform admin stores one, and the stored signer then
       comes first. Verify: `grep` finds no claim that the environment
       chooses the active key. Open PR 4 as a draft, stacked on PR 3.
-      Status: done in PR 4, not ticked. The grep passed for `infra/iac`, and for the variable table of
-      `specs/INFRASTRUCTURE.md`. §10.4, D15 and R14 there still say the environment uses a `local` key: task 6.4
-      updates them. Not done yet: PR 4 opened as a draft.
+      Status: the grep passes for `infra/iac` and `specs/INFRASTRUCTURE.md`: task 6.4 updated §10.4, D15 and R14.
+      PR 4 was opened as a draft (#439).
 
 ## 6. Docs: runbook and stale names (PR 5)
 
@@ -183,8 +185,9 @@ to 6 are PRs 2 to 5.
       For a Hosted Deployment, link
       the runbook of task 6.1 and say that the environment variable does not switch the key. Verify: the section names
       both deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
-- [ ] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
+- [x] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
       PR 4.
+      Status: both passed (local CI selected lint only, because PR 5 changes docs only). PR 5 is #441.
 
 ## Workflow follow-up
 
