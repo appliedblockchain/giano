@@ -12,7 +12,8 @@ See proposal.md for the motivation. The facts that shape the approach:
   `GET /v1/platform/chains`, and a signing error already becomes `temporarily-unavailable`
   (`sponsorship-service.ts`). But `createHsmSponsorshipSigner.health()` falls back to `getAddress()`, and an
   address cached after the first call would always answer "ok".
-- The ALB and ECS check wallet-api's `/healthz`, not `/readyz`. A `/readyz` 503 does not restart a task.
+- The ALB and ECS check wallet-api's `/healthz`, not `/readyz`. A `/readyz` 503 does not restart a task. The Helm
+  chart's readinessProbe uses `/readyz` today. This change points it at `/healthz` (D3).
 - Nothing checks today that the signer's address is in the paymaster's signer set. `paymaster-contract.ts` already
   reads `isSigner(address)`. A missing address shows up only later, as an EntryPoint rejection of every sponsored
   operation.
@@ -120,9 +121,10 @@ The configuration follows the chain relay policy (migration 0018). Migration `00
 - `sponsorship_signer`: one row (`id smallint PRIMARY KEY CHECK (id = 1)`), because one key signs for every chain.
   Columns: `kind` (`local` or `hsm`), `key_ref` (the KMS key ARN, NULL for `local`, with a check that it is set only
   for `hsm`), `address` (the signer's address, lower case), `version`, `updated_at` and `updated_by`
-  (`platform-admin:<id>:<address>` or `system:seed`).
-- `sponsorship_signer_history`: append-only, with `action` (`seed` or `update`), `actor`, `platform_admin_session_id`,
-  `before`, `after` and `created_at`, like `chain_relay_policy_history`.
+  (`platform-admin:<id>:<address>`, `system:seed` or `system:environment`).
+- `sponsorship_signer_history`: append-only, with `action` (`seed`, `update`, or `environment` in a Self-Hosted
+  Deployment), `actor`, `platform_admin_session_id`, `before`, `after` and `created_at`, like
+  `chain_relay_policy_history`.
 
 **No private key in the database.** A `local` row has no key reference. It signs with the private key in
 `SPONSORSHIP_SIGNER_KEY_REF`, as today. wallet-api accepts a `local` row only when it has a local key
@@ -145,23 +147,39 @@ the relay policy.
 
 The seed does not check the signer set. The signer-set check (D4) does that, as for any active key.
 
-**After the seed, the row decides.** wallet-api does not read `SPONSORSHIP_SIGNER_KIND` or
-`SPONSORSHIP_SIGNER_KEY_REF` to choose the key once a row exists. When they name another key than the row, wallet-api
-logs a warning at boot with both, so an operator who changes the environment variable learns that it has no effect.
+**After the seed, the row decides,** in a Hosted Deployment (every environment but `reference`). wallet-api does not
+read `SPONSORSHIP_SIGNER_KIND` or `SPONSORSHIP_SIGNER_KEY_REF` to choose the key once a row exists. When they name
+another key than the row, wallet-api logs a warning at boot with both, so an operator who changes the environment
+variable learns that it has no effect.
+
+**In a Self-Hosted Deployment, the environment decides.** Environment `reference` (the Helm chart and
+`docker-compose.reference.yml`) has no paymaster-admin, so no one could switch the row there. Its entry in
+`environments.ts` marks that the environment chooses the signer. No new variable is needed.
+
+- Each replica signs with the key from its own environment, as today. Its address goes in `paymasterData.signer`, the
+  signer-set check (D4) uses it, and `/readyz` reports its health.
+- The row only records the signer. At boot, when the environment names another signer than the row (another kind,
+  key ARN or address), the replica writes the row from the environment with an `environment` history entry and
+  `system:environment` as the actor. When they match, it writes nothing.
+- A switch through the platform API is refused (D5), because it would have no effect.
+- So the documented rotation stays as it is: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll,
+  then remove the old key. During the roll, old and new replicas each sign with their own key, and both are
+  registered.
 
 Alternatives considered:
 
 - Environment variables override the row, as `GIANO_CHAINS` and `USEROP_*` override the relay policy. Rejected. The
   Terraform sets `SPONSORSHIP_SIGNER_KIND` for every workspace, so the admin app could never switch the key there,
-  and a switch would again need DevOps and a redeploy, which is what the tech lead asked to remove.
+  and a switch would again need DevOps and a redeploy, which is what the tech lead asked to remove. Only a
+  Self-Hosted Deployment, which has no admin app, keeps the environment's choice (above).
 - A seed from a committed file per environment, like the bootstrap platform admins (`environments.ts`). Rejected: a
   workspace's KMS key ARN is known only after the Terraform apply, and the local private key must stay in the
   environment anyway.
 
-**Each request reads the row and signs with one key.** A sponsorship request reads the row once (one read by primary
-key, like the relay policy's read for each operation). That one read gives the kind, the key ARN and the address.
-The request puts the row's address in `paymasterData.signer` and signs with the signer for that row. So a switch
-between the two steps cannot give an authorisation whose signature comes from another key than the address it
+**Each request reads the row and signs with one key,** in a Hosted Deployment. A sponsorship request reads the row once
+(one read by primary key, like the relay policy's read for each operation). That one read gives the kind, the key ARN
+and the address. The request puts the row's address in `paymasterData.signer` and signs with the signer for that row. So
+a switch between the two steps cannot give an authorisation whose signature comes from another key than the address it
 names. Every replica uses a new row from its next request, with no restart and no cache to clear.
 
 - wallet-api keeps one KMS adapter for each key ARN for the life of the process. The adapter caches the address and
@@ -173,6 +191,13 @@ names. Every replica uses a new row from its next request, with no restart and n
 - With no row, the signer is "not configured": `/readyz` reports the sponsorship signer unavailable, and a
   sponsorship request is refused with `temporarily-unavailable`.
 - `/readyz`, `GET /v1/platform/chains` and the platform signer view (D5) report the health of the row's signer.
+
+**Readiness on Helm.** `/readyz` keeps its 503 when the signer is unavailable, for monitoring and for
+`provision-sponsorship`, which waits for it. No platform takes a wallet-api instance out of service because of it. The
+ALB and ECS already check `/healthz`. The Helm chart's readinessProbe moves from `/readyz` to `/healthz` (PR 1).
+Otherwise Kubernetes would remove every pod from the Service during a KMS outage, or while an `hsm` deployment has no
+key. All of wallet-api would then stop for every tenant, not only sponsorship, and no one could reach the route that
+sets the key. The probe's timeout returns to a value for `/healthz`, which does not call KMS.
 
 Alternatives considered:
 
@@ -233,6 +258,8 @@ Three routes, with the platform-admin session and the per-session rate limit of 
 
 **Switch rules,** in this order:
 
+0. In a Self-Hosted Deployment (`reference`), the switch is refused with 409, because the environment chooses the
+   key there (D3). The read, the check and the history still work.
 1. `If-Match` with the current version is required (428 without it, 412 for another version), like the relay policy.
 2. The body is validated (400): an unknown field, a value that is not a key ARN (an alias ARN included), or `local`
    when wallet-api has no local key.
@@ -292,21 +319,24 @@ shows wallet-api's message.
   `deletion_window_in_days = 30` and `prevent_destroy`, because losing a key loses its address. The aliases are names
   for people. No service is configured with an alias ARN (D2), and a rotation never moves an alias.
 - Keys are generated inside KMS and are not exportable, also in `prd`. This is an allowed variant of the ABIP-8
-  ceremony (spec `production-key-ceremony`): DevOps runs the Terraform apply that creates the key, and records it on
-  a Notion page that uses the ABIP-8 template, with the key ARN and the address, and no private key. A change that
-  configures such a key's address links that record, as for any in-scope key.
+  ceremony (spec `production-key-ceremony`): DevOps runs the Terraform apply that creates the key, reads its address
+  with `aws kms get-public-key`, and records it on a Notion page that uses the ABIP-8 template, with the key ARN and
+  the address, and no private key. A change that configures such a key's address links that record, as for any
+  in-scope key.
 - The key policy has two statements. The account statement lists the key administration actions only (for example
   `kms:Describe*`, `kms:List*`, `kms:Put*`, `kms:Update*`, `kms:Enable*`, `kms:Disable*`, `kms:TagResource`,
   `kms:UntagResource`, `kms:ScheduleKeyDeletion`, `kms:CancelKeyDeletion`). It also lists the actions that the
   Terraform itself needs on the key: `kms:GetKeyPolicy` and `kms:GetKeyRotationStatus`, which every plan reads, and
-  `kms:CreateAlias` and `kms:DeleteAlias`, which the aliases need. It lists these two `Get` actions by name, not
-  `kms:Get*`, because `kms:Get*` would include `kms:GetPublicKey`. With no root `kms:*` statement, an IAM policy
+  `kms:CreateAlias` and `kms:DeleteAlias`, which the aliases need. With no root `kms:*` statement, an IAM policy
   cannot add an action that the key policy leaves out, so without them the apply fails at the alias and every later
-  plan fails at the key. The account statement is not the usual root `kms:*` statement, and it does not list
-  `kms:Sign`, `kms:GetPublicKey` or `kms:CreateGrant`. With a root `kms:*` statement, any IAM principal in the account
-  with `kms:Sign` on `*` could sign as the paymaster signer. The second statement lets only wallet-api's task role
-  call `kms:Sign` and `kms:GetPublicKey`. An `aws_iam_role_policy` on wallet-api's task role grants the same two
-  actions on the pool's keys only. The module gains a `task_role_name` output for this.
+  plan fails at the key. It also lists `kms:GetPublicKey`, so that DevOps can read a new key's address when it
+  applies the Terraform and record it for the ceremony. A public key is not secret: the address is public on chain
+  once it is registered. The statement lists each `Get` action by name, not `kms:Get*`, so it grants only what is
+  needed. The account statement is not the usual root `kms:*` statement, and it does not list `kms:Sign` or
+  `kms:CreateGrant`. With a root `kms:*` statement, any IAM principal in the account with `kms:Sign` on `*` could sign
+  as the paymaster signer. The second statement lets only wallet-api's task role call `kms:Sign` (and
+  `kms:GetPublicKey`). An `aws_iam_role_policy` on wallet-api's task role grants the same two actions on the pool's keys
+  only. The module gains a `task_role_name` output for this.
 - A switch between the pool's keys needs no Terraform change. A key beyond the pool is a Terraform change and a new
   ceremony record, which is right for a new production key.
 - Keys are created in every workspace, so any workspace can switch in the admin app once the Terraform is applied.
@@ -318,7 +348,7 @@ shows wallet-api's message.
 
 0. `openspec`: this change only, so the plan is reviewed before the code.
 1. `feat(wallet-api)`: `packages/evm-hsm`, the KMS adapter, the key ARN rule, the stock entry point, the signer-set
-   check and health, configured by the environment.
+   check and health, the Helm readinessProbe on `/healthz`, configured by the environment.
 2. `feat(wallet-api)`: the signer row (D3), the per-address signer-set check (D4) and the platform routes (D5).
 3. `feat(paymaster-admin)`: the *Sponsorship signer* tab (D6).
 4. `feat(infra)`: the KMS key pool and IAM (D7).
@@ -341,8 +371,9 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 - [KMS request quotas (`Sign` on ECC keys is shared per account and region)] → Giano's volume is far below the
   quota. The 5-second `ping` cache bounds the health traffic to at most one probe `Sign` every 5 seconds for each
   wallet-api task and key.
-- [A KMS outage marks `/readyz` unavailable on every task] → `/readyz` is not the ALB or ECS check, so no task is
-  restarted. Sponsored tenants cannot transact during the outage, which is the existing contract.
+- [A KMS outage marks `/readyz` unavailable on every task] → `/readyz` is not the ALB, ECS or Helm readiness check,
+  so no task is restarted and no pod leaves its Service. Sponsored tenants cannot transact during the outage, which is
+  the existing contract.
 - [A platform admin switches to a key the paymaster does not accept] → The switch is refused unless the key signs
   the probe and its address is a signer on every chain that answers. A chain that did not answer is not sponsored
   until the check confirms the address there.
@@ -360,7 +391,8 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 1. Merge the stack bottom-up. At its first boot with PR 2, each deployment seeds the row with its current `local`
    signer, so no running environment changes behaviour.
 2. DevOps applies the Terraform in a workspace. This creates the key pool and the IAM policies only. For an in-scope
-   key (production), DevOps records the ABIP-8 ceremony page with the key ARN and the address.
+   key (production), DevOps reads each key's address with `aws kms get-public-key` and records the ABIP-8 ceremony
+   page with the key ARN and the address.
 3. To switch a workspace (later, starting with `dev` for R6): a platform admin checks a pool key in the *Sponsorship
    signer* tab to get its address, a signer admin registers that address on each paymaster in the *Paymaster* tab,
    and the platform admin switches. No redeploy.

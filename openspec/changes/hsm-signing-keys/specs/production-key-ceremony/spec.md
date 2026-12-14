@@ -3,9 +3,10 @@
 ## ADDED Requirements
 
 ### Requirement: The KMS sponsorship signer has a rotation runbook
-The repository SHALL hold a runbook to rotate the KMS sponsorship signer with no downtime: register the new address on
-every paymaster, switch the signer in paymaster-admin, then remove the old address. A switch SHALL change the stored
-key ARN in paymaster-admin. It SHALL NOT move a KMS alias, change an environment variable or need a redeploy.
+The repository SHALL hold a runbook to rotate the KMS sponsorship signer of a Hosted Deployment with no downtime:
+register the new address on every paymaster, switch the signer in paymaster-admin, then remove the old address. A switch
+SHALL change the stored key ARN in paymaster-admin. It SHALL NOT move a KMS alias, change an environment variable or
+need a redeploy.
 
 #### Scenario: Sponsorship signer rotated
 - **WHEN** an operator follows the runbook to replace the sponsorship signer's KMS key
@@ -41,6 +42,7 @@ that `infra/iac` mirrors into AWS Secrets Manager or a KMS/HSM key.
 ### Requirement: A key generated inside KMS is a ceremony form
 An in-scope key MAY be generated inside AWS KMS, as a non-exportable key that the DevOps team creates with the
 `infra/iac` Terraform. The key SHALL never leave KMS. Its ceremony record SHALL hold its key ARN and its address.
+DevOps SHALL be able to read the key's public key when it records the ceremony, and SHALL NOT be able to sign.
 
 #### Scenario: Key generated inside KMS adopted
 - **WHEN** the address of an in-scope key that the Terraform generated inside KMS is configured in the repository, in

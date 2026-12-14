@@ -28,7 +28,8 @@ to 6 are PRs 2 to 5.
       `GetPublicKey` succeeds but `Sign` is refused, and that `signDigest` and `ping` fail at the deadline when
       the fake client never answers.
 - [ ] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
-      `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api test`.
+      `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api
+      test`.
 - [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
       (design D2), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
       or plain string.
@@ -56,9 +57,11 @@ to 6 are PRs 2 to 5.
 - [ ] 2.10 Deployment templates (the seed of design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
       `deploy/infrastructure.aws.env.example`, make `SPONSORSHIP_SIGNER_KIND` selectable (default `local`) and
       document a KMS ARN for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm`. Check that the Helm chart passes both
-      variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Verify: `docker compose config`
-      and `helm template` render the same wallet-api environment as before with the defaults, and `hsm` with a KMS
-      ARN renders without a private key.
+      variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Point the chart's wallet-api
+      readinessProbe at `/healthz` instead of `/readyz` (design D3, "Readiness on Helm"), with a timeout for
+      `/healthz`, which does not call KMS. Verify: `docker compose config` and `helm template` render the same
+      wallet-api environment as before with the defaults, `hsm` with a KMS ARN renders without a private key, and the
+      rendered readinessProbe path is `/healthz`.
 - [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
 
@@ -74,9 +77,15 @@ to 6 are PRs 2 to 5.
       `SPONSORSHIP_SIGNER_KEY_REF` optional with `hsm` in `config.ts`, still checked as a key ARN when set. Verify:
       tests for each scenario of "The active signer is stored in the database" that the service decides, including
       two seeds at once.
+- [ ] 3.2a Self-Hosted Deployment (design D3, "In a Self-Hosted Deployment, the environment decides"): mark in the
+      `reference` entry of `environments.ts` that the environment chooses the signer, with no new variable. In that
+      environment, each replica signs with its environment's signer, and at boot writes the row with an `environment`
+      history entry (actor `system:environment`) only when the environment names another kind, key ARN or address.
+      Verify: tests for each scenario of "In a Self-Hosted Deployment the environment chooses the signer".
 - [ ] 3.3 Resolve the signer once for each sponsorship request (design D3): read the row, take the adapter for its
       key ARN from a cache kept for the process, or the local signer, check that the key's address equals the row's
-      address, and use the row's address for `paymasterData.signer` and that signer for the signature. Point
+      address, and use the row's address for `paymasterData.signer` and that signer for the signature (in a
+      Self-Hosted Deployment, the environment's signer and its address, task 3.2a). Point
       `/readyz` and `GET /v1/platform/chains` at the row's signer, and report "not configured" with no row. Verify:
       tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key",
       "Production TEE install with a local key", "HSM deployment with no key yet" and "Switch reaches every replica"
@@ -89,12 +98,14 @@ to 6 are PRs 2 to 5.
 - [ ] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with
       `If-Match`, and `GET .../history` with a `before` cursor, behind the platform-admin session and the per-session
       rate limit. The switch runs the probe and the signer-set checks before its transaction, and checks the version
-      again inside it. The view gives the previous signer and `removableAfter`, from the newest history entry whose
-      `before` address differs from the active address. Verify: tests for each scenario of "Platform admins can read
-      the sponsorship signer", "The view says when the previous signer can be removed", "Platform admins can check a
-      key before a switch" and "Platform admins can switch the sponsorship signer".
+      again inside it. In a Self-Hosted Deployment, the `PUT` is refused with 409. The view gives the previous signer
+      and `removableAfter`, from the newest history entry whose `before` address differs from the active address.
+      Verify: tests for each scenario of "Platform admins can read the sponsorship signer", "The view says when the
+      previous signer can be removed", "Platform admins can check a key before a switch" and "Platform admins can switch
+      the sponsorship signer".
 - [ ] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that
-      the environment variables do not switch the key once a row exists, and the platform routes. Verify: the
+      the environment variables do not switch the key once a row exists except in a Self-Hosted Deployment, and the
+      platform routes. Verify: the
       generated-code drift check passes, and `grep` finds the routes in the README.
 - [ ] 3.7 Run `pnpm lint`, the wallet-api tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass,
       then open PR 2 as a draft, stacked on PR 1.
@@ -117,11 +128,13 @@ to 6 are PRs 2 to 5.
 - [ ] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
 - [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
       sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
-      account statement of each key policy lists administration actions only, with no `kms:Sign`,
-      `kms:GetPublicKey` or `kms:CreateGrant`. It includes `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus`,
-      `kms:CreateAlias` and `kms:DeleteAlias` by name (not `kms:Get*`), which the Terraform needs to create the
-      aliases and to read the keys in a plan. Verify: `terraform validate`, the repository's Terraform CI check, the
-      rendered policy grants `kms:Sign` to wallet-api's task role only, and a second `terraform plan` after the apply
+      account statement of each key policy lists administration actions only, with no `kms:Sign` or
+      `kms:CreateGrant`. It includes, by name (not `kms:Get*`), `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus`,
+      `kms:CreateAlias` and `kms:DeleteAlias`, which the Terraform needs to create the aliases and to read the keys in
+      a plan, and `kms:GetPublicKey`, so that DevOps can read each key's address for the ceremony record. Verify:
+      `terraform validate`, the repository's Terraform CI check, the rendered policy grants `kms:Sign` to wallet-api's
+      task role only, `aws kms get-public-key` works for DevOps after the apply on `dev` (if the developer can run
+      it), and a second `terraform plan` after the apply
       on `dev` (if the developer can run it) refreshes the keys and aliases with no error and no change.
 - [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
@@ -139,16 +152,22 @@ to 6 are PRs 2 to 5.
       environment variable. Add the rollback: switch back in the tab before rolling the code back to before PR 2.
       Verify: each step names who does it and the console action.
 - [ ] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
-      inside KMS is a ceremony form"): DevOps creates the key with the Terraform and records an ABIP-8 Notion page
-      with the key ARN and the address. Verify: the runbook names this form, and the "Runbook lookup" scenario reads
-      true.
+      inside KMS is a ceremony form"): DevOps creates the key with the Terraform, reads its address with
+      `aws kms get-public-key`, and records an ABIP-8 Notion page with the key ARN and the address. Verify: the runbook
+      names this form, and the "Runbook lookup" scenario reads true.
 - [ ] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
       store in use today (Secrets Manager while it signs with a local key), its pool of KMS keys, and the *Sponsorship
       signer* tab as the place that shows the active key. Verify: the "Inventory lookup" scenario reads true for
       every workspace.
 - [ ] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
-- [ ] 6.5 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
+- [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment,
+      keep the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then
+      remove the old key no earlier than `SPONSORSHIP_VALIDITY_SECONDS` plus one minute after the last old replica
+      stopped. Say that the stored signer only records the key there. For a Hosted Deployment, link the runbook of
+      task 6.1 and say that the environment variable does not switch the key. Verify: the section names both
+      deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
+- [ ] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
       PR 4.
 
 ## Workflow follow-up

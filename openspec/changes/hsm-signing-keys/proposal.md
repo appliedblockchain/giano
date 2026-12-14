@@ -35,15 +35,17 @@ database access and needs its own design.
   with a version and an append-only history, like the chain relay policy. `SPONSORSHIP_SIGNER_KIND` and
   `SPONSORSHIP_SIGNER_KEY_REF` seed an empty table and are not read for the choice of key after that. Every replica
   uses a new key from its next request, with no restart. A private key is never stored in the database: a `local`
-  signer still takes its key from `SPONSORSHIP_SIGNER_KEY_REF`.
+  signer still takes its key from `SPONSORSHIP_SIGNER_KEY_REF`. A Self-Hosted Deployment (environment `reference`)
+  has no admin app, so there each replica keeps signing with the key from its environment, and the row only records
+  it.
 - wallet-api: platform endpoints to read the signer, check a key, switch the signer and read its history. A switch
   to a KMS key is written only after the key signs a probe and its address is a signer on every reachable
   sponsoring chain.
 - paymaster-admin: a *Sponsorship signer* tab that shows the active key, its address and its registration on each
   chain, switches the key, shows the history, and says when the previous key can be removed from the paymaster.
-- Terraform: a pool of KMS keys for the sponsorship signer in each workspace (two by default), with `kms:Sign` and
-  `kms:GetPublicKey` on wallet-api's task role only. A platform admin can switch between the pool's keys with no
-  DevOps request.
+- Terraform: a pool of KMS keys for the sponsorship signer in each workspace (two by default), with `kms:Sign` on
+  wallet-api's task role only. The account may read the public keys, so that DevOps can record each key's address. A
+  platform admin can switch between the pool's keys with no DevOps request.
 - Docs: a key-rotation runbook that uses the admin app, the key inventory (`docs/key-ceremony.md`), the stale
   `KmsSignerAdapter` / `createKmsSponsorshipSigner` names in `specs/PAYMASTER-SPECS.md`, and
   `specs/INFRASTRUCTURE.md` D15 and R14.
@@ -86,7 +88,8 @@ Not in this change:
 - Database: migration `0019` adds the `sponsorship_signer` and `sponsorship_signer_history` tables.
 - Images: the wallet-api Dockerfile copies and builds `packages/evm-hsm`.
 - Deployment templates: `deploy/helm/giano` and `deploy/docker-compose.infrastructure.aws.yml` pass
-  `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` through as the seed. The defaults stay `local`.
+  `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` through as the seed. The defaults stay `local`. The
+  Helm readinessProbe moves from `/readyz` to `/healthz`, so a signer outage does not take the pods out of service.
 - Dependencies: `@aws-sdk/client-kms` and `@noble/curves` / `@noble/hashes`, exact versions at least 7 days old
   (ABIP-6, ABIP-7). The lockfile change goes in its own commit with its manifest.
 - Configuration: no new variable. With `hsm`, `SPONSORSHIP_SIGNER_KEY_REF` is a KMS key ARN, and it becomes optional:
