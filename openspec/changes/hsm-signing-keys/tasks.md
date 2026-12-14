@@ -13,7 +13,7 @@ to 6 are PRs 2 to 5.
       `packages/evm-hsm` at a recorded commit into `src/core`, `src/aws`, `src/viem` and `src/mock`, leaving out the
       ethers adapters. Apply only format and import changes. Write a README with the upstream commit, version 2.0.2
       and the replacement plan. Verify: `pnpm -F @appliedblockchain/giano-evm-hsm test` and `typecheck` pass.
-- [ ] 1.3 Add the package's build (subpath exports `./core`, `./aws`, `./viem`, `./mock`), add it to the changeset
+- [x] 1.3 Add the package's build (subpath exports `./core`, `./aws`, `./viem`, `./mock`), add it to the changeset
       `ignore` list, and add a job for it in `scripts/ci-local.jobs.mjs` and CI if the workspace needs one. Verify:
       `pnpm -F @appliedblockchain/giano-evm-hsm build` writes `dist`, `pnpm changeset status` does not list it, and
       `node scripts/ci-local.mjs --list` shows the package's checks.
