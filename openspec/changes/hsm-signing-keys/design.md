@@ -207,8 +207,7 @@ one ready chain" check, and leaves out the signer check. The Helm chart's readin
 outage, or while an `hsm` deployment has no key, because every pod shares the signer. All of wallet-api would then
 stop for every tenant, not only sponsorship, and no one could reach the route that sets the key. With `/healthz`,
 Kubernetes would keep a pod that lost its database or every chain in the Service. The probe does not call KMS, so the
-default timeout fits. The ALB and ECS check `/healthz` only, as they did before this change. Moving them to
-`/readyz?signer=skip` is a follow-up outside this change.
+default timeout fits. The ALB and ECS keep checking `/healthz`, on purpose (see the risk list).
 
 Alternatives considered:
 
@@ -398,8 +397,10 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
   check. Helm checks `/readyz?signer=skip`, which leaves out the signer, so no task is restarted and no pod leaves its
   Service. Sponsored tenants cannot transact during the outage, which is the existing contract.
 - [The ALB and ECS check `/healthz` only] → on AWS, a task that lost its database or every chain stays in service.
-  This is not new: it was so before this change. Helm keeps those checks through `/readyz?signer=skip`. Moving the
-  ALB and ECS to the same check is a follow-up.
+  This is on purpose, and it was so before this change. `/readyz` requires a ready chain, and ECS replaces a task
+  whose check fails. A check on `/readyz` would then make ECS replace every task during a database or RPC outage.
+  Helm keeps the database and chain checks through `/readyz?signer=skip`, because Kubernetes only takes a pod out of
+  the Service and does not replace it.
 - [A platform admin switches to a key the paymaster does not accept] → The switch is refused unless the key signs
   the probe and its address is a signer on every chain that answers. A chain that did not answer is not sponsored
   until the check confirms the address there.
