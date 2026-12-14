@@ -160,23 +160,23 @@ to 6 are PRs 2 to 5.
 
 ## 6. Docs: runbook and stale names (PR 5)
 
-- [ ] 6.1 Write the rotation runbook for the sponsorship signer (spec "The KMS sponsorship signer has a rotation
+- [x] 6.1 Write the rotation runbook for the sponsorship signer (spec "The KMS sponsorship signer has a rotation
       runbook"), linked from `docs/key-ceremony.md`: check a pool key in the *Sponsorship signer* tab to get its
       address, register the address on each paymaster in the *Paymaster* tab (`SIGNER_ADMIN_ROLE`), switch, then
       remove the old address after the time the tab gives. A switch never moves an alias and never changes an
       environment variable. Add the rollback: switch back in the tab before rolling the code back to before PR 2.
       Verify: each step names who does it and the console action.
-- [ ] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
+- [x] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
       inside KMS is a ceremony form"): DevOps creates the key with the Terraform, reads its address with
       `aws kms get-public-key`, and records an ABIP-8 Notion page with the key ARN and the address. Verify: the runbook
       names this form, and the "Runbook lookup" scenario reads true.
-- [ ] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
+- [x] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
       store in use today (Secrets Manager while it signs with a local key), its pool of KMS keys, and the *Sponsorship
       signer* tab as the place that shows the active key. Verify: the "Inventory lookup" scenario reads true for
       every workspace.
-- [ ] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
+- [x] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
-- [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
+- [x] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
       the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the
       old key no earlier than the largest `SPONSORSHIP_VALIDITY_SECONDS` that an old replica used plus one minute after
       the last old replica stopped. Say that wallet-api stores no signer there and always uses the environment's signer.
@@ -193,4 +193,10 @@ to 6 are PRs 2 to 5.
   workspace by switching it to a pool key in the admin app, with class `testnet`.
 - Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
 - Follow-up ticket: an alert on unexpected `kms:Sign` callers.
+- Follow-up: restrict KMS key administration on the sponsorship signer keys (`kms:PutKeyPolicy`,
+  `kms:ScheduleKeyDeletion`) to named administrator roles. Today the account statement of each key
+  policy lets any principal with those IAM permissions rewrite the policy, and so grant itself
+  `kms:Sign`, or schedule the key's deletion.
+- Follow-up: move sponsorship signing into a task or service without sidecars. Today the Datadog Agent
+  and FireLens sidecars share wallet-api's task role, so they can also call `kms:Sign`.
 - The bundler executor keys: Notion ticket G60.
