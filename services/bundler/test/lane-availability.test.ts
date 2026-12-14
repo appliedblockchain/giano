@@ -282,6 +282,35 @@ describe("a key-service failure takes a lane out of service, not the process", (
 		expect(node.sent).toHaveLength(1);
 	});
 
+	it("fails at once, with the internal error, an operation that would queue behind its predecessor while no lane is in service", async () => {
+		const key = new FakeKmsKey();
+		const { lanes } = await kmsLanes([key]);
+		const { node, submitter } = chain(lanes, {
+			resubmitTimeoutMs: 30,
+			maxReplacements: 100,
+		});
+		// Both through JSON-RPC, so the two operations carry the sender in the same form.
+		const { result: predecessor } = (await rpcSend(submitter, userOp(10n))) as {
+			result: Hex;
+		};
+		key.mode = "down";
+		await until(
+			() => !lanes.anyAvailable(),
+			"the only lane out of service on its re-pricing",
+		);
+
+		// The sender's next nonce: it would wait for its predecessor, which is still submitted.
+		expect(await rpcSend(submitter, userOp(11n))).toMatchObject({
+			error: {
+				code: ERROR_CODES.internal,
+				message: expect.stringContaining("no executor lane in service"),
+			},
+		});
+		expect(submitter.get(predecessor)?.status).toBe("submitted");
+		expect(submitter.pending()).toBe(1);
+		expect(node.sent).toHaveLength(1);
+	});
+
 	it("refuses the waiting operations when the last available lane goes out of service", async () => {
 		const key = new FakeKmsKey();
 		const { lanes } = await kmsLanes([key]);

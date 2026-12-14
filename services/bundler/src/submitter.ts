@@ -845,6 +845,9 @@ export function createSubmitter(options: SubmitterOptions) {
 			tracked.set(hash, entry);
 			try {
 				await precheck(op);
+				// With no lane in service a new operation fails at once (design D5), also one that would
+				// queue behind its predecessor: `acquire` would refuse it only when its turn comes.
+				if (!lanes.anyAvailable()) throw noLane();
 
 				// Same sender, same nonce key, the very next sequence after an operation still in flight:
 				// it cannot validate until that one lands, so it waits for it rather than being refused.
