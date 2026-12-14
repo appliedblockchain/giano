@@ -95,9 +95,9 @@ describe("loadConfig", () => {
 			}),
 		);
 		expect(config.warnings.join("\n")).toMatch(/GIANO_DEV_MODE=true/);
-		expect(config.executors[0].address).toBe(
-			"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-		);
+		expect(config.executors).toEqual([
+			{ kind: "local", privateKey: ANVIL_KEY },
+		]);
 	});
 
 	it("applies defaults, per chain and process-wide", () => {
@@ -138,7 +138,10 @@ describe("loadConfig", () => {
 			),
 		);
 		expect(config.chains.map((entry) => entry.chainId)).toEqual([31337, 84532]);
-		expect(config.executors).toHaveLength(2);
+		expect(config.executors).toEqual([
+			{ kind: "local", privateKey: KEY },
+			{ kind: "local", privateKey: second },
+		]);
 	});
 
 	it("reads its own section, and the shared entryPoint", () => {
@@ -256,5 +259,104 @@ describe("loadConfig", () => {
 		expect(
 			loadConfig({ ...env(), BUNDLER_PORT: "", BUNDLER_RPC_URL: "" }).port,
 		).toBe(4337);
+	});
+});
+
+const ARN_A =
+	"arn:aws:kms:eu-west-2:123456789012:key/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+const ARN_B =
+	"arn:aws:kms:eu-west-2:123456789012:key/mrk-0123456789abcdef0123456789abcdef";
+const ARN_C =
+	"arn:aws-us-gov:kms:us-gov-west-1:123456789012:key/11111111-2222-3333-4444-555555555555";
+const hsmEnv = (extra: Record<string, string> = {}) => ({
+	GIANO_CHAINS: JSON.stringify([chain()]),
+	BUNDLER_EXECUTOR_KIND: "hsm",
+	BUNDLER_EXECUTOR_KEY_REFS: `${ARN_A},${ARN_B},${ARN_C}`,
+	...extra,
+});
+
+/** Spec `bundler-executor-keys`: "Executor keys come from the environment or from KMS". */
+describe("loadConfig: executor kinds", () => {
+	it("keeps local keys working when BUNDLER_EXECUTOR_KIND is unset", () => {
+		const config = loadConfig(env());
+		expect(config.executorKind).toBe("local");
+		expect(config.executors).toEqual([{ kind: "local", privateKey: KEY }]);
+		expect(
+			loadConfig(env([chain()], { BUNDLER_EXECUTOR_KIND: "local" }))
+				.executorKind,
+		).toBe("local");
+	});
+
+	it("reads one KMS key ARN per lane with BUNDLER_EXECUTOR_KIND=hsm", () => {
+		const config = loadConfig(
+			hsmEnv({ BUNDLER_EXECUTOR_KEY_REFS: ` ${ARN_A}, ${ARN_B} ,${ARN_C}` }),
+		);
+		expect(config.executorKind).toBe("hsm");
+		expect(config.executors).toEqual([
+			{ kind: "hsm", keyRef: ARN_A },
+			{ kind: "hsm", keyRef: ARN_B },
+			{ kind: "hsm", keyRef: ARN_C },
+		]);
+		expect(config.warnings).toEqual([]);
+	});
+
+	it("refuses a mixed configuration, naming both variables", () => {
+		expect(() =>
+			loadConfig(hsmEnv({ BUNDLER_EXECUTOR_PRIVATE_KEYS: KEY })),
+		).toThrow(
+			/BUNDLER_EXECUTOR_KIND=hsm and BUNDLER_EXECUTOR_PRIVATE_KEYS are both set/,
+		);
+		expect(() =>
+			loadConfig(env([chain()], { BUNDLER_EXECUTOR_KEY_REFS: ARN_A })),
+		).toThrow(
+			/BUNDLER_EXECUTOR_KEY_REFS is set but BUNDLER_EXECUTOR_KIND is local/,
+		);
+	});
+
+	it("requires key references with hsm, and refuses an unknown kind", () => {
+		expect(() =>
+			loadConfig({
+				GIANO_CHAINS: JSON.stringify([chain()]),
+				BUNDLER_EXECUTOR_KIND: "hsm",
+			}),
+		).toThrow(
+			/BUNDLER_EXECUTOR_KEY_REFS is required with BUNDLER_EXECUTOR_KIND=hsm/,
+		);
+		expect(() =>
+			loadConfig(hsmEnv({ BUNDLER_EXECUTOR_KEY_REFS: " , " })),
+		).toThrow(/BUNDLER_EXECUTOR_KEY_REFS is empty/);
+		expect(() =>
+			loadConfig(env([chain()], { BUNDLER_EXECUTOR_KIND: "kms" })),
+		).toThrow(/BUNDLER_EXECUTOR_KIND must be local or hsm/);
+	});
+
+	it("refuses a value that is not a KMS key ARN, an alias ARN included, without echoing it", () => {
+		for (const [index, bad] of [
+			"arn:aws:kms:eu-west-2:123456789012:alias/giano-executor-1",
+			"alias/giano-executor-1",
+			"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+			KEY,
+			"executor-1",
+		].entries()) {
+			const refs = [ARN_A, bad].join(",");
+			let message = "";
+			try {
+				loadConfig(hsmEnv({ BUNDLER_EXECUTOR_KEY_REFS: refs }));
+			} catch (error) {
+				message = (error as Error).message;
+			}
+			expect(message, `case ${index}`).toMatch(
+				/BUNDLER_EXECUTOR_KEY_REFS entry 2 is not a KMS key ARN .*an alias ARN is not accepted/,
+			);
+			expect(message, `case ${index}`).not.toContain(bad);
+		}
+	});
+
+	it("refuses a repeated key ARN", () => {
+		expect(() =>
+			loadConfig(
+				hsmEnv({ BUNDLER_EXECUTOR_KEY_REFS: `${ARN_A},${ARN_B},${ARN_A}` }),
+			),
+		).toThrow(/BUNDLER_EXECUTOR_KEY_REFS lists the same key ARN twice/);
 	});
 });

@@ -64,7 +64,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 
 ## 3. bundler: executor keys in KMS (PR 2)
 
-- [ ] 3.1 `config.ts`: add `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`, return executor descriptions
+- [x] 3.1 `config.ts`: add `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`, return executor descriptions
       instead of accounts (design D3), refuse a mixed configuration, a value that is not a KMS key ARN (an alias ARN
       included) and a repeated ARN. Verify: config tests
       for each spec scenario of "Executor keys come from the environment or from KMS".

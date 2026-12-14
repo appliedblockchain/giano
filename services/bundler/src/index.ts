@@ -1,4 +1,5 @@
 import { pino } from "pino";
+import { privateKeyToAccount } from "viem/accounts";
 import { type BundlerConfig, ConfigError, loadConfig } from "./config.js";
 import { logSerializers } from "./log-serializers.js";
 import { createMetrics } from "./metrics.js";
@@ -14,6 +15,15 @@ try {
 	process.exit(1);
 }
 
+if (config.executorKind === "hsm") {
+	// The KMS lanes come with the next change of this stack (OpenSpec hsm-signing-keys, task 3.3).
+	console.error("FATAL: BUNDLER_EXECUTOR_KIND=hsm is not supported yet");
+	process.exit(1);
+}
+const executors = config.executors.flatMap((executor) =>
+	executor.kind === "local" ? [privateKeyToAccount(executor.privateKey)] : [],
+);
+
 const log = pino({
 	level: config.logLevel,
 	base: { service: "giano-bundler" },
@@ -25,7 +35,7 @@ for (const warning of config.warnings) log.warn(warning);
 const metrics = createMetrics();
 const registry = createChainRegistry({
 	chains: config.chains,
-	executors: config.executors,
+	executors,
 	resubmitTimeoutMs: config.resubmitTimeoutMs,
 	maxReplacements: config.maxReplacements,
 	pollIntervalMs: config.pollIntervalMs,
@@ -40,7 +50,7 @@ server.listen(config.port, config.host, () => {
 		{
 			port: config.port,
 			chains: config.chains.map((chain) => chain.chainId),
-			executors: config.executors.length,
+			executors: executors.length,
 		},
 		"giano-bundler listening",
 	);
