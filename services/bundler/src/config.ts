@@ -7,8 +7,8 @@ import {
 } from "@appliedblockchain/giano-contracts";
 import { type Address, getAddress, type Hex, isHex } from "viem";
 import {
+	type LocalAccount,
 	mnemonicToAccount,
-	type PrivateKeyAccount,
 	privateKeyToAccount,
 } from "viem/accounts";
 import { z } from "zod";
@@ -59,7 +59,7 @@ export type ChainConfig = {
 export type BundlerConfig = {
 	chains: ChainConfig[];
 	/** One lane per key on every chain: nonces are per chain, so a key is safely shared across them. */
-	executors: PrivateKeyAccount[];
+	executors: LocalAccount[];
 	port: number;
 	host: string;
 	/** How long a submission may sit unmined before it is re-priced. */

@@ -68,7 +68,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       instead of accounts (design D3), refuse a mixed configuration, a value that is not a KMS key ARN (an alias ARN
       included) and a repeated ARN. Verify: config tests
       for each spec scenario of "Executor keys come from the environment or from KMS".
-- [ ] 3.2 Replace `PrivateKeyAccount` with `LocalAccount` in `config.ts`, `registry.ts` and `submitter.ts`. Verify:
+- [x] 3.2 Replace `PrivateKeyAccount` with `LocalAccount` in `config.ts`, `registry.ts` and `submitter.ts`. Verify:
       `pnpm -F @appliedblockchain/giano-bundler typecheck` and the existing tests pass unchanged.
 - [ ] 3.3 `index.ts`: resolve descriptions into lanes at boot, with the 5-second KMS deadline (design D5). A KMS key
       that does not answer becomes a pending lane, kept out of the submitters, the registry's balance reads and

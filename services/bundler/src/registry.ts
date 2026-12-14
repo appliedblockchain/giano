@@ -5,7 +5,7 @@ import {
 } from "@appliedblockchain/giano-contracts";
 import type { Logger } from "pino";
 import { createPublicClient, formatEther, http, type PublicClient } from "viem";
-import type { PrivateKeyAccount } from "viem/accounts";
+import type { LocalAccount } from "viem/accounts";
 import type { ChainConfig, ChainType } from "./config.js";
 import { createEstimator, type Estimator } from "./estimator.js";
 import { createLookup, type Lookup } from "./lookup.js";
@@ -75,7 +75,7 @@ async function lookupRpcProblem(
 
 export function createChainRegistry(options: {
 	chains: ChainConfig[];
-	executors: PrivateKeyAccount[];
+	executors: LocalAccount[];
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
 	pollIntervalMs: number;

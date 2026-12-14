@@ -9,7 +9,7 @@ import {
 	type RpcTransactionReceipt,
 } from "viem";
 import { entryPoint09Abi } from "viem/account-abstraction";
-import type { PrivateKeyAccount } from "viem/accounts";
+import type { LocalAccount } from "viem/accounts";
 import type { ChainType } from "./config.js";
 import {
 	decodeEntryPointRevert,
@@ -58,7 +58,7 @@ export type SubmitterOptions = {
 	/** Whether the chain charges an L1 data fee, which a fee of 0 would leave unpaid. */
 	chainType: ChainType;
 	entryPoint: Address;
-	executors: PrivateKeyAccount[];
+	executors: LocalAccount[];
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
 	pollIntervalMs: number;
@@ -128,12 +128,12 @@ export function createSubmitter(options: SubmitterOptions) {
 	const successors = new Map<Hex, Hex>();
 
 	// ── executor lanes ──────────────────────────────────────────────────────────────────────
-	const idle: PrivateKeyAccount[] = [...executors];
-	const waiting: Array<(executor: PrivateKeyAccount) => void> = [];
+	const idle: LocalAccount[] = [...executors];
+	const waiting: Array<(executor: LocalAccount) => void> = [];
 	/** When each busy lane took the transaction it holds: a lane held far longer is stuck (B7). */
 	const busySince = new Map<Address, number>();
 	const acquire = () =>
-		new Promise<PrivateKeyAccount>((resolve) => {
+		new Promise<LocalAccount>((resolve) => {
 			const executor = idle.shift();
 			if (executor) {
 				busySince.set(executor.address, Date.now());
@@ -144,7 +144,7 @@ export function createSubmitter(options: SubmitterOptions) {
 					resolve(handed);
 				});
 		});
-	const release = (executor: PrivateKeyAccount) => {
+	const release = (executor: LocalAccount) => {
 		const next = waiting.shift();
 		if (next) next(executor);
 		else {
@@ -337,7 +337,7 @@ export function createSubmitter(options: SubmitterOptions) {
 
 	const broadcast = async (
 		entry: Tracked,
-		executor: PrivateKeyAccount,
+		executor: LocalAccount,
 		gasEstimate: bigint,
 	): Promise<Sent> => {
 		const { op } = entry;
@@ -363,7 +363,7 @@ export function createSubmitter(options: SubmitterOptions) {
 	};
 
 	const send = async (
-		executor: PrivateKeyAccount,
+		executor: LocalAccount,
 		tx: {
 			to: Address;
 			data: Hex;
@@ -457,11 +457,7 @@ export function createSubmitter(options: SubmitterOptions) {
 	 * Holds the lane until the nonce is used: by our transaction (included, or reverted), by one of
 	 * its re-priced replacements, or by the cancellation sent once those are exhausted.
 	 */
-	const watch = async (
-		entry: Tracked,
-		executor: PrivateKeyAccount,
-		first: Sent,
-	) => {
+	const watch = async (entry: Tracked, executor: LocalAccount, first: Sent) => {
 		let latest = first;
 		let lastSentAt = Date.now();
 		let replacements = 0;
