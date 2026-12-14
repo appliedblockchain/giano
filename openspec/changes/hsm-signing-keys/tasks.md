@@ -145,7 +145,8 @@ to 6 are PRs 2 to 5.
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
       wallet-api task definition.
 - [ ] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
-      it is the seed, and the active key is in the database. Verify: `grep` finds no claim that the environment
+      wallet-api signs with the environment's signer until a platform admin stores one, and the stored signer then
+      comes first. Verify: `grep` finds no claim that the environment
       chooses the active key. Open PR 4 as a draft, stacked on PR 3.
 
 ## 6. Docs: runbook and stale names (PR 5)
@@ -169,7 +170,8 @@ to 6 are PRs 2 to 5.
 - [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
       the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the
       old key no earlier than the largest `SPONSORSHIP_VALIDITY_SECONDS` that an old replica used plus one minute after
-      the last old replica stopped. Say that the stored signer only records the key there. For a Hosted Deployment, link
+      the last old replica stopped. Say that wallet-api stores no signer there and always uses the environment's signer.
+      For a Hosted Deployment, link
       the runbook of task 6.1 and say that the environment variable does not switch the key. Verify: the section names
       both deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
 - [ ] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
