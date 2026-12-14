@@ -1,9 +1,16 @@
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import {
+	type Browser,
+	type BrowserContext,
+	expect,
+	type Page,
+	test,
+} from "@playwright/test";
 import { ORIGINS } from "../../origins.mjs";
 import {
 	addVirtualAuthenticator,
 	openActionPopup,
 	openWalletPopup,
+	seedCredentials,
 	TENANTS,
 	trackResidentCredentials,
 	type VirtualCredential,
@@ -31,11 +38,23 @@ type Ceremony = {
 	allowCredentials: number | null;
 };
 
+type Recorder = {
+	ceremonies: Ceremony[];
+	/**
+	 * Holds every WebAuthn call made from now on (after recording it) until the returned
+	 * function is called. The `applying` step of a management flow lasts only while its
+	 * authorising prompts are open, so a check on it is made while they are held.
+	 */
+	hold: () => () => void;
+};
+
 /** Records every navigator.credentials.get/create the context's pages make, with its options. */
-async function recordCeremonies(context: BrowserContext): Promise<Ceremony[]> {
+async function recordCeremonies(context: BrowserContext): Promise<Recorder> {
 	const ceremonies: Ceremony[] = [];
+	let held: Promise<void> | null = null;
 	await context.exposeBinding("__recordCeremony", (_source, ceremony) => {
 		ceremonies.push(ceremony as Ceremony);
+		return held ?? undefined;
 	});
 	await context.addInitScript(() => {
 		const credentials = navigator.credentials;
@@ -67,7 +86,19 @@ async function recordCeremonies(context: BrowserContext): Promise<Ceremony[]> {
 			}) as never;
 		}
 	});
-	return ceremonies;
+	return {
+		ceremonies,
+		hold: () => {
+			let release = () => {};
+			held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			return () => {
+				held = null;
+				release();
+			};
+		},
+	};
 }
 
 /** Serves the stock wallet's own `/config.json` with `passkeyDevicePreference: "prefer-mobile"`. */
@@ -107,13 +138,116 @@ async function connect(
 	return credentials;
 }
 
+/**
+ * Clicks `approve` with the WebAuthn calls held, then checks the `applying` step titled
+ * `title` while its authorising prompt is open: the guidance is there exactly when
+ * `expectGuidance`. Releases the prompts and waits for the flow to finish.
+ */
+async function checkApplying(
+	popup: Page,
+	recorder: Recorder,
+	approve: string,
+	title: string,
+	expectGuidance: boolean,
+): Promise<Ceremony[]> {
+	const from = recorder.ceremonies.length;
+	const release = recorder.hold();
+	try {
+		await popup.getByTestId(approve).click();
+		// The kit's consent gate: no signature is asked for before the approval.
+		await expect
+			.poll(
+				() =>
+					walletCeremonies(recorder.ceremonies, from).filter(
+						(c) => c.kind === "get",
+					).length,
+				{ timeout: 30_000 },
+			)
+			.toBeGreaterThan(0);
+		await expect(popup.getByRole("heading", { name: title })).toBeVisible();
+		await expect(popup.getByTestId(GUIDANCE)).toHaveCount(
+			expectGuidance ? 1 : 0,
+		);
+	} finally {
+		release();
+	}
+	await expect(popup.getByTestId("manage-flow-done")).toBeVisible({
+		timeout: 90_000,
+	});
+	return walletCeremonies(recorder.ceremonies, from);
+}
+
+/** Adds the EOA as an owner, checking the authorising step. */
+async function addAddress(
+	manage: Page,
+	recorder: Recorder,
+	expectGuidance: boolean,
+): Promise<Ceremony[]> {
+	const from = recorder.ceremonies.length;
+	await manage.getByTestId("manage-add-address").click();
+	await manage.getByTestId("manage-address-input").fill(EOA);
+	await manage.getByTestId("manage-address-continue").click();
+	await expect(manage.getByTestId("manage-address-full")).toHaveText(EOA);
+	// The acknowledgement still gates the approval, and nothing was signed yet.
+	await expect(manage.getByTestId("manage-address-approve")).toBeDisabled();
+	await manage.getByTestId("manage-address-understood").check();
+	expect(walletCeremonies(recorder.ceremonies, from)).toHaveLength(0);
+	return checkApplying(
+		manage,
+		recorder,
+		"manage-address-approve",
+		"Adding the account…",
+		expectGuidance,
+	);
+}
+
+/**
+ * The management sign-in, in a fresh browser (no session): the signed-out view shows the
+ * guidance exactly when `expectGuidance`. With `credentials`, signs in with them and
+ * returns the sign-in's ceremonies.
+ */
+async function signedOutView(
+	browser: Browser,
+	expectGuidance: boolean,
+	credentials?: VirtualCredential[],
+): Promise<Ceremony[]> {
+	const fresh = await browser.newContext();
+	try {
+		if (expectGuidance) await preferMobile(fresh);
+		const recorder = await recordCeremonies(fresh);
+		const wallet = await fresh.newPage();
+		await wallet.goto(tenant.walletUrl);
+		await expect(wallet.getByTestId("manage-sign-in")).toBeVisible({
+			timeout: 30_000,
+		});
+		await expect(wallet.getByTestId(GUIDANCE)).toHaveCount(
+			expectGuidance ? 1 : 0,
+		);
+		if (!credentials) return [];
+		const { cdp, authenticatorId } = await addVirtualAuthenticator(wallet);
+		await seedCredentials(cdp, authenticatorId, credentials);
+		await wallet.getByTestId("manage-sign-in").click();
+		await expect(wallet.getByTestId("settings-address")).toBeVisible({
+			timeout: 30_000,
+		});
+		return walletCeremonies(recorder.ceremonies, 0);
+	} finally {
+		await fresh.close();
+	}
+}
+
+/** Anvil account #1, checksummed: an owner that needs no second authenticator. */
+const EOA = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+
 test("prefer-mobile: hinted ceremonies with guidance; enrollment stays unhinted", async ({
 	page,
 	context,
+	browser,
 }) => {
-	test.setTimeout(360_000);
+	test.setTimeout(600_000);
 	await preferMobile(context);
-	const ceremonies = await recordCeremonies(context);
+	const recorder = await recordCeremonies(context);
+	const { ceremonies } = recorder;
 
 	// Registration: the hybrid hint is added, nothing that narrows the authenticator is.
 	const credentials = await connect(page, true);
@@ -166,13 +300,27 @@ test("prefer-mobile: hinted ceremonies with guidance; enrollment stays unhinted"
 		timeout: 30_000,
 	});
 	// The enrollment step names this device and shows no phone guidance.
+	await expect(
+		manage.getByRole("heading", { name: "Review: add this passkey" }),
+	).toBeVisible();
+	await expect(
+		manage.getByText("A new passkey was created on this device."),
+	).toBeVisible();
 	await expect(manage.getByTestId(GUIDANCE)).toHaveCount(0);
-	await manage.getByTestId("manage-add-approve").click();
-	await expect(manage.getByTestId(GUIDANCE)).toBeVisible();
-	await expect(manage.getByTestId("manage-flow-done")).toBeVisible({
-		timeout: 90_000,
-	});
-	const addition = walletCeremonies(ceremonies, from);
+	// Only the enrollment ran so far: the authorising signature waits for the approval.
+	expect(walletCeremonies(ceremonies, from).map((c) => c.kind)).toEqual([
+		"create",
+	]);
+	const addition = [
+		...walletCeremonies(ceremonies, from),
+		...(await checkApplying(
+			manage,
+			recorder,
+			"manage-add-approve",
+			"Adding the passkey…",
+			true,
+		)),
+	];
 	const enrollment = addition.filter((c) => c.kind === "create");
 	const authorisation = addition.filter((c) => c.kind === "get");
 	expect(enrollment).toHaveLength(1);
@@ -181,11 +329,45 @@ test("prefer-mobile: hinted ceremonies with guidance; enrollment stays unhinted"
 	for (const ceremony of authorisation) {
 		expect(ceremony.hints).toEqual(["hybrid"]);
 	}
+
+	// Adding an address, then removing it: each authorising signature is hinted, with the guidance.
+	await manage.getByTestId("manage-flow-done").click();
+	const address = await addAddress(manage, recorder, true);
+	await manage.getByTestId("manage-flow-done").click();
+	await manage
+		.locator("[data-testid=manage-owner-row]", { hasText: "Ethereum account" })
+		.getByTestId("manage-remove")
+		.click();
+	const removal = await checkApplying(
+		manage,
+		recorder,
+		"manage-remove-approve",
+		"Removing…",
+		true,
+	);
+	for (const step of [address, removal]) {
+		expect(step.length).toBeGreaterThan(0);
+		for (const ceremony of step) {
+			expect(ceremony).toMatchObject({ kind: "get", hints: ["hybrid"] });
+		}
+	}
+
+	// The management sign-in: the signed-out view shows the guidance, and the sign-in is hinted.
+	const signIn = await signedOutView(browser, true, credentials);
+	expect(signIn.length).toBeGreaterThan(0);
+	for (const ceremony of signIn) {
+		expect(ceremony).toMatchObject({ kind: "get", hints: ["hybrid"] });
+	}
 });
 
-test("browser-default: no hint and no guidance", async ({ page, context }) => {
-	test.setTimeout(180_000);
-	const ceremonies = await recordCeremonies(context);
+test("browser-default: no hint and no guidance", async ({
+	page,
+	context,
+	browser,
+}) => {
+	test.setTimeout(300_000);
+	const recorder = await recordCeremonies(context);
+	const { ceremonies } = recorder;
 
 	const credentials = await connect(page, false);
 	const [registration] = walletCeremonies(ceremonies, 0);
@@ -209,4 +391,19 @@ test("browser-default: no hint and no guidance", async ({ page, context }) => {
 	const signing = walletCeremonies(ceremonies, from);
 	expect(signing.length).toBeGreaterThan(0);
 	for (const ceremony of signing) expect(ceremony.hints).toBeNull();
+
+	// An owner change: no guidance on its authorising step, and the signature is unhinted.
+	await page.getByTestId("tab-wallet").click();
+	const manage = await openActionPopup(
+		page,
+		"[data-testid=manage]",
+		credentials,
+	);
+	await expect(manage.getByTestId("manage-owner-row")).toHaveCount(1);
+	const address = await addAddress(manage, recorder, false);
+	expect(address.length).toBeGreaterThan(0);
+	for (const ceremony of address) expect(ceremony.hints).toBeNull();
+
+	// The management sign-in shows no guidance either.
+	await signedOutView(browser, false);
 });
