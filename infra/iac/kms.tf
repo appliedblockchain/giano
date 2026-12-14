@@ -29,3 +29,105 @@ resource "aws_kms_alias" "rds-kms-key-alias" {
   name          = "alias/${local.name_prefix}-rds-kms"
   target_key_id = aws_kms_key.rds-kms-key.key_id
 }
+
+# ── Sponsorship signer key pool — openspec hsm-signing-keys D7 ──────────────────────────────
+# secp256k1 signing keys for wallet-api's sponsorship signer. KMS generates each key, and the
+# private key never leaves KMS. DevOps reads a new key's address with `aws kms get-public-key`
+# and records it on an ABIP-8 Notion page, with the key ARN and no private key.
+#
+# A platform admin chooses the active key in paymaster-admin's Sponsorship signer tab, by key
+# ARN. No service is configured with these aliases, and a switch never moves one: the aliases
+# are names for people. A switch between the pool's keys needs no Terraform change.
+#
+# prevent_destroy: losing a key loses its address, which is registered on every paymaster.
+
+locals {
+  sponsorship_signer_keys = toset([for n in range(1, var.sponsorship_signer_keys[terraform.workspace] + 1) : tostring(n)])
+}
+
+# NOT the usual root kms:* statement. With it, any IAM principal in the account with kms:Sign
+# on * could sign as the paymaster signer. The account statement lists key administration only,
+# with no kms:Sign and no kms:CreateGrant. It names each Get action, never kms:Get*:
+# GetKeyPolicy and GetKeyRotationStatus, which every plan reads, and GetPublicKey, so DevOps can
+# read a key's address. CreateAlias and DeleteAlias are for the aliases below. Without a root
+# kms:* statement an IAM policy cannot add an action this policy leaves out, so dropping any of
+# these breaks the apply or every later plan. Only wallet-api's task role may sign.
+data "aws_iam_policy_document" "sponsorship_signer_key_policy" {
+  statement {
+    sid = "AccountKeyAdministration"
+    actions = [
+      "kms:Describe*",
+      "kms:List*",
+      "kms:Put*",
+      "kms:Update*",
+      "kms:Enable*",
+      "kms:Disable*",
+      "kms:TagResource",
+      "kms:UntagResource",
+      "kms:ScheduleKeyDeletion",
+      "kms:CancelKeyDeletion",
+      "kms:GetKeyPolicy",
+      "kms:GetKeyRotationStatus",
+      "kms:CreateAlias",
+      "kms:DeleteAlias",
+      "kms:GetPublicKey",
+    ]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+  }
+
+  statement {
+    sid       = "WalletApiSigns"
+    actions   = ["kms:Sign", "kms:GetPublicKey"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = [module.svc-wallet-api.task_role_arn]
+    }
+  }
+}
+
+resource "aws_kms_key" "sponsorship-signer" {
+  for_each = local.sponsorship_signer_keys
+
+  description              = "${local.name_prefix}-sponsorship-signer-${each.key}"
+  customer_master_key_spec = "ECC_SECG_P256K1"
+  key_usage                = "SIGN_VERIFY"
+  deletion_window_in_days  = 30
+  policy                   = data.aws_iam_policy_document.sponsorship_signer_key_policy.json
+
+  tags = { Name = "${local.name_prefix}-sponsorship-signer-${each.key}" }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "sponsorship-signer" {
+  for_each = aws_kms_key.sponsorship-signer
+
+  name          = "alias/${local.name_prefix}-sponsorship-signer-${each.key}"
+  target_key_id = each.value.key_id
+}
+
+# The task role's side of the same grant: kms:Sign and kms:GetPublicKey on the pool's keys only.
+# The wallet-api task definition does not change.
+data "aws_iam_policy_document" "wallet_api_sponsorship_signer" {
+  statement {
+    sid       = "SponsorshipSignerKeys"
+    actions   = ["kms:Sign", "kms:GetPublicKey"]
+    resources = [for key in aws_kms_key.sponsorship-signer : key.arn]
+  }
+}
+
+# aws_iam_role_policy carries no `tags` argument — exempt per §4.3.1
+resource "aws_iam_role_policy" "wallet-api-sponsorship-signer" {
+  name   = "${local.name_prefix}-wallet-api-sponsorship-signer"
+  role   = module.svc-wallet-api.task_role_name
+  policy = data.aws_iam_policy_document.wallet_api_sponsorship_signer.json
+}
