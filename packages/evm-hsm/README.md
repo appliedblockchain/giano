@@ -1,8 +1,8 @@
 # @appliedblockchain/giano-evm-hsm
 
 A private copy of Applied Blockchain's `evm-hsm` packages: sign EVM digests and transactions with a secp256k1 key
-held in AWS KMS. wallet-api uses it for the sponsorship signer, and the bundler for its executor keys (G8, OpenSpec
-change `hsm-signing-keys`).
+held in AWS KMS. wallet-api uses it for the sponsorship signer (G8, OpenSpec change `hsm-signing-keys`). G60 plans
+to use it for the bundler's executor keys.
 
 The package is `"private": true` and in the changeset `ignore` list. It is never versioned or published.
 
@@ -38,8 +38,8 @@ Only what Giano's tooling needs:
 
 The published `@appliedblockchain/evm-hsm-*` packages cannot be installed yet (HTTP 403 from GitHub Packages, an
 access problem that DevOps is fixing). When they install, a follow-up change replaces this package: add the published
-packages to wallet-api and the bundler at exact versions, change the imports
+packages, at exact versions, to each service that uses this package, change the imports
 (`@appliedblockchain/giano-evm-hsm/aws` becomes `@appliedblockchain/evm-hsm-aws`, and so on), and delete
-`packages/evm-hsm`. No wallet-api or bundler logic changes.
+`packages/evm-hsm`. No service logic changes.
 
 Until then, do not change the code here except to take a newer upstream commit. Record that commit and version above.
