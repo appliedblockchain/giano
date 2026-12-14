@@ -51,7 +51,7 @@ to 6 are PRs 2 to 5.
       `pnpm -F @appliedblockchain/giano-wallet-api test`.
 - [ ] 2.8 Copy and build `packages/evm-hsm` in `services/wallet-api/Dockerfile`. Verify: the image builds and its
       `/healthz` answers in the local CI image job.
-- [ ] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
+- [x] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
       README or `.env.example`, wherever the variable is documented today). Verify: `grep` finds the ARN format in
       that document.
 - [ ] 2.10 Deployment templates (the seed of design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
