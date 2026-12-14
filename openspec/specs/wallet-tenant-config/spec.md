@@ -32,7 +32,7 @@ wallet-api SHALL serve a public `GET /v1/tenant-config`. It SHALL resolve the te
 - **THEN** `branding` is `{ "name": <the tenant's RP name> }`
 
 ### Requirement: The stock wallet prefers the tenant's settings
-The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-config`, and SHALL use the tenant's `allowedDappOrigins`, `branding` and `rpId` in place of the file's. When wallet-api answers 404, it SHALL keep the file's values. When the request fails in any other way, takes more than 5 seconds, or answers a body without that shape, it SHALL keep the file's branding and RP ID and SHALL accept no dApp. An empty tenant allowlist SHALL be used as it is.
+The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-config`, and SHALL take its `allowedDappOrigins`, `branding` and `rpId` only from wallet-api. The config file SHALL NOT set them. When wallet-api answers 404, the request fails in any other way, takes more than 5 seconds, or answers a body without that shape, the wallet SHALL accept no dApp, SHALL use the page's host name as RP ID and "Giano Wallet" as brand name, and SHALL log a warning. An empty tenant allowlist SHALL be used as it is.
 
 #### Scenario: A tenant host
 - **WHEN** the wallet loads on a tenant's host and wallet-api answers
@@ -40,12 +40,27 @@ The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-conf
 
 #### Scenario: A host that is no tenant
 - **WHEN** wallet-api answers `/v1/tenant-config` with 404
-- **THEN** the wallet loads with the dApp allowlist, brand name and RP ID from `/config.json`
+- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano Wallet" as brand name, and logs a warning
 
 #### Scenario: wallet-api does not answer
 - **WHEN** the request to `/v1/tenant-config` fails or times out
-- **THEN** the wallet loads with the brand name and RP ID from `/config.json`, and accepts no dApp
+- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano Wallet" as brand name, and logs a warning
 
 #### Scenario: Another wallet built on the kit
-- **WHEN** a wallet calls `loadWalletConfig` without `tenantConfig`
-- **THEN** the kit makes no request to `/v1/tenant-config`, as before
+- **WHEN** a wallet calls `loadWalletConfig`
+- **THEN** the kit reads the tenant's settings from `${walletApiUrl}/v1/tenant-config`; a wallet that builds its `WalletConfig` in code makes no request
+
+#### Scenario: An old config file
+- **WHEN** `/config.json` still sets `allowedDappOrigins`, `rpId` or `branding`
+- **THEN** the wallet ignores them
+
+### Requirement: No deployment sets the tenant's wallet settings
+No deployment file of the stock wallet SHALL set `GIANO_ALLOWED_DAPP_ORIGINS`, `GIANO_RP_ID` or `GIANO_BRAND_NAME`, and the wallet-web entrypoint SHALL NOT read them. Each local stack's tenant fixtures SHALL hold the dApp allowlist its stock wallet needs.
+
+#### Scenario: A wallet-web container starts
+- **WHEN** the entrypoint renders `/config.json`
+- **THEN** the file has no `allowedDappOrigins`, `rpId` or `branding`
+
+#### Scenario: The e2e stack
+- **WHEN** the e2e stack starts
+- **THEN** the stock tenant's fixture lists the e2e dApp origins, and the stock wallet accepts them
