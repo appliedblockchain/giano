@@ -239,10 +239,10 @@
 			"id": "AF-052",
 			"tool": "gitleaks",
 			"match": {
-				"fingerprint": "7ec6fe45bfec1e79252f98110817bdd2c29a7219:services/paymaster-admin/src/lib/sponsorship-signer.test.ts:generic-api-key:212"
+				"fingerprint": "ff64cefac45ee828e80b55992f4104d52d2db0e4:services/paymaster-admin/src/lib/sponsorship-signer.test.ts:generic-api-key:212"
 			},
 			"severity": "informational",
-			"location": "services/paymaster-admin/src/lib/sponsorship-signer.test.ts:212, commit 7ec6fe45 (PR #437).",
+			"location": "services/paymaster-admin/src/lib/sponsorship-signer.test.ts:212, commit ff64cefa (PR #437).",
 			"accepted": "2026-12-14",
 			"expires": "2027-01-31",
 			"owner": "Rui Sereno",
