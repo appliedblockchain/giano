@@ -188,11 +188,13 @@ contract-specific inputs are below.
      "entryPoint": "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
      "sponsorshipPaymaster": "<paymaster proxy from the record>",
      "walletApi": {
-       "factory": "<factory from the record>",
-       "policy": { "allowedPaymasters": ["<paymaster proxy>"] }
+       "factory": "<factory from the record>"
      }
    }
    ```
+
+   The relay's paymaster allowlist is not set here: wallet-api seeds it from `sponsorshipPaymaster` into its
+   database at start; check it in the console's Relay policy tab.
 
    Raise `chains.version` with every change: Terraform only rewrites a secret whose version changed. Then mirror
    it: `terraform apply -target='module.asm-app.aws_secretsmanager_secret_version.secret["chains"]'` (the dev

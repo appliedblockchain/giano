@@ -32,7 +32,8 @@ Key properties visible in the flow:
   *own* EntryPoint and chain id, applies the **tenant's** merged policy and per-tenant
   relay rate limit, writes a tenant-scoped audit row, and only then forwards to the
   shared bundler.
-- **Sponsorship.** Chosen by the tenant's `config.json` `sponsorship` mode:
+- **Sponsorship.** Chosen by the wallet-web container's `config.json` `sponsorship` mode
+  (`GIANO_SPONSORSHIP_MODE`):
   - `service` (production) — the wallet asks the **sponsorship service** whether this transaction
     will be sponsored *before* it offers an approve button, and then again, authoritatively, just
     before the passkey signature. The service checks the tenant's rules and available balance and
@@ -253,7 +254,8 @@ admitted value (MC-57).
 **Per tenant:** the wallet origin and its edge/proxy, the RP ID and therefore the passkey
 that signs, `allowedDappOrigins` (the transport allow-list), `corsOrigins` (which gates the
 dApp's receipt polling if it is cross-origin), the `config.json` values used to build the op
-(`chainId`, `rpcUrl`, `bundlerUrl`, `factoryAddress`, `paymasterAddress`, `branding`), the
+(`chainId`, `factoryAddress`, `sponsorship`, `testPaymasterAddress`, and `rpcUrl`/`bundlerUrl`, which
+default to wallet-api's relays when empty), the brand name and RP ID from wallet-api's `/v1/tenant-config`, the
 localStorage keys `giano:session-token` / `giano:external-user-id` (origin-partitioned by the
 browser), the merged Relay Policy and the relay rate-limit window, the `userop_log` rows,
 and every metric label.

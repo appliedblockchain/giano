@@ -66,21 +66,21 @@ flowchart TB
     subgraph T1["TENANT 'stock' · the Stock Wallet at the tenant's own hostname"]
         direction TB
         T1_APP["dApp — app.a.example<br/><i>giano-connector</i> · declares the chain it wants"]
-        T1_WEB["<b>giano-wallet-web</b> — our image<br/>wallet.a.example · RP ID = the host in the address bar<br/>rpId left unset, taken from window.location.hostname,<br/>so one task serves every tenant that CNAMEs to it<br/>tenant owns the DNS and the certificate"]
+        T1_WEB["<b>giano-wallet-web</b> — our image<br/>wallet.a.example · RP ID = the host in the address bar<br/>rpId, dApp allowlist and brand name read from wallet-api's<br/>Host-resolved /v1/tenant-config, so one task serves<br/>every tenant that CNAMEs to it<br/>tenant owns the DNS and the certificate"]
         T1_APP -->|"popup postMessage · handshake carries chainId"| T1_WEB
     end
 
     subgraph T2["TENANT 'byo' · BRING YOUR OWN UI"]
         direction TB
         T2_APP["dApp — app.b.example<br/><i>giano-connector</i>"]
-        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-core + giano-wallet-transport<br/>reference implementation: e2e/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
+        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-kit<br/>reference implementation: e2e/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
         T2_APP -->|"popup postMessage · handshake carries chainId"| T2_WEB
     end
   end
 
     subgraph OURS["APPLIED BLOCKCHAIN INFRASTRUCTURE · one deployment · every tenant · every served chain"]
         direction TB
-        SEED[/"Tenant registry — rows written at runtime by Giano's platform admins<br/>in the console's Platform area (/v1/platform), never at boot<br/>slug · id, which IS the paymaster's bytes16 tenant key<br/>walletOrigin · rpId, immutable, the walletOrigin host · rpName<br/>expectedOrigins · allowedDappOrigins · corsOrigins<br/>openRegistration · adminKeys · policy overrides, per chain<br/>sponsorship rules are NOT here — each tenant writes its own"/]
+        SEED[/"Tenant registry — rows written at runtime by Giano's platform admins<br/>in the console's Platform area (/v1/platform), never at boot<br/>slug · id, which IS the paymaster's bytes16 tenant key<br/>walletOrigin · rpId, immutable, the walletOrigin host · rpName<br/>expectedOrigins · allowedDappOrigins · corsOrigins<br/>openRegistration · adminKeys · policy overrides, per chain<br/>branding · memberInvites<br/>sponsorship rules are NOT here — each tenant writes its own"/]
         CHAINCFG[/"GIANO_CHAINS — the closed list of chains served<br/>one document for wallet-api, the bundler and the console<br/>chainId · rpcUrl · entryPoint · sponsorshipPaymaster<br/>per-service sections: factory · per-chain policy · bundler settings<br/>verified at boot; the API refuses to start on a structural failure"/]
         API["<b>giano-wallet-api</b><br/>holds no key that can move a user's assets<br/>tenant from Origin · Host · session · admin key<br/>chain named by the caller, admitted only by the registry<br/>WebAuthn ceremonies · sessions<br/>Relay + per-tenant audit<br/>ERC-7677 sponsorship: rules · ledger · watcher<br/>tenant-labelled metrics"]
         PG[("<b>Postgres 17</b><br/>every row tenant-scoped, and<br/>chain-scoped wherever<br/>it touches a chain")]

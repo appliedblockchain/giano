@@ -71,9 +71,9 @@ the list locally, run `node scripts/check-accepted-findings.mjs --expiring-withi
 
 ## When a new advisory fails every PR
 
-`docker.yml` builds and scans every image on every PR, with no `paths` filter. So a new HIGH or CRITICAL advisory with a
-fixed version in one base image fails that image's `Build … (…)` check on every open PR, also on PRs that change no
-image. The dependency audit does the same for a new advisory in a lockfile. Fix it in one PR of its own, then rebase
+`docker.yml` builds and scans every image on every non-draft PR (and on a draft labelled `ci:full`), with no `paths`
+filter. So a new HIGH or CRITICAL advisory with a fixed version in one base image fails that image's `Build … (…)` check
+on every PR once it leaves draft, also on PRs that change no image. The dependency audit does the same for a new advisory in a lockfile. Fix it in one PR of its own, then rebase
 the other PRs on `main`:
 
 1. **Fix it.** For an image, refresh the base image digest ([Refreshing a pinned

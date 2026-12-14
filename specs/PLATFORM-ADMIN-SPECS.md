@@ -195,8 +195,10 @@ reference: { siweDomain: null, bootstrapAdmins: [], localStack: false },
 - `siweDomain` / `siweUri` are the console's host and URI, the `domain` and `uri` every sign-in
   message must carry. `siweUri` defaults to `https://<siweDomain>`. They are never stored in the
   database, because a wrong value would sign every platform admin out, including whoever set it. They
-  change only with a release. `null` means the environment runs no console (`reference`,
-  `local-dev`, `local-sepolia`): no platform route is registered, and a console pointed at it
+  change only with a release, except on `reference`: a self-hosted install sets its console host with
+  `GIANO_CONSOLE_DOMAIN` and its bootstrap platform admins with `GIANO_BOOTSTRAP_ADMINS` (see the
+  table below). `null` means the environment runs no console (`reference` without
+  `GIANO_CONSOLE_DOMAIN`, `local-dev`, `local-sepolia`): no platform route is registered, and a console pointed at it
   reports *platform API disabled on this deployment*.
 - `bootstrapAdmins` are written by the init step (§9) **only into an empty `platform_admins` table**,
   recorded in `platform_admin_history` as `bootstrap` by `bootstrap:<environment>`. Once a database has a
@@ -231,6 +233,8 @@ race.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GIANO_ENVIRONMENT` | required | which entry of `src/environments.ts` this is |
+| `GIANO_CONSOLE_DOMAIN` | unset | `reference` only, refused elsewhere: the console's host (a lowercase hostname, no scheme, port or path), which becomes `siweDomain`. Unset, `reference` runs no console |
+| `GIANO_BOOTSTRAP_ADMINS` | unset | `reference` only, and only with `GIANO_CONSOLE_DOMAIN`: comma-separated `0x` addresses, written by the init step into an empty `platform_admins` table, each with the id `admin-<address>` |
 | `PLATFORM_CHALLENGE_TTL_SECONDS` | `300` | how long a nonce stays usable |
 | `PLATFORM_SESSION_TTL_SECONDS` | `1800` | absolute session lifetime; no sliding renewal |
 | `PLATFORM_RATE_LIMIT_PER_MINUTE` | `60` | per platform admin session. Challenge is limited to the same rate per requested address and verify per address parsed from the message, under a deployment-wide sign-in ceiling of ten times the rate. Not per IP: without `trustProxy` every request arrives from the proxy's address (§3). |
@@ -620,6 +624,10 @@ because that is what platform admins type; responses always include the id.
 | `POST /v1/platform/tenants/:slug/admin-keys` | Issue a key. Body `{ label }`. Active tenants only | `201 { id, label, key }` — plaintext once. `409 invalid-transition` |
 | `DELETE /v1/platform/tenants/:slug/admin-keys/:keyId` | Revoke. Refused if it is the last key and `openRegistration` is false | `204`, `409 last-admin-key` |
 | `GET /v1/platform/tenants/:slug/history?before=` | `tenant_history`, newest first, 50 per page | `200 { entries, next }` |
+| `POST /v1/platform/tenants/:slug/sessions/revoke` | Revoke the live sessions of one of the tenant's users. Body `{ externalUserId }` or `{ walletAddress }`; suspended tenants allowed (G5) | `200 { revoked }` |
+| `GET /v1/platform/chain-policies` | Every served chain's relay policy: stored, overrides, effective, problems (G6) | `200 { chains }` |
+| `PUT /v1/platform/chain-policies/:chainId` | Replace a chain's stored relay policy. Requires `If-Match: "<version>"` (`0` when it has none); recorded in `chain_relay_policy_history` | `200`, `404 unknown-chain`, `412 version-mismatch`, `428 precondition-required` |
+| `GET /v1/platform/chain-policies/:chainId/history?before=` | Every write to the chain's relay policy, newest first, 50 per page | `200 { entries, next }` |
 | `GET /v1/platform/chains` | Blockchain status (§10.2), every served chain probed in parallel, 3 seconds per part | `200` |
 | `GET /v1/platform/drift` | Where the registry and ledger disagree with each sponsoring chain's paymaster (§10.3) | `200`, `502` when a paymaster cannot be read |
 | `GET /v1/platform/usage?chainId=&since=&until=` | One chain's sponsorship decisions and settlements, in total and per tenant (§10.4); at most 90 days | `200`, `400 range-too-long`, `404` |
@@ -900,14 +908,15 @@ counts more than the decisions half. Dating them by their block's time is a foll
 ### 11.2 Layout
 
 One tab bar, each tab a page with its own path (`openspec/changes/archive/2026-11-26-redesign-paymaster-console`):
-Overview, Tenants, Paymaster, Roles, Timelock, Activity, Health, and Admins where the platform API
-is configured. The earlier split into a Paymaster area and a Platform area is gone: it put one
+Overview, Tenants, Paymaster, Roles, Timelock, Activity, Health, and Relay policy and Admins where the
+platform API is configured. The earlier split into a Paymaster area and a Platform area is gone: it put one
 tenant in two places. The selected deployment is chosen in the header and is not part of the path.
 
 | Tab | Contents |
 | --- | --- |
 | **Tenants** (`/tenants`) | One list: the registry joined by tenant id to the selected chain's paymaster roster — slug, wallet origin, lifecycle status, *registered · enabled*, *registered · disabled* or *not registered*, balance, deficit, fee, users, any queued timelock change, and the next on-chain step. Tenants on the roster with **no** registry row are listed in it, marked as such. Search, a state filter, *Show deleted*, and totals for the chain. |
 | **A tenant** (`/tenants/<slug>`) | A page, not a drawer: the tenant on this chain with its on-chain actions under the console's write rules; wallet-api's ledger compared with the chain; the tenant on every other configured chain; recent sponsorships; fields, the policy as fields, admin keys (never key material) and history with each edit's before and after; and the lifecycle actions its state allows (§11.3). |
+| **Relay policy** (`/relay-policy`) | Each served chain's relay caps and allowlists from `/v1/platform/chain-policies` (G6): each field with its source (stored, an override from `GIANO_CHAINS` or an env var, which cannot be edited here, or a fallback), any problem that refuses the chain's operations and how to fix it, a form saved with `If-Match` on the chain policy's version, and the change history. |
 | **Admins** (`/admins`) | The platform admins (id, address, who added them, when), *Add admin* with the id and address checked as they are typed, and *Remove* with a confirmation, plus the change history (§4.1). Your own row and the last admin's say why they cannot be removed; the API refuses both anyway. Removing an admin ends their sessions at once. |
 | **Chains** *(B3)* | A section of the Health tab where wallet-api serves `/v1/platform/chains`: one row per served chain, with the thresholds applied. Absent where it does not. |
 | **Sign-in** | Shown in place of whatever path was opened until the platform admin has a session, and that path after. *Sign in with wallet* connects the wallet if needed, then runs §4.2 with the connected address and the selected chain. The header shows who is signed in and for how long; two minutes before the session ends, *Stay signed in* signs again and replaces the session in place. Any `401` returns here. |
@@ -949,9 +958,9 @@ balance or open reservations from the response.
 | **O-2** | **Estimate.** *Resolved by H-k.* The card says 3 SP and its estimation field says 2.5. D1–D4 plus D6's tenant half fill that. D5 and the Chains tab move to a follow-up card. |
 | **O-3** | **Devops (`infra/iac/`).** Three asks, none of them H5 deliverables. (1) *Done, in a changed form:* `wallet-api` gets `GIANO_ENVIRONMENT = terraform.workspace`, and the platform admins and sign-in domain come from `src/environments.ts` and the `platform_admins` table (§4.1), so no `OPERATOR_*` list is set anywhere. Its task runs the init container (§9). (2) *Done:* `GIANO_WALLET_API_UPSTREAM` on the `paymaster-admin` task. (3) **Still open:** a network restriction **on `/v1/platform/*` at the `api.*` listener**, as an ALB path rule (VPN CIDR or ALB OIDC). Restricting only `paymaster.*` would not cover these routes, because they are equally reachable on `api.*`, as §14.3 itself shows. Wallet sign-in is the control; the restriction is defence in depth for write routes. Restricting `paymaster.*` as well is optional. |
 | **O-4** | **Naming.** `paymaster-admin` now administers more than the paymaster. Renaming the package, image and ECR repository is a separate, mechanical change with an infra component. Not proposed here. |
-| **O-5** | **Serving a runtime tenant's wallet origin** still needs infra (§1.3). The real fix is the Host-resolved `wallet-web` config already listed as unbuilt in [`ARCHITECTURE.md`](./ARCHITECTURE.md). Worth a card of its own, because until it lands "create a tenant at runtime" means "create the backend half at runtime". |
+| **O-5** | **Serving a runtime tenant's wallet origin** still needs infra (§1.3). The Host-resolved `wallet-web` config it waited for is built (`tenant-config-endpoint`, #392, and `remove-file-tenant-config`, #395): one wallet-web serves each tenant's allowlist, brand and RP ID from wallet-api. What remains is the infra half: the tenant's host must reach a wallet-web (DNS, certificate, routing). |
 | **O-6** | *Resolved by D6.* **`INFRASTRUCTURE.md` R31** says `paymaster-admin` proxies `/api` to `wallet-api`. It now does, when `GIANO_WALLET_API_UPSTREAM` is set, and R31 says so. |
-| **O-7** | **Branding** is stored and editable through this API, and still read by nothing. Editing it in the console changes no UI. The console labels the field accordingly. |
+| **O-7** | *Resolved by `tenant-config-endpoint` (#392).* **Branding** is stored and editable through this API, and wallet-api's Host-resolved `/v1/tenant-config` serves it to the stock wallet: `branding.name` (else `rpName`) and `logoUrl`. A console edit applies on the wallet's next load. |
 | **O-8** | *Resolved by retiring `TENANTS_SEED` (§9).* `wallet-api` no longer reads the AWS dev `tenants-seed` secret, so its contents can no longer stop a boot. Terraform no longer injects it anywhere; devops can delete it. |
 | **O-9** | **Wallets that skip the EIP-4361 domain check.** The phishing protection in §4.3 relies on the platform admin's wallet warning about a `domain` mismatch. MetaMask, Rabby and Ledger Live do; an arbitrary wallet may not. The platform admin list is small, so the mitigation is a written rule: platform admins sign in with one of those wallets, on a hardware device. |
 
