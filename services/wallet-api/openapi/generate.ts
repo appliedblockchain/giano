@@ -39,8 +39,9 @@ const config = loadConfig({
 	// `local` is refused for a production deployment class, which is the point — so the document is
 	// generated against the production signer shape.
 	SPONSORSHIP_SIGNER_KIND: "hsm",
+	// A key ARN: `hsm` refuses anything else. The adapter below stands in for the key.
 	SPONSORSHIP_SIGNER_KEY_REF:
-		"arn:aws:kms:eu-west-1:000000000000:key/giano-sponsorship",
+		"arn:aws:kms:eu-west-1:000000000000:key/00000000-0000-0000-0000-000000000000",
 	// A production deployment class refuses to start with GET /metrics open. The route is hidden
 	// from the document, so this dummy value does not change it.
 	METRICS_BEARER_TOKEN: "openapi-codegen-metrics-token",

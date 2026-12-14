@@ -33,7 +33,7 @@ to 6 are PRs 2 to 5.
 - [x] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
       (design D2), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
       or plain string.
-- [ ] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
+- [x] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
       `buildApp`. Update the error text in `app.ts` `createSigner`. Verify: a test or boot check that `hsm` with a
       key ARN builds the HSM signer, and `local` stays unchanged.
 - [ ] 2.5 Signer-set check (design D4): read the signer address, check `isSigner` on each ready sponsoring chain at
