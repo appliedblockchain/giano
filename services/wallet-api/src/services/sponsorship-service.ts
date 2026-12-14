@@ -115,6 +115,13 @@ export type SponsorshipServiceOptions = {
 		Pick<ResolvedChainPolicy, "problems" | "paymasterProblems">
 	>;
 	/**
+	 * Whether the signer's address is confirmed in this chain's paymaster signer set (`signer-set.ts`).
+	 * When given, sponsorship is refused with `temporarily-unavailable` unless it answers `true`: the
+	 * paymaster would reject every authorisation from a key it does not know. Given for an HSM signer
+	 * only (OpenSpec `hsm-signing-keys`, design D4).
+	 */
+	signerRegistered?: () => boolean | undefined;
+	/**
 	 * Receives the raw error behind a "temporarily-unavailable" refusal. The refusal itself carries
 	 * only a fixed detail string: an internal error message can name hosts, RPC URLs or signer
 	 * internals, and the refusal reaches the API client and the tenant's decision log.
@@ -313,6 +320,27 @@ export function createSponsorshipService(
 						],
 					});
 				}
+			}
+
+			// The signer next: a key the paymaster does not have in its signer set would buy only an on-chain
+			// rejection, and a reservation held until its TTL. The signer-set check logged the cause; the
+			// refusal carries a fixed detail, and counts as a signer outage.
+			if (options.signerRegistered && options.signerRegistered() !== true) {
+				return refuse({
+					session,
+					method,
+					sender: candidate.sender,
+					reason: "temporarily-unavailable",
+					message: "sponsorship is temporarily unavailable on this chain",
+					ruleResults: [
+						{
+							rule: "signer-registered",
+							passed: false,
+							detail:
+								"the sponsorship signer is not confirmed in this chain's paymaster signer set",
+						},
+					],
+				});
 			}
 
 			// Anything read from the chain can fail, and a chain read failing is an outage — never a

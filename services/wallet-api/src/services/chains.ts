@@ -2,6 +2,7 @@ import {
 	type ChainType,
 	resolveChainType,
 } from "@appliedblockchain/giano-contracts";
+import type { FastifyBaseLogger } from "fastify";
 import { createPublicClient, http, type PublicClient } from "viem";
 import type { AppConfig, ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
@@ -16,6 +17,7 @@ import {
 	createPaymasterReader,
 	type PaymasterReader,
 } from "./paymaster-contract.js";
+import { createSignerSetCheck } from "./signer-set.js";
 import type { LedgerService } from "./sponsorship-ledger.js";
 import {
 	createSponsorshipService,
@@ -60,6 +62,12 @@ export type ChainServices = {
 	verification?: ChainVerificationRecord;
 	/** The prober's last reachability probe; unset until one has run (B3). */
 	lastProbe?: ChainProbeRecord;
+	/**
+	 * Whether the sponsorship signer's address is in this chain's paymaster signer set (`isSigner`), from
+	 * the signer-set check at boot and on every prober pass (`signer-set.ts`). Unset while unknown. With
+	 * `SPONSORSHIP_SIGNER_KIND=hsm`, sponsorship on the chain is refused unless it is `true`.
+	 */
+	signerRegistered?: boolean;
 };
 
 /**
@@ -110,6 +118,11 @@ export type ChainRegistry = {
 	 * answers identically on every served chain.
 	 */
 	anyReady: () => ChainServices;
+	/**
+	 * Runs the signer-set check (`signer-set.ts`) on the given chains, or on every chain, and keeps each
+	 * answer on its entry. Never throws, and does nothing without a sponsorship signer.
+	 */
+	checkSignerSet: (chains?: readonly ChainServices[]) => Promise<void>;
 };
 
 export type BuildChainRegistryOptions = {
@@ -124,8 +137,11 @@ export type BuildChainRegistryOptions = {
 	onDecision?: (
 		chainId: number,
 	) => Parameters<typeof createSponsorshipService>[0]["onDecision"];
-	/** Receives the raw errors behind sponsorship outages; see `SponsorshipServiceOptions.log`. */
-	log?: Parameters<typeof createSponsorshipService>[0]["log"];
+	/**
+	 * Receives the raw errors behind sponsorship outages (see `SponsorshipServiceOptions.log`), and the
+	 * signer-set check's findings.
+	 */
+	log?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
 	/**
 	 * Each chain's relay policy, so sponsorship refuses what the relay would refuse under
 	 * `chain-policy` before it reserves or signs; see `SponsorshipServiceOptions.chainPolicy`.
@@ -199,6 +215,12 @@ export function buildChainRegistry(
 				chainPolicy: chainPolicies
 					? () => chainPolicies.resolveFor(descriptor)
 					: undefined,
+				// An HSM key's address must be confirmed in the signer set first (design D4); a local key
+				// is only warned about, so the dev and e2e stacks keep their start-up order.
+				signerRegistered:
+					config.SPONSORSHIP_SIGNER_KIND === "hsm"
+						? () => entries.get(descriptor.chainId)?.signerRegistered
+						: undefined,
 			});
 		}
 
@@ -219,6 +241,14 @@ export function buildChainRegistry(
 
 	const all = [...entries.values()];
 	const servedChainIds = () => all.map((entry) => entry.chainId);
+	const signerSetCheck =
+		signer && log
+			? createSignerSetCheck({
+					signer,
+					kind: config.SPONSORSHIP_SIGNER_KIND,
+					log,
+				})
+			: undefined;
 
 	return {
 		get(chainId) {
@@ -246,6 +276,9 @@ export function buildChainRegistry(
 			const ready = all.find((entry) => entry.status === "ready");
 			if (!ready) throw new Error("no chain is currently available");
 			return ready;
+		},
+		checkSignerSet: async (chains = all) => {
+			await signerSetCheck?.(chains);
 		},
 	};
 }
