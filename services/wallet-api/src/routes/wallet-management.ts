@@ -409,6 +409,23 @@ export default async function walletManagementRoutes(
 		},
 	};
 
+	/**
+	 * The claim route has its own bucket. The new device polls it for the other device's decision
+	 * for as long as the slot lives, plus a grace period after it expires, and both devices are
+	 * often behind one IP: sharing the ceremony bucket would let the poll starve the approving
+	 * device's own ceremonies with 429s. Its ceiling is the same as any ceremony route's.
+	 */
+	const claimRateLimit = {
+		config: {
+			rateLimit: {
+				max: config.CEREMONY_RATE_LIMIT_PER_MINUTE,
+				timeWindow: "1 minute",
+				keyGenerator: (request: FastifyRequest) =>
+					`${request.tenant?.id ?? "none"}:${request.ip}:claim`,
+			},
+		},
+	};
+
 	// ── The authorising device's side ─────────────────────────────────────────────
 
 	app.post(
@@ -958,7 +975,7 @@ export default async function walletManagementRoutes(
 	app.post(
 		"/v1/wallet/pending-additions/claim",
 		{
-			...ceremonyRateLimit,
+			...claimRateLimit,
 			preHandler: app.requireTenant,
 			schema: {
 				tags: ["wallet-management"],
