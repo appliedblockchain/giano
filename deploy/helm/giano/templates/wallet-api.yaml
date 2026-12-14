@@ -83,10 +83,12 @@ spec:
             - secretRef:
                 name: {{ include "giano.walletApiSecret" . }}
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            # /healthz, not /readyz: /readyz answers 503 while the sponsorship signer is unavailable
+            # (a KMS outage, or hsm with no key), and every pod shares that signer. Kubernetes would then
+            # remove all pods from the Service and stop all of wallet-api, not only sponsorship. The
+            # ALB and ECS check /healthz too. /healthz does not call KMS, so the default timeout fits.
+            httpGet: { path: /healthz, port: 8080 }
             initialDelaySeconds: 5
-            # With SPONSORSHIP_SIGNER_KIND=hsm, /readyz waits for one KMS signature (5-second deadline).
-            timeoutSeconds: 6
           livenessProbe:
             httpGet: { path: /healthz, port: 8080 }
           resources: {{- toYaml .Values.walletApi.resources | nindent 12 }}
