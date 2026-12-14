@@ -15608,17 +15608,31 @@
                             "address": {
                               "type": "string"
                             },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "stored",
+                                "environment"
+                              ]
+                            },
                             "updatedAt": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "updatedBy": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "kind",
                             "keyRef",
                             "address",
+                            "source",
                             "updatedAt",
                             "updatedBy"
                           ],
@@ -15976,17 +15990,31 @@
                             "address": {
                               "type": "string"
                             },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "stored",
+                                "environment"
+                              ]
+                            },
                             "updatedAt": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "updatedBy": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "kind",
                             "keyRef",
                             "address",
+                            "source",
                             "updatedAt",
                             "updatedBy"
                           ],
