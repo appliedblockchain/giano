@@ -75,7 +75,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       metrics, and the estimator. Refuse two references that resolve to the same address at boot. Wrap the KMS key
       provider so its errors reach the submitter as `KeyServiceError`. Verify: tests with the `mock` provider, a
       failing fake provider and a fake provider that never answers.
-- [ ] 3.4 `submitter.ts`: lane availability (design D5). `acquire` rejects at once when no lane is available, and
+- [x] 3.4 `submitter.ts`: lane availability (design D5). `acquire` rejects at once when no lane is available, and
       rejects the waiting operations when the last available lane becomes unavailable. `release` keeps an
       unavailable lane out of the idle pool and away from waiting operations. A `KeyServiceError` on an `hsm` lane
       marks it unavailable, and a first broadcast is retried once on another lane. Any other signing error fails the
