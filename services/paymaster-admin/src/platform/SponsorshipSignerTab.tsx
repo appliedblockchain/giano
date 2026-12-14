@@ -30,6 +30,7 @@ import {
 	previousSignerNote,
 	registrationLabel,
 	type SignerForm,
+	SignerReads,
 	type SwitchOutcome,
 	sameInput,
 	signerFormInput,
@@ -59,11 +60,17 @@ export function SponsorshipSignerTab() {
 	const [loading, setLoading] = useState(false);
 	const [loadError, setLoadError] = useState<string>();
 
+	// A Refresh that started before a switch can answer after it: its older view must not replace the
+	// switch's answer.
+	const [reads] = useState(() => new SignerReads());
+
 	const load = useCallback(async () => {
+		const ticket = reads.start();
 		setLoading(true);
 		try {
 			const result = await run((api) => api.sponsorshipSigner());
 			if (!result) return; // the session ended; the area is back on sign-in
+			if (!reads.current(ticket)) return log("dropped a stale read");
 			if (!result.ok) {
 				console.error(
 					"[paymaster-admin] sponsorship signer: could not read",
@@ -75,6 +82,7 @@ export function SponsorshipSignerTab() {
 			setView(result.value);
 			log("read", result.value);
 		} catch (cause) {
+			if (!reads.current(ticket)) return log("dropped a stale read", cause);
 			console.error(
 				"[paymaster-admin] sponsorship signer: could not read",
 				cause,
@@ -83,7 +91,7 @@ export function SponsorshipSignerTab() {
 		} finally {
 			setLoading(false);
 		}
-	}, [run]);
+	}, [run, reads]);
 
 	useEffect(() => {
 		void load();
@@ -135,7 +143,11 @@ export function SponsorshipSignerTab() {
 			{view && (
 				<SwitchCard
 					view={view}
-					onSwitched={(next) => setView(next)}
+					onSwitched={(next) => {
+						reads.switched();
+						setLoadError(undefined);
+						setView(next);
+					}}
 					onRefresh={() => void load()}
 				/>
 			)}

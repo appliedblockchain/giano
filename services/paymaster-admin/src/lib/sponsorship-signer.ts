@@ -223,3 +223,30 @@ export function switchOutcome(
 		unconfirmedChains: unconfirmed,
 	};
 }
+
+/**
+ * Orders the tab's reads against its switches, so an answer that is older than the view shown never
+ * replaces it. A read takes a ticket when it starts; a newer read, or a switch's answer, makes every
+ * read in flight stale, and the tab drops a stale read's view and its error. The order the tab started
+ * them in decides, not the view's `version`: that is 0 (or absent) when no signer is stored, and a read
+ * that failed has none.
+ */
+export class SignerReads {
+	#latest = 0;
+
+	/** A read starts: its ticket. */
+	start(): number {
+		this.#latest += 1;
+		return this.#latest;
+	}
+
+	/** A switch's answer is shown: every read in flight started before it, so each is stale. */
+	switched(): void {
+		this.#latest += 1;
+	}
+
+	/** Whether the read with this ticket may still replace the view shown (or show its error). */
+	current(ticket: number): boolean {
+		return ticket === this.#latest;
+	}
+}

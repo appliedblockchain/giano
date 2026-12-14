@@ -8,6 +8,7 @@ import {
 	type CheckedSigner,
 	previousSignerNote,
 	registrationLabel,
+	SignerReads,
 	signerFormInput,
 	signerStatus,
 	switchBlocker,
@@ -346,6 +347,37 @@ describe("sponsorship signer switch", () => {
 		expect(two.switched && two.description).toMatch(
 			/Chains 84532, 11155111 did not answer the signer check: they are not/,
 		);
+	});
+});
+
+describe("sponsorship signer reads", () => {
+	it("drops a Refresh that started before a switch and answered after it", () => {
+		const reads = new SignerReads();
+		const refresh = reads.start(); // slow: wallet-api probes KMS and every chain
+		reads.switched(); // the PUT answered with version 4 and the tab shows it
+		// The GET answers with version 3: it must not replace the switch's answer.
+		expect(reads.current(refresh)).toBe(false);
+	});
+
+	it("drops a read that a newer read overtook, and keeps the newest", () => {
+		const reads = new SignerReads();
+		const first = reads.start();
+		const second = reads.start();
+		expect(reads.current(first)).toBe(false);
+		expect(reads.current(second)).toBe(true);
+	});
+
+	it("keeps a read that started after the switch, whatever its version", () => {
+		const reads = new SignerReads();
+		reads.start();
+		reads.switched();
+		const after = reads.start();
+		expect(reads.current(after)).toBe(true);
+	});
+
+	it("keeps the only read in flight", () => {
+		const reads = new SignerReads();
+		expect(reads.current(reads.start())).toBe(true);
 	});
 });
 
