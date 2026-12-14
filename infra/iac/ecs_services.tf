@@ -33,8 +33,12 @@ module "svc-wallet-api" {
     # sign-in domain and bootstrap platform admins on dev / stg / prd.
     GIANO_ENVIRONMENT = terraform.workspace
     # The init container below runs the migrations; the API never does (§9.6).
-    RUN_MIGRATIONS            = "false"
-    SPONSORSHIP_ENABLED       = "true"
+    RUN_MIGRATIONS      = "false"
+    SPONSORSHIP_ENABLED = "true"
+    # The signer before the first switch (openspec hsm-signing-keys D3). wallet-api signs with
+    # this kind and SPONSORSHIP_SIGNER_KEY_REF until a platform admin stores a signer in
+    # paymaster-admin's Sponsorship signer tab. The stored signer then comes first, and a change
+    # here no longer switches the key. The KMS keys a platform admin can switch to are in kms.tf.
     SPONSORSHIP_SIGNER_KIND   = "local"
     PAYMASTER_WATCHER_ENABLED = "true"
     LOG_LEVEL                 = "info"
