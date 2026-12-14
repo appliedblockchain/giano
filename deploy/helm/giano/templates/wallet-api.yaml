@@ -85,6 +85,8 @@ spec:
           readinessProbe:
             httpGet: { path: /readyz, port: 8080 }
             initialDelaySeconds: 5
+            # With SPONSORSHIP_SIGNER_KIND=hsm, /readyz waits for one KMS signature (5-second deadline).
+            timeoutSeconds: 6
           livenessProbe:
             httpGet: { path: /healthz, port: 8080 }
           resources: {{- toYaml .Values.walletApi.resources | nindent 12 }}
