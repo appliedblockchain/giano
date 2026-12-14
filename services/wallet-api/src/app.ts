@@ -74,6 +74,12 @@ export type BuildAppOptions = {
 	 * forces for a production deployment. The stock entry point (`src/index.ts`) passes the AWS KMS
 	 * adapter for `SPONSORSHIP_SIGNER_KEY_REF` (`services/kms-signer-adapter.ts`); the key material
 	 * never enters this process.
+	 *
+	 * With `hsm`, every sponsoring chain refuses sponsorship (`signer-registered`) until the signer-set
+	 * check has confirmed the key's address on that chain. `buildApp` makes no network call, so it does
+	 * not run that check: a caller other than `src/index.ts` must call `app.chains.checkSignerSet()`
+	 * after boot, and again periodically (`src/index.ts` does it on every chain probe), or sponsorship
+	 * stays refused.
 	 */
 	hsmSignerAdapter?: HsmSignerAdapter;
 	/** Overridable in tests, so a sponsorship test needs no chain. Applied to every sponsoring chain. */
