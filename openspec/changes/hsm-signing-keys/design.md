@@ -122,8 +122,8 @@ The configuration follows the chain relay policy (migration 0018). Migration `00
   Columns: `kind` (`local` or `hsm`), `key_ref` (the KMS key ARN, NULL for `local`, with a check that it is set only
   for `hsm`), `address` (the signer's address, lower case), `version`, `updated_at` and `updated_by`
   (`platform-admin:<id>:<address>`, `system:seed` or `system:environment`).
-- `sponsorship_signer_history`: append-only, with `action` (`seed`, `update`, or `environment` in a Self-Hosted
-  Deployment), `actor`, `platform_admin_session_id`, `before`, `after` and `created_at`, like
+- `sponsorship_signer_history`: append-only, with `action` (`seed`, `update`, or `environment` in an environment
+  with no admin app), `actor`, `platform_admin_session_id`, `before`, `after` and `created_at`, like
   `chain_relay_policy_history`.
 
 **No private key in the database.** A `local` row has no key reference. It signs with the private key in
@@ -147,14 +147,21 @@ the relay policy.
 
 The seed does not check the signer set. The signer-set check (D4) does that, as for any active key.
 
-**After the seed, the row decides,** in a Hosted Deployment (every environment but `reference`). wallet-api does not
-read `SPONSORSHIP_SIGNER_KIND` or `SPONSORSHIP_SIGNER_KEY_REF` to choose the key once a row exists. When they name
-another key than the row, wallet-api logs a warning at boot with both, so an operator who changes the environment
-variable learns that it has no effect.
+**After the seed, the row decides,** in an environment with an admin app (every environment but `reference`, `local-dev`
+and `local-sepolia`). wallet-api does not read `SPONSORSHIP_SIGNER_KIND` or `SPONSORSHIP_SIGNER_KEY_REF` to choose the
+key once a row exists. When they name another key than the row, wallet-api logs a warning at boot with both, so an
+operator who changes the environment variable learns that it has no effect.
 
-**In a Self-Hosted Deployment, the environment decides.** Environment `reference` (the Helm chart and
-`docker-compose.reference.yml`) has no paymaster-admin, so no one could switch the row there. Its entry in
-`environments.ts` marks that the environment chooses the signer. No new variable is needed.
+**In an environment with no admin app, the environment decides.** Three environments run no paymaster-admin, so no
+one could switch the row there:
+
+- `reference`, the Self-Hosted Deployment (the Helm chart and `docker-compose.reference.yml`);
+- `local-dev` and `local-sepolia`, the local stacks of `docker-compose.dev.yml` and `docker-compose.chain.yml`. They
+  run no console at all, so wallet-api registers no platform routes there. Without this rule, a developer who changes
+  the local key after the seed would leave the old address stored, sponsorship unavailable, and no API to correct it.
+
+The entry of each of these environments in `environments.ts` marks that the environment chooses the signer. No new
+variable is needed. In these environments:
 
 - Each replica signs with the key from its own environment, as today. Its address goes in `paymasterData.signer`, the
   signer-set check (D4) uses it, and `/readyz` reports its health.
@@ -162,25 +169,25 @@ variable learns that it has no effect.
   key ARN or address), the replica writes the row from the environment with an `environment` history entry and
   `system:environment` as the actor. When they match, it writes nothing.
 - A switch through the platform API is refused (D5), because it would have no effect.
-- So the documented rotation stays as it is: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll,
-  then remove the old key. During the roll, old and new replicas each sign with their own key, and both are
-  registered.
+- So the documented rotation of a Self-Hosted Deployment stays as it is: register the new key on chain, set
+  `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the old key. During the roll, old and new replicas each sign with
+  their own key, and both are registered.
 
 Alternatives considered:
 
 - Environment variables override the row, as `GIANO_CHAINS` and `USEROP_*` override the relay policy. Rejected. The
   Terraform sets `SPONSORSHIP_SIGNER_KIND` for every workspace, so the admin app could never switch the key there,
-  and a switch would again need DevOps and a redeploy, which is what the tech lead asked to remove. Only a
-  Self-Hosted Deployment, which has no admin app, keeps the environment's choice (above).
+  and a switch would again need DevOps and a redeploy, which is what the tech lead asked to remove. Only an
+  environment with no admin app keeps the environment's choice (above).
 - A seed from a committed file per environment, like the bootstrap platform admins (`environments.ts`). Rejected: a
   workspace's KMS key ARN is known only after the Terraform apply, and the local private key must stay in the
   environment anyway.
 
-**Each request reads the row and signs with one key,** in a Hosted Deployment. A sponsorship request reads the row once
-(one read by primary key, like the relay policy's read for each operation). That one read gives the kind, the key ARN
-and the address. The request puts the row's address in `paymasterData.signer` and signs with the signer for that row. So
-a switch between the two steps cannot give an authorisation whose signature comes from another key than the address it
-names. Every replica uses a new row from its next request, with no restart and no cache to clear.
+**Each request reads the row and signs with one key,** in an environment with an admin app. A sponsorship request reads
+the row once (one read by primary key, like the relay policy's read for each operation). That one read gives the kind,
+the key ARN and the address. The request puts the row's address in `paymasterData.signer` and signs with the signer for
+that row. So a switch between the two steps cannot give an authorisation whose signature comes from another key than the
+address it names. Every replica uses a new row from its next request, with no restart and no cache to clear.
 
 - wallet-api keeps one KMS adapter for each key ARN for the life of the process. The adapter caches the address and
   the 5-second `ping` result (D2), so a switch back to an earlier key reuses them.
@@ -211,8 +218,8 @@ After chain verification, wallet-api reads the row's address and, for each spons
 `paymaster.isSigner(address)`. The result is kept for each chain and each version of the row: `true`, `false`, or
 unknown. A result never applies to another version, even one with the same address. Otherwise a switch from A to B
 and back to A would let a replica reuse a result for A from before the switches: an old `false` would refuse
-sponsorship after a valid switch, and an old `true` would sponsor a chain that the switch left unconfirmed. In a
-Self-Hosted Deployment, where the row does not choose the key (D3), the result is kept for each chain and the
+sponsorship after a valid switch, and an old `true` would sponsor a chain that the switch left unconfirmed. In an
+environment with no admin app, where the row does not choose the key (D3), the result is kept for each chain and the
 replica's own address. wallet-api never exits because of this check.
 
 - `hsm`: the sponsorship service refuses with `temporarily-unavailable` (metric cause `signer`) on a chain whose
@@ -264,8 +271,9 @@ Three routes, with the platform-admin session and the per-session rate limit of 
 
 **Switch rules,** in this order:
 
-0. In a Self-Hosted Deployment (`reference`), the switch is refused with 409, because the environment chooses the
-   key there (D3). The read, the check and the history still work.
+0. In an environment with no admin app (D3), the switch is refused with 409, because the environment chooses the key
+   there. Only `reference` can have platform routes among them, when its operator sets a console domain. The read, the
+   check and the history still work.
 1. `If-Match` with the current version is required (428 without it, 412 for another version), like the relay policy.
 2. The body is validated (400): an unknown field, a value that is not a key ARN (an alias ARN included), or `local`
    when wallet-api has no local key.

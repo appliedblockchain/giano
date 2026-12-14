@@ -35,9 +35,9 @@ database access and needs its own design.
   with a version and an append-only history, like the chain relay policy. `SPONSORSHIP_SIGNER_KIND` and
   `SPONSORSHIP_SIGNER_KEY_REF` seed an empty table and are not read for the choice of key after that. Every replica
   uses a new key from its next request, with no restart. A private key is never stored in the database: a `local`
-  signer still takes its key from `SPONSORSHIP_SIGNER_KEY_REF`. A Self-Hosted Deployment (environment `reference`)
-  has no admin app, so there each replica keeps signing with the key from its environment, and the row only records
-  it.
+  signer still takes its key from `SPONSORSHIP_SIGNER_KEY_REF`. The environments with no admin app (`reference`, the
+  Self-Hosted Deployment, and the local stacks `local-dev` and `local-sepolia`) cannot switch the row, so there each
+  replica keeps signing with the key from its environment, and the row only records it.
 - wallet-api: platform endpoints to read the signer, check a key, switch the signer and read its history. A switch
   to a KMS key is written only after the key signs a probe and its address is a signer on every reachable
   sponsoring chain.

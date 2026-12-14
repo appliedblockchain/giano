@@ -61,8 +61,8 @@ from its next sponsorship request, with no restart.
 
 ### Requirement: An empty store is seeded from the environment
 When no signer is stored, wallet-api SHALL store one at boot from `SPONSORSHIP_SIGNER_KIND` and
-`SPONSORSHIP_SIGNER_KEY_REF`. Once a signer is stored, these variables SHALL NOT change which key signs, except in a
-Self-Hosted Deployment (environment `reference`).
+`SPONSORSHIP_SIGNER_KEY_REF`. Once a signer is stored, these variables SHALL NOT change which key signs, except in an
+environment with no admin app (`reference`, `local-dev` and `local-sepolia`).
 
 #### Scenario: Existing deployment upgraded
 - **WHEN** a deployment with `SPONSORSHIP_SIGNER_KIND=local` and no stored signer starts the new release
@@ -85,11 +85,11 @@ Self-Hosted Deployment (environment `reference`).
 - **WHEN** a signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
 - **THEN** it keeps signing with the stored signer, and logs a warning that names both keys
 
-### Requirement: In a Self-Hosted Deployment the environment chooses the signer
-In environment `reference`, which has no paymaster-admin, each wallet-api replica SHALL sign with the key from its own
-environment. The stored signer SHALL only record it: at boot, when the environment names another signer than the
-stored one, wallet-api SHALL store the environment's signer with an `environment` history entry. The rule SHALL come
-from the environment's entry in `environments.ts`, with no new variable.
+### Requirement: In an environment with no admin app the environment chooses the signer
+In the environments that run no paymaster-admin (`reference`, `local-dev` and `local-sepolia`), each wallet-api replica
+SHALL sign with the key from its own environment. The stored signer SHALL only record it: at boot, when the environment
+names another signer than the stored one, wallet-api SHALL store the environment's signer with an `environment` history
+entry. The rule SHALL come from each environment's entry in `environments.ts`, with no new variable.
 
 #### Scenario: Self-hosted rotation by environment
 - **WHEN** a Self-Hosted Deployment's operator sets `SPONSORSHIP_SIGNER_KEY_REF` to a new key and rolls wallet-api
@@ -97,19 +97,23 @@ from the environment's entry in `environments.ts`, with no new variable.
   history entry, and an old replica signs with its own key until it stops
 
 #### Scenario: Environment unchanged
-- **WHEN** a Self-Hosted Deployment restarts with the same signer as the stored one
+- **WHEN** an environment with no admin app restarts with the same signer as the stored one
 - **THEN** wallet-api writes no history entry
 
-#### Scenario: Hosted Deployment keeps the stored signer
-- **WHEN** an environment other than `reference` starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key than the
-  stored one
+#### Scenario: Local key changed in a local stack
+- **WHEN** a developer changes the local signer key of a `local-dev` stack after the seed and restarts wallet-api
+- **THEN** wallet-api signs with the new local key, and the stored signer records its address
+
+#### Scenario: Environment with an admin app keeps the stored signer
+- **WHEN** an environment with an admin app, such as `dev` or `e2e`, starts with `SPONSORSHIP_SIGNER_KEY_REF` naming
+  another key than the stored one
 - **THEN** it signs with the stored signer, as in "Environment changed after the seed"
 
 ### Requirement: A stored local signer needs a local key
 wallet-api SHALL sign with a stored local signer only when it has a local key with the stored address. Whether it
 has a local key SHALL follow from its configuration, not from the deployment class. A production-class deployment has
-one only in a self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`). In a Self-Hosted Deployment, wallet-api signs with
-the signer from its environment instead.
+one only in a self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`). In an environment with no admin app, wallet-api signs
+with the signer from its environment instead.
 
 #### Scenario: Production TEE install with a local key
 - **WHEN** a self-hosted install with `GIANO_DEPLOYMENT_CLASS=production`, `GIANO_KEY_CUSTODY=tee` and
@@ -123,8 +127,8 @@ the signer from its environment instead.
 
 ### Requirement: One sponsorship is signed by the key it names
 For each sponsorship request, wallet-api SHALL use one signer for both the signer address in `paymasterData` and the
-signature: the stored signer, or in a Self-Hosted Deployment the signer from its environment. In a Hosted
-Deployment, it SHALL refuse the request with `temporarily-unavailable` when the key's address differs from the stored
+signature: the stored signer, or in an environment with no admin app the signer from its environment. Elsewhere, it
+SHALL refuse the request with `temporarily-unavailable` when the key's address differs from the stored
 address.
 
 #### Scenario: Switch during a request

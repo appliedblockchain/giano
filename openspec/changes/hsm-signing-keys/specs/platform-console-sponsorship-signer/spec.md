@@ -57,16 +57,16 @@ SHALL store nothing.
   signer does not change
 
 ### Requirement: Platform admins can switch the sponsorship signer
-`PUT /v1/platform/sponsorship-signer` SHALL replace the stored signer with a KMS key, named by its key ARN, or with
-the local key. It SHALL require `If-Match` with the current version (428 without it, 412 for another version). It
-SHALL refuse with 400 an unknown field, a key reference that is not a KMS key ARN, and the local key when wallet-api
-has none. In a Self-Hosted Deployment (environment `reference`), it SHALL refuse every switch with 409.
+`PUT /v1/platform/sponsorship-signer` SHALL replace the stored signer with a KMS key, named by its key ARN, or with the
+local key. It SHALL require `If-Match` with the current version (428 without it, 412 for another version). It SHALL
+refuse with 400 an unknown field, a key reference that is not a KMS key ARN, and the local key when wallet-api has none.
+In an environment with no admin app (`reference`, `local-dev`, `local-sepolia`), it SHALL refuse every switch with 409.
 
 #### Scenario: Concurrent switch
 - **WHEN** two platform admins switch the signer with the same version
 - **THEN** one switch is stored and the other is refused with 412
 
-#### Scenario: Switch in a Self-Hosted Deployment
+#### Scenario: Switch in an environment with no admin app
 - **WHEN** a platform admin of a deployment with environment `reference` asks to switch the signer
 - **THEN** the switch is refused with 409, saying that the environment chooses the key there, and nothing is stored
 
