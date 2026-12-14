@@ -9,6 +9,7 @@ import {
 	numeric,
 	pgTable,
 	primaryKey,
+	smallint,
 	text,
 	timestamp,
 	unique,
@@ -889,5 +890,54 @@ export const chainRelayPolicyHistory = pgTable(
 	},
 	(t) => [
 		index("chain_relay_policy_history_chain_idx").on(t.chainId, t.createdAt),
+	],
+);
+
+// ── The sponsorship signer (openspec hsm-signing-keys, design D3) ─────────────────
+
+export const sponsorshipSignerKinds = ["local", "hsm"] as const;
+export const sponsorshipSignerActions = [
+	"seed",
+	"update",
+	"environment",
+] as const;
+
+/**
+ * The active sponsorship signer: one row (`id = 1`), because one key signs for every chain. No private
+ * key: a `local` row has no `keyRef`, and wallet-api signs with the key from its environment.
+ */
+export const sponsorshipSigner = pgTable("sponsorship_signer", {
+	id: smallint("id").primaryKey().default(1),
+	kind: text("kind", { enum: sponsorshipSignerKinds }).notNull(),
+	/** The KMS key ARN; set for `hsm` only (a check in migration 0019). */
+	keyRef: text("key_ref"),
+	/** Lower case. */
+	address: text("address").notNull(),
+	version: integer("version").notNull().default(1),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+	/** 'platform-admin:<id>:<address>' | 'system:seed' | 'system:environment' */
+	updatedBy: text("updated_by").notNull(),
+});
+
+/** Append-only record of every sponsorship signer write; `before` and `after` are `{ kind, keyRef, address }`. */
+export const sponsorshipSignerHistory = pgTable(
+	"sponsorship_signer_history",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		action: text("action", { enum: sponsorshipSignerActions }).notNull(),
+		actor: text("actor").notNull(),
+		platformAdminSessionId: uuid("platform_admin_session_id").references(
+			() => platformAdminSessions.id,
+		),
+		before: jsonb("before"),
+		after: jsonb("after").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(t) => [
+		index("sponsorship_signer_history_created_idx").on(t.createdAt, t.id),
 	],
 );
