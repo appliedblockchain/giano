@@ -239,6 +239,79 @@ describe("two chains, one of them down", () => {
 		}
 	}, 20_000);
 
+	it("still shows the gas price and the lanes with addresses when the bundler also reports lane availability and pending lanes", async () => {
+		const token = await platformSignIn(ctx.app, ADMIN);
+		const chain = ctx.app.chains.get(31337);
+		// giano-bundler's answer with KMS executor keys (OpenSpec hsm-signing-keys, design D5): each lane
+		// with an address has `available`, and a key whose address is not known yet is listed apart.
+		const answered = vi.spyOn(chain.bundler, "executors").mockResolvedValue({
+			gasPriceWei: "0x77359400",
+			laneStuckAfterSeconds: "0x10e",
+			executors: [
+				{
+					address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+					available: true,
+					balanceWei: "0xde0b6b3a7640000",
+					busy: false,
+					busySince: null,
+					heldSeconds: null,
+					latestNonce: "0x3",
+					pendingNonce: "0x3",
+				},
+				{
+					address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+					available: false,
+					balanceWei: "0x0",
+					busy: false,
+					busySince: null,
+					heldSeconds: null,
+					latestNonce: "0x0",
+					pendingNonce: "0x0",
+				},
+			],
+			pendingLanes: [
+				{
+					keyRef:
+						"arn:aws:kms:eu-west-2:123456789012:key/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+					available: false,
+				},
+			],
+		});
+		try {
+			const response = await get(ctx, token);
+			expect(response.statusCode).toBe(200);
+			expect(response.json().chains[0].bundler).toMatchObject({
+				gasPriceWei: "2000000000",
+				executorsUnknown: null,
+				laneStuckAfterSeconds: 270,
+				executors: [
+					{
+						address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+						balanceWei: "1000000000000000000",
+						busy: false,
+						busySince: null,
+						heldSeconds: null,
+						latestNonce: 3,
+						pendingNonce: 3,
+					},
+					{
+						address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+						balanceWei: "0",
+						busy: false,
+						busySince: null,
+						heldSeconds: null,
+						latestNonce: 0,
+						pendingNonce: 0,
+					},
+				],
+			});
+			// The pending lane has no address, so it is not an executor of the chain.
+			expect(response.json().chains[0].bundler.executors).toHaveLength(2);
+		} finally {
+			answered.mockRestore();
+		}
+	});
+
 	it("reports when the prober last looked, not the boot time", async () => {
 		const token = await platformSignIn(ctx.app, ADMIN);
 		const chain = ctx.app.chains.get(31337);

@@ -501,6 +501,11 @@ describe("a lane joins only with a known and unique address", () => {
 			keys[0].address,
 		]);
 		expect(status.pendingLanes).toEqual([{ keyRef: keyRef(2) }]);
+		expect((await health(lanes)).body).toMatchObject({
+			status: "ok",
+			executors: [{ address: keys[0].address, available: true }],
+			pendingLanes: [{ keyRef: keyRef(2), available: false }],
+		});
 		await submitter.send(userOp(10n));
 		const waiting = submitter.send(userOp(20n));
 

@@ -89,7 +89,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       transaction, a lane that recovers while `watch` still holds it (no second holder, no second nonce), a key that
       answers `GetPublicKey` but refuses `Sign`, a `signTransaction` error on a `local` lane, and a late address
       that duplicates another lane.
-- [ ] 3.5 `rpc.ts`: an `available` field for each lane with an address in `/health` and `giano_executors`, pending
+- [x] 3.5 `rpc.ts`: an `available` field for each lane with an address in `/health` and `giano_executors`, pending
       lanes in a separate `pendingLanes` field (design D5), and `/health` 503 while no lane is available. Verify: RPC
       tests for both responses, and a wallet-api `platform-chains` test where the bundler answer has both pending
       and healthy lanes: `GET /v1/platform/chains` still shows the gas price and the healthy lanes.
