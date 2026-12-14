@@ -514,6 +514,9 @@ importers:
       '@appliedblockchain/giano-contracts':
         specifier: workspace:^9.1.0
         version: link:../../packages/contracts
+      '@appliedblockchain/giano-evm-hsm':
+        specifier: workspace:*
+        version: link:../../packages/evm-hsm
       pino:
         specifier: 10.4.0
         version: 10.4.0
