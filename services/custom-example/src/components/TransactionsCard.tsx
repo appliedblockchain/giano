@@ -7,7 +7,7 @@ import {
 	Stack,
 	Text,
 } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LuFuel, LuPlus, LuRefreshCw, LuSend, LuTrash2 } from "react-icons/lu";
 import {
 	encodeFunctionData,
@@ -93,7 +93,12 @@ export function TransactionsCard() {
 	const [busy, setBusy] = useState(false);
 	const [calls, setCalls] = useState<CallRow[]>([]);
 	const [filling, setFilling] = useState(false);
+	/** The selection (variant, chain, account) the rows were last filled for; Send waits until it is the current one. */
+	const [filledFor, setFilledFor] = useState<string>();
+	/** Bumped by every fill: a fill that is no longer the latest leaves the rows and the spinner alone. */
+	const fillGeneration = useRef(0);
 	const defaultToken = selected.config.defaultToken;
+	const selectionKey = `${preset}:${selected.chainId}:${account ?? ""}`;
 
 	/**
 	 * The batch's starting point: mint 100 demo tokens to this account, then transfer 1 of them to it.
@@ -103,11 +108,20 @@ export function TransactionsCard() {
 	 */
 	const fillBatch = useCallback(
 		async (withUnlisted: boolean) => {
-			if (!account) return;
+			// A newer fill (another chain, account or variant, or Reset) supersedes any fill still in flight.
+			const generation = ++fillGeneration.current;
+			const isCurrent = () => generation === fillGeneration.current;
+			if (!account) {
+				setFilling(false);
+				return;
+			}
+			const filledKey = `${withUnlisted ? "batch-unlisted" : "batch"}:${selected.chainId}:${account}`;
 			const extra = withUnlisted ? [row(UNLISTED, "0", TRANSFER_SELECTOR)] : [];
 			const entry = registry.get(selected.chainId);
 			if (!defaultToken || !entry) {
 				setCalls([row(account), ...extra]);
+				setFilledFor(filledKey);
+				setFilling(false);
 				return;
 			}
 			setFilling(true);
@@ -119,6 +133,7 @@ export function TransactionsCard() {
 						functionName: "decimals",
 					})
 					.catch(() => 18);
+				if (!isCurrent()) return;
 				setCalls([
 					row(
 						defaultToken,
@@ -140,8 +155,9 @@ export function TransactionsCard() {
 					),
 					...extra,
 				]);
+				setFilledFor(filledKey);
 			} finally {
-				setFilling(false);
+				if (isCurrent()) setFilling(false);
 			}
 		},
 		[account, defaultToken, registry, selected.chainId],
@@ -166,12 +182,16 @@ export function TransactionsCard() {
 		}
 	}, [preset, account]);
 
-	const disabled = !account || busy || isChainDisabled(selected.chainId);
+	/** The rows on screen were filled for another chain, account or variant, or their fill has not finished. */
+	const batchPending =
+		isBatch(preset) && (filling || filledFor !== selectionKey);
+	const disabled =
+		!account || busy || batchPending || isChainDisabled(selected.chainId);
 	const receiptsAtRisk = state.preflight?.receiptsAtRisk ?? false;
 
 	/** Every call checked before the wallet is asked: one bad row refuses the whole batch here. */
 	const sendBatch = async () => {
-		if (!account) return;
+		if (!account || batchPending) return;
 		const parsed: BatchCall[] = [];
 		const problems: string[] = [];
 		calls.forEach((call, index) => {
