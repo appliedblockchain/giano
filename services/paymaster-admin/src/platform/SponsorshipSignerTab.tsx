@@ -153,7 +153,9 @@ export function SponsorshipSignerTab() {
 			)}
 			{view && (
 				<SectionCard title="History" subtitle="Every switch, newest first.">
-					<SignerHistory version={view.version} />
+					{/* A new version mounts a new history, so a read started before the switch can
+					    neither replace nor extend the new one. */}
+					<SignerHistory key={view.version} />
 				</SectionCard>
 			)}
 		</Stack>
@@ -416,12 +418,12 @@ function SwitchCard({
 							<NativeSelect.Field
 								aria-label="Signer kind"
 								value={form.kind}
-								onChange={(event) =>
-									setForm((current) => ({
-										...current,
-										kind: event.currentTarget.value as SignerForm["kind"],
-									}))
-								}
+								onChange={(event) => {
+									// Read the value now: React clears currentTarget after the handler, and may run
+									// the updater later (StrictMode runs it twice).
+									const kind = event.currentTarget.value as SignerForm["kind"];
+									setForm((current) => ({ ...current, kind }));
+								}}
 							>
 								<option value="hsm">KMS key</option>
 								<option value="local" disabled={!view.local.available}>
@@ -655,8 +657,11 @@ function ConfirmSwitchDialog({
 	);
 }
 
-/** The switches, newest first; read again when `version` changes, so a switch shows at once. */
-function SignerHistory({ version }: { version: number }) {
+/**
+ * The switches, newest first. The tab keys it by the signer's version: a switch mounts a new one, which
+ * reads the history again, and the answers to the old one's reads go nowhere.
+ */
+function SignerHistory() {
 	const { run } = usePlatform();
 	const [entries, setEntries] = useState<SponsorshipSignerHistoryEntry[]>();
 	const [next, setNext] = useState<string | null>(null);
@@ -701,10 +706,9 @@ function SignerHistory({ version }: { version: number }) {
 		[run],
 	);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: version is the reload trigger
 	useEffect(() => {
 		void read();
-	}, [read, version]);
+	}, [read]);
 
 	const loadMore = async () => {
 		if (!next) return;
