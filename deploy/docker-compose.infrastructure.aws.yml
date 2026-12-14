@@ -289,12 +289,16 @@ services:
 
       # ── Gas sponsorship (§14.2) ─────────────────────────────────────────────────────────
       SPONSORSHIP_ENABLED: "true"
-      # [literal] `local` is REFUSED when GIANO_DEPLOYMENT_CLASS=production — the guard is
-      # gated on the deployment class, not on NODE_ENV, and it is the point: this key
-      # authorises spending against real balances.
-      SPONSORSHIP_SIGNER_KIND: local
-      # [ASM] giano-<env>-sponsorship-signer-key. Must match ^0x[0-9a-fA-F]{64}$ when the
-      # kind is `local`. Signs paymaster data; holds no funds itself.
+      # [literal] `local` (the default, and every workspace's value today) or `hsm`. `local` is
+      # REFUSED when GIANO_DEPLOYMENT_CLASS=production — the guard is gated on the deployment
+      # class, not on NODE_ENV, and it is the point: this key authorises spending against real
+      # balances. `hsm` signs with an AWS KMS key, with the task role's credentials (kms:Sign and
+      # kms:GetPublicKey on that key). Brought up outside ECS, the container then needs AWS
+      # credentials with those two permissions, which this file does not pass.
+      SPONSORSHIP_SIGNER_KIND: ${SPONSORSHIP_SIGNER_KIND:-local}
+      # `local`: [ASM] giano-<env>-sponsorship-signer-key, which must match ^0x[0-9a-fA-F]{64}$.
+      # `hsm`: the KMS key ARN, arn:aws:kms:<region>:<account>:key/<key id> — a key ARN, never an
+      # alias ARN, and no private key. Signs paymaster data; holds no funds itself.
       SPONSORSHIP_SIGNER_KEY_REF: ${SPONSORSHIP_SIGNER_KEY:?set SPONSORSHIP_SIGNER_KEY}
       # The paymaster is each chain's sponsorshipPaymaster in GIANO_CHAINS — see
       # x-chain-prerequisites: NOT in the registry for 84532, so it must name a real deployed
