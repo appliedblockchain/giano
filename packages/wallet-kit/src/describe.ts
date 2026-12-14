@@ -69,6 +69,8 @@ export function createDescriber(
 	let cache: MappingsCache | null = null;
 	let inflight: Promise<Mapping[]> | null = null;
 	const tokens = new Map<string, { info: TokenInfo | null; at: number }>();
+	/** Metadata reads in progress, per token: the calls of a batch that name one token share them. */
+	const tokenReads = new Map<string, Promise<TokenInfo | null>>();
 
 	const fetchMappings = async (): Promise<Mapping[]> => {
 		const url = `${options.walletApiUrl}/v1/tx-mappings?chainId=${options.chainId}`;
@@ -111,6 +113,21 @@ export function createDescriber(
 		const key = address.toLowerCase();
 		const cached = tokens.get(key);
 		if (cached && now() - cached.at < ttl) return cached.info;
+		let read = tokenReads.get(key);
+		if (!read) {
+			read = readToken(address).then((info) => {
+				tokens.set(key, { info, at: now() });
+				return info;
+			});
+			tokenReads.set(key, read);
+			// Never rejects: readToken answers null on any failure.
+			void read.finally(() => tokenReads.delete(key));
+		}
+		return read;
+	};
+
+	/** A token's symbol and decimals, read from the chain, or null when they cannot be read. */
+	const readToken = async (address: string): Promise<TokenInfo | null> => {
 		let info: TokenInfo | null = null;
 		try {
 			const token = address as `0x${string}`;
@@ -140,7 +157,6 @@ export function createDescriber(
 		} catch {
 			info = null;
 		}
-		tokens.set(key, { info, at: now() });
 		return info;
 	};
 

@@ -300,6 +300,22 @@ describe("describeCalls on a runtime", () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
+	it("reads a token's metadata once for a cold batch of calls to that token", async () => {
+		const client = erc20Client();
+		const { describeCalls } = describer(okFetch([mapping]) as never, client);
+		const results = await describeCalls(
+			Array.from({ length: 10 }, (_, index) => ({
+				to: USDC,
+				data: transfer(BigInt(index + 1) * 1_000_000n),
+			})),
+		);
+		// One symbol and one decimals read, shared by the ten calls while they were in flight.
+		expect(client.readContract).toHaveBeenCalledTimes(2);
+		expect(results[9].kind === "described" && results[9].intent).toBe(
+			"Send 10 USDC to 0x2222…2222",
+		);
+	});
+
 	it("still resolves, with a warning on every call, when the mapping fetch fails", async () => {
 		const fetch = vi.fn(async () => {
 			throw new Error("network down");
