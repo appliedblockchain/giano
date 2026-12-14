@@ -89,7 +89,8 @@ Not in this change:
 - Images: the wallet-api Dockerfile copies and builds `packages/evm-hsm`.
 - Deployment templates: `deploy/helm/giano` and `deploy/docker-compose.infrastructure.aws.yml` pass
   `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` through as the seed. The defaults stay `local`. The
-  Helm readinessProbe moves from `/readyz` to `/healthz`, so a signer outage does not take the pods out of service.
+  Helm readinessProbe moves from `/readyz` to `/readyz?signer=skip`. It still checks the database and the chains, and
+  a signer outage does not take the pods out of service.
 - Dependencies: `@aws-sdk/client-kms` and `@noble/curves` / `@noble/hashes`, exact versions at least 7 days old
   (ABIP-6, ABIP-7). The lockfile change goes in its own commit with its manifest.
 - Configuration: no new variable. With `hsm`, `SPONSORSHIP_SIGNER_KEY_REF` is a KMS key ARN, and it becomes optional:

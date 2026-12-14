@@ -58,10 +58,13 @@ to 6 are PRs 2 to 5.
       `deploy/infrastructure.aws.env.example`, make `SPONSORSHIP_SIGNER_KIND` selectable (default `local`) and
       document a KMS ARN for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm`. Check that the Helm chart passes both
       variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Point the chart's wallet-api
-      readinessProbe at `/healthz` instead of `/readyz` (design D3, "Readiness on Helm"), with a timeout for
-      `/healthz`, which does not call KMS. Verify: `docker compose config` and `helm template` render the same
-      wallet-api environment as before with the defaults, `hsm` with a KMS ARN renders without a private key, and the
-      rendered readinessProbe path is `/healthz`.
+      readinessProbe at `/readyz?signer=skip` instead of `/readyz` (design D3, "Readiness on Helm"): add the optional
+      `signer=skip` query parameter to `/readyz`, which runs the database and chain checks and leaves out the signer
+      check, with tests and the regenerated `openapi.json`. The probe does not call KMS, so it keeps the default
+      timeout. Verify: `docker compose config` and `helm template` render the same wallet-api environment as before
+      with the defaults, `hsm` with a KMS ARN renders without a private key, and the rendered readinessProbe path is
+      `/readyz?signer=skip`; the wallet-api tests show `/readyz?signer=skip` answering 200 while the signer is
+      unavailable and 503 when the database or every chain fails.
 - [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
 

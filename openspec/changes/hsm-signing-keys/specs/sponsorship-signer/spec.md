@@ -217,3 +217,17 @@ recover without a restart.
 - **WHEN** wallet-api starts with a stored KMS signer and the KMS key cannot be reached
 - **THEN** wallet-api starts with sponsorship unavailable, runs the signer-set check once the key can be reached, and
   does not sponsor on a chain where the address is missing
+
+### Requirement: The readiness probe leaves out the signer
+`/readyz` SHALL accept an optional query parameter `signer=skip`. With it, `/readyz` SHALL run the database check and
+the "at least one ready chain" check and SHALL leave out the sponsorship signer check. The Helm readinessProbe SHALL
+use `/readyz?signer=skip`, so a key-service outage does not take every instance out of service, and an instance that
+lost its database or every chain does.
+
+#### Scenario: Readiness without the signer during an outage
+- **WHEN** the KMS key cannot be reached, and the database and at least one chain are ready
+- **THEN** `/readyz?signer=skip` answers 200, and `/readyz` answers 503 with "the sponsorship signer is unavailable"
+
+#### Scenario: Readiness without the signer when the database fails
+- **WHEN** the database cannot be reached
+- **THEN** `/readyz?signer=skip` answers 503 with "database unavailable"

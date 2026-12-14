@@ -13,7 +13,7 @@ See proposal.md for the motivation. The facts that shape the approach:
   (`sponsorship-service.ts`). But `createHsmSponsorshipSigner.health()` falls back to `getAddress()`, and an
   address cached after the first call would always answer "ok".
 - The ALB and ECS check wallet-api's `/healthz`, not `/readyz`. A `/readyz` 503 does not restart a task. The Helm
-  chart's readinessProbe uses `/readyz` today. This change points it at `/healthz` (D3).
+  chart's readinessProbe uses `/readyz` today. This change points it at `/readyz?signer=skip` (D3).
 - Nothing checks today that the signer's address is in the paymaster's signer set. `paymaster-contract.ts` already
   reads `isSigner(address)`. A missing address shows up only later, as an EntryPoint rejection of every sponsored
   operation.
@@ -200,11 +200,15 @@ address it names. Every replica uses a new row from its next request, with no re
 - `/readyz`, `GET /v1/platform/chains` and the platform signer view (D5) report the health of the row's signer.
 
 **Readiness on Helm.** `/readyz` keeps its 503 when the signer is unavailable, for monitoring and for
-`provision-sponsorship`, which waits for it. No platform takes a wallet-api instance out of service because of it. The
-ALB and ECS already check `/healthz`. The Helm chart's readinessProbe moves from `/readyz` to `/healthz` (PR 1).
-Otherwise Kubernetes would remove every pod from the Service during a KMS outage, or while an `hsm` deployment has no
-key. All of wallet-api would then stop for every tenant, not only sponsorship, and no one could reach the route that
-sets the key. The probe's timeout returns to a value for `/healthz`, which does not call KMS.
+`provision-sponsorship`, which waits for it. No platform takes a wallet-api instance out of service because of the
+signer. `/readyz` takes an optional query parameter `signer=skip`: it then runs the database check and the "at least
+one ready chain" check, and leaves out the signer check. The Helm chart's readinessProbe moves from `/readyz` to
+`/readyz?signer=skip` (PR 1). With plain `/readyz`, Kubernetes would remove every pod from the Service during a KMS
+outage, or while an `hsm` deployment has no key, because every pod shares the signer. All of wallet-api would then
+stop for every tenant, not only sponsorship, and no one could reach the route that sets the key. With `/healthz`,
+Kubernetes would keep a pod that lost its database or every chain in the Service. The probe does not call KMS, so the
+default timeout fits. The ALB and ECS check `/healthz` only, as they did before this change. Moving them to
+`/readyz?signer=skip` is a follow-up outside this change.
 
 Alternatives considered:
 
@@ -367,7 +371,7 @@ shows wallet-api's message.
 
 0. `openspec`: this change only, so the plan is reviewed before the code.
 1. `feat(wallet-api)`: `packages/evm-hsm`, the KMS adapter, the key ARN rule, the stock entry point, the signer-set
-   check and health, the Helm readinessProbe on `/healthz`, configured by the environment.
+   check and health, the Helm readinessProbe on `/readyz?signer=skip`, configured by the environment.
 2. `feat(wallet-api)`: the signer row (D3), the per-address signer-set check (D4) and the platform routes (D5).
 3. `feat(paymaster-admin)`: the *Sponsorship signer* tab (D6).
 4. `feat(infra)`: the KMS key pool and IAM (D7).
@@ -390,9 +394,12 @@ The dependency commit (manifest and lockfile only) is the first commit of PR 1.
 - [KMS request quotas (`Sign` on ECC keys is shared per account and region)] → Giano's volume is far below the
   quota. The 5-second `ping` cache bounds the health traffic to at most one probe `Sign` every 5 seconds for each
   wallet-api task and key.
-- [A KMS outage marks `/readyz` unavailable on every task] → `/readyz` is not the ALB, ECS or Helm readiness check,
-  so no task is restarted and no pod leaves its Service. Sponsored tenants cannot transact during the outage, which is
-  the existing contract.
+- [A KMS outage marks `/readyz` unavailable on every task] → plain `/readyz` is not the ALB, ECS or Helm readiness
+  check. Helm checks `/readyz?signer=skip`, which leaves out the signer, so no task is restarted and no pod leaves its
+  Service. Sponsored tenants cannot transact during the outage, which is the existing contract.
+- [The ALB and ECS check `/healthz` only] → on AWS, a task that lost its database or every chain stays in service.
+  This is not new: it was so before this change. Helm keeps those checks through `/readyz?signer=skip`. Moving the
+  ALB and ECS to the same check is a follow-up.
 - [A platform admin switches to a key the paymaster does not accept] → The switch is refused unless the key signs
   the probe and its address is a signer on every chain that answers. A chain that did not answer is not sponsored
   until the check confirms the address there.
