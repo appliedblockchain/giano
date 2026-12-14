@@ -70,23 +70,23 @@ to 6 are PRs 2 to 5.
 
 ## 3. wallet-api: the signer in the database (PR 2)
 
-- [ ] 3.1 Migration `0019_sponsorship_signer.sql` and `src/db/schema.ts` (design D3): `sponsorship_signer` with one
+- [x] 3.1 Migration `0019_sponsorship_signer.sql` and `src/db/schema.ts` (design D3): `sponsorship_signer` with one
       row (`id = 1`), `kind`, `key_ref` (set only for `hsm`), `address`, `version`, `updated_at`, `updated_by`, and
       the append-only `sponsorship_signer_history`. Verify: the migration applies on an empty database and on a copy
       of the current schema, and a row with `kind = 'local'` and a `key_ref` is refused.
-- [ ] 3.2 A signer configuration service: the seed at boot (insert only when no row exists, with a `seed` history
+- [x] 3.2 A signer configuration service: the seed at boot (insert only when no row exists, with a `seed` history
       entry, safe on concurrent replicas), the seed retried by the background prober while KMS does not answer, the
       warning when the environment names another key than the row, and a read by primary key. Make
       `SPONSORSHIP_SIGNER_KEY_REF` optional with `hsm` in `config.ts`, still checked as a key ARN when set. Verify:
       tests for each scenario of "The active signer is stored in the database" that the service decides, including
       two seeds at once.
-- [ ] 3.2a Environments with no admin app (design D3, "In an environment with no admin app, the environment decides"):
+- [x] 3.2a Environments with no admin app (design D3, "In an environment with no admin app, the environment decides"):
       mark in the `reference`, `local-dev` and `local-sepolia` entries of `environments.ts` that the environment chooses
       the signer, with no new variable. In those environments, each replica signs with its environment's signer, and at
       boot writes the row with an `environment` history entry (actor `system:environment`) only when the environment
       names another kind, key ARN or address. Verify: tests for each scenario of "In an environment with no admin app
       the environment chooses the signer", and a test that no other entry of `environments.ts` has the mark.
-- [ ] 3.3 Resolve the signer once for each sponsorship request (design D3): read the row, take the adapter for its
+- [x] 3.3 Resolve the signer once for each sponsorship request (design D3): read the row, take the adapter for its
       key ARN from a cache kept for the process, or the local signer, check that the key's address equals the row's
       address, and use the row's address for `paymasterData.signer` and that signer for the signature (in an
       environment with no admin app, the environment's signer and its address, task 3.2a). Point
@@ -94,14 +94,14 @@ to 6 are PRs 2 to 5.
       tests for "One sponsorship is signed by the key it names", "Stored local signer without a local key",
       "Production TEE install with a local key", "HSM deployment with no key yet" and "Switch reaches every replica"
       (two apps over one database).
-- [ ] 3.4 Signer-set check for each chain and row version (design D4): the boot check and the prober use the row's
+- [x] 3.4 Signer-set check for each chain and row version (design D4): the boot check and the prober use the row's
       address and version at the time of the check, a result applies only to the version it was checked for, and a
       sponsorship request with no value for the row's version on its chain checks `isSigner` itself, with one shared
       check per chain and version. In an environment with no admin app, results are kept for each chain and the
       replica's own address. Keep the ordering rule of PR 1 (a late answer never replaces a newer one). Verify: the PR 1
       tests still pass, and a test for "First request after a switch on another replica" and "Switch back on another
       replica".
-- [ ] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with `If-Match`,
+- [x] 3.5 Platform routes (design D5): `GET /v1/platform/sponsorship-signer`, `POST .../check`, `PUT` with `If-Match`,
       and `GET .../history` with a `before` cursor, behind the platform-admin session and the per-session rate limit.
       The switch runs the probe and the signer-set checks before its transaction, and checks the version again inside
       it. In an environment with no admin app, the `PUT` is refused with 409. The view gives the previous signer and
@@ -109,7 +109,7 @@ to 6 are PRs 2 to 5.
       tests for each scenario of "Platform admins can read the sponsorship signer", "The view says when the previous
       signer can be removed", "Platform admins can check a key before a switch" and "Platform admins can switch the
       sponsorship signer".
-- [ ] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that the
+- [x] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that the
       environment variables do not switch the key once a row exists except in an environment with no admin app, and the
       platform routes. Verify: the generated-code drift check passes, and `grep` finds the routes in the README.
 - [ ] 3.7 Run `pnpm lint`, the wallet-api tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass,
