@@ -428,14 +428,17 @@ export function createHostRequestHandler({
 			// the provider call. A revoke that arrives while the provider itself awaits (during the
 			// passkey ceremony) is not seen: the request has already started.
 			if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
-			// A batch is checked again too: its `from` must still be the account it will run with.
-			if (batch) checkBatch(runtime, params);
 			const account = assertNoSelfCall(runtime, method, params);
 			if (account) forwarded = pinSender(method, params, account);
 			// The provider gets the calls the user was shown, bound to the account they were
-			// checked against. Capabilities are not passed on: the optional ones are ignored.
-			if (batch && account) {
-				forwarded = pinBatch(batch, runtime.chainId, account);
+			// checked against before consent: the one the user reviewed them for and the
+			// sponsorship pre-flight asked about. Checked again here, so an account change while
+			// the user decided is refused (4100) even when the application gave no `from`, and the
+			// provider refuses it too if the account changes after this check.
+			// Capabilities are not passed on: the optional ones are ignored.
+			if (batch && checked) {
+				forwarded = pinBatch(batch, runtime.chainId, checked);
+				checkBatch(runtime, forwarded);
 			}
 		}
 		// The user's choice travels with this connect alone, as its params: no other request on the

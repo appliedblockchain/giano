@@ -989,6 +989,24 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			);
 		});
 
+		it("refuses after consent a batch with no sender when the account changed", async () => {
+			const OTHER: Address = "0x4444444444444444444444444444444444444444";
+			const { handler, requests, calls, context, setAccount } = harness();
+			const call = handler(
+				"wallet_sendCalls",
+				batch({ from: undefined }),
+				context,
+			);
+			await vi.waitFor(() => expect(requests.current).not.toBeNull());
+			// The calls were reviewed for ACCOUNT: they must not run from another account.
+			setAccount(OTHER);
+			pendingOf(requests).approve();
+			await expect(call).rejects.toMatchObject({ code: 4100 });
+			expect(calls.map((entry) => entry.method)).not.toContain(
+				"wallet_sendCalls",
+			);
+		});
+
 		it("refuses the batch when the origin is revoked during consent", async () => {
 			const { handler, requests, calls, context, grants } = harness();
 			const call = handler("wallet_sendCalls", batch(), context);
