@@ -91,6 +91,10 @@ data "aws_iam_policy_document" "sponsorship_signer_key_policy" {
     }
   }
 
+  # ECS gives the task role to every container in the task, not only to wallet-api. With
+  # Datadog on (stg and prd by default), the Datadog Agent and FireLens sidecars can also call
+  # kms:Sign. Their images, pinned by digest in modules/aws/ecs-service/variables.tf, are part
+  # of the signing trust boundary. Follow-up: sign in a task or service without sidecars.
   statement {
     sid       = "WalletApiSigns"
     actions   = ["kms:Sign", "kms:GetPublicKey"]
