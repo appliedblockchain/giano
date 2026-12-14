@@ -133,6 +133,29 @@ test("ROR well-known is served on the wallet origin", async ({ request }) => {
 	expect(Array.isArray(body.origins)).toBe(true);
 });
 
+// A location with an add_header of its own drops the server's headers unless they are merged
+// (`add_header_inherit merge` in services/wallet-web/docker/nginx.conf.template), so /config.json
+// and /assets/ are checked as well as the page and a client route.
+test("security headers are on every wallet response, including config and assets", async ({
+	request,
+}) => {
+	const index = await (await request.get(tenant.walletUrl)).text();
+	const asset = /\/assets\/[^"]+\.js/.exec(index)?.[0];
+	expect(asset).toBeDefined();
+
+	for (const path of ["/", "/config.json", asset as string, "/some/route"]) {
+		const response = await request.get(`${tenant.walletUrl}${path}`);
+		expect(response.ok(), path).toBeTruthy();
+		const headers = response.headers();
+		expect(headers["x-frame-options"], path).toBe("DENY");
+		expect(headers["content-security-policy"], path).toContain(
+			"frame-ancestors 'none'",
+		);
+		expect(headers["x-content-type-options"], path).toBe("nosniff");
+		expect(headers["referrer-policy"], path).toBe("no-referrer");
+	}
+});
+
 test("popup-blocked path yields a typed error", async ({ browser }) => {
 	const context = await browser.newContext();
 	const page = await context.newPage();
