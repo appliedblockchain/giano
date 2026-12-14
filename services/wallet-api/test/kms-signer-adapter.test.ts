@@ -76,6 +76,17 @@ describe("the KMS signer adapter", () => {
 		).toThrow(/key ARN/);
 	});
 
+	it("does not echo a refused key reference, which could be a private key", () => {
+		let message = "";
+		try {
+			createKmsSignerAdapter({ keyRef: KEY });
+		} catch (error) {
+			message = (error as Error).message;
+		}
+		expect(message).toMatch(/key ARN/);
+		expect(message).not.toContain(KEY.slice(2));
+	});
+
 	it("uses the key ARN as its key id and makes no call when built", () => {
 		const kms = fakeKms();
 		const adapter = createKmsSignerAdapter({
