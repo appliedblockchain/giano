@@ -1084,8 +1084,8 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			},
 		);
 
-		it.each([["lots"], [null], [{}], [1.5]])(
-			"refuses a value that is not a number (%j) before any consent screen",
+		it.each([["lots"], [null], [{}], [1.5], [-1], ["-1"]])(
+			"refuses a value that is not a non-negative number (%j) before any consent screen",
 			async (value) => {
 				const { handler, requests, calls, context } = harness();
 				await expect(
