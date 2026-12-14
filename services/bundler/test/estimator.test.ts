@@ -233,7 +233,7 @@ describe("estimate with stateOverride: false", () => {
 	});
 });
 
-describe("estimate on a default chain", () => {
+describe("estimate on a chain with default settings", () => {
 	it("simulates with an eth_call state override when stateOverride is not set", async () => {
 		const { client, calls } = chain({});
 		await expect(estimatorOn(client).estimate(op)).rejects.toThrow();

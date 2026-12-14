@@ -1,5 +1,14 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 9.1.0
+
+### Patch Changes
+
+- @appliedblockchain/giano-contracts@9.1.0
+- @appliedblockchain/giano-wallet-core@9.1.0
+- @appliedblockchain/giano-wallet-transport@9.1.0
+- @appliedblockchain/giano-tx-describe@9.1.0
+
 ## 9.0.1
 
 ### Patch Changes

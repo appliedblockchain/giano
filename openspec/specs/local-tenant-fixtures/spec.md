@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how a local stack (dev, e2e, loopback, Sepolia demo) gets its test tenants, given that `wallet-api` itself never creates a tenant.
+Defines how a Local Stack (dev, e2e, loopback, Sepolia demo) gets its Tenant fixtures, given that `wallet-api` itself never creates a tenant.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ Defines how a local stack (dev, e2e, loopback, Sepolia demo) gets its test tenan
 - **THEN** it starts, logs that no tenant is active, and `/healthz` answers
 
 ### Requirement: Local stacks create fixture tenants with a separate one-shot
-A local stack SHALL create its test tenants by running `node dist/tenant-fixtures.js` before `wallet-api` starts. It reads `TENANT_FIXTURES`, a JSON array of tenants that MAY pin `id` and carry plaintext `adminKeys`, and applies pending migrations first. It SHALL exit non-zero on any refused entry.
+A Local Stack SHALL create its Tenant fixtures by running `node dist/tenant-fixtures.js` before `wallet-api` starts. It reads `TENANT_FIXTURES`, a JSON array of tenants that MAY pin `id` and carry plaintext `adminKeys`, and applies pending migrations first. It SHALL exit non-zero on any refused entry.
 
 #### Scenario: Fresh database
 - **WHEN** the e2e stack comes up on an empty volume

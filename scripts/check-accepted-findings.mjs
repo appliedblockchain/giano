@@ -799,7 +799,7 @@ export function checkRepository(root, today) {
 			? readFileSync(resolve(root, file), "utf8")
 			: null;
 	// Without its config, Slither falls back to its defaults or to another config file, so the
-	// config must exist while the contracts package does.
+	// config must exist while giano-contracts does.
 	const slitherConfig = read(SLITHER_CONFIG);
 	if (slitherConfig !== null) errs.push(...checkSlitherConfig(slitherConfig));
 	else if (existsSync(resolve(root, dirname(CONTRACTS_SRC))))

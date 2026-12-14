@@ -45,15 +45,15 @@ No bytecode, compiler setting or constructor argument enters an address, so a ne
 toolchain never moves one.
 
 - **One canonical deployer per network class.** Every chain profile declares its class, `mainnet`
-  or `testnet` (`deploy/chains/*.json`); local chains (31337/31338/31339) are `local`. `deploy/config.ts`
+  or `testnet` (`deploy/chains/*.json`); devnet chains (31337/31338/31339) are `local`. `deploy/config.ts`
   names one deployer per class (`DEPLOYERS`). Every chain of a class gets the same **deterministic
-  addresses**, CREATE3 of the class deployer and the label, so all mainnets share one set and all
+  addresses**, CREATE3 of the Canonical Deployer and the label, so all mainnets share one set and all
   testnets another. The two keys are independent, so a compromised testnet key never touches
   mainnet. A class whose deployer is `null` (not chosen yet) can be planned but never signed for.
-- **The local deployer never changes.** Local chains impersonate a fixed placeholder (`0x…dEaD`)
+- **The local deployer never changes.** Devnet chains impersonate a fixed placeholder (`0x…dEaD`)
   with no key, so the devnet, the e2e state and CI do not move when a real deployer is set.
 - **Permissioned salt.** CreateX honours a salt whose first 20 bytes are the sender only from that
-  sender. Nobody else can occupy a deterministic address, and a key other than the class deployer
+  sender. Nobody else can occupy a deterministic address, and a key other than the Canonical Deployer
   lands on its own addresses, never on the class's.
 - **Per-chain overrides.** A profile can override single contracts (`addresses`: `walletImplementation`,
   `factory`, `paymasterImplementation`, `paymasterProxy`, `timelock`) when the contract already exists
@@ -113,16 +113,16 @@ shell's environment only; never write it to a file in the repository or to a cli
 - **Verifying a chain needs no key.** Without `DEPLOYER_PRIVATE_KEY`, `core`, `testing`,
   `test-token` and `private-test-token` check that every contract is already in place with a release's code, record it, and
   send nothing. A missing contract fails the run.
-- **Adopting a chain** needs the class's canonical deployer key. Each run prints, per contract, the
-  expected address, the address it will use and the code there.
+- **Chain Adoption** needs the class's Canonical Deployer. Each run prints, per contract, the
+  Deterministic Address, the address it will use and the code there.
 - **Mainnet deviations are gated.** On a mainnet, an override, another signing key or a contract
   recorded away from its deterministic address is a deviation. The wizard prints a warning that names
   each one and requires typing `deviate <profile>`. Non-interactive runs that sign, `core` included,
   refuse: nothing skips the typed confirmation. A run without a key only reports, and a deviation the
   record already lists as confirmed is reported but not confirmed again. `upgrade` refuses a key
-  other than the mainnet canonical deployer. Testnet deviations are reported and recorded, not gated.
+  other than the mainnet Canonical Deployer. Testnet deviations are reported and recorded, not gated.
 - **A deployer holds no role.** On a non-local chain the paymaster's `--role-admin` must be a timelock
-  or Safe: the signing key and the class deployers are refused, and so is an existing paymaster on
+  or Safe: the signing key and the Canonical Deployers are refused, and so is an existing paymaster on
   which one of them holds `ROLE_ADMIN`.
 - **Overrides are verified, not trusted.** An overridden paymaster proxy must point at the planned
   implementation, so overriding the proxy usually means overriding `paymasterImplementation` too.
@@ -137,7 +137,7 @@ pnpm deploy:cli core --rpc <url> --role-admin <timelock>           # no key: ver
 pnpm deploy:cli core --rpc <url> --network testnet --role-admin <timelock>   # a chain without a profile
 pnpm deploy:cli core --rpc <local url> --role-admin <0x…> --impersonate      # local chains
 pnpm deploy:cli p256 --rpc <url>                                   # P-256 verifier, where RIP-7212 is missing
-# With the class's deployer key in DEPLOYER_PRIVATE_KEY (this shell only):
+# With the class's Canonical Deployer in DEPLOYER_PRIVATE_KEY (this shell only):
 #   core --rpc <url> --chain <profile> --role-admin <timelock>     # a deviating mainnet: use deploy:guided
 #   testing --rpc <url> --holder <0x…> --owner <0x…>               # never on an R-29 chain
 #   test-token --rpc <url> --chain <profile> --holder <0x…>       # the test ERC-20 alone: served testnets
@@ -171,7 +171,7 @@ and no consumer needs it. Its ABI is in `generated.ts`.
   the RPC enforces private reads (Silent Data): on a public chain anyone can read the token's storage,
   so a "private" token would mislead. A production chain's profile (a mainnet, Base Sepolia or
   Sepolia) cannot set it.
-- On a local chain, always.
+- On a devnet, always.
 
 `private-test-token` deploys that token alone, without `PrivateERC20` and `PermissivePaymaster`. Use it
 on a remote Silent Data chain that the platform serves, where the permissive paymaster must not go. It
@@ -205,7 +205,7 @@ production), or sends it with `--execute` from `UPGRADER_PRIVATE_KEY`. Upgrades 
 replacement proxy would strand its tenant balances and funding address. No initializer runs.
 
 Every run writes `deployments/<chainId>.json`: the network class, the signer and, per contract, its
-address, expected address, whether it is deterministic, release, code hash, fingerprint and
+address, Deterministic Address (`expected`), whether it is deterministic, release, code hash, fingerprint and
 transaction, plus every deviation. **Commit it** for every chain except the local ones;
 `pnpm gen:addresses` builds `addresses.ts` from these records and fails if a recorded fingerprint
 matches no release of that contract (for the private test token: its fixture artifact). Per-chain extras the CLI does not deploy (e.g. a non-default
@@ -220,9 +220,9 @@ so a chain at non-deterministic addresses is verified where it is; see
 `SELF_HOSTED=true` passes `--self-hosted`: a self-hosted install's own `DEPLOYER_PRIVATE_KEY` deploys
 the contracts for the one chain it serves, at that key's own addresses, also on a mainnet
 ([the mainnet guard](../../deploy/contracts/README.md#the-mainnet-guard)). Without `DEPLOYER_PRIVATE_KEY` it only verifies, which is how the
-Helm pre-install Job runs in a client's cluster. Never give it a canonical deployer key there.
+Helm pre-install Job runs in a client's cluster. Never give it a Canonical Deployer there.
 The image's `giano-addresses.<chainId>.json` lists the private test token only on a chain that gets
-it (a local chain, or a profile that opts in, with `DEPLOY_TESTING=true`).
+it (a devnet, or a profile that opts in, with `DEPLOY_TESTING=true`).
 
 ### Local chains
 
@@ -232,11 +232,11 @@ pnpm local:deploy      # CreateX, EntryPoint, P-256 verifier, every core contrac
 ```
 
 `local:deploy` impersonates the fixed local deployer, so it needs no key. It also deploys the private
-test token `GianoTestPrivateErc20` from its fixture artifact on every run. On a local chain the CLI
+test token `GianoTestPrivateErc20` from its fixture artifact on every run. On a devnet the CLI
 also takes `--release dev` (the working tree, unreleased), `--impersonate`, `install-createx` and
 `install-entrypoint`. The e2e devnet state is built the same way (`e2e/devnet/generate-state.mjs`).
 
-## Paymaster signer verification and upgrades
+## Sponsorship Signer verification and upgrades
 
 Paymaster sponsorship authorisations support ECDSA signatures only; ERC-1271 contract signers
 are not supported. Validation recovers the signing address and checks it against the signer

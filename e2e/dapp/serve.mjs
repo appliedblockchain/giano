@@ -1,4 +1,4 @@
-// Minimal dApp fixture server: bundles the THIN SDK only (acceptance: the dApp bundle
+// Minimal dApp Fixture server: bundles the connector only (acceptance: the dApp bundle
 // carries zero WebAuthn/credential/bundler code) and serves a page exercising it.
 
 import * as fs from "node:fs";

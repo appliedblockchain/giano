@@ -64,7 +64,7 @@ from the deployer so that separation is exercised rather than assumed.
 
 ### Platform admins
 
-Who may sign in to the paymaster console's Platform area is a row in wallet-api's `platform_admins`
+Who may sign in to paymaster-admin's Platform area is a row in wallet-api's `platform_admins`
 table, not a compose variable. The first rows come from the environment map in
 `services/wallet-api/src/environments.ts` (selected by `GIANO_ENVIRONMENT`), which the `init`
 service writes **only into an empty table** — so a changed map takes effect after `down -v`, and
@@ -99,7 +99,7 @@ state is regenerated.
 | `PermissivePaymaster` (test only) | `0xE1deC1e97c1e4F4de427AFB0a5Fdbf26D3b1CcF1` |
 | Test ERC-20 | `0xDfA831C33beC58fBB52e5309bdD773deb24CB6C7` |
 
-The **proxy** address is what tenants fund and what the admin console and `USEROP_ALLOWED_PAYMASTERS`
+The **proxy** address is what tenants fund and what paymaster-admin and `USEROP_ALLOWED_PAYMASTERS`
 point at. The implementation address changes on every upgrade; the proxy must not.
 
 The factory, implementation and paymaster proxy sit at the local class's deterministic addresses
@@ -140,7 +140,7 @@ untestable. `giano-doctor chain` reports the timelocked roles on a key there as 
 docs/PAYMASTER-TIMELOCK-RUNBOOK.md covers the production topology.
 
 `DEFAULT_ADMIN_ROLE` being empty is asserted by the contract tests, by `giano-doctor`, and by the
-admin console's health check. A holder would be a superuser by another name.
+paymaster-admin's Health check. A holder would be a superuser by another name.
 
 ---
 
@@ -180,7 +180,7 @@ authenticator, so no credential is ever stored in the repository. There is no pa
 | http://app-byo.localhost | 4401 | same fixture, tenant `byo` |
 | http://wallet.localhost | 8081 | `wallet-web` container |
 | http://wallet-byo.localhost | 8082 | BYO wallet fixture |
-| http://paymaster.localhost | 8083 | paymaster admin console |
+| http://paymaster.localhost | 8083 | paymaster-admin |
 | http://api.localhost | 8080 | `wallet-api` |
 | http://rpc.localhost | 8545 | anvil |
 | http://bundler.localhost | 4337 | giano-bundler |

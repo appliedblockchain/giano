@@ -2,7 +2,7 @@
 
 ## Purpose
 Giano contract addresses are resolved per chain, never assumed to match across chains. Each chain's addresses come
-from its verified deployment record and its overrides, and every consumer (the contracts package, wallet-api and
+from its verified deployment record and its overrides, and every consumer (giano-contracts, wallet-api and
 `giano-doctor`) verifies the code at those addresses against the release's code fingerprints, wherever the contracts
 sit.
 
@@ -23,7 +23,7 @@ published addresses and are not affected.
 - **THEN** it gets an error that names the chain and lists the registered chains
 
 ### Requirement: No fixed Giano contract address is published
-The published contracts package SHALL NOT export a fixed address for any Giano-deployed contract: the wallet
+The published giano-contracts package SHALL NOT export a fixed address for any Giano-deployed contract: the wallet
 implementation, factory, paymaster implementation, paymaster proxy, timelock or test fixtures. It SHALL export the
 per-chain registry and its accessor instead.
 

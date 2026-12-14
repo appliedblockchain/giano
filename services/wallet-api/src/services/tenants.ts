@@ -114,7 +114,7 @@ const tenantPolicyPerChainSchema = z
 	})
 	.strict();
 
-/** Partial per-tenant overrides of the deployment-wide userop policy defaults. */
+/** Partial per-tenant overrides of the deployment-wide Relay Policy defaults. */
 export const tenantPolicySchema = tenantPolicyBaseSchema
 	.extend({
 		// zod 4 drops a key schema's message from the issue callers read.
@@ -353,7 +353,7 @@ export const tenantCreateSchema = tenantFieldsSchema
 
 export type TenantCreate = z.infer<typeof tenantCreateSchema>;
 
-/** Never changeable through the API (H-f): passkeys and the paymaster balance key on them. */
+/** Never changeable through the API (H-f): passkeys and the Tenant Balance key on them. */
 export const IMMUTABLE_TENANT_FIELDS = [
 	"slug",
 	"id",

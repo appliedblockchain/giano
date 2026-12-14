@@ -60,7 +60,7 @@ export const ROUTES = [
 		name: "app",
 		port: 4400,
 		kind: "fixture",
-		what: "tenant stock's demo dApp (thin SDK only)",
+		what: "tenant stock's demo dApp (connector only)",
 	},
 	{
 		name: "app-byo",
@@ -99,7 +99,7 @@ export const ROUTES = [
 		name: "paymaster",
 		port: 8083,
 		kind: "compose",
-		what: "paymaster admin console (read-only without a wallet)",
+		what: "paymaster-admin (read-only without a wallet)",
 	},
 	{
 		name: "api",
@@ -190,7 +190,7 @@ export const ORIGINS = {
 /**
  * The dApps each tenant allows to connect: its fixture dApp and its reference demo. wallet-api's
  * TENANT_FIXTURES in deploy/docker-compose.e2e.yml carries the same lists, as allowedDappOrigins and
- * corsOrigins, and tenant-fixtures.test.mjs keeps the two in step. The BYO wallet fixture takes
+ * corsOrigins, and tenant-fixtures.test.mjs keeps the two in step. wallet-byo takes
  * byo's list from here.
  */
 export const DAPP_ORIGINS = {

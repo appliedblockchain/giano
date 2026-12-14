@@ -60,7 +60,7 @@ contract DeploymentTest is PaymasterTestBase {
     }
 
     /// @dev The salt is permissioned: CreateX treats it as an ordinary salt when anyone but the
-    ///      deployer sends it, so nobody else can occupy a canonical address on a chain we have not
+    ///      deployer sends it, so nobody else can occupy a Deterministic Address on a chain we have not
     ///      adopted yet.
     function test_onlyTheCanonicalDeployerCanUseItsSalts() public {
         string memory label = 'giano.paymaster.proxy.squat-test';
@@ -73,7 +73,7 @@ contract DeploymentTest is PaymasterTestBase {
             abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), outsider, 0, 0, 0)),
             ICreateX.Values(0, 0)
         );
-        assertTrue(squatted != canonical, 'an outsider landed on the canonical address');
+        assertTrue(squatted != canonical, 'an outsider landed on the Deterministic Address');
         assertEq(canonical.code.length, 0);
     }
 

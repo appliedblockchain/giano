@@ -8,7 +8,7 @@ import {
 } from "./setup.js";
 
 /**
- * The ceremony rate limit is keyed on tenant + request.ip. Behind the ALB or the wallet UI's nginx,
+ * The ceremony rate limit is keyed on tenant + request.ip. Behind the ALB or wallet-web's nginx,
  * request.ip is the client only when TRUST_PROXY names those proxies; otherwise every user shares
  * the proxy's address and one client can exhaust the limit for the whole tenant.
  */

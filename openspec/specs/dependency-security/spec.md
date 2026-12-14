@@ -126,7 +126,7 @@ generated ABIs, local devnet state and every document naming an affected address
 deterministic deployment. A live upgradeable proxy SHALL keep its address and be upgraded in place.
 
 #### Scenario: Determinism check after the bump
-- **WHEN** the contracts are recompiled with the canonical compiler settings and redeployed on a fresh local chain
+- **WHEN** the contracts are recompiled with the canonical compiler settings and redeployed on a fresh anvil chain
 - **THEN** every deployed CREATE2 address matches its committed canonical constant and every committed chain's
   registry entry
 

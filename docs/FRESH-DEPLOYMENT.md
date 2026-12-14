@@ -1,7 +1,7 @@
 # Fresh deployment guide
 
 This guide deploys Giano from nothing: the contracts on one or more chains, and an environment (wallet-api,
-wallet-web, the bundler, the operator console and the reference dApps) that serves them. It is the order the
+wallet-web, the bundler, paymaster-admin and the reference dApps) that serves them. It is the order the
 testnet v3 rollout followed, as a checklist to repeat on another chain or in another environment.
 
 What it does not cover:
@@ -33,7 +33,7 @@ The deeper references, used throughout:
 | 5 | Deploy the core contracts, on each chain | developers | each chain |
 | 6 | Publish the records and release the packages | developers | PR, npm |
 | 7 | Bring up the environment | DevOps | AWS, 1Password |
-| 8 | Create the tenants | platform admin | operator console |
+| 8 | Create the tenants | Platform Admin | paymaster-admin |
 | 9 | Provision, hand off, verify, on each chain | developers | each chain |
 | 10 | Install the sponsorship rules | developers | wallet-api admin API |
 | 11 | Readiness | developers | metrics, console |
@@ -133,7 +133,7 @@ Fund only from accounts that belong to this project.
 
 ## 5. Deploy the core contracts, on each chain
 
-With the canonical deployer key loaded into the shell as `CANONICAL_DEPLOYER_PRIVATE_KEY`:
+With the Canonical Deployer loaded into the shell as `CANONICAL_DEPLOYER_PRIVATE_KEY`:
 
 ```sh
 pnpm contracts:deploy --chain <chain> --env-file "$PWD/deploy/contracts/<chain>.local.env"
@@ -229,7 +229,7 @@ them, the reference dApps' `/config.js` carry the chains (and `defaultToken` on 
 
 ## 8. Create the tenants
 
-The operator console is at `https://<paymaster host>`. Sign in with a wallet whose address is one of the
+paymaster-admin is at `https://<paymaster host>`. Sign in with a wallet whose address is one of the
 environment's bootstrap admins (Sign-In with Ethereum; no transaction). If the wallet refuses to sign, disconnect
 the site in the wallet and connect again. A signed-in admin can add more admins in **Platform → Admins**.
 

@@ -42,15 +42,15 @@ http://giano.localhost {
 		<!doctype html>
 		<title>Giano — local stack</title>
 		<body style="font: 15px/1.6 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem">
-		<h1>Giano — local stack</h1>
-		<p>Two tenants on one backend. They differ in <em>who wrote the wallet UI</em>, and are
+		<h1>Giano — Local Stack</h1>
+		<p>Two tenants on one backend. They differ in <em>who wrote the Wallet Origin app</em>, and are
 		indistinguishable to <code>wallet-api</code> — which is the point.</p>
-		<h2>Tenant <code>stock</code> — Giano's stock wallet UI</h2>
+		<h2>Tenant <code>stock</code> — Giano's Stock Wallet</h2>
 		<ul>
 		<li><a href="http://stock.giano.localhost">stock.giano.localhost</a> — the demo dApp</li>
 		<li><a href="http://wallet.stock.giano.localhost">wallet.stock.giano.localhost</a> — its wallet origin, and its RP ID</li>
 		</ul>
-		<h2>Tenant <code>byo</code> — a wallet UI the tenant wrote itself</h2>
+		<h2>Tenant <code>byo</code> — a BYO Wallet, which the tenant wrote itself</h2>
 		<ul>
 		<li><a href="http://byo.giano.localhost">byo.giano.localhost</a> — the same dApp image, pinned to the other wallet</li>
 		<li><a href="http://wallet.byo.giano.localhost">wallet.byo.giano.localhost</a> — its wallet origin, and its RP ID</li>
@@ -58,8 +58,8 @@ http://giano.localhost {
 		<h2>Shared infrastructure — never a relying party</h2>
 		<ul>
 		<li><a href="http://api.giano.localhost/healthz">api.giano.localhost</a> — wallet-api (<a href="http://api.giano.localhost/readyz">/readyz</a>)</li>
-		<li><a href="http://paymaster.giano.localhost">paymaster.giano.localhost</a> — the paymaster console</li>
-		<li><a href="http://wallet.giano.localhost">wallet.giano.localhost</a> — the shared wallet UI host. No tenant is bound to it, so
+		<li><a href="http://paymaster.giano.localhost">paymaster.giano.localhost</a> — paymaster-admin</li>
+		<li><a href="http://wallet.giano.localhost">wallet.giano.localhost</a> — the shared Stock Wallet host. No tenant is bound to it, so
 		<a href="http://wallet.giano.localhost/.well-known/webauthn">/.well-known/webauthn</a> must 404 here.</li>
 		<li>rpc.giano.localhost, rpc-b.giano.localhost — Devnet A and Devnet B, two anvil nodes (31337, 31338)</li>
 		<li>rpc-sd.giano.localhost — Devnet SD (31339): Silent Data's gateway in front of an anvil node. It refuses
@@ -78,7 +78,7 @@ http://paymaster.giano.localhost {
 	reverse_proxy paymaster-admin:8080
 }
 
-# ── Tenant `stock` — the stock wallet UI, reached by two names ─────────────────────────────
+# ── Tenant `stock` — the Stock Wallet, reached by two names ────────────────────────────────
 # `wallet.giano.localhost` stands in for Giano's own serving hostname: the CNAME target that
 # every stock-UI tenant points at, and NEVER a relying party. It is here so the thing runbook
 # step 10 checks is checkable locally — it must return 404 on /.well-known/webauthn, because

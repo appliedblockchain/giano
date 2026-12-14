@@ -64,7 +64,7 @@ and are the two that changed a position this document had already taken.
 | # | Decision | Consequence in this document |
 |---|---|---|
 | S1 | **The service is new routes on `wallet-api`**, not a fifth service — with the signer behind a narrow interface so the key can leave the process without touching the API or the ledger | §5 adds routes to the existing app; §9 defines `SponsorshipSigner`; no new image, no new per-tenant edge route |
-| S2 | **Sponsorship config lives in its own table**, written only through the tenant's existing admin key. No tenant-row write — platform admin or fixture — touches it | §6.4 — R-08 self-service that no platform admin edit or restart can revert |
+| S2 | **Sponsorship Rules live in their own table**, written only through the tenant's existing admin key. No tenant-row write — platform admin or fixture — touches it | §6.4 — R-08 self-service that no platform admin edit or restart can revert |
 | S3 | **An AWS HSM key from day one, through [`evm-hsm-signer`](https://github.com/appliedblockchain/evm-hsm-signer)**; a local-key implementation of the same interface serves development *and testnet*, and is refused for a production deployment | §9 — the key that authorises spending customer funds never sits in an env var where the funds are real. Requirements D16 / R-66 |
 | S4 | **UUPS proxy; `UPGRADER_ROLE` and a single `ROLE_ADMIN` both held by an OZ `TimelockController` whose proposers are a Safe; `DEFAULT_ADMIN_ROLE` never granted** | §4.3 — R-46 and R-51 become on-chain properties rather than process promises |
 | S5 | **The pre-approval refusal (R-15) is implemented by calling the rules engine from the wallet's review screen** — `pm_getPaymasterStubData` doubles as the read-only pre-flight | §5.2, §10.3. This settles requirements [Q7](./PAYMASTER-REQUIREMENTS.md#7-open-questions) in the affirmative for the wallet's own UI, without a second rules implementation |
@@ -109,7 +109,7 @@ rather than renumbered, because other sections cite it. Each is marked where it 
 | Ledger | `wallet-api/src/services/sponsorship-ledger.ts` + migration | new | Balances, reservations, decisions, settlements, deficits |
 | Watcher | `wallet-api/src/services/paymaster-watcher.ts` | new job | Ingests paymaster events, settles reservations, reconciles, exports invariant metrics |
 | Signer | `wallet-api/src/services/sponsorship-signer.ts` | new | `SponsorshipSigner` interface; HSM (`evm-hsm-signer`) and local implementations |
-| Admin config API | `wallet-api/src/routes/admin.ts` | changed | Tenant-scoped read/write of sponsorship config |
+| Admin config API | `wallet-api/src/routes/admin.ts` | changed | Tenant-scoped read/write of Sponsorship Rules |
 | ERC-7677 client | `wallet-core/src/paymaster/` | new | viem-shaped `getPaymasterStubData` / `getPaymasterData` against the service, with typed errors |
 | Wallet review gate | `wallet-web/src/views/ReviewTransaction.tsx`, `wallet.ts`, `config.ts` | changed | Pre-approval sponsorship check, refusal rendering, console logging |
 | Registry & deploy | `packages/contracts/{deploy,releases,deployments,addresses.ts,scripts}` | changed | Deterministic deploy, registry entry, `giano-doctor` checks |
@@ -511,7 +511,7 @@ The sponsorship service's default for an omitted limit is the same 100,000.
 
 Unchanged from the rest of the stack: Foundry, solc 0.8.28, optimizer 200, `viaIR`, EVM `cancun`
 (`packages/contracts/foundry.toml`; the paymaster's in-flight reservation uses transient storage). The paymaster is deployed from a committed release
-(`releases/<vN>`) by the contracts package's deploy CLI (`deploy/cli.ts`, `core` command), with
+(`releases/<vN>`) by giano-contracts' deploy CLI (`deploy/cli.ts`, `core` command), with
 CREATE3 through CreateX; the testing contracts go through a separate `testing` command that refuses
 production chain ids.
 
@@ -623,7 +623,7 @@ in every consumer's types (§12). `scripts/generate-addresses.ts` and every read
 `determinism.yml` covers the paymaster with the rest of the core contracts: every release must
 reproduce from its committed solc input, `release-fingerprints.ts` (`pnpm gen:releases`) must not
 drift, `pnpm check:determinism` must land the proxy and implementation at their CREATE3 addresses
-with release code for the local deployer and every configured class deployer, and the deploy CLI
+with release code for the local deployer and every configured Canonical Deployer, and the deploy CLI
 must deploy them at their deterministic addresses idempotently. `scripts/generate-addresses.ts`
 refuses a deployment record whose recorded paymaster fingerprint matches no release.
 
@@ -717,7 +717,7 @@ its copy off `reason`, never off the message.
 | `no-sponsorship-config` | -32002 | No config, empty, or unparseable — deny by default (R-02, R-10) | no |
 | `contract-not-allowed` | -32003 | Target not on the allowlist | no |
 | `function-not-allowed` | -32004 | Target allowed, selector not | no |
-| `wallet-management-not-sponsored` | -32005 | Self-call, and this tenant has explicitly opted out of wallet-management sponsorship (R-65). **Not** reachable by a tenant merely leaving something out of its allowlist — wallet management is sponsored by default (R-05) | no |
+| `wallet-management-not-sponsored` | -32005 | Self-call, and this tenant has explicitly opted out of sponsorship of Wallet Management operations (R-65). **Not** reachable by a tenant merely leaving something out of its allowlist — wallet management is sponsored by default (R-05) | no |
 | `cost-exceeds-cap` | -32006 | Above the tenant's per-transaction cap (R-04) | no |
 | `insufficient-balance` | -32007 | `balance − reserved` cannot cover it (R-16) | after funding |
 | `tenant-in-deficit` | -32008 | Ledger deficit outstanding (O7) | after funding |
@@ -752,7 +752,7 @@ under the same admin key:
 | Method | Returns |
 |---|---|
 | `GET /v1/admin/sponsorship/balance` | On-chain balance, outstanding reservations, available, deficit, the block the balance was read at, and the paymaster address to fund |
-| `GET /v1/admin/sponsorship/spend` | Paginated settlements: userop hash, timestamp, gas, fee, overhead, total, success — the R-43 breakdown, each row traceable to a `Sponsored` event |
+| `GET /v1/admin/sponsorship/spend` | Paginated settlements: User Operation hash, timestamp, gas, fee, overhead, total, success — the R-43 breakdown, each row traceable to a `Sponsored` event |
 | `GET /v1/admin/sponsorship/decisions` | Paginated decisions including refusals, with rule-by-rule results |
 
 Every figure is derived from chain events, and the response carries the block height it was computed
@@ -923,7 +923,7 @@ API a tenant uses (§12.2).
 ### 6.5 Decision records
 
 Every evaluation writes one row: tenant, user, session, method (`stub` / `data` / future preflight),
-sender, userop hash where known, the full rule results, the outcome, the pinned fee, the reserved
+sender, User Operation hash where known, the full rule results, the outcome, the pinned fee, the reserved
 amount and the reservation id. This is R-06's audit trail, and it is also what makes the
 "unusual spike in refusals for one tenant" alert (R-25) computable.
 
@@ -1402,7 +1402,7 @@ evaluation (S5) stays exactly as specified — it is what makes R-15 true — an
 dApp-facing surface would risk the second rules implementation Q7 warned about for a benefit the
 specific-reason copy already delivers.
 
-### 10.4 Bring-your-own-UI tenants and the dApp SDK
+### 10.4 BYO Wallet tenants and the connector
 
 A BYO tenant needs no new plumbing: `/api` already proxies to `wallet-api`, so
 `/api/v1/paymaster` is reachable through the same route, and `Origin` forwarding — already
@@ -1482,7 +1482,7 @@ no credential (R-61), and is refused for a production class (§9.1).
 
 **Sponsorship configuration through the real write path.** A one-shot `sponsorship-provisioner`
 step in the compose profile (and the equivalent step in the e2e setup script) waits for
-`/readyz`, then `PUT`s each demo tenant's sponsorship config through
+`/readyz`, then `PUT`s each Demo Tenant's Sponsorship Rules through
 `/v1/admin/sponsorship` using the fixed admin key that tenant's fixture gives it (the stack's
 `init` service, [`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md) §9). It uses the
 same endpoint a tenant would, so there is no dev-only seeding mechanism to disable in production and
@@ -1671,7 +1671,7 @@ belongs in the runbook after every deploy, every implementation upgrade and ever
 | R-35 | §3.6 clamp order · §3.7 `SponsorshipDeficit` · §7.5 |
 | R-36 | §5.6 balance, spend and decision reads |
 | R-37 | §3.6 charge composition · §3.2 `treasury` |
-| R-38 | §3.3 `FEE_ADMIN_ROLE` · §6.3 · §5.5 (absent from tenant API) |
+| R-38 | §3.3 `FEE_ADMIN_ROLE` · §6.3 · §5.5 (absent from the Admin API) |
 | R-39 | §3.5 `feeWei` in `paymasterData` and in the signed payload |
 | R-40 | §3.6 (both post-op modes) |
 | R-41 | §3.6 `overheadWei` (leaves the ledger, not credited) · §3.2 tunables (O2) |

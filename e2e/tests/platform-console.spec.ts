@@ -28,7 +28,7 @@ async function nextRefresh(page: Page) {
  * answered by the node.
  */
 
-test.describe("admin console", () => {
+test.describe("paymaster-admin", () => {
 	test.beforeEach(async ({ page }) => {
 		await installWallet(page, { known: [CHAINS.a.chainId] });
 		await openConsole(page);
@@ -42,7 +42,7 @@ test.describe("admin console", () => {
 		await tab(page, /Tenants/).click();
 	});
 
-	test("the registry shows the fixture tenants joined to the paymaster roster", async ({
+	test("the registry shows the Tenant fixtures joined to the paymaster roster", async ({
 		page,
 	}) => {
 		for (const slug of ["stock", "byo"]) {

@@ -58,7 +58,7 @@ without opening a popup, reflect `accountsChanged`, `connect`, `chainChanged` an
 #### Scenario: Connect from a gesture
 - **WHEN** the user clicks Connect on the selected chain
 - **THEN** the wallet popup opens, and on success the granted account and granted chain are shown and a ledger entry
-  records the accounts returned and the supported chain ids advertised
+  records the accounts returned and the Served Chain ids advertised
 
 #### Scenario: Session resume
 - **WHEN** the page reloads with a cached session for the selected chain
@@ -92,7 +92,7 @@ chain id and RPC URL to connect to a chain not in configuration.
 
 #### Scenario: Unserved chain refused
 - **WHEN** the user connects with a chain id the wallet origin does not serve
-- **THEN** the ledger shows error code 4902, the requested chain id and the wallet's supported chain ids, and no
+- **THEN** the ledger shows error code 4902, the requested chain id and the wallet's Served Chain ids, and no
   passkey prompt occurred
 
 #### Scenario: Served but unavailable chain

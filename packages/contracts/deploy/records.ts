@@ -57,7 +57,7 @@ export type DeployedContract = {
 	 * immutables masked. Absent only for `dev` builds on local chains, which match no release.
 	 */
 	fingerprint?: Hex;
-	/** CREATE3(the class deployer, label); null when the class deployer was not configured. */
+	/** CREATE3(the Canonical Deployer, label); null when the Canonical Deployer was not configured. */
 	expected?: Address | null;
 	/** True when `address` is `expected`: the contract sits where every chain of the class has it. */
 	deterministic?: boolean;

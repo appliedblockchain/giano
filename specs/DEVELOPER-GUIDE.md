@@ -11,9 +11,9 @@ Postgres, one bundler, one chain) serves one or many client projects. Every tena
 refuses to surrender one tenant's passkeys to another's origin. A tenant's origin may serve
 Giano's stock wallet-web UI **or a UI the tenant built itself** ("bring your own UI" — same
 architecture, only the SPA's authorship differs; see
-[§5.5b](#55b-bring-your-own-wallet-ui-per-tenant)). Whether you run a single-tenant stack for
+[§5.5b](#55b-byo-wallet-per-tenant)). Whether you run a single-tenant stack for
 your own project or one instance for many clients, the deployment shape is identical — the
-tenants are just rows, written by Giano's platform admins at runtime in the paymaster console's Platform
+tenants are just rows, written by Giano's platform admins at runtime in paymaster-admin's Platform
 area ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md)). A dApp integrates only the thin
 `@appliedblockchain/giano-connector` SDK plus its tenant's wallet URL; all wallet trust
 (passkeys, signing, consent, bundler) lives on the wallet origin.
@@ -25,7 +25,7 @@ area ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md)). A dApp integrates
 - [1. How Giano fits together](#1-how-giano-fits-together)
 - [2. Dependency inventory — software, keys/secrets, infrastructure](#2-dependency-inventory)
 - [3. Part A — Run the whole thing locally in 5 minutes](#3-part-a--run-the-whole-thing-locally-in-5-minutes)
-- [4. Part B — Integrate your dApp (the thin SDK)](#4-part-b--integrate-your-dapp-the-thin-sdk)
+- [4. Part B — Integrate your dApp (the connector)](#4-part-b--integrate-your-dapp-the-connector)
 - [5. Part C — Stand up the wallet stack on a new chain](#5-part-c--stand-up-the-wallet-stack-on-a-new-chain)
 - [6. Part D — Verify & operate (`giano-doctor`)](#6-part-d--verify--operate-giano-doctor)
 - [7. Part E — Production checklist](#7-part-e--production-checklist)
@@ -40,7 +40,7 @@ An integration has **two halves**:
 
 1. **Your dApp** (`app.yourapp.com`) — depends only on `@appliedblockchain/giano-connector` and a
    wallet URL. Its bundle contains **no** WebAuthn, credential, signing, or bundler code.
-2. **The wallet origin** (`wallet.yourapp.com`) — the tenant-owned origin serving a wallet UI
+2. **The wallet origin** (`wallet.yourapp.com`) — the tenant-owned origin serving a Wallet Origin app
    (Giano's stock wallet-web, or one you built), fronting the shared backend: wallet-api
    (+ Postgres) and an ERC-4337 bundler, all pointed at an EVM chain where the Giano contracts
    are deployed.
@@ -57,7 +57,7 @@ An integration has **two halves**:
                                                                  ▼                       ▼
                                                         wallet-api + Postgres     ERC-4337 bundler (giano-bundler)
                                                         WebAuthn, sessions,        signs+pays bundles
-                                                        policied userop relay              │
+                                                        Relay + Relay Policy               │
                                                                  └──────────┬──────────────┘
                                                                             ▼
                                                               EVM chain: EntryPoint v0.9 →
@@ -86,14 +86,14 @@ isolated per tenant, and cross-tenant use is both structurally impossible at the
   at deterministic CREATE3 addresses (a function of the network class's canonical deployer and fixed
   labels) — the same address on every chain of a class (all testnets, or all mainnets; the two
   classes have different deployers, so a passkey's testnet and mainnet addresses differ).
-- **Transactions → UserOps.** The SDK repackages `eth_sendTransaction` into an ERC-4337 UserOp
+- **Transactions → User Operations.** The Wallet Origin repackages `eth_sendTransaction` into an ERC-4337 User Operation
   (EntryPoint v0.9). Gas is sponsorable by a paymaster.
 - **Works on any EVM chain.** P-256 signatures verify via the **RIP-7212 precompile** where present
   (cheap), falling back to an **in-contract FreshCryptoLib verifier** where it isn't. (Don't assume
   which — [`giano-doctor`](#6-part-d--verify--operate-giano-doctor) probes it live.)
 
 > **Legacy note.** Giano 0.x ran an *embedded* model where your dApp origin *was* the wallet. That
-> surface has been removed — the connector ships only the thin SDK described here. See
+> surface has been removed — the connector ships only the provider described here. See
 > `packages/connector/README.md` if you are migrating a 0.x integration.
 
 ---
@@ -110,7 +110,7 @@ Everything you must provide, made explicit. "Required" means the minimal working
 | **pnpm** (`corepack enable`) | the monorepo (workspaces, `-r` builds) | version pinned in root `package.json`. |
 | **Docker** (+ Compose) | the local stacks, wallet-api tests, E2E | not required if you consume only published images + npm packages. Also what holds port 80 for the E2E demo's addresses, so that nothing has to run as root. |
 | **Foundry** + git submodules (`pnpm git:init`) | compiling contracts / `forge test` / deploying to a new chain | **not** needed to consume the published `giano-contracts` package. |
-| **viem** `^2.31` | the dApp SDK (required peer) | the connector's only hard peer dependency. |
+| **viem** `^2.31` | the connector (required peer) | the connector's only hard peer dependency. |
 | **wagmi** `^2.15`, **@rainbow-me/rainbowkit** `^2.2` | *optional* — only for `createGianoConnector` / `giano()` | omit if you use the raw EIP-1193 provider. |
 | A **GitHub Packages** token | installing the `@appliedblockchain/*` npm packages | see below — they are published to GitHub Packages, not npmjs. |
 
@@ -152,8 +152,8 @@ a request.
 
 | Service | Image / tech | Port | Required? |
 | --- | --- | --- | --- |
-| **Postgres 17** | `postgres:17-alpine` or managed | 5432 | **yes** — wallet-api state (users, credentials, sessions, challenges, userop log, ROR origins) |
-| **wallet-api** | `ghcr.io/appliedblockchain/giano-wallet-api` (Fastify) | 8080 | **yes** — multi-tenant: WebAuthn ceremonies, sessions, policied userop relay for every tenant |
+| **Postgres 17** | `postgres:17-alpine` or managed | 5432 | **yes** — wallet-api state (users, credentials, sessions, challenges, User Operation log, Related Origins) |
+| **wallet-api** | `ghcr.io/appliedblockchain/giano-wallet-api` (Fastify) | 8080 | **yes** — multi-tenant: WebAuthn ceremonies, sessions, the Relay for every tenant |
 | **wallet-web** | `ghcr.io/appliedblockchain/giano-wallet-web` (nginx + React) | 8080 | the passkey popup origin. Every tenant needs its own TLS host (= that tenant's irreversible RP ID), but **not** its own container: one per tenant, or one shared instance every tenant `CNAME`s to — see [§5.5a](#55a-two-topologies-per-tenant-container-or-shared-ui). Tenants bringing their own UI deploy their own SPA instead (reference: `e2e/wallet-byo/`) |
 | **ERC-4337 bundler** | `ghcr.io/appliedblockchain/giano-bundler` (in-house, `services/bundler`) | 4337 | **yes** — needs a funded executor EOA; any ERC-4337 bundler works |
 | **EVM RPC** | public or your own node | — | **yes** — must support `eth_call` state overrides (the bundler never calls `debug_traceCall`), unless the chain sets `bundler.stateOverride: false` |
@@ -165,8 +165,8 @@ a request.
 
 The E2E compose stack boots the **entire system** with contracts pre-baked into an instant-boot
 anvil devnet — nothing to deploy by hand. Its `init` one-shot (`node dist/init.js`) creates **two tenants** against the one shared
-backend, so it doubles as a working multi-tenancy demo: tenant `stock` serves Giano's stock
-wallet-web UI, tenant `byo` serves an independently built ("bring your own") wallet UI.
+backend, so it doubles as a working multi-tenancy demo: tenant `stock` serves the Stock
+Wallet, wallet-web, and tenant `byo` serves a BYO Wallet, wallet-byo.
 
 ```sh
 pnpm install
@@ -207,7 +207,7 @@ relay-to-proxy chain, the `portless:*` scripts, how to add or rename a name (and
 | --- | --- | --- |
 | devnet (anvil) | http://rpc.localhost | chain 31337, contracts pre-deployed |
 | bundler (giano-bundler) | http://bundler.localhost | EntryPoint v0.9 |
-| wallet-web (tenant `stock`) | http://wallet.localhost | Giano's stock wallet UI (open directly for the Settings view) |
+| wallet-web (tenant `stock`) | http://wallet.localhost | the Stock Wallet (open directly for the Settings view) |
 | wallet-api | http://api.localhost | shared multi-tenant backend (also reached via each wallet origin's `/api` proxy) |
 
 `*.localhost` resolves to `127.0.0.1` automatically. Run the sample thin-SDK dApp against
@@ -220,8 +220,8 @@ pnpm --filter @appliedblockchain/giano-e2e dapp        # http://app.localhost
 Open **http://app.localhost**, create a passkey wallet, connect, and send a sponsored
 transaction.
 
-To exercise the second tenant — the **BYO wallet UI** (`e2e/wallet-byo/`, a framework-free SPA
-built only on `giano-wallet-core` + `giano-wallet-transport`, and the reference implementation
+To exercise the second tenant — the **BYO Wallet** (`e2e/wallet-byo/`, a framework-free SPA
+built on `giano-wallet-kit`, and the reference implementation
 for tenants bringing their own UI):
 
 ```sh
@@ -255,7 +255,7 @@ pnpm run doctor chain --rpc http://rpc.localhost --chain-id 31337 \
 
 ---
 
-## 4. Part B — Integrate your dApp (the thin SDK)
+## 4. Part B — Integrate your dApp (the connector)
 
 ### 4.1 Install
 
@@ -300,7 +300,7 @@ const publicClient = createPublicClient({ chain, transport: http(chain.rpcUrls.d
 
 **What runs where:** reads (`eth_call`, `eth_chainId`, …) are answered locally; `eth_accounts`
 answers from the cached session (no popup); wallet methods (`eth_requestAccounts`,
-`eth_sendTransaction`, `personal_sign`, `eth_sign`, `eth_signTypedData_v4`, and the userop methods)
+`eth_sendTransaction`, `personal_sign`, `eth_sign`, `eth_signTypedData_v4`, and the User Operation methods)
 open the popup where the user approves with a passkey. `waitForUserOperationReceipt` polls the
 wallet-api's public receipt endpoint — **your dApp never needs a bundler URL.**
 
@@ -332,7 +332,7 @@ The wagmi connector adds `waitForUserOperationReceipt(hash)` returning a viem
 // connect (MUST be from a user gesture — opens a popup)
 const accounts = await provider.request<string[]>({ method: 'eth_requestAccounts' });
 
-// send a sponsored transaction → returns a UserOp hash, then await the receipt
+// send a sponsored transaction → returns a User Operation hash, then await the receipt
 const [account] = await provider.request<string[]>({ method: 'eth_accounts' });
 const hash = await provider.request<string>({
   method: 'eth_sendTransaction',
@@ -413,7 +413,7 @@ select a profile with `--chain` or provide another JSON profile with `--config`.
 - **On a registry chain:** nothing to do — the addresses ship in `@appliedblockchain/giano-contracts`
   (`getGianoDeployment(chainId)`). None is registered yet: the testnet and mainnet canonical
   deployers are not configured (`DEPLOYERS` in `packages/contracts/deploy/config.ts` are `null`).
-- **On any other chain:** deploy once, with the canonical deployer key of the chain's class (the
+- **On any other chain:** deploy once, with the Canonical Deployer of the chain's Network Class (the
   profile's `network`). Both keys are development-team keys kept in 1Password, outside ABIP-8 scope,
   and are never handed to clients (`docs/key-ceremony.md`). The scripted testnet flow:
   ```sh
@@ -423,7 +423,7 @@ select a profile with `--chain` or provide another JSON profile with `--config`.
   pnpm contracts:deploy --chain ethereum-sepolia --env-file deploy/contracts/ethereum-sepolia.local.env
   ```
   It uses `CANONICAL_DEPLOYER_PRIVATE_KEY` for the deploy and `DEPLOYER_PRIVATE_KEY` as the demo's
-  operator (the paymaster's `ROLE_ADMIN`). Load the testnet canonical deployer key from its
+  operator (the paymaster's `ROLE_ADMIN`). Load the testnet Canonical Deployer's key from its
   1Password item into the deploying shell's environment only, never into the `.local.env` file or
   any other file in the repository; a testnet run never takes the mainnet key. On a mainnet profile
   the wizard warns on any deviation (an override, another signing key) and requires typing
@@ -431,7 +431,7 @@ select a profile with `--chain` or provide another JSON profile with `--config`.
   `pnpm --filter @appliedblockchain/giano-contracts deploy:cli core --rpc <url> --role-admin <0x…>`
   with no `DEPLOYER_PRIVATE_KEY` checks every contract and its code, and sends nothing. In
   containers/CI, use the `giano-contracts-deployer` image (the Helm pre-install hook) with `RPC_URL`,
-  `CHAIN_ID` and `ROLE_ADMIN`, and no key. On a local chain, pass `--impersonate`
+  `CHAIN_ID` and `ROLE_ADMIN`, and no key. On devnet, pass `--impersonate`
   (`DEPLOYER_IMPERSONATE=true` for the image).
 - **CREATE3 determinism:** every contract is deployed through CreateX with a permissioned salt, so
   its address is a pure function of the class's canonical deployer and a fixed label — identical on
@@ -448,7 +448,7 @@ select a profile with `--chain` or provide another JSON profile with `--config`.
 
 ### 5.2 Bundler
 
-Run `giano-bundler` with a funded executor. It sends every UserOp as its own `handleOps`
+Run `giano-bundler` with a funded executor. It sends every User Operation as its own `handleOps`
 transaction, signed and paid for by the executor (reimbursed by the paymaster deposit, but must
 front the ETH). Env ([`services/bundler/README.md`](../services/bundler/README.md)):
 
@@ -497,11 +497,11 @@ Full schema in `services/wallet-api/src/config.ts`. Required and notable vars:
 | `USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE` | — | the public receipt lookup (`GET /v1/userops/:hash/receipt`): requests per client IP per minute (default `1200`). Not overridable per tenant, because the route has no tenant |
 | `GIANO_ENVIRONMENT` | ✓ | which environment this is: `dev`, `stg`, `prd`, `reference`, `e2e`, `local-infra`, `local-dev`, `local-sepolia` or `test`. Selects, from `services/wallet-api/src/environments.ts`, the console host platform admins sign in for and the init step's bootstrap platform admins. An environment with no console host (`reference`, `local-dev`, `local-sepolia`) registers no platform route, and so has no way to create a tenant |
 | `PLATFORM_CHALLENGE_TTL_SECONDS`, `PLATFORM_SESSION_TTL_SECONDS`, `PLATFORM_RATE_LIMIT_PER_MINUTE` | — | platform admin sign-in tuning. The platform admins themselves are rows in the `platform_admins` table, managed by platform admins in the console's Admins tab |
-| `PLATFORM_RPC_RATE_LIMIT_PER_MINUTE`, `PLATFORM_RPC_MAX_LOG_BLOCKS` | — | the platform chain read relay the paymaster console reads through: forwarded reads per platform admin session per minute (default `1200`), and the widest `eth_getLogs` range forwarded (default `10000`, at least `9000`) |
+| `PLATFORM_RPC_RATE_LIMIT_PER_MINUTE`, `PLATFORM_RPC_MAX_LOG_BLOCKS` | — | the platform chain read relay that paymaster-admin reads through: forwarded reads per platform admin session per minute (default `1200`), and the widest `eth_getLogs` range forwarded (default `10000`, at least `9000`) |
 
 **Onboarding a tenant** happens at runtime, with no redeploy. wallet-api boots with no tenants
-(and says so in its log); a Giano platform admin creates, edits, suspends and deletes them in the
-paymaster console's Platform area, through `/v1/platform/tenants`. Per tenant: `walletOrigin` (its
+(and says so in its log); a Giano platform admin creates, edits, suspends and deletes them in
+paymaster-admin's Platform area, through `/v1/platform/tenants`. Per tenant: `walletOrigin` (its
 host is the **irreversible** RP ID), `rpName`, `expectedOrigins` (**every host must equal the rpId
 or be a subdomain**), `allowedDappOrigins`, `corsOrigins` (dApp origins that poll the public
 receipt endpoint cross-origin), `openRegistration` (`false` ⇒ registration gated by the tenant's
@@ -562,7 +562,7 @@ such a host anyway. wallet-api resolves the tenant by the request's `Host`, so t
 on the wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet
 enforce the allowlist server-side: the browser enforces it.
 
-### 5.5b Bring-your-own wallet UI (per tenant)
+### 5.5b BYO Wallet (per tenant)
 
 A tenant may serve its **own** SPA at its wallet origin instead of wallet-web — the RP ID doesn't
 change, so existing passkeys keep working. A BYO UI builds on the same two packages wallet-web
@@ -969,7 +969,7 @@ P-256 passkey).
 
 - **Health:** wallet-api `GET /healthz` (liveness), `GET /readyz` (DB ping), `GET /v1/version`;
   wallet-web `GET /`; bundler `GET /health` (per chain; 200 while any chain is ready).
-- **UserOp status:** `GET /v1/userops/:hash` (authenticated, DB status + policy audit) and public
+- **User Operation status:** `GET /v1/userops/:hash` (authenticated, DB status + policy audit) and public
   `GET /v1/userops/:hash/receipt` (on-chain receipt — this is what the SDK polls).
 - **Metrics:** wallet-api `GET /metrics` (Prometheus; bearer-gated by `METRICS_BEARER_TOKEN`). The
   token is required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production`, because per-tenant
@@ -993,7 +993,7 @@ P-256 passkey).
 
 - [ ] **Secrets** in a secret manager, referenced via Helm `walletApi.existingSecret` and
       `bundler.existingSecret` (two separate Secrets) — never inline.
-      The deployer Job gets no Secret and never the deployer key.
+      The deployer Job gets no Secret and never the Canonical Deployer's key.
 - [ ] **Each tenant's `walletOrigin` chosen deliberately** — its host is the RP ID, which is
       irreversible; passkeys bind to it forever.
 - [ ] **Registration closed** (tenant `openRegistration: false`) with the tenant's `adminKeys`
@@ -1002,7 +1002,7 @@ P-256 passkey).
       were all removed. For a user who holds an active passkey, wallet-api returns
       `409 already-registered`: that user adds a device through a pending addition
       ([`INTEGRATION.md` §6](./INTEGRATION.md#6-tenants)).
-- [ ] **UserOp policy** reviewed: each chain's relay policy in the console (*Relay policy*) shows no
+- [ ] **Relay Policy** reviewed: each chain's Relay Policy in paymaster-admin (*Relay policy*) shows no
       problems, fee caps set for every chain wallet-api has no default for, plus per-tenant `policy`
       overrides; paymasters pinned per tenant. In production a chain with a field nothing decides
       has its operations refused (wallet-api README, "Relay policy").
@@ -1041,7 +1041,7 @@ P-256 passkey).
 - [ ] **Validate the full create → sign → submit flow against your chosen bundler on the target
       chain** — self-hosted bundler compatibility on public networks should be confirmed per chain.
 - [ ] **`giano-doctor chain` passes** against the production RPC.
-- [ ] **Upgrade order** understood: wallet-api (with migrations) → wallet-web → dApp SDK; roll back in
+- [ ] **Upgrade order** understood: wallet-api (with migrations) → wallet-web → connector; roll back in
       reverse; never run web/SDK newer than the wallet-api. See [`COMPATIBILITY.md`](../COMPATIBILITY.md).
 - [ ] **Rotate** the committed demo bundler keys (repo-history task).
 

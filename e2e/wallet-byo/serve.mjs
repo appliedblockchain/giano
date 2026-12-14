@@ -19,7 +19,7 @@
 // CHAIN_B_NAME. A missing name is "chain <id>". Setting CHAINS together with any of these four
 // variables is refused at start-up, as are an empty list, an id that is not a positive
 // integer, a repeated id and an empty name. In a devnet checkout with no chain variable, the
-// list is every local chain, from CHAINS in ../origins.mjs: Devnet A (31337), Devnet B (31338)
+// list is every devnet chain, from CHAINS in ../origins.mjs: Devnet A (31337), Devnet B (31338)
 // and Devnet SD (Silent Data) (31339).
 //
 // The start-up esbuild bundle is deliberately kept: it is why this image is

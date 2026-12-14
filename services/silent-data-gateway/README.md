@@ -29,7 +29,7 @@ docker run --rm -p 8548:8545 -e CUSTOM_RPC_PROXY_URL=http://host.docker.internal
 | `CUSTOM_RPC_PROXY_URL` | none, required | The node behind the gateway. The stacks set it, for example `http://anvil-sd:8545`. `start.mjs` refuses to start without it: the package default, `http://localhost:8545`, is the gateway's own port in this image, so every request would hang. |
 | `CUSTOM_RPC_LOGS_LIMIT_RANGE` | package default, 10,000 | The widest block range `eth_getLogs` accepts. |
 | `CUSTOM_RPC_PER_PAGE` | package default, 10 | The page size of `sd_getTransactionsByAddress`. |
-| `CUSTOM_RPC_BYPASS_METHOD_PREFIXES` | unset | Method prefixes the gateway forwards without its checks. Leave it unset, so the local chain behaves as iron-kestrel does. |
+| `CUSTOM_RPC_BYPASS_METHOD_PREFIXES` | unset | Method prefixes the gateway forwards without its checks. Leave it unset, so Devnet SD behaves as iron-kestrel does. |
 
 The gateway has no health endpoint. The image's healthcheck sends `eth_chainId`, so it passes only when the gateway and the node both answer.
 

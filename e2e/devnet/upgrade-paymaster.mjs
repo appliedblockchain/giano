@@ -44,7 +44,7 @@ if (![31337, 31338, 31339].includes(CHAIN_ID))
 	throw new Error(`CHAIN_ID ${CHAIN_ID} is not a local devnet chain`);
 if (Number(BigInt(await rpc("eth_chainId"))) !== CHAIN_ID)
 	throw new Error(
-		`requires local chain ${CHAIN_ID} (ANVIL_CHAIN_ID=${CHAIN_ID} for with-pinned-anvil.mjs)`,
+		`requires devnet chain ${CHAIN_ID} (ANVIL_CHAIN_ID=${CHAIN_ID} for with-pinned-anvil.mjs)`,
 	);
 
 const statePath = new URL(`./${STATE_FILE}`, import.meta.url);

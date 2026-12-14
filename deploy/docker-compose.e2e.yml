@@ -207,7 +207,7 @@ services:
   # Everything the database needs before wallet-api serves (services/wallet-api/src/init.ts), the
   # same init step every deployment runs: migrations, the e2e environment's bootstrap platform admins
   # (src/environments.ts) into an empty platform_admins table, and — this being a local stack — the two
-  # test tenants. wallet-api itself never seeds anything. Insert-only: an platform admin or tenant that
+  # Tenant fixtures. wallet-api itself never seeds anything. Insert-only: a platform admin or tenant that
   # already exists is left as it is, so console edits survive a restart and `down -v` is what puts
   # the fixtures back.
   init:
@@ -226,7 +226,7 @@ services:
       DATABASE_URL: postgres://giano:giano@postgres:5432/giano
       NODE_ENV: test
       GIANO_ENVIRONMENT: e2e
-      # Two tenants, one backend. corsOrigins carries each tenant's dApp origin — the thin SDK
+      # Two tenants, one backend. corsOrigins carries each tenant's dApp origin — the connector
       # polls the public receipt endpoint from the dApp origin (cross-origin). The ids are pinned
       # because the devnet paymaster is pre-registered against them; the admin keys are fixed
       # because the provisioners and the e2e suite authenticate with them.

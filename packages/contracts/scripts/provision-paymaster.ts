@@ -290,7 +290,7 @@ async function main(): Promise<void> {
 		if (timelock && (await paymaster.hasRole(roleAdminRole, timelock)))
 			throw new Error(
 				`ROLE_ADMIN on ${paymasterAddress} is held by the timelock ${getAddress(timelock)}: the roles were handed off, so this bootstrap provisioning no longer applies. ` +
-					"Role changes now go through timelock proposals (docs/PAYMASTER-TIMELOCK-RUNBOOK.md §3); register and fund tenants with the TENANT_ADMIN_ROLE key through the giano-paymaster CLI or the operator console.",
+					"Role changes now go through timelock proposals (docs/PAYMASTER-TIMELOCK-RUNBOOK.md §3); register and fund tenants with the TENANT_ADMIN_ROLE key through the giano-paymaster CLI or paymaster-admin.",
 			);
 		throw new Error(
 			`${wallet.address} does not hold ROLE_ADMIN on ${paymasterAddress}. ` +

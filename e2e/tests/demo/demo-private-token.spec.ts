@@ -20,7 +20,7 @@ import {
  *
  * 1. The gateway check, with no browser. It proves that the gateway, not the node, answers rpc-sd.
  *    The node answers every read, so without this check the flows below would prove nothing private.
- * 2. The flow, once for `stock` (wallet-web) and once for `byo` (the BYO wallet fixture): the
+ * 2. The flow, once for `stock` (wallet-web) and once for `byo` (wallet-byo): the
  *    undeployed-wallet message, mint, the read-delegate approval, the signed read, transfer and the
  *    outsider view. Then the settlement and the tenant's debit on 31339.
  *

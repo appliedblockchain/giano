@@ -83,23 +83,23 @@ The hostnames divide by **owner**, and that division is the architecture:
 
 ```
 # Giano's own infrastructure — shared by every tenant, and never a relying party
-wallet.dev.giano.appliedblockchain.dev          the shared wallet UI. The CNAME target. NOT an RP ID.
+wallet.dev.giano.appliedblockchain.dev          the shared Stock Wallet. The CNAME target. NOT an RP ID.
 api.dev.giano.appliedblockchain.dev             wallet-api (also proxied same-origin under each
                                    wallet host's /api)
-paymaster.dev.giano.appliedblockchain.dev       the paymaster operator console
+paymaster.dev.giano.appliedblockchain.dev       paymaster-admin
 
-# Tenant "example" — stock wallet UI, reached by CNAME
+# Tenant "example" — the Stock Wallet, reached by CNAME
 example.dev.giano.appliedblockchain.dev         its dApp — services/custom-example
 wallet.example.dev.giano.appliedblockchain.dev  its wallet origin — passkeys live here (RP ID)
                                    CNAME → wallet.dev.giano.appliedblockchain.dev
 
-# Tenant "byoui" — brings its OWN wallet UI, so it CNAMEs to nothing of Giano's
+# Tenant "byoui" — brings its OWN wallet (a BYO Wallet), so it CNAMEs to nothing of Giano's
 byoui.dev.giano.appliedblockchain.dev           its dApp — a second custom-example task
 wallet.byoui.dev.giano.appliedblockchain.dev    its wallet origin — passkeys live here (RP ID)
                                    CNAME → the ALB → its OWN service (e2e/wallet-byo)
 ```
 
-**Giano serves one wallet UI; each tenant points its own hostname at it with a `CNAME`.** That
+**Giano serves one Stock Wallet; each tenant points its own hostname at it with a `CNAME`.** That
 tenant hostname — not Giano's — is the tenant's WebAuthn RP ID, because the browser binds passkeys
 to the host in the address bar. `wallet.dev.giano.appliedblockchain.dev` is therefore infrastructure that no end
 user ever visits: it terminates the shared UI and never becomes a relying party.
@@ -114,8 +114,8 @@ dev would then never exercise the one onboarding step that costs a client anythi
 **Two tenants, because there are two ways to be one.** `example` takes Giano's stock UI and reaches
 it by `CNAME`; `byoui` serves a wallet SPA it wrote itself
 (`e2e/wallet-byo/`, `DEVELOPER-GUIDE.md` §5.5b) at its own wallet origin, so it points at Giano's
-wallet hostname not at all. Both are ordinary tenant rows that Giano's platform admins manage in the
-paymaster console's Platform area, both resolve against the same
+wallet hostname not at all. Both are ordinary tenant rows that Giano's platform admins manage in
+paymaster-admin's Platform area, both resolve against the same
 wallet-api, Postgres and bundler, and each has its own irreversible RP ID. A dev environment that
 serves only one of the two shapes cannot show that the other works — and cross-tenant isolation is
 not observable at all with a single tenant.
@@ -170,7 +170,7 @@ D18 rests on. They show the `dev` workspace's hostnames concretely; the zone is 
 variable ([§6.1](#61-provider-and-zone)), so `stg` and `prd` differ only in that one value.
 
 **Three tenants are drawn; two of them are real.** `example` and `byoui` are both provisioned here
-(D17) and are the two ways to be a tenant: `example` takes Giano's stock wallet UI and reaches it by
+(D17) and are the two ways to be a tenant: `example` takes the Stock Wallet and reaches it by
 `CNAME`, `byoui` serves a wallet SPA it wrote itself at its own origin and points at Giano's wallet
 hostname not at all. `acme` is illustrative — a client whose hostnames live in *their* DNS, which
 changes only who creates the records. Everything else about `acme` is identical to `example`, and
@@ -189,7 +189,7 @@ subgraph TENANTS["Tenant-owned — each tenant has ONE wallet hostname, and it i
     W1["wallet.example.dev.giano.appliedblockchain.dev<br/>RP ID · passkeys bind HERE"]
     D1 -->|"popup, origin-pinned postMessage"| W1
   end
-  subgraph TBYOUI["tenant 'byoui' — brings its OWN wallet UI"]
+  subgraph TBYOUI["tenant 'byoui' — brings its OWN wallet (a BYO Wallet)"]
     direction TB
     D3["dApp<br/>byoui.dev.giano.appliedblockchain.dev"]
     W3["wallet.byoui.dev.giano.appliedblockchain.dev<br/>RP ID · passkeys bind HERE"]
@@ -203,7 +203,7 @@ subgraph TENANTS["Tenant-owned — each tenant has ONE wallet hostname, and it i
   end
 end
 
-GIANO["wallet.dev.giano.appliedblockchain.dev<br/>Giano's wallet UI — the CNAME target<br/>NOT an RP ID · no end user ever visits it"]
+GIANO["wallet.dev.giano.appliedblockchain.dev<br/>the Stock Wallet — the CNAME target<br/>NOT an RP ID · no end user ever visits it"]
 OTHER["CNAMEs to the same ALB, in DNSimple<br/>api.* · paymaster.* · example.* · byoui.*"]
 
 W1 -->|"CNAME — our DNSimple zone, Terraform-owned"| GIANO
@@ -276,7 +276,7 @@ subgraph VPCX["VPC giano-dev · 10.40.0.0/16 · eu-west-2 · two AZs"]
     SBYO["wallet-byo · node :8080 · 0.25 / 512<br/>tenant byoui's OWN SPA (e2e/wallet-byo)<br/>esbuilds at container start · proxies /api<br/>bundler via wallet-api /v1/bundler — no /bundler route"]
     SEX["custom-example · nginx :8080<br/>0.25 / 512 — tenant example's dApp"]
     SEX2["custom-example-byoui · nginx :8080<br/>0.25 / 512 — tenant byoui's dApp<br/>same image, GIANO_WALLET_URL differs"]
-    SPM["paymaster-admin · nginx :8080<br/>0.25 / 512 — operator console"]
+    SPM["paymaster-admin · nginx :8080<br/>0.25 / 512 — Platform Admins' console"]
     SAPI["wallet-api · Fastify :8080<br/>0.5 vCPU / 2048 MB<br/>init container (dist/init.js) migrates and<br/>bootstraps platform admins before the API starts<br/>multi-tenant · testnet class · both chains"]
     SBD["bundler · giano-bundler :4337<br/>0.5 / 1024 · NO ALB target<br/>SG: 4337 from the tasks SG only<br/>both chains: POST /84532, POST /11155111 · one executor key"]
     ONESHOT["one-shot task definition, no service<br/>provision-sponsorship"]
@@ -304,7 +304,7 @@ ALB --> SAPI
 
 SWEB -->|"same-origin /api and /.well-known/webauthn<br/>wallet-api.giano-dev.local:8080<br/>Host and Origin forwarded untouched"| SAPI
 SBYO -->|"the SAME serving contract, reimplemented<br/>by the tenant in serve.mjs"| SAPI
-SAPI -->|"userop relay after the policy check<br/>bundler.giano-dev.local:4337 · POST /chainId, per chain"| SBD
+SAPI -->|"the Relay, after the Relay Policy check<br/>bundler.giano-dev.local:4337 · POST /chainId, per chain"| SBD
 SAPI -->|"5432 — the only service with database access"| RDSX
 ONESHOT -->|"PUT /v1/admin/sponsorship"| SAPI
 
@@ -327,7 +327,7 @@ class ALB,NATA,NATB,IGW,S3EP net
 class CHAINSTACK,PLATFORM,DDOG,INTERNET ext
 ```
 
-### 3.3 How one wallet UI serves many tenants
+### 3.3 How one Stock Wallet serves many tenants
 
 The mechanism behind D18. One image, one task, one `/config.json` — and N relying parties, because
 every tenant-specific decision is made from a request header rather than from container state.
@@ -355,7 +355,7 @@ B3 --> BYO
 NG --> API
 BYO --> API
 
-API -->|"getByOrigin(Origin) for ceremonies, sessions and the userop relay<br/>getByHost(Host) for /.well-known/webauthn and /v1/tenant-config"| T1
+API -->|"getByOrigin(Origin) for ceremonies, sessions and the Relay<br/>getByHost(Host) for /.well-known/webauthn and /v1/tenant-config"| T1
 API -->|"the same two lookups, the other hostname"| T2
 API -->|"and again — wallet-api cannot tell who wrote the SPA"| T3
 
@@ -377,7 +377,7 @@ class ISO row
 ### 3.4 What is load-bearing
 
 **The RP ID is the tenant's hostname, never Giano's.** `wallet.dev.giano.appliedblockchain.dev` serves the
-wallet UI but is not a relying party: no passkey is ever created against it. wallet-web has no RP ID
+Stock Wallet but is not a relying party: no passkey is ever created against it. wallet-web has no RP ID
 setting: the SPA reads the RP ID of the tenant that owns the host the browser used from
 `/api/v1/tenant-config` (wallet-kit's `loadWalletConfig`), which is the mechanism the whole CNAME
 model rests on. On a host that is no tenant it falls back to `window.location.hostname`, and
@@ -1118,7 +1118,7 @@ One internet-facing ALB, `giano-dev-alb`, in both public subnets.
   certificates attach to it as additional SNI certificates via `aws_lb_listener_certificate`.
 
 Host-based routing, never path-based. Path-based (`/api` on one hostname) would put wallet-api on a
-different origin from the wallet UI for some requests and the same origin for others, and the moment
+different origin from the Stock Wallet for some requests and the same origin for others, and the moment
 a browser treats one of those as cross-origin, the whole session and passkey story acquires a CORS
 preflight and a `SameSite` problem. Host-based routing plus wallet-web's same-origin `/api` proxy
 means the browser only ever sees one origin per tenant.
@@ -1469,7 +1469,7 @@ The whole per-tenant cost, and the script dev's own example tenant follows:
 | 2 | Request an ACM certificate for `wallet.<tenant>.com`; tenant adds the validation `CNAME` ACM asks for | Giano + tenant DNS | free |
 | 3 | Attach it to the HTTPS listener as an additional SNI certificate | Terraform | free |
 | 4 | Add the hostname to `var.tenant_wallet_hosts` → the §5.7 rule 40 host list | Terraform | free |
-| 5 | Create the tenant in the paymaster console's Platform area — no restart | platform admin | one row |
+| 5 | Create the tenant in paymaster-admin's Platform area — no restart | platform admin | one row |
 
 Steps 1 and 2 need the tenant to act, and step 2 needs them to act *again* on certificate renewal
 unless the validation `CNAME` is left in place — ACM renews automatically only while that record
@@ -2363,7 +2363,7 @@ tenant** and whenever the rules change. A tenant with no rules gets no sponsorsh
 produces an environment where every transaction is refused — which looks exactly like a bug.
 
 The tenant's admin key reaches it as `ADMIN_API_KEY`, passed per run in the overrides next to
-`TENANT_SLUG`, not from a secret. Issue a key for the run in the paymaster console's Platform area
+`TENANT_SLUG`, not from a secret. Issue a key for the run in paymaster-admin's Platform area
 and revoke it afterwards, because ECS keeps overrides in the task's description.
 
 It uses the same execution role pattern as the services and its own task role, and runs in the
@@ -2897,11 +2897,11 @@ moved to these addresses (`deploy/contracts/TESTNET-ROLLOUT.md`, steps 8–10).
 ### 13.1 The canonical contracts must be deployed on both chains
 
 **Deploying them on both chains is a prerequisite of this environment, not part of it.** It is a
-one-off chain operation performed with the contracts package's deploy CLI, before the first
+one-off chain operation performed with giano-contracts' deploy CLI, before the first
 `terraform apply`:
 
-**Rehearse first, then deploy with the testnet canonical deployer key.** There is one canonical
-deployer per network class, and both keys are development-team keys kept in 1Password, outside
+**Rehearse first, then deploy with the testnet Canonical Deployer.** There is one Canonical
+Deployer per Network Class, and both keys are development-team keys kept in 1Password, outside
 ABIP-8 scope ([`docs/key-ceremony.md`](../docs/key-ceremony.md) names the items, and says what a leak
 allows). Load the testnet key from its 1Password item into the deploying shell's environment only —
 never into a file in the repository, a dotenv or this environment's secrets — and never use the
@@ -2913,11 +2913,11 @@ mainnet key here. Anyone can check the result without a key: `deploy:cli core` w
 pnpm contracts:rehearse --chain base-sepolia --platform
 pnpm contracts:rehearse --chain ethereum-sepolia
 
-# development team, testnet canonical deployer key from 1Password in CANONICAL_DEPLOYER_PRIVATE_KEY (this shell only):
-pnpm contracts:deploy --chain base-sepolia --role-admin <bootstrap operator EOA>
-pnpm contracts:deploy --chain ethereum-sepolia --role-admin <bootstrap operator EOA>
+# development team, testnet Canonical Deployer's key from 1Password in CANONICAL_DEPLOYER_PRIVATE_KEY (this shell only):
+pnpm contracts:deploy --chain base-sepolia --role-admin <Bootstrap Key address>
+pnpm contracts:deploy --chain ethereum-sepolia --role-admin <Bootstrap Key address>
 
-# the bootstrap operator, its key in the operator file: provision, then hand off to the timelock
+# the Bootstrap Key, in the operator file: provision, then hand off to the timelock
 pnpm contracts:provision --chain <profile> --env-file <operator-file>
 pnpm contracts:timelock  --chain <profile> --env-file <operator-file>
 pnpm contracts:handoff   --chain <profile> --env-file <operator-file>
@@ -2947,7 +2947,7 @@ private key, funded separately on each network.
 
 | Account | Purpose | Drains when |
 |---|---|---|
-| Bundler executor | submits one `handleOps` transaction per UserOp, pays L1 gas — on whichever chain it was submitted to; not refilled automatically | every sponsored transaction on that chain |
+| Bundler executor | submits one `handleOps` transaction per User Operation, pays L1 gas — on whichever chain it was submitted to; not refilled automatically | every sponsored transaction on that chain |
 | Paymaster deposit | the EntryPoint deposit + stake the paymaster spends from, on that chain | every sponsored transaction on that chain |
 
 The sponsorship signer key ([§10.4](#104-the-sponsorship-signer-constraint)) signs paymaster data and
@@ -3083,7 +3083,7 @@ each chain's entry in the contracts registry (`getGianoDeployment(chainId)`, `ad
 this secret is authored or updated.
 
 The tenants are not configuration. `TENANTS_SEED` is retired: wallet-api no longer reads it, boots
-fine with no tenants, and Giano's platform admins create and edit them in the paymaster console's Platform
+fine with no tenants, and Giano's platform admins create and edit them in paymaster-admin's Platform
 area ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md) §9). dev's two were written by the
 retired seed and since handed to the platform admins. The platform admins
 are not configuration either: the init container writes the environment's bootstrap platform admins
@@ -3177,7 +3177,7 @@ future edit re-opens R3/R11 one chain at a time without anyone noticing the othe
 No variable sets the RP ID, the dApp allowlist or the brand name. The SPA reads them from
 `/api/v1/tenant-config`, for the tenant that owns the host the browser used
 ([§16.4](#164-a-host-resolved-tenant-config-endpoint)). That is what lets this one task serve every
-tenant hostname ([§3.3](#33-how-one-wallet-ui-serves-many-tenants)), each with its own values. For
+tenant hostname ([§3.3](#33-how-one-stock-wallet-serves-many-tenants)), each with its own values. For
 `example`, set them on the tenant row in the console.
 
 Neither chain descriptor needs a `bundlerUrl`, and the question R3 asked has its answer: the wallet
@@ -3277,7 +3277,7 @@ were** — per-chain values live in the descriptors instead.
 ([§14.2](#142-wallet-api)), handed over unchanged. A chain list authored twice is a chain list that
 disagrees with itself eventually, and the failure is quiet: a console reading one paymaster while
 the API sponsors through another shows a healthy deployment that refuses every transaction. So
-there is one authored list, and adding a chain to the deployment adds it to the console.
+there is one authored list, and Chain Adoption adds the chain to the console.
 
 | Variable | Value |
 |---|---|
@@ -3420,7 +3420,7 @@ The console's answer differs for the two, because what they are worth differs:
 
 The property that justifies reading logs here at all survives intact. PAYMASTER-SPECS §5.6 wants a
 tenant able to *reproduce* Giano's figures rather than trust them, and reproducing a figure is a
-point query: take a settlement's block and userop hash, fetch that block's `Sponsored` events,
+point query: take a settlement's block and User Operation hash, fetch that block's `Sponsored` events,
 compare. It was never a scan of everything since deployment; that was the shape of the first
 implementation, not of the requirement.
 
@@ -3674,7 +3674,7 @@ a warning or a failed task.
 | `CHAIN_ID` | currently `var.chain_id` alone, so chain B is left unconfigured after an otherwise successful run. Rules are per (tenant, chain) and never inherited (MC-67); the script takes a comma-separated list, so `"${var.chain_id},${var.chain_b_id}"` writes both |
 
 `SPONSORSHIP_REQUIRE_FUNDED` defaults to `true`. A first bring-up provisions rules before the
-paymaster console has been used to fund anything, so §18 step 8 wants `"false"` in the task
+paymaster-admin has been used to fund anything, so §18 step 8 wants `"false"` in the task
 definition until dev is funded.
 
 `e2e/devnet/provision-sponsorship.mjs` stays as it is: it hardcodes the e2e tenants' admin keys
@@ -3691,7 +3691,7 @@ and reads `e2e/devnet/addresses.json`, which is right for a stack whose addresse
 
 **This is what makes D18 safe.** Everything else in the CNAME model already works; this does not.
 
-Two settings the wallet UI needs are per *tenant* but reach it per *container*. wallet-web fetches
+Two settings the Stock Wallet needs are per *tenant* but reach it per *container*. wallet-web fetches
 `allowedDappOrigins` and `branding` from `/config.json`, rendered once at container start
 (`services/wallet-web/src/config.ts`), and hands the allowlist to the popup transport as
 `TransportHost.allowedOrigins` (`services/wallet-web/src/host.ts`). One task serving N tenants
@@ -4447,7 +4447,7 @@ rather than a paragraph.
 
 A chain operation, not an infrastructure one, done twice
 ([§13.1](#131-the-canonical-contracts-must-be-deployed-on-both-chains)). The development team runs
-it with the **testnet** canonical deployer key, loaded from its 1Password item into the deploying
+it with the **testnet** Canonical Deployer's key, loaded from its 1Password item into the deploying
 shell's environment (`DEPLOYER_PRIVATE_KEY`) only, never into a file or this environment's secrets
 ([`docs/key-ceremony.md`](../docs/key-ceremony.md)); the mainnet key is never used here:
 
@@ -4650,7 +4650,7 @@ NET=$(terraform output -json RUN_TASK_NETWORK)
 SUBNETS=$(jq -r '.subnets | join(",")'       <<<"$NET")
 SGS=$(jq   -r '.security_groups | join(",")' <<<"$NET")
 
-# one admin key per tenant, issued for this run in the paymaster console's Platform area;
+# one admin key per tenant, issued for this run in paymaster-admin's Platform area;
 # revoke both once the tasks have finished (ECS keeps overrides in the task's description)
 EXAMPLE_ADMIN_KEY='gak_…'
 BYOUI_ADMIN_KEY='gak_…'
@@ -4669,7 +4669,7 @@ for PAIR in "example:${EXAMPLE_ADMIN_KEY}" "byoui:${BYOUI_ADMIN_KEY}"; do
 done
 ```
 
-🌐 Confirm through the paymaster console that `example` and `byoui` each appear with a balance:
+🌐 Confirm through paymaster-admin that `example` and `byoui` each appear with a balance:
 
 ```bash
 open "https://$(terraform output -raw paymaster_host)"
@@ -4812,7 +4812,7 @@ third is the guarantee everything else in §12 rests on.
 | R8 | **Deleting a key from the note destroys the ASM secret.** | Secret loss | `recovery_window_in_days = 30`, and the removal appears in the plan as a named `destroy` — which is why step 5 says read it. |
 | R9 | **The dApp allowlist is per container, so across tenants it is a union.** One shared wallet-web enforces every tenant's `allowedDappOrigins` for all of them, and wallet-api never enforces the column at all. | Cross-tenant dApp handshake | **Closed.** The stock wallet reads each tenant's allowlist from wallet-api by host ([§16.4](#164-a-host-resolved-tenant-config-endpoint)), and no deployment file sets a per-container list. wallet-api still does not enforce the column server-side; that is the separate change at the end of §16.4. |
 | R10 | **Tenant certificate renewal depends on the tenant.** ACM renews only while the validation `CNAME` still resolves in the tenant's DNS. | A tenant's wallet host goes dark at renewal, ~13 months in | **Closed.** §6.6 tells tenants to leave the record in place, and the `aws.acm.days_to_expiry` monitor ([§17.3.5](#1735-monitors)) catches it 30 days out. Needs the Datadog AWS integration enabled on the account for the metric to exist. Does not apply to either dev tenant — both hostnames are in our zone. |
-| R11 | **The BYO fixture proxies `/bundler` unconditionally.** `e2e/wallet-byo/serve.mjs` relays `/bundler` and `/bundler-b` to `BUNDLER_UPSTREAM`, and its task can reach the private bundler on 4337. | A public unauthenticated bundler relay on a wallet origin, bypassing every wallet-api policy check and draining the Alto executor | **Closed.** The proxy locations, `BUNDLER_UPSTREAM` and `BYO_BUNDLER_PROXY_ENABLED` are removed; the SPA's bundler client goes to wallet-api's `/v1/bundler/:chainId` relay through `/api` (first bullet of [§16.5](#165-a-deployable-byo-wallet-reference)). Runbook step 13 now guards against the route coming back. `wallet-byo` is deployable. |
+| R11 | **wallet-byo proxies `/bundler` unconditionally.** `e2e/wallet-byo/serve.mjs` relays `/bundler` and `/bundler-b` to `BUNDLER_UPSTREAM`, and its task can reach the private bundler on 4337. | A public unauthenticated bundler relay on a wallet origin, bypassing every wallet-api policy check and draining the Alto executor | **Closed.** The proxy locations, `BUNDLER_UPSTREAM` and `BYO_BUNDLER_PROXY_ENABLED` are removed; the SPA's bundler client goes to wallet-api's `/v1/bundler/:chainId` relay through `/api` (first bullet of [§16.5](#165-a-deployable-byo-wallet-reference)). Runbook step 13 now guards against the route coming back. `wallet-byo` is deployable. |
 | R12 | **The RDS KMS key cannot be changed after creation.** Re-keying means snapshot, copy, restore — an outage and a new endpoint. | A wrong key at bring-up is expensive to correct | Get it right at step 5. The key is created in the same apply as the instance, so there is no window in which it can be got wrong quietly ([§8.2](#82-encryption)). |
 | R13 | **The NAT gateways are $70/mo and cannot be scheduled away.** They dominate the bill and run at 3am on a Sunday. | The cost-control story is weaker than it looks | Accepted, and stated plainly in [§17.1](#171-cost) so nobody discovers it from an invoice. Revisit only if the environment's total becomes a problem, and then by destroying the workspace rather than by re-architecting the network. |
 | R14 | **The `hsm` signer path is unreachable from the published image.** | Blocks a `production` deployment class, not this one | Out of scope; flagged so it is not discovered during a production build ([§10.4](#104-the-sponsorship-signer-constraint)). |

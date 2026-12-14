@@ -23,11 +23,11 @@ Key properties visible in the flow:
   origin-partitioned and, in the SDK, additionally namespaced per wallet origin; ④ the
   relay cross-checks the request `Origin`'s tenant against the session's tenant and
   rejects a mismatch as a plain 401 while incrementing an alertable metric.
-- **Tx → UserOp.** `eth_sendTransaction` is repackaged into an EntryPoint v0.9
+- **Tx → User Operation.** `eth_sendTransaction` is repackaged into an EntryPoint v0.9
   UserOperation inside the wallet (`wallet-core` provider), gas-estimated and prepared
   through wallet-api's session-bound bundler relay (`/api/v1/bundler/:chainId`), signed by
   the passkey, then relayed.
-- **Policied relay, per tenant.** The signed op is not sent straight to the bundler by
+- **The Relay, per tenant.** The signed op is not sent straight to the bundler by
   the browser; it goes through **wallet-api**, which recomputes the hash against its
   *own* EntryPoint and chain id, applies the **tenant's** merged policy and per-tenant
   relay rate limit, writes a tenant-scoped audit row, and only then forwards to the
@@ -45,7 +45,7 @@ Key properties visible in the flow:
   `allowedPaymasters`, and additionally cross-checks that a Giano-sponsored operation names the
   session's own tenant.
 
-Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (thin SDK) ·
+Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (connector) ·
 `wallet-transport` client/host · `wallet-web/src/host.ts` + `wallet.ts` + `config.ts` ·
 `wallet-core/src/provider.ts` · `account/toGianoSmartAccount.ts` ·
 `create-wallet-api-injection.ts` · `wallet-api/src/plugins/tenant.ts` + `plugins/auth.ts` ·
@@ -59,7 +59,7 @@ sequenceDiagram
 
     box rgba(120,160,255,0.12) dApp origin (app.a.example) — tenant A's dApp
         participant UI as dApp UI<br/>(Erc20Panel)
-        participant Thin as Thin provider<br/>(giano-connector)
+        participant Thin as connector<br/>(giano-connector)
         participant Read as publicClient<br/>(read RPC)
     end
 
@@ -190,7 +190,7 @@ sequenceDiagram
     Host-->>TP: rpc:response userOpHash
     deactivate Host
     TP-->>Thin: userOpHash
-    Thin-->>UI: userOpHash  ← signed UserOp submitted to bundler ✅
+    Thin-->>UI: userOpHash  ← signed User Operation submitted to bundler ✅
     deactivate Thin
     Note over UI: notifyInfo("Transfer submitted — waiting for receipt…")
 
@@ -255,7 +255,7 @@ that signs, `allowedDappOrigins` (the transport allow-list), `corsOrigins` (whic
 dApp's receipt polling if it is cross-origin), the `config.json` values used to build the op
 (`chainId`, `rpcUrl`, `bundlerUrl`, `factoryAddress`, `paymasterAddress`, `branding`), the
 localStorage keys `giano:session-token` / `giano:external-user-id` (origin-partitioned by the
-browser), the merged UserOp policy and the relay rate-limit window, the `userop_log` rows,
+browser), the merged Relay Policy and the relay rate-limit window, the `userop_log` rows,
 and every metric label.
 
 **Shared:** the `wallet-api` process, Postgres, the bundler and its funded executor EOA, the

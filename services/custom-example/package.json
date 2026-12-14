@@ -16,7 +16,7 @@
 		"preview": "vite preview --port 4410"
 	},
 	"dependencies": {
-		"@appliedblockchain/giano-connector": "8.0.0",
+		"@appliedblockchain/giano-connector": "9.0.1",
 		"@chakra-ui/react": "3.38.0",
 		"@emotion/react": "11.14.0",
 		"@rainbow-me/rainbowkit": "2.2.11",

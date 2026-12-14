@@ -1,7 +1,7 @@
 /**
  * Adopting a chain with address overrides, on a throwaway local anvil (openspec: contract-deployment,
  * "Profiles can override contract addresses"). A first key deploys the core contracts; a second
- * class deployer then adopts the chain with that wallet implementation and paymaster proxy
+ * key, as the Canonical Deployer, adopts the chain with that wallet implementation and paymaster proxy
  * overridden: they are verified and reused, the factory is deployed at the class's deterministic
  * address and bound to the overridden implementation, and the record says which is which.
  */
@@ -104,7 +104,7 @@ test("overridden wallet implementation and paymaster are verified and reused, de
 		assert.ok(wallet && proxy && paymaster);
 
 		// Overriding the proxy alone is refused: it points at the earlier key's implementation, not
-		// at the one the class deployer would deploy.
+		// at the one the Canonical Deployer would deploy.
 		const proxyOnly = await planCore(client, {
 			network: "testnet",
 			signer: CLASS_DEPLOYER,
@@ -117,7 +117,7 @@ test("overridden wallet implementation and paymaster are verified and reused, de
 			new RegExp(`Override paymasterImplementation with ${paymaster}`),
 		);
 
-		// The class deployer adopts the chain with the wallet implementation and the paymaster
+		// The Canonical Deployer adopts the chain with the wallet implementation and the paymaster
 		// (proxy and implementation) overridden.
 		await impersonate(testClient, CLASS_DEPLOYER);
 		const overrides = {
