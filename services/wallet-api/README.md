@@ -159,6 +159,42 @@ L2 gas gets cheaper: at an L2 price of a few thousand wei and an L1 fee around 1
 Sepolia; if it fires, raise the cap for that chain in its descriptor (`walletApi.policy`) until
 per-chain defaults are measured.
 
+## Sponsorship signer
+
+One key signs the sponsorship authorisations of every chain. It is stored in the database
+(`sponsorship_signer`, migration 0019; openspec change `hsm-signing-keys`): its kind (`local` or `hsm`),
+for `hsm` its AWS KMS key ARN, and its address. No private key is ever stored: a `local` signer signs
+with the key in this process's environment, and only when that key has the stored address.
+
+- **The seed.** When no signer is stored, wallet-api stores one at boot from `SPONSORSHIP_SIGNER_KIND`
+  and `SPONSORSHIP_SIGNER_KEY_REF`, with a `seed` history entry. Replicas that start together store one.
+  With `hsm`, the address comes from KMS: when KMS does not answer, wallet-api starts with sponsorship
+  unavailable and tries again on each background pass. With `hsm` and no key ARN, nothing is stored, and
+  sponsorship is refused until a platform admin sets a key.
+- **After the seed, the stored signer decides.** `SPONSORSHIP_SIGNER_KIND` and
+  `SPONSORSHIP_SIGNER_KEY_REF` no longer change which key signs. When they name another key, wallet-api
+  logs a warning at boot with both. A platform admin switches the signer in the console (*Sponsorship
+  signer*), through the routes below; every replica uses the new signer from its next request, with no
+  restart.
+- **Except where the environment chooses the signer.** `reference`, `local-dev` and `local-sepolia` run
+  no admin app (`environmentChoosesSigner` in `src/environments.ts`). There each replica signs with the
+  signer its environment names, the stored signer only records it (an `environment` history entry when it
+  changes), and a switch through the API is refused with `409`. A Self-Hosted Deployment rotates its key
+  by changing `SPONSORSHIP_SIGNER_KEY_REF` and rolling wallet-api, as before.
+- **One key for each request.** A sponsorship request reads the stored signer once, puts its address in
+  `paymasterData.signer`, and signs with its key. When the key's address differs from the stored one, the
+  request is refused with `temporarily-unavailable` and both addresses are logged at error level.
+- **The signer set.** With `hsm`, a chain is sponsored only once the signer's address is confirmed in its
+  paymaster's signer set (`isSigner`), for the stored signer's version. The background prober checks it on
+  every pass; a request that finds no result checks the chain itself.
+
+A switch to a KMS key is checked first: the key must sign a fixed probe digest, and its address must be a
+signer on every sponsoring chain that answers (`422` otherwise). A chain that does not answer does not
+refuse the switch; the response lists it in `unconfirmedChains`. The view gives the previous signer and
+`removableAfter`: the switch time plus 1800 seconds (the largest `SPONSORSHIP_VALIDITY_SECONDS`) plus a
+minute. Remove the previous address from the paymasters only after that time, or operations already
+handed to a client can fail.
+
 ## API
 
 Committed OpenAPI document: [`openapi/openapi.json`](openapi/openapi.json) (drift-checked in CI;
@@ -193,7 +229,11 @@ Swagger UI at `/docs` outside production).
 | `GET /v1/platform/chains` | platform admin session; any `Origin` refused | each served chain's status, probed in parallel with a 3-second timeout each: the prober's verdict, last verification and last probe; the node's head and its age; whether the bundler answers and lists the configured EntryPoint, and its executor keys (address, balance, lane and how long it has been held, nonces) with the gas price, from giano-bundler's `giano_executors`; and, where it sponsors, the paymaster's ledger and the watcher's lag. The signer's health once. Never a node or bundler URL |
 | `GET /v1/platform/drift` | platform admin session; any `Origin` refused | where the registry and ledger disagree with each sponsoring chain's paymaster: unknown tenants, enabled state against the registry status, ledger balance and withdrawal address (checked at the block the ledger describes, so a watcher behind is not drift), a registry tenant the chain funded with no ledger row, and tenants not compared. From the watcher's last pass while fresh, or computed on request; a chain that cannot be computed is an error for that chain. Also the metrics `giano_paymaster_drifted_tenants{chain}` and `giano_paymaster_unknown_tenants{chain}`; never a health failure |
 | `GET /v1/platform/usage?chainId=&since=&until=` | platform admin session; any `Origin` refused | one chain's sponsorship decisions (allowed, refused, refusals by reason and by whose to fix: the tenant's `rules` (its own switch included) or `funds`, the `platform` (an outage), `other`) and settlements (settled, reverted, gas, fees and overhead in wei), in total and per tenant; settlements for a tenant this deployment does not know apart (`unknownTenant`), not in the total. The last 7 days unless given; at most 90 (`400 range-too-long`). From the recorded rows, never the chain; indexed by chain and time (migration 0010) |
-| `GET /healthz`, `GET /readyz` | public | liveness / readiness (DB ping) |
+| `GET /v1/platform/sponsorship-signer` | platform admin session; any `Origin` refused | the stored sponsorship signer (kind, KMS key ARN, address, version, who changed it and when; `version` 0 when none is stored), its health, its address's registration on each sponsoring chain, whether this wallet-api has a local key, and the previous signer with `removableAfter` ([Sponsorship signer](#sponsorship-signer)) |
+| `POST /v1/platform/sponsorship-signer/check` | platform admin session; any `Origin` refused | a switch's checks on a key (`{ "kind": "hsm", "keyRef": "<key ARN>" }` or `{ "kind": "local" }`): its address, the signing probe and its registration on each chain. Stores nothing |
+| `PUT /v1/platform/sponsorship-signer` | platform admin session; any `Origin` refused | switch the signer: `If-Match: "<version>"` (`428` without it, `412` for another), `400` for an alias ARN, an unknown field or `local` with no local key, `422` when the key fails the probe or is not a signer on a chain that answers, `409` where the environment chooses the signer |
+| `GET /v1/platform/sponsorship-signer/history?before=` | platform admin session; any `Origin` refused | every change of the signer (`seed`, `update`, `environment`), newest first, 50 per page |
+| `GET /healthz`, `GET /readyz` | public | liveness / readiness: the database, at least one ready chain, and the sponsorship signer; `/readyz?signer=skip` leaves out the signer |
 | `GET /metrics` | bearer `METRICS_BEARER_TOKEN`; open only in a `development` deployment without the token | Prometheus metrics, `tenant`-labelled |
 
 The wallet address bound to a credential is computed by calling the factory's on-chain
@@ -222,6 +262,7 @@ example). Highlights:
 | `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | single-chain shorthand only, **overrides**: `any`, or comma-separated addresses. Unset, the stored policy applies |
 | `USEROP_RATE_LIMIT_PER_MINUTE` | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS` / `SESSION_TTL_SECONDS` / `CEREMONY_RATE_LIMIT_PER_MINUTE` | tuning |
+| `SPONSORSHIP_SIGNER_KIND` / `SPONSORSHIP_SIGNER_KEY_REF` | the sponsorship signer the database is seeded with when none is stored: `local` with a 32-byte hex private key, or `hsm` with a KMS key ARN (never an alias ARN; optional where an admin app runs). After the seed, they choose the key only where the environment chooses the signer ([Sponsorship signer](#sponsorship-signer)) |
 | `METRICS_BEARER_TOKEN` | bearer token for `GET /metrics`, at least 16 characters; required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production` |
 | `SESSION_IDLE_TIMEOUT_SECONDS` / `SESSION_MAX_PER_USER` | wallet session idle timeout (3600; at least 300, at most `SESSION_TTL_SECONDS`), live sessions per user before the ones used longest ago are revoked (10) |
 | `TRUST_PROXY` | the proxies allowed to set `X-Forwarded-For`: comma-separated IPs, CIDRs and `loopback` / `linklocal` / `uniquelocal`. Unset trusts none, so behind a proxy `request.ip` is the proxy and the per-IP ceremony rate limit covers the whole tenant. AWS sets the VPC CIDR. Never `true` |
