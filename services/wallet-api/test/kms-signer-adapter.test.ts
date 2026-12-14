@@ -1,15 +1,12 @@
 import {
-	type Hex,
 	hexToBigInt,
-	hexToBytes,
 	keccak256,
 	recoverAddress,
 	size,
 	slice,
 	stringToHex,
-	toHex,
 } from "viem";
-import { privateKeyToAccount, sign } from "viem/accounts";
+import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
@@ -18,7 +15,6 @@ import { parseKmsKeyArn } from "../src/services/kms-key-arn.js";
 import {
 	createKmsSignerAdapter,
 	KMS_PROBE_DIGEST,
-	type KmsSignerAdapterOptions,
 	sponsorshipSignerAdapterFor,
 } from "../src/services/kms-signer-adapter.js";
 import { tenantIdToBytes16 } from "../src/services/paymaster-contract.js";
@@ -28,85 +24,18 @@ import {
 	createHsmSponsorshipSigner,
 	createLocalSponsorshipSigner,
 } from "../src/services/sponsorship-signer.js";
+import {
+	type FakeKmsOptions,
+	fakeKms,
+	KEY,
+	KEY_ARN,
+	OTHER_KEY,
+	SECP256K1_N,
+} from "./fake-kms.js";
 
-/**
- * The KMS adapter against a fake KMS client that holds a known key, answers `GetPublicKey` with a DER
- * SubjectPublicKeyInfo and `Sign` with a DER ECDSA signature, as AWS KMS does.
- */
+/** The KMS adapter against a fake KMS client (`fake-kms.ts`) that holds a known key. */
 
-const KEY =
-	"0x00000000000000000000000000000000000000000000000000000000000c0ffe" as Hex;
-const OTHER_KEY =
-	"0x0000000000000000000000000000000000000000000000000000000000000bad" as Hex;
 const ACCOUNT = privateKeyToAccount(KEY);
-const KEY_ARN =
-	"arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
-const SECP256K1_N =
-	0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-
-// The secp256k1 SubjectPublicKeyInfo header KMS emits, ending with the 0x00 unused-bits byte; the point follows.
-const SPKI_PREFIX = "3056301006072a8648ce3d020106052b8104000a034200";
-
-function spki(privateKey: Hex): Uint8Array {
-	const point = privateKeyToAccount(privateKey).publicKey.slice(2);
-	return hexToBytes(`0x${SPKI_PREFIX}${point}`);
-}
-
-/** DER `SEQUENCE { INTEGER r, INTEGER s }`. */
-function derSignature(r: bigint, s: bigint): Uint8Array {
-	const int = (value: bigint) => {
-		let bytes = hexToBytes(toHex(value));
-		if ((bytes[0] ?? 0) & 0x80) bytes = Uint8Array.from([0, ...bytes]);
-		return Uint8Array.from([0x02, bytes.length, ...bytes]);
-	};
-	const body = Uint8Array.from([...int(r), ...int(s)]);
-	return Uint8Array.from([0x30, body.length, ...body]);
-}
-
-type FakeKmsOptions = {
-	/** The key `Sign` uses; the public key is always KEY's. */
-	signWith?: Hex;
-	/** Return the high-`s` twin of each signature (`n - s`), which KMS may do. */
-	highS?: boolean;
-	failGetPublicKey?: boolean;
-	failSign?: boolean;
-	/** Never answer this command. */
-	hang?: "GetPublicKey" | "Sign";
-};
-
-function fakeKms(options: FakeKmsOptions = {}) {
-	const calls = { GetPublicKey: 0, Sign: 0 };
-	const client = {
-		async send(command: {
-			constructor: { name: string };
-			input: { Message?: Uint8Array };
-		}) {
-			const name = command.constructor.name.replace(/Command$/, "") as
-				| "GetPublicKey"
-				| "Sign";
-			calls[name] += 1;
-			if (options.hang === name) return new Promise(() => {});
-			if (name === "GetPublicKey") {
-				if (options.failGetPublicKey) throw new Error("AccessDeniedException");
-				return { PublicKey: spki(KEY) };
-			}
-			if (options.failSign) throw new Error("AccessDeniedException: kms:Sign");
-			const digest = toHex(command.input.Message ?? new Uint8Array());
-			const signature = await sign({
-				hash: digest,
-				privateKey: options.signWith ?? KEY,
-			});
-			const r = hexToBigInt(signature.r);
-			let s = hexToBigInt(signature.s);
-			if (options.highS) s = SECP256K1_N - s;
-			return { Signature: derSignature(r, s) };
-		},
-	};
-	return {
-		calls,
-		client: client as unknown as KmsSignerAdapterOptions["client"],
-	};
-}
 
 const DIGEST = keccak256(stringToHex("a sponsorship authorisation"));
 

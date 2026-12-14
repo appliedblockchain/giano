@@ -6,7 +6,7 @@ import {
 	type StartedPostgreSqlContainer,
 } from "@testcontainers/postgresql";
 import { privateKeyToAccount } from "viem/accounts";
-import { buildApp } from "../src/app.js";
+import { type BuildAppOptions, buildApp } from "../src/app.js";
 import { type AppConfig, loadConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db/index.js";
 import { runMigrations } from "../src/migrate.js";
@@ -378,6 +378,11 @@ export type FakePaymasterState = {
 	paused: boolean;
 	/** Set to make every read throw, standing in for an unreachable chain. */
 	unreachable: boolean;
+	/**
+	 * The paymaster's signer set, as lowercase addresses. Unset: every address is a signer, so a test
+	 * that is not about the signer set needs no setup.
+	 */
+	signers?: Set<string>;
 };
 
 export function createFakePaymasterState(): FakePaymasterState {
@@ -462,9 +467,9 @@ export function createFakePaymasterReader(state: FakePaymasterState) {
 			guard();
 			return state.depositWei;
 		},
-		async isSigner() {
+		async isSigner(address: string) {
 			guard();
-			return true;
+			return state.signers?.has(address.toLowerCase()) ?? true;
 		},
 		async paused() {
 			guard();
@@ -483,6 +488,7 @@ export type SponsorshipTestContext = TestContext & {
 /** A stack with gas sponsorship enabled and the chain faked out. */
 export async function startSponsorshipStack(
 	envOverrides: Record<string, string> = {},
+	options: Pick<BuildAppOptions, "hsmSignerAdapter"> = {},
 ): Promise<SponsorshipTestContext> {
 	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
 	const databaseUrl = container.getConnectionUri();
@@ -522,6 +528,7 @@ export async function startSponsorshipStack(
 		db,
 		fetchImpl,
 		paymasterReader: createFakePaymasterReader(paymasterState),
+		hsmSignerAdapter: options.hsmSignerAdapter,
 	});
 	return {
 		container,

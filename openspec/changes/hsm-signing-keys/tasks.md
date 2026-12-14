@@ -36,16 +36,16 @@ to 6 are PRs 2 to 5.
 - [x] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
       `buildApp`. Update the error text in `app.ts` `createSigner`. Verify: a test or boot check that `hsm` with a
       key ARN builds the HSM signer, and `local` stays unchanged.
-- [ ] 2.5 Signer-set check (design D4): read the signer address, check `isSigner` on each ready sponsoring chain at
+- [x] 2.5 Signer-set check (design D4): read the signer address, check `isSigner` on each ready sponsoring chain at
       boot, and keep `signerRegistered` on the chain entry. Never exit because of the check. With `hsm`, refuse
       sponsorship with `temporarily-unavailable` (cause `signer`) on a chain whose value is not `true`, and log a
       `false` at error level. With `local`, only warn, and never block sponsorship. Verify: tests for each spec
       scenario of "The signer is in the paymaster's signer set before a chain is sponsored", and that existing tests
       whose chain entries have no `signerRegistered` still pass with `local`.
-- [ ] 2.6 Run the signer-set check in the background prober for each sponsoring chain, and log a change of value once.
+- [x] 2.6 Run the signer-set check in the background prober for each sponsoring chain, and log a change of value once.
       Verify: tests for a chain that recovers, a KMS that recovers, an address added after boot, and an address
       removed while running.
-- [ ] 2.7 Outage tests for "A key-service outage degrades sponsorship without a crash": `/readyz` 503 with the
+- [x] 2.7 Outage tests for "A key-service outage degrades sponsorship without a crash": `/readyz` 503 with the
       signer message while the fake KMS fails, sponsorship `temporarily-unavailable`, the same two results when the
       fake KMS never answers (the request does not wait past the deadline), and recovery without a restart. Verify:
       `pnpm -F @appliedblockchain/giano-wallet-api test`.

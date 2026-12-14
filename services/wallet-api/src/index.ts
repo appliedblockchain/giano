@@ -175,8 +175,15 @@ for (const chain of registry.all) {
 	);
 }
 
+// The signer-set check (openspec hsm-signing-keys, design D4): is the sponsorship signer's address in
+// each ready sponsoring chain's paymaster signer set? Never fatal. With an HSM key, a chain whose answer
+// is not `true` refuses sponsorship; a chain or key service that is down now is checked again by the
+// prober below.
+await registry.checkSignerSet();
+
 // Background prober: re-runs the reachability half of verifyChain and flips status
-// (MC-54), keeping what it found on each chain for GET /v1/platform/chains (B3).
+// (MC-54), keeping what it found on each chain for GET /v1/platform/chains (B3). After each probe it
+// runs the signer-set check on the chain again, so a signer added or removed while this runs is found.
 const prober = setInterval(() => {
 	for (const chain of registry.all)
 		void probeChain(chain, {
@@ -187,7 +194,7 @@ const prober = setInterval(() => {
 					{ chain: String(probed.chainId) },
 					probed.status === "ready" ? 1 : 0,
 				),
-		});
+		}).then(() => registry.checkSignerSet([chain]));
 }, CHAIN_PROBE_INTERVAL_MS);
 prober.unref();
 
