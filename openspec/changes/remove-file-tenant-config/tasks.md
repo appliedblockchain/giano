@@ -26,6 +26,6 @@
 ## 5. Verification
 
 - [x] 5.1 `pnpm lint`; wallet-kit tests and type check; wallet-web type check.
-- [ ] 5.2 `node --test scripts/spa-parity/parity.test.mjs` and `node --test e2e/tenant-fixtures.test.mjs`.
+- [x] 5.2 `node --test scripts/spa-parity/parity.test.mjs` and `node --test e2e/tenant-fixtures.test.mjs`. Done: both pass (34/34 and 1/1). The parity goldens of the nine success cases that predated `passkeyDevicePreference`, `platformApi` and the nginx rate-limit and body-size directives were recaptured from main with `capture-golden.mjs`; the error-case goldens are unchanged.
 - [x] 5.3 `openspec validate remove-file-tenant-config --strict`.
-- [ ] 5.4 The e2e suite, if the stack runs locally.
+- [x] 5.4 The e2e suite, if the stack runs locally. Done: the E2E workflow passed on main at d63968e1, which includes #395 (https://github.com/appliedblockchain/giano/actions/runs/49265429597).
