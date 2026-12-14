@@ -132,6 +132,8 @@ to 6 are PRs 2 to 5.
 ## 5. Terraform: the key pool and IAM (PR 4)
 
 - [ ] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
+      Status: done in PR 4, not ticked. `terraform` is not installed on the developer's machine, so `terraform
+      validate` runs in the Terraform CI check of PR 4 only.
 - [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
       sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
       account statement of each key policy lists administration actions only, with no `kms:Sign` or
@@ -142,13 +144,19 @@ to 6 are PRs 2 to 5.
       task role only, `aws kms get-public-key` works for DevOps after the apply on `dev` (if the developer can run
       it), and a second `terraform plan` after the apply
       on `dev` (if the developer can run it) refreshes the keys and aliases with no error and no change.
+      Status: done in PR 4, not ticked. Not run yet: `terraform validate` (the Terraform CI check of PR 4 runs it),
+      and the developer's steps: the apply on `dev`, `aws kms get-public-key` and the second plan.
 - [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
       wallet-api task definition.
+      Status: done in PR 4, not ticked. Not run yet: the developer's plan on `dev`.
 - [ ] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
       wallet-api signs with the environment's signer until a platform admin stores one, and the stored signer then
       comes first. Verify: `grep` finds no claim that the environment
       chooses the active key. Open PR 4 as a draft, stacked on PR 3.
+      Status: done in PR 4, not ticked. The grep passed for `infra/iac`, and for the variable table of
+      `specs/INFRASTRUCTURE.md`. §10.4, D15 and R14 there still say the environment uses a `local` key: task 6.4
+      updates them. Not done yet: PR 4 opened as a draft.
 
 ## 6. Docs: runbook and stale names (PR 5)
 
