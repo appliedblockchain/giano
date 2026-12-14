@@ -72,6 +72,7 @@ import {
 } from "./provider-injection";
 import { withValidation } from "./provider-injection/_with-validation";
 import { toBase64Url } from "./provider-injection/wallet-api/serialization";
+import { checkSendCallsRequest } from "./send-calls";
 
 /**
  * Chain family encoded into the WebAuthn user id (1 byte). EVM covers every chain Giano
@@ -966,6 +967,34 @@ export const createGianoProvider = (
 			];
 
 			return await submitUserOperation({ calls, account: smartAccount });
+		},
+		/**
+		 * EIP-5792: every call of the request as ONE user operation (`executeBatch`), so one
+		 * signature and one passkey prompt, executed all or nothing. The id is the user
+		 * operation's hash: the status is then read from the operation's own receipt.
+		 */
+		wallet_sendCalls: async (params) => {
+			// Check and submit with one account instance: a restore or login can replace
+			// `smartAccount` while the operation is being prepared.
+			const account = smartAccount;
+			if (!account) {
+				throw new GianoError("Giano not connected");
+			}
+			// Checked here too, not only on the wallet origin's host: a wallet origin of its own
+			// design can call the provider directly.
+			const checked = checkSendCallsRequest(params, {
+				chainId: requireChain().id,
+				account: account.address,
+			});
+			const calls: Call[] = checked.map((call) => ({
+				to: call.to,
+				value: BigInt(call.value),
+				data: call.data,
+			}));
+			// The same path as eth_sendTransaction: fees, the single prepare, the paymaster hooks
+			// and the one signature are unchanged. Two or more calls encode as executeBatch.
+			const id = await submitUserOperation({ calls, account });
+			return { id };
 		},
 		waitForUserOperationReceipt: async ([hash]: [Hash]) => {
 			return requireBundler().waitForUserOperationReceipt({ hash });

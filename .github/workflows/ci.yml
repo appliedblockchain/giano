@@ -65,6 +65,8 @@ jobs:
         run: pnpm --filter @appliedblockchain/giano-wallet-transport test
       - name: Build connector
         run: pnpm --filter @appliedblockchain/giano-connector build
+      - name: connector unit tests (EIP-5792 routing, status and capabilities)
+        run: pnpm --filter @appliedblockchain/giano-connector test
       - name: Build tx-describe
         # wallet-kit's tests and the typecheck below resolve this via its dist/ types
         run: pnpm --filter @appliedblockchain/giano-tx-describe build

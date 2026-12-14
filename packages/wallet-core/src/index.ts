@@ -7,3 +7,4 @@ export * from "./passkey-device-preference";
 export * from "./paymaster";
 export * from "./provider";
 export * from "./provider-injection";
+export * from "./send-calls";

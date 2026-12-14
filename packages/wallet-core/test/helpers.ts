@@ -244,11 +244,19 @@ export function createMockBundler(options: MockBundlerOptions = {}) {
 			return gas;
 		},
 		async prepareUserOperation(userOp: Record<string, unknown>) {
+			// As viem does: calls are encoded by the account, so two or more become executeBatch.
+			const account = userOp.account as
+				| { encodeCalls?: (calls: unknown) => Promise<Hex> }
+				| undefined;
+			const encoded =
+				userOp.calls && account?.encodeCalls
+					? await account.encodeCalls(userOp.calls)
+					: undefined;
 			return {
 				account: userOp.account,
 				sender: (userOp.sender as Address) ?? WALLET_ADDRESS,
 				nonce: 0n,
-				callData: (userOp.callData as Hex) ?? "0x",
+				callData: (userOp.callData as Hex) ?? encoded ?? "0x",
 				...gas,
 				maxFeePerGas: (userOp.maxFeePerGas as bigint) ?? 0n,
 				maxPriorityFeePerGas: (userOp.maxPriorityFeePerGas as bigint) ?? 0n,

@@ -59,6 +59,10 @@ What happens at runtime:
   answers instantly across reloads without a popup.
 - `waitForUserOperationReceipt` polls the wallet-api's public receipt endpoint — dApps
   never need a bundler URL.
+- `wallet_sendCalls` (EIP-5792) opens the wallet popup for a batch of up to 10 calls: one
+  review, one passkey prompt, one user operation that executes every call or none.
+  `wallet_getCallsStatus` and `wallet_getCapabilities` are answered without a popup, so viem's
+  `sendCalls` and `waitForCallsStatus` work unchanged. See `specs/INTEGRATION.md`, "Batches".
 
 ### Chains
 

@@ -1,31 +1,88 @@
 import type {
 	PendingRequest,
+	RequestCall,
 	SponsorshipPreflight,
 	TransactionDescription,
 	UnknownReason,
 	WalletRuntime,
 } from "@appliedblockchain/giano-wallet-kit";
-import { useEffect, useState } from "react";
-import { formatUnits, type Hex } from "viem";
+import { useEffect, useMemo, useState } from "react";
+import { formatUnits } from "viem";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
 import { refusalCopy } from "./sponsorship-copy";
 
-type TxRequest = { to?: Hex; value?: Hex | bigint; data?: Hex };
+type NativeCurrency = { symbol: string; decimals: number };
 
 /**
- * The transaction consent screen.
+ * The calls of a transaction request. The host puts them on the request (one for
+ * eth_sendTransaction, every call of a wallet_sendCalls batch). A host from before that field
+ * existed sends a single transaction in `params`.
+ */
+function callsOf(request: PendingRequest): readonly RequestCall[] {
+	if (request.calls) return request.calls;
+	const [tx] = (request.params as
+		| [{ to?: `0x${string}`; value?: `0x${string}`; data?: `0x${string}` }]
+		| undefined) ?? [{}];
+	return [{ to: tx?.to, value: tx?.value ?? "0x0", data: tx?.data ?? "0x" }];
+}
+
+/** What the screen shows for a call whose description failed: unknown, with the raw request. */
+function undescribed(
+	call: RequestCall,
+	error: unknown,
+): TransactionDescription {
+	return {
+		kind: "unknown",
+		reason: "decode-failed",
+		selector: call.data.length >= 10 ? call.data.slice(0, 10) : null,
+		contract: call.to ?? null,
+		warnings: [
+			{
+				code: "engine",
+				message: error instanceof Error ? error.message : "description failed",
+			},
+		],
+		raw: { to: call.to ?? null, value: call.value, data: call.data },
+	};
+}
+
+/** The native value the calls carry together; 0 when a value cannot be read. */
+function totalValue(calls: readonly RequestCall[]): bigint {
+	let total = 0n;
+	for (const call of calls) {
+		try {
+			total += BigInt(call.value);
+		} catch {
+			// an unreadable value adds nothing; the call's own card shows it as received
+		}
+	}
+	return total;
+}
+
+/** "2", "2 and 3", "1, 2 and 4": the positions of the calls a warning names. */
+function positions(numbers: readonly number[]): string {
+	if (numbers.length <= 1) return numbers.join("");
+	return `${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+}
+
+/**
+ * The transaction consent screen, for one transaction and for a batch of calls
+ * (`wallet_sendCalls`). A single transaction is a batch of one and looks as it always did; two
+ * or more calls are numbered, each with its own description, under one approval.
  *
  * Two things have to settle before an approve button exists, and both are gates for the same
  * reason: a user must not be asked for a passkey until they have seen what they are approving
  * and know it can be paid for.
  *
- *   1. The description — the runtime's human-readable account of the request, from the
- *      application's published mappings and the kit's built-ins. When it is `unknown`, the
+ *   1. The descriptions — the runtime's human-readable account of every call, from the
+ *      application's published mappings and the kit's built-ins. When one is `unknown`, the
  *      screen says so in so many words and shows the raw data, because raw data is the truth
- *      of last resort, not a default.
- *   2. The sponsorship pre-flight (WK-13…WK-15) — unchanged from before.
+ *      of last resort, not a default. In a batch the warning stands above all the calls and
+ *      names the ones it is about: one unexplained call makes the whole approval a blind one.
+ *   2. The sponsorship pre-flight (WK-13…WK-15), asked once for the whole request: a batch is
+ *      one user operation, sponsored whole or not at all.
  *
- * A transaction that calls one of the user's own account functions is never approvable here.
+ * A request that calls one of the user's own account functions is never approvable here.
  * Such a self-call can add or remove owners or upgrade the account, and only the management
  * view may build one. The host already refuses it before consent; this screen blocks it as a
  * second layer. A value-only transfer to the account carries no calldata and is not blocked.
@@ -37,74 +94,66 @@ export function ReviewTransaction({
 	request: PendingRequest;
 	runtime: WalletRuntime;
 }) {
-	const [tx] = (request.params as [TxRequest] | undefined) ?? [{}];
-	const nativeCurrency = runtime.nativeCurrency ?? {
+	// Stable for one request: the host builds `calls` once, and `params` never changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `request` is a new object on every render; its calls and params are not
+	const calls = useMemo(
+		() => callsOf(request),
+		[request.calls, request.params],
+	);
+	const batch = calls.length > 1;
+	const nativeCurrency: NativeCurrency = runtime.nativeCurrency ?? {
 		symbol: "ETH",
 		decimals: 18,
 	};
 
-	const [description, setDescription] = useState<TransactionDescription | null>(
-		null,
-	);
+	/** One description per call, in order; null until every one has settled. */
+	const [descriptions, setDescriptions] = useState<
+		TransactionDescription[] | null
+	>(null);
 	const [preflight, setPreflight] = useState<SponsorshipPreflight | null>(null);
 	const [attempt, setAttempt] = useState(0);
 
 	const blocked = isSelfCallBlocked(request);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the transaction never changes for one request; `attempt` is what a retry increments
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the calls never change for one request; `attempt` is what a retry increments
 	useEffect(() => {
 		let cancelled = false;
-		setDescription(null);
+		setDescriptions(null);
 		setPreflight(null);
 		if (blocked) return;
 
 		// The runtime never rejects here, but a screen that could hang on a promise that did would
 		// leave the user with no button at all — so the fallback is spelled out anyway.
 		void runtime
-			.describeTransaction(tx)
-			.catch(
-				(error: unknown): TransactionDescription => ({
-					kind: "unknown",
-					reason: "decode-failed",
-					selector:
-						tx.data && tx.data.length >= 10 ? tx.data.slice(0, 10) : null,
-					contract: tx.to ?? null,
-					warnings: [
-						{
-							code: "engine",
-							message:
-								error instanceof Error ? error.message : "description failed",
-						},
-					],
-					raw: {
-						to: tx.to ?? null,
-						value:
-							typeof tx.value === "bigint"
-								? `0x${tx.value.toString(16)}`
-								: (tx.value ?? "0x0"),
-						data: tx.data ?? "0x",
-					},
-				}),
-			)
-			.then((result) => {
+			.describeCalls(calls)
+			.catch((error: unknown) => calls.map((call) => undescribed(call, error)))
+			.then((results) => {
 				if (cancelled) return;
-				setDescription(result);
-				if (result.kind === "unknown") {
-					console.warn("[giano] transaction could not be described", {
-						reason: result.reason,
-						selector: result.selector,
-						to: result.contract,
-					});
-				} else if (result.warnings.length > 0) {
-					console.info("[giano] transaction described with warnings", {
-						source: result.source,
-						warnings: result.warnings,
-					});
-				}
+				setDescriptions(results);
+				results.forEach((result, index) => {
+					if (result.kind === "unknown") {
+						console.warn("[giano] transaction could not be described", {
+							call: index + 1,
+							of: results.length,
+							reason: result.reason,
+							selector: result.selector,
+							to: result.contract,
+						});
+					} else if (result.warnings.length > 0) {
+						console.info("[giano] transaction described with warnings", {
+							call: index + 1,
+							of: results.length,
+							source: result.source,
+							warnings: result.warnings,
+						});
+					}
+				});
 			});
 
+		// One question for the whole request: the calls are encoded as they will be submitted.
+		const targets = calls.map((call) => call.to);
 		void runtime
-			.checkSponsorship(tx)
+			.checkSponsorship(calls)
 			.then((result) => {
 				if (cancelled) return;
 				setPreflight(result);
@@ -117,23 +166,25 @@ export function ReviewTransaction({
 						reason: result.reason,
 						message: result.message,
 						ruleResults: result.ruleResults,
-						to: tx.to,
+						to: batch ? targets : targets[0],
 					});
 				} else if (result.state === "unavailable") {
 					console.error("[giano] sponsorship unavailable", {
 						message: result.message,
-						to: tx.to,
+						to: batch ? targets : targets[0],
 					});
 				} else if (result.state === "invalid") {
 					console.error("[giano] the transaction request is malformed", {
 						message: result.message,
-						to: tx.to,
+						to: batch ? targets : targets[0],
 					});
 				} else if (result.state === "session-ended") {
 					console.warn("[giano] the wallet session ended during review");
 				} else if (result.state === "sponsored") {
 					console.info(
-						"[giano] sponsorship available — this transaction’s fees are covered by the application",
+						batch
+							? "[giano] sponsorship available — the fees for these calls are covered by the application"
+							: "[giano] sponsorship available — this transaction’s fees are covered by the application",
 					);
 				}
 			})
@@ -148,7 +199,7 @@ export function ReviewTransaction({
 		return () => {
 			cancelled = true;
 		};
-	}, [runtime, tx.to, tx.data, tx.value, attempt]);
+	}, [runtime, calls, attempt]);
 
 	const payable =
 		preflight?.state === "sponsored" || preflight?.state === "not-applicable";
@@ -169,6 +220,16 @@ export function ReviewTransaction({
 		);
 	}
 
+	// A single transaction: its one description, placed as it always was.
+	const single = batch ? null : (descriptions?.[0] ?? null);
+	// A batch: the positions of the calls the wallet cannot explain.
+	const unexplained = batch
+		? (descriptions ?? []).flatMap((description, index) =>
+				description.kind === "unknown" ? [index + 1] : [],
+			)
+		: [];
+	const total = batch ? totalValue(calls) : 0n;
+
 	return (
 		<>
 			<div className="origin-banner">
@@ -186,24 +247,51 @@ export function ReviewTransaction({
 					</span>
 				</div>
 
-				{description === null ? (
+				{batch ? (
+					<div className="kv">
+						<span className="k">This request</span>
+						<span className="v" data-testid="batch-count">
+							{calls.length} calls
+						</span>
+					</div>
+				) : null}
+				{batch && total > 0n ? (
+					<div className="kv">
+						<span className="k">Total value</span>
+						<span className="v" data-testid="batch-total-value">
+							{formatUnits(total, nativeCurrency.decimals)}{" "}
+							{nativeCurrency.symbol}
+						</span>
+					</div>
+				) : null}
+
+				{descriptions === null ? (
 					<div className="status" data-testid="tx-describing">
 						<span className="spinner" /> Preparing the transaction summary…
 					</div>
 				) : null}
 
-				{description?.kind === "described" ? (
-					<Described description={description} />
+				{single?.kind === "described" ? (
+					<Described description={single} />
 				) : null}
 
-				{payable && description !== null ? (
+				{batch && descriptions !== null ? (
+					<p data-testid="batch-atomic">
+						The calls below run together, in this order, as one transaction:
+						either every one takes effect or none does.
+					</p>
+				) : null}
+
+				{payable && descriptions !== null ? (
 					<p>
 						{preflight?.state === "sponsored" ? (
 							<span data-testid="sponsorship-covered">
-								This application covers the network fee for this transaction.
-								Approving signs it with your passkey and submits it through the
-								wallet service.
+								{batch
+									? "This application covers the network fee for these calls. Approving signs them all with your passkey, once, and submits them through the wallet service."
+									: "This application covers the network fee for this transaction. Approving signs it with your passkey and submits it through the wallet service."}
 							</span>
+						) : batch ? (
+							"Approving signs these calls with your passkey, once, and submits them through the wallet service."
 						) : (
 							"Approving signs this transaction with your passkey and submits it through the wallet service."
 						)}
@@ -211,20 +299,62 @@ export function ReviewTransaction({
 				) : null}
 			</div>
 
-			{description?.kind === "unknown" ? (
-				<Unknown description={description} nativeCurrency={nativeCurrency} />
+			{single?.kind === "unknown" ? (
+				<Unknown description={single} nativeCurrency={nativeCurrency} />
 			) : null}
+
+			{/* Above the calls, and so before any approve control: one call the wallet cannot explain
+          makes approving the whole batch an act of trust, and the user is told which call. */}
+			{unexplained.length > 0 ? (
+				<div
+					className="card warning-card"
+					data-testid="batch-unknown"
+					data-calls={unexplained.join(",")}
+				>
+					<h2>
+						This wallet cannot explain{" "}
+						{unexplained.length === 1 ? "call" : "calls"}{" "}
+						{positions(unexplained)}
+					</h2>
+					<p>
+						{unexplained.length === 1
+							? `Call ${unexplained[0]} of this request has no readable description.`
+							: `Calls ${positions(unexplained)} of this request have no readable description.`}{" "}
+						Approving approves every call together, including what the wallet
+						cannot explain.
+					</p>
+					<p>
+						Only approve if you trust the application and expected exactly these
+						actions. The raw request of each unexplained call is shown below.
+					</p>
+				</div>
+			) : null}
+
+			{batch
+				? (descriptions ?? []).map((description, index) => (
+						<BatchCall
+							// biome-ignore lint/suspicious/noArrayIndexKey: the calls of one request are never reordered, and two calls can be identical
+							key={index}
+							position={index + 1}
+							description={description}
+							nativeCurrency={nativeCurrency}
+						/>
+					))
+				: null}
 
 			{preflight === null ? (
 				<div className="status" data-testid="sponsorship-checking">
-					<span className="spinner" /> Checking whether this transaction’s fee
-					is covered…
+					<span className="spinner" />{" "}
+					{batch
+						? "Checking whether the fee for these calls is covered…"
+						: "Checking whether this transaction’s fee is covered…"}
 				</div>
 			) : null}
 
 			{refused && preflight ? (
 				<SponsorshipRefusal
 					preflight={preflight}
+					batch={batch}
 					onRetry={() => setAttempt((n) => n + 1)}
 				/>
 			) : null}
@@ -261,17 +391,60 @@ export function ReviewTransaction({
 					</button>
 				)}
 				{/*
-          No approve button until BOTH the description has settled and the pre-flight says this
-          transaction can actually be paid for. Offering one earlier would mean asking for a
-          passkey ceremony for something the user has not seen, or that could never succeed.
+          No approve button until BOTH every description has settled and the pre-flight says this
+          request can actually be paid for. Offering one earlier would mean asking for a passkey
+          ceremony for something the user has not seen, or that could never succeed. One button
+          for a batch: its calls are approved together or not at all.
         */}
-				{payable && description !== null ? (
+				{payable && descriptions !== null ? (
 					<button type="button" className="primary" onClick={request.approve}>
 						Approve
 					</button>
 				) : null}
 			</div>
 		</>
+	);
+}
+
+/** One call of a batch: its position, then its description, or why there is none and the raw data. */
+function BatchCall({
+	position,
+	description,
+	nativeCurrency,
+}: {
+	position: number;
+	description: TransactionDescription;
+	nativeCurrency: NativeCurrency;
+}) {
+	if (description.kind === "described") {
+		return (
+			<div
+				className="card"
+				data-testid="batch-call"
+				data-position={position}
+				data-kind="described"
+			>
+				<h2>Call {position}</h2>
+				<Described description={description} />
+			</div>
+		);
+	}
+	return (
+		<div
+			className="card warning-card"
+			data-testid="batch-call"
+			data-position={position}
+			data-kind="unknown"
+		>
+			<h2>Call {position}</h2>
+			<div data-testid="tx-unknown" data-reason={description.reason}>
+				<p>{unknownCopy(description.reason)}</p>
+				<UnknownFacts
+					description={description}
+					nativeCurrency={nativeCurrency}
+				/>
+			</div>
+		</div>
 	);
 }
 
@@ -401,15 +574,8 @@ function Unknown({
 	nativeCurrency,
 }: {
 	description: Extract<TransactionDescription, { kind: "unknown" }>;
-	nativeCurrency: { symbol: string; decimals: number };
+	nativeCurrency: NativeCurrency;
 }) {
-	let value = description.raw.value;
-	try {
-		value = `${formatUnits(BigInt(description.raw.value), nativeCurrency.decimals)} ${nativeCurrency.symbol}`;
-	} catch {
-		// shown as received
-	}
-
 	return (
 		<div
 			className="card warning-card"
@@ -423,6 +589,28 @@ function Unknown({
 				action. What follows is the raw request, shown because nothing more
 				readable is available.
 			</p>
+			<UnknownFacts description={description} nativeCurrency={nativeCurrency} />
+		</div>
+	);
+}
+
+/** The raw request of a call the wallet cannot explain: its target, selector, value and data. */
+function UnknownFacts({
+	description,
+	nativeCurrency,
+}: {
+	description: Extract<TransactionDescription, { kind: "unknown" }>;
+	nativeCurrency: NativeCurrency;
+}) {
+	let value = description.raw.value;
+	try {
+		value = `${formatUnits(BigInt(description.raw.value), nativeCurrency.decimals)} ${nativeCurrency.symbol}`;
+	} catch {
+		// shown as received
+	}
+
+	return (
+		<>
 			{description.contract ? (
 				<div className="kv">
 					<span className="k">Contract</span>
@@ -442,7 +630,7 @@ function Unknown({
 			<div className="data-box" data-testid="tx-raw">
 				{description.raw.data}
 			</div>
-		</div>
+		</>
 	);
 }
 
@@ -476,15 +664,18 @@ function shorten(address: string): string {
 
 function SponsorshipRefusal({
 	preflight,
+	batch,
 	onRetry,
 }: {
 	preflight: SponsorshipPreflight;
+	/** Whether the refusal is about a batch of calls: the copy then says "these calls". */
+	batch: boolean;
 	onRetry: () => void;
 }) {
 	const copy =
 		preflight.state === "refused"
-			? refusalCopy(preflight.reason, preflight.ruleResults)
-			: refusalCopy("temporarily-unavailable");
+			? refusalCopy(preflight.reason, preflight.ruleResults, batch)
+			: refusalCopy("temporarily-unavailable", [], batch);
 	const reason =
 		preflight.state === "refused"
 			? preflight.reason

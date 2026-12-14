@@ -440,6 +440,113 @@ nothing (MC-11, MC-12).
   another (MC-65, MC-67, MC-69). See `specs/CHAIN-ADOPTION.md` for what serving a new chain
   involves.
 
+### Batches: several calls, one approval (`wallet_sendCalls`)
+
+When several calls belong together, such as an ERC-20 `approve` followed by the call that spends
+the allowance, send them as one batch with EIP-5792 `wallet_sendCalls`. The user sees every call on
+one review screen and approves once, with one passkey prompt. The wallet submits the calls as one
+user operation, so they all take effect or none does.
+
+viem and wagmi speak EIP-5792 already, so their actions work unchanged:
+
+```ts
+import { createWalletClient, custom } from 'viem';
+import { sendCalls, waitForCallsStatus } from 'viem/actions';
+
+const client = createWalletClient({ account, chain: baseSepolia, transport: custom(provider) });
+
+const { id } = await sendCalls(client, {
+  calls: [
+    { to: token, abi: erc20Abi, functionName: 'approve', args: [escrow, amount] },
+    { to: escrow, abi: escrowAbi, functionName: 'fund', args: [milestoneId, amount] },
+  ],
+});
+const { status, receipts } = await waitForCallsStatus(client, { id }); // 'success' | 'failure'
+```
+
+Or directly on the provider:
+
+```ts
+const { id } = await provider.request({
+  method: 'wallet_sendCalls',
+  params: [{ version: '2.0.0', chainId: '0x14a34', atomicRequired: true, calls: [{ to, data }, { to, data }] }],
+});
+const status = await provider.request({ method: 'wallet_getCallsStatus', params: [id] });
+```
+
+**What the provider answers.**
+
+| Method | Answer |
+|---|---|
+| `wallet_sendCalls` | Opens the wallet popup. Resolves with `{ id }` once the user approved and the operation was accepted for relay. `id` is the user operation's hash. `4001` when the user rejects. |
+| `wallet_getCallsStatus` | Answered without a popup, from wallet-api's public receipt route. One read per call: poll it yourself, or use viem's `waitForCallsStatus`. |
+| `wallet_getCapabilities` | Answered without a popup or a session: `{ "<your chain, hex>": { "atomic": { "status": "supported" } } }`. A question about another chain alone gets `{}`. The wagmi connector reports the same when wagmi connects with capabilities. |
+| `wallet_showCallsStatus` | Refused with `4200`: the wallet has no status screen. |
+
+**The status.** `wallet_getCallsStatus` answers `version: "2.0.0"`, the `id`, the batch's chain id
+and `atomic: true`, with one of three statuses. The chain id is the chain the batch was sent on, which
+wallet-api records. It is not necessarily the chain of the provider you ask: a batch sent through
+another chain's provider is reported on its own chain.
+
+| `status` | Meaning | `receipts` |
+|---|---|---|
+| `100` | No receipt yet. | `[]` |
+| `200` | The operation succeeded: every call took effect. | One receipt, `status: "0x1"`. |
+| `500` | The operation reverted: no call took effect. | One receipt, `status: "0x0"`. |
+
+The receipt carries the bundle transaction's `transactionHash`, `blockHash`, `blockNumber` and
+`gasUsed`, and the logs of your operation only. Its `status` is the operation's own outcome. Do not
+read the bundle transaction's status instead: an operation that reverts sits inside a bundle
+transaction that succeeded.
+
+An id that is not a 32-byte hash is refused with `5730`. A hash this deployment never relayed
+reads as `100` for as long as you ask, because wallet-api cannot tell it from an operation that is
+not included yet. Use the id `wallet_sendCalls` returned, and give your wait a timeout (viem's
+`waitForCallsStatus` has one).
+
+**What the wallet refuses, before the user sees anything.**
+
+| Refused when | Code |
+|---|---|
+| the request is malformed, or its `version` is not `2.0.0` | `-32602` |
+| `chainId` is not the provider's chain | `5710` |
+| `from` is not the connected account | `4100` |
+| the batch has no call | `-32602` |
+| the batch has more than **10** calls | `5740` |
+| a call has no `to` (a contract creation) | `-32602` |
+| the request carries an `id` of your own | `-32602` |
+| a capability is not marked `optional: true` | `5700` |
+| a call targets the user's own account with calldata | `4100` |
+
+- **`paymasterService` (ERC-7677) is not supported.** Sponsorship is the tenant's decision, through
+  its rules (§7), and an application cannot name a paymaster. Sent as required, the capability is
+  refused with `5700`. Sent with `optional: true`, it is ignored. Drop it, or mark it optional.
+- **`atomicRequired` may be true or false.** Every batch is atomic.
+- **The batch id is the wallet's.** You cannot choose it.
+
+**Sponsorship covers a batch whole or not at all.** wallet-api decodes every call of the batch and
+checks each against your rules (§7.1). When one call is not allowed, the whole batch is refused:
+the review screen shows the refusal and offers no approve control. A batch is never partly
+sponsored. Add a rule for every contract and function your batches call.
+
+**Review `maxCostPerTxWei` when you adopt batches.** The cap applies to the whole user operation,
+and a batch costs more gas than any one of its calls. A batch above the cap is refused with
+`cost-exceeds-cap`, on the review screen, before any passkey prompt.
+
+**Publish a description for every contract a batch calls** (see "Transaction descriptions on the
+review screen" below). Each call is described on its own. One call the wallet cannot describe puts
+the "cannot explain" warning above the whole batch, naming the call, and shows its raw data.
+
+**A reverted batch still costs gas**, which the tenant pays when it is sponsored, as for a single
+call.
+
+**A wallet origin on an older release** answers `wallet_sendCalls` with "method not supported".
+viem's `sendCalls` then fails, or, with `experimental_fallback`, sends one `eth_sendTransaction`
+per call: several approvals, not atomic. Upgrade the wallet origin with the connector.
+
+`eth_sendTransaction` is unchanged. It still returns a user operation hash, to be awaited with
+`waitForUserOperationReceipt`. For a batch, use `wallet_getCallsStatus`.
+
 ### Wallet management (opening it from your app)
 
 Your application's entire involvement in wallet management is **opening the interface** — it
