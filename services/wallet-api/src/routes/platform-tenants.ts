@@ -52,7 +52,7 @@ const tenantSchema = z.object({
 	corsOrigins: z.array(z.string()),
 	openRegistration: z.boolean(),
 	policy: z.record(z.string(), z.unknown()),
-	/** Stored and editable, and read by nothing yet (O-7). */
+	/** Stored and editable; `/v1/tenant-config` serves its `name` and `logoUrl` to the stock wallet. */
 	branding: z.record(z.string(), z.unknown()),
 	/** Security level 1 for adding a passkey: member invites (openspec member-invites). */
 	memberInvites: z.object({ enabled: z.boolean(), ttlSeconds: z.number() }),
