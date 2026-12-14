@@ -22,6 +22,7 @@
 		"@appliedblockchain/giano-bundler",
 		"@appliedblockchain/giano-wallet-web",
 		"@appliedblockchain/giano-paymaster-admin",
-		"@appliedblockchain/giano-e2e"
+		"@appliedblockchain/giano-e2e",
+		"@appliedblockchain/giano-evm-hsm"
 	]
 }

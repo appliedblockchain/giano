@@ -217,6 +217,8 @@ export const JOBS = [
 			pnpmFilter("paymaster-sdk", "test"),
 			pnpmFilter("paymaster-admin", "build"),
 			pnpmFilter("paymaster-admin", "test"),
+			pnpmFilter("evm-hsm", "build"),
+			pnpmFilter("evm-hsm", "test"),
 			// CI wraps this in GNU `/usr/bin/time -v`, which macOS does not have.
 			step("Typecheck every package and service", ["pnpm", "typecheck"]),
 			sh(
@@ -341,12 +343,14 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 			"services/wallet-api/",
 			"packages/contracts/",
 			"packages/tx-describe/",
+			"packages/evm-hsm/",
 		],
 		// testcontainers starts Postgres through Docker.
 		needs: { tools: [pnpm, docker], docker: true, workspaces: [ROOT_WS] },
 		run: [
 			pnpmFilter("contracts", "build:ts"),
 			pnpmFilter("tx-describe", "build"),
+			pnpmFilter("evm-hsm", "build"),
 			pnpmFilter("wallet-api", "typecheck"),
 			pnpmFilter("wallet-api", "test"),
 			pnpmFilter("wallet-api", "openapi:check"),
