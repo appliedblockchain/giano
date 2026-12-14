@@ -20,14 +20,14 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 
 ## 2. wallet-api: KMS sponsorship signer (PR 1)
 
-- [ ] 2.1 Add `src/services/kms-signer-adapter.ts` (design D2): address, 65-byte `r ‖ s ‖ v` signature, a `ping`
+- [x] 2.1 Add `src/services/kms-signer-adapter.ts` (design D2): address, 65-byte `r ‖ s ‖ v` signature, a `ping`
       that runs the signing probe (`Sign` on the fixed probe digest, recovered to the cached address) uncached with a
       5-second result cache, and a 5-second deadline on every KMS call. Unit tests with a fake KMS client that signs
       with a known key and returns DER, including a high-`s` signature. Verify: the tests show the signature recovers
       to the known address with a low `s`, that `ping` fails when the fake client fails, that `ping` fails when
       `GetPublicKey` succeeds but `Sign` is refused, and that `signDigest` and `ping` fail at the deadline when
       the fake client never answers.
-- [ ] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
+- [x] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
       `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api test`.
 - [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
       (design D3), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
