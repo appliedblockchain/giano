@@ -288,4 +288,40 @@ describe("the signer-set check", () => {
 		await older;
 		expect(chain.signerRegistered).toBe(false);
 	});
+
+	it("keeps each answer when every read outlasts the next check but answers in order", async () => {
+		const { log } = fakeLog();
+		const { chain } = fakeChain(1);
+		const reads: ((registered: boolean) => void)[] = [];
+		(
+			chain.paymaster as unknown as { isSigner: () => Promise<boolean> }
+		).isSigner = () => new Promise<boolean>((resolve) => reads.push(resolve));
+		const check = createSignerSetCheck({
+			signer: fakeSigner().signer,
+			kind: "hsm",
+			log,
+		});
+		// Each read answers only after the next check has started, as with reads slower than the prober.
+		const first = check([chain]);
+		const second = check([chain]);
+		await vi.waitFor(() => expect(reads).toHaveLength(2));
+		reads[0]?.(true);
+		await first;
+		expect(chain.signerRegistered).toBe(true);
+		const third = check([chain]);
+		await vi.waitFor(() => expect(reads).toHaveLength(3));
+		// The signer was removed.
+		reads[1]?.(false);
+		await second;
+		expect(chain.signerRegistered).toBe(false);
+		const fourth = check([chain]);
+		await vi.waitFor(() => expect(reads).toHaveLength(4));
+		// The signer was added again.
+		reads[2]?.(true);
+		await third;
+		expect(chain.signerRegistered).toBe(true);
+		reads[3]?.(true);
+		await fourth;
+		expect(chain.signerRegistered).toBe(true);
+	});
 });
