@@ -1,5 +1,17 @@
 # @appliedblockchain/giano-wallet-transport
 
+## 9.2.0
+
+### Minor Changes
+
+- da6ac7b: Malformed requests are refused as invalid params (QA-1 bugs 1 and 2). An `eth_sendTransaction` whose `to` is not a 20-byte hex address or whose `data` is not hex, and a `signed_eth_call` without `to` or `data`, are refused with JSON-RPC -32602: by the connector before the popup opens, and by the wallet host before consent. They no longer reach a review screen that showed them as a temporary sponsorship outage. wallet-transport exports `invalidParamsReason` and `RPC_ERRORS.INVALID_PARAMS`. The kit's sponsorship pre-flight has a new `invalid` state for a transaction that cannot be encoded, kept apart from `unavailable` (an outage worth retrying).
+- da6ac7b: `openWalletManagement()` no longer times out (QA-1 bug 7). The transport's 5-minute request timeout reported `REQUEST_TIMEOUT` for a management session that took longer, such as adding a device, while the change went through. `TransportClient.request` takes an optional `{ timeoutMs }`, where `null` sets no timeout; closing the popup still ends the request.
+- da6ac7b: A passkey that is not an owner of the wallet on the session's chain is no longer refused silently (QA-1 bug 5). This happens to a passkey or member added while the wallet was not deployed on that chain. The wallet tells the user why on its own screen, and the application then gets EIP-1193 4100 with `data.reason: "not-an-owner-on-chain"` (`NOT_AN_OWNER_REASON`, exported by wallet-transport) instead of a generic -32603. The kit adds a `refusal` kind of pending request (params: `RefusalNotice`), which a wallet UI shows and closes with `approve()` or `reject()`. `toRpcError` also maps a passkey prompt cancelled under an ox wrapper to 4001.
+
+  **A wallet UI must handle the new `refusal` kind.** A UI that branches on `pending.kind` with a chain of `if`s still compiles, and the refusal then falls through to its last branch: a signature screen, in the pattern `specs/INTEGRATION.md` used to show. Add a `refusal` branch that shows the reason with one close button, or switch over `pending.kind` exhaustively so a later kind fails to compile.
+
+  The refusal also reaches the application when the user closes the wallet window instead of pressing Close, and when the request times out while the screen is up: the wallet announces the error to the application before it shows the screen (the reserved event `PENDING_ERROR_EVENT`, `giano:pending-error`, from `RequestContext.announceError`), and the application settles the request with it, EIP-1193 4100 with `data.reason: "not-an-owner-on-chain"`, in place of `POPUP_CLOSED` or `REQUEST_TIMEOUT`. A client that does not know the event ignores it.
+
 ## 9.1.0
 
 ## 9.0.1
