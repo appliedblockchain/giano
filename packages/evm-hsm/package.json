@@ -1,0 +1,58 @@
+{
+	"name": "@appliedblockchain/giano-evm-hsm",
+	"version": "0.1.0",
+	"private": true,
+	"description": "A private copy of Applied Blockchain's evm-hsm (core, aws, viem, mock) from appliedblockchain/toolbox, until the published @appliedblockchain/evm-hsm-* packages install",
+	"license": "UNLICENSED",
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		"./core": {
+			"types": "./dist/core/index.d.mts",
+			"default": "./dist/core/index.mjs"
+		},
+		"./aws": {
+			"types": "./dist/aws/index.d.mts",
+			"default": "./dist/aws/index.mjs"
+		},
+		"./aws/viem": {
+			"types": "./dist/aws/viem.d.mts",
+			"default": "./dist/aws/viem.mjs"
+		},
+		"./viem": {
+			"types": "./dist/viem/index.d.mts",
+			"default": "./dist/viem/index.mjs"
+		},
+		"./mock": {
+			"types": "./dist/mock/index.d.mts",
+			"default": "./dist/mock/index.mjs"
+		},
+		"./mock/viem": {
+			"types": "./dist/mock/viem.d.mts",
+			"default": "./dist/mock/viem.mjs"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsdown",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@aws-sdk/client-kms": "3.1177.0",
+		"@noble/curves": "2.4.0",
+		"@noble/hashes": "2.4.0"
+	},
+	"peerDependencies": {
+		"viem": "2.58.8"
+	},
+	"devDependencies": {
+		"@types/node": "26.6.11",
+		"tsdown": "0.23.8",
+		"typescript": "7.0.2",
+		"viem": "2.58.8",
+		"vitest": "5.1.2"
+	}
+}
