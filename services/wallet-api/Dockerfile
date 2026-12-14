@@ -14,10 +14,13 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/vendor/account-abstraction packages/contracts/vendor/account-abstraction
 COPY packages/tx-describe/package.json packages/tx-describe/package.json
+COPY packages/evm-hsm/package.json packages/evm-hsm/package.json
 COPY services/wallet-api/package.json services/wallet-api/package.json
 RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-wallet-api...
 COPY packages/contracts packages/contracts
 COPY packages/tx-describe packages/tx-describe
+# the AWS KMS sponsorship signer (SPONSORSHIP_SIGNER_KIND=hsm), a private workspace package.
+COPY packages/evm-hsm packages/evm-hsm
 COPY services/wallet-api services/wallet-api
 # the shared release version /v1/version reports, inlined by the build (src/release-version.ts).
 # Outside packages/: there pnpm would take it for a workspace package with missing dependencies.
@@ -32,6 +35,7 @@ ENV GIANO_RELEASE_PACKAGE_JSON=/release/package.json
 # nothing, so code that imports typescript at runtime fails with ENOENT.
 RUN pnpm --filter @appliedblockchain/giano-contracts build:ts \
  && pnpm --filter @appliedblockchain/giano-tx-describe build \
+ && pnpm --filter @appliedblockchain/giano-evm-hsm build \
  && pnpm --filter @appliedblockchain/giano-wallet-api build \
  && pnpm --filter @appliedblockchain/giano-wallet-api --legacy deploy --prod /out \
  && rm -rf /out/node_modules/.pnpm/typescript@* /out/node_modules/.pnpm/@typescript+*
