@@ -365,6 +365,9 @@ export function createGianoWalletProvider(
 	 * The route answers "no receipt" both for an operation that is not included yet and for a hash
 	 * this deployment never relayed, so an id that looks like a hash but is not ours reads as
 	 * pending. Only an id that cannot be a hash is refused as unknown (5730).
+	 *
+	 * The answer's `chainId` is the batch's own chain, as the route reports it, which may differ
+	 * from this provider's when the batch went through another chain's provider.
 	 */
 	const getCallsStatus = async (
 		requestParams: unknown,
@@ -393,8 +396,20 @@ export function createGianoWalletProvider(
 				`wallet_getCallsStatus: the wallet service answered HTTP ${response.status}`,
 			);
 		}
-		const { receipt } = (await response.json()) as { receipt: unknown };
-		return toCallsStatus(id, hexChainId, receipt);
+		const { receipt, chainId } = (await response.json()) as {
+			receipt: unknown;
+			chainId?: unknown;
+		};
+		// The batch's own chain, which the route reads from the operation's logged row: a batch
+		// sent through another chain's provider is reported on that chain, not relabelled as this
+		// one. A wallet-api older than this field sends none, and the provider's chain is assumed.
+		const batchChainId =
+			typeof chainId === "number" &&
+			Number.isSafeInteger(chainId) &&
+			chainId > 0
+				? `0x${chainId.toString(16)}`
+				: hexChainId;
+		return toCallsStatus(id, batchChainId, receipt);
 	};
 
 	const provider: GianoWalletProvider = {

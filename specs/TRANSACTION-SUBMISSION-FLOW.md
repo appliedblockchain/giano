@@ -315,9 +315,11 @@ is the one above, with these differences:
    is `500`. The single receipt carries the bundle transaction's hash, block and gas used, the
    operation's own logs, and a status of `0x1` or `0x0` taken from the operation's `success`. The
    bundle transaction's own status is not used: a reverted operation sits inside a bundle
-   transaction that succeeded.
+   transaction that succeeded. The answer's `chainId` is the one the route returns next to the
+   receipt, read from the operation's `userop_log` row, so a batch polled through another chain's
+   provider keeps its own chain. A wallet-api that returns no `chainId` gets the provider's chain.
 
-Nothing changes in wallet-api, the paymaster or the contracts. The relay policy and the sponsorship
+The receipt route gained that `chainId` field. Otherwise nothing changes in wallet-api, the paymaster or the contracts. The relay policy and the sponsorship
 rules already decode every call of an `executeBatch`, and one call that no rule allows refuses the
 whole operation. The paymaster signs the hash of the whole `callData`, so a batch cannot be partly
 sponsored. `maxCostPerTxWei` caps the whole operation, not each call.

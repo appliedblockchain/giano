@@ -178,7 +178,7 @@ Swagger UI at `/docs` outside production).
 | `POST /v1/bundler/:chainId` | session; per-tenant rate limits | JSON-RPC bundler facade for wallet origins: `eth_sendUserOperation` through the same pipeline as `/v1/userops`, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
 | `POST /v1/rpc/:chainId` | `Origin` → tenant; per-tenant rate limit | JSON-RPC read relay to the chain node (allowlisted `eth_*` reads only) — so a wallet origin needs no node URL and a keyed provider URL never reaches a browser |
 | `GET /v1/userops/:hash` | session (tenant-scoped) | relay log/status incl. policy audit |
-| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (the connector's receipt waiting); `null` for an op this deployment did not relay |
+| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (the connector's receipt waiting); `{ receipt, chainId }`, with `chainId` the chain the op went to; `{ receipt: null }` for an op this deployment did not relay |
 | `GET /.well-known/webauthn` | `Host` → tenant | that tenant's Related Origin Requests document |
 | `GET /v1/tenant-config` | `Host` → tenant (the `Origin` is ignored); `404` for a host that is no active tenant | the stock wallet's settings for that tenant: `rpId`, `allowedDappOrigins` and `branding` (`name`, falling back to `rpName`, and `logoUrl`); `Cache-Control: no-store` |
 | `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's Related Origins |

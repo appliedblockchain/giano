@@ -483,8 +483,10 @@ const status = await provider.request({ method: 'wallet_getCallsStatus', params:
 | `wallet_getCapabilities` | Answered without a popup or a session: `{ "<your chain, hex>": { "atomic": { "status": "supported" } } }`. A question about another chain alone gets `{}`. The wagmi connector reports the same when wagmi connects with capabilities. |
 | `wallet_showCallsStatus` | Refused with `4200`: the wallet has no status screen. |
 
-**The status.** `wallet_getCallsStatus` answers `version: "2.0.0"`, the `id`, your chain id and
-`atomic: true`, with one of three statuses:
+**The status.** `wallet_getCallsStatus` answers `version: "2.0.0"`, the `id`, the batch's chain id
+and `atomic: true`, with one of three statuses. The chain id is the chain the batch was sent on, which
+wallet-api records. It is not necessarily the chain of the provider you ask: a batch sent through
+another chain's provider is reported on its own chain.
 
 | `status` | Meaning | `receipts` |
 |---|---|---|

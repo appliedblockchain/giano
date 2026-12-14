@@ -242,7 +242,15 @@ export default async function useropRoutes(
 			schema: {
 				tags: ["userops"],
 				params: z.object({ hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
-				response: { 200: z.object({ receipt: z.unknown().nullable() }) },
+				response: {
+					200: z.object({
+						receipt: z.unknown().nullable(),
+						// The chain the operation went to, from its logged row: present whenever this
+						// deployment relayed the operation, receipt or not. A client bound to one chain
+						// reports the operation's own chain with it instead of assuming its own.
+						chainId: z.number().int().positive().optional(),
+					}),
+				},
 			},
 		},
 		async (request) => {
@@ -256,10 +264,11 @@ export default async function useropRoutes(
 			const row = await db.query.useropLog.findFirst({
 				where: eq(useropLog.useropHash, hash),
 			});
-			const chain = row && registry.tryGet(row.chainId);
-			if (!chain) return { receipt: null };
+			if (!row) return { receipt: null };
+			const chain = registry.tryGet(row.chainId);
+			if (!chain) return { receipt: null, chainId: row.chainId };
 			const receipt = await chain.bundler.getUserOperationReceipt(hash);
-			return { receipt };
+			return { receipt, chainId: row.chainId };
 		},
 	);
 }

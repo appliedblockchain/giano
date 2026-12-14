@@ -103,10 +103,14 @@ function build() {
 
 const fetchMock = vi.fn<typeof fetch>();
 /** Makes the receipt route answer this receipt (or none). */
-const receiptRoute = (receipt: unknown, status = 200) =>
+const receiptRoute = (
+	receipt: unknown,
+	status = 200,
+	extra: Record<string, unknown> = {},
+) =>
 	fetchMock.mockImplementation(
 		async () =>
-			new Response(JSON.stringify({ receipt }), {
+			new Response(JSON.stringify({ receipt, ...extra }), {
 				status,
 				headers: { "content-type": "application/json" },
 			}),
@@ -300,6 +304,32 @@ describe("wallet_getCallsStatus", () => {
 			blockNumber: "0x10",
 			gasUsed: "0x1e240",
 		});
+	});
+
+	it("reports the batch's own chain, from the route, when it went through another chain's provider", async () => {
+		const { provider } = build();
+		const other = chain.id + 1;
+		const otherHex = `0x${other.toString(16)}`;
+		receiptRoute(null, 200, { chainId: other });
+		await expect(status(provider)).resolves.toMatchObject({
+			chainId: otherHex,
+			status: 100,
+		});
+		receiptRoute(userOperationReceipt(true), 200, { chainId: other });
+		await expect(status(provider)).resolves.toMatchObject({
+			chainId: otherHex,
+			status: 200,
+		});
+	});
+
+	it("assumes its own chain when the route names none (a wallet-api older than the field)", async () => {
+		const { provider } = build();
+		for (const chainId of [undefined, null, "0x1", 1.5, 0, -1]) {
+			receiptRoute(userOperationReceipt(true), 200, { chainId });
+			await expect(status(provider)).resolves.toMatchObject({
+				chainId: HEX_CHAIN,
+			});
+		}
 	});
 
 	it("refuses an id that cannot be a user operation hash with 5730, without asking anything", async () => {
