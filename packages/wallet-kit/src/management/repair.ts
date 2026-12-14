@@ -52,6 +52,13 @@ export type RepairPlan = {
 	blockedChains: ChainRef[];
 	/** Owners missing somewhere that the registry shows removed: never added back. */
 	removed: OwnerPresence[];
+	/**
+	 * Ethereum accounts missing somewhere: never added by the repair. The registry keeps no row for
+	 * an account, so nothing tells one never added on a network from one removed there whose removal
+	 * failed elsewhere, and adding it back would give it full control. The user adds it by hand if
+	 * it should own the wallet there.
+	 */
+	addressOwners: OwnerPresence[];
 };
 
 /**
@@ -122,7 +129,8 @@ export function ownerPresence(
 }
 
 /**
- * The owners to add where they are missing. A network where the passkey signed in is not an owner is
+ * The passkeys to add where they are missing. Ethereum accounts are listed apart, for the user to
+ * add by hand (see `RepairPlan.addressOwners`). A network where the passkey signed in is not an owner is
  * blocked: the owner change is a self-call it would sign, and the account refuses its signature
  * there. When the session's passkey is not among the owners at all (`signer` null), nothing is
  * blocked here and each network's own check decides.
@@ -132,6 +140,7 @@ export function repairPlan(presence: readonly OwnerPresence[]): RepairPlan {
 	const blockedChains = signer ? signer.missingOn : [];
 	const blocked = new Set(blockedChains.map((chain) => chain.chainId));
 	const removed: OwnerPresence[] = [];
+	const addressOwners: OwnerPresence[] = [];
 	const steps: RepairStep[] = [];
 	for (const owner of presence) {
 		if (owner.missingOn.length === 0) continue;
@@ -139,10 +148,14 @@ export function repairPlan(presence: readonly OwnerPresence[]): RepairPlan {
 			removed.push(owner);
 			continue;
 		}
+		if (owner.kind === "address") {
+			addressOwners.push(owner);
+			continue;
+		}
 		const addOn = owner.missingOn.filter(
 			(chain) => !blocked.has(chain.chainId),
 		);
 		if (addOn.length > 0) steps.push({ owner, addOn });
 	}
-	return { steps, blockedChains, removed };
+	return { steps, blockedChains, removed, addressOwners };
 }

@@ -537,7 +537,11 @@ function Divergence({
 						</div>
 						<div className="owner-meta">
 							{presenceSummary(owner)}
-							{owner.removedAt ? " · removed, so it is not added back" : ""}
+							{owner.removedAt
+								? " · removed, so it is not added back"
+								: owner.kind === "address"
+									? " · an Ethereum account: add it by hand"
+									: ""}
 						</div>
 						<div className="owner-foot">
 							<span className="owner-fp">{owner.fingerprint}</span>
@@ -547,6 +551,15 @@ function Divergence({
 			</div>
 			{plan && plan.blockedChains.length > 0 ? (
 				<BlockedNote chains={plan.blockedChains} />
+			) : null}
+			{plan && plan.addressOwners.length > 0 ? (
+				<p className="note" data-testid="manage-repair-address-owners">
+					Ethereum accounts are not added back automatically: the wallet keeps
+					no record of them, so it cannot tell one that was never added on a
+					network from one you removed there. If an account listed should own
+					this wallet everywhere, add it again with “Add an Ethereum account”:
+					it is added only on the networks that do not list it.
+				</p>
 			) : null}
 			{plan && plan.steps.length > 0 ? (
 				<div className="actions">
