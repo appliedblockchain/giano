@@ -45,6 +45,7 @@ import { PaymasterTab } from "./paymaster/PaymasterTab";
 import { AdminsTab } from "./platform/AdminsTab";
 import { RelayPolicyTab } from "./platform/RelayPolicyTab";
 import { SignIn } from "./platform/SignIn";
+import { SponsorshipSignerTab } from "./platform/SponsorshipSignerTab";
 import type { PlatformAreaProps } from "./platform/shared";
 import { RolesTab } from "./roles/RolesTab";
 import {
@@ -464,11 +465,15 @@ function RouteView({
 
 	if (
 		route.tab === "not-found" ||
-		((route.tab === "admins" || route.tab === "relay-policy") && !platformApi)
+		((route.tab === "admins" ||
+			route.tab === "relay-policy" ||
+			route.tab === "sponsorship-signer") &&
+			!platformApi)
 	)
 		return <NotFound />;
 	if (route.tab === "admins") return <AdminsTab />;
 	if (route.tab === "relay-policy") return <RelayPolicyTab />;
+	if (route.tab === "sponsorship-signer") return <SponsorshipSignerTab />;
 
 	const reading = loading ? (
 		<Stack align="center" py="16" gap="3">

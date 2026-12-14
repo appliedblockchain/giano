@@ -5,6 +5,7 @@ import {
 	LuHeartPulse,
 	LuHistory,
 	LuHourglass,
+	LuKeyRound,
 	LuLayoutDashboard,
 	LuListChecks,
 	LuShieldCheck,
@@ -23,11 +24,20 @@ const TABS: { tab: Tab; label: string; icon: ComponentType }[] = [
 	{ tab: "activity", label: "Activity", icon: LuHistory },
 	{ tab: "health", label: "Health", icon: LuHeartPulse },
 	{ tab: "relay-policy", label: "Relay policy", icon: LuListChecks },
+	{
+		tab: "sponsorship-signer",
+		label: "Sponsorship signer",
+		icon: LuKeyRound,
+	},
 	{ tab: "admins", label: "Admins", icon: LuUserCog },
 ];
 
 /** Tabs that are platform API pages: shown only where the console has a platform API. */
-const PLATFORM_TABS = new Set<Tab>(["relay-policy", "admins"]);
+const PLATFORM_TABS = new Set<Tab>([
+	"relay-policy",
+	"sponsorship-signer",
+	"admins",
+]);
 
 /**
  * One tab bar for the whole console (openspec redesign-paymaster-console, D2): the Paymaster and

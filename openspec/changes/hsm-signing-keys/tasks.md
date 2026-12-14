@@ -119,7 +119,7 @@ to 6 are PRs 2 to 5.
 
 - [x] 4.1 Add the four routes to the platform API client (`src/lib/platform-api.ts`), with the version sent in
       `If-Match`. Verify: client tests for a switch, a 412 and a 422.
-- [ ] 4.2 Add `src/platform/SponsorshipSignerTab.tsx` and the tab in the router and the tab bar (design D6): the
+- [x] 4.2 Add `src/platform/SponsorshipSignerTab.tsx` and the tab in the router and the tab bar (design D6): the
       active signer and its health, the registration on each chain with a link to the *Paymaster* tab, the previous
       signer with `removableAfter` and its warning, the check and switch form with a confirmation that names both
       addresses, and the history. Every switch reports its outcome on the page and in the browser console. Verify:

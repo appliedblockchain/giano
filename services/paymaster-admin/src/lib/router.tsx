@@ -22,6 +22,7 @@ export type Tab =
 	| "activity"
 	| "health"
 	| "relay-policy"
+	| "sponsorship-signer"
 	| "admins";
 
 export type Route =
@@ -38,6 +39,7 @@ export const TAB_PATHS: Record<Tab, string> = {
 	activity: "/activity",
 	health: "/health",
 	"relay-policy": "/relay-policy",
+	"sponsorship-signer": "/sponsorship-signer",
 	admins: "/admins",
 };
 
