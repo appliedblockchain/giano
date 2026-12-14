@@ -47,7 +47,7 @@ Each tool's CI job uploads its full report. Download it from the run's artifacts
 | Tool | Gate | `match` | Where to find it |
 |------|------|---------|------------------|
 | `slither` | High | `check`, `id` | `slither.json`: `results.detectors[].check` and the 64-character `id`. The `id` is a SHA3-256 hash of the finding text, which includes the file and line of the flagged code. An edit that moves that line, a rename, or a Slither upgrade that changes the text format changes the `id` and needs the entry updated. |
-| `pnpm-audit` | high, critical | `workspace` (`.` or `services/custom-example`), `ghsa` | `pnpm audit --json` in that workspace: `advisories.*.github_advisory_id`. |
+| `pnpm-audit` | high, critical | `workspace` (`.`, `services/custom-example` or `services/silent-data-gateway`), `ghsa` | `pnpm audit --json` in that workspace: `advisories.*.github_advisory_id`. |
 | `trivy` | HIGH, CRITICAL with a fix | `image`, `package`, `vulnerability` | The image name without registry or tag (`giano-wallet-api`), and `PkgName` and `VulnerabilityID` from the Trivy JSON. |
 | `gitleaks` | any | `fingerprint`, or `allowlist` | `Fingerprint` from the gitleaks JSON. An entry for an allowlist in `.gitleaks.toml` uses `{ "allowlist": ".gitleaks.toml" }`, and the allowlist's `description` starts with the entry ID. Each entry accepts one allowlist. |
 | `codeql` | any dismissed alert, checked weekly | `rule`, `alert` | The rule ID and alert number of the dismissed alert in the repository's code scanning alerts. The weekly scan reads the dismissed alerts through the API and fails on each one without an entry. |
@@ -117,7 +117,7 @@ gitleaks:
 
 pnpm:
 - A setting that hides advisories (`auditConfig`, `auditLevel`, `ignore`, …) in `pnpm-workspace.yaml`, `.npmrc` or
-  `package.json` of either workspace, and a backslash escape in `pnpm-workspace.yaml`, which could hide such a setting.
+  `package.json` of any workspace, and a backslash escape in `pnpm-workspace.yaml`, which could hide such a setting.
 
 Trivy reports:
 - A report in which Trivy detected no OS, or no OS package result. Trivy then scans no OS package, and the report would

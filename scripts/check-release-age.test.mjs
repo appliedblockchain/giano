@@ -66,10 +66,36 @@ describe("check-release-age: workspace config", () => {
 		);
 	});
 
-	it("accepts our own @appliedblockchain/* scope, the recorded deviation", () => {
+	it("accepts our own @appliedblockchain/* scope in the example, the recorded deviation", () => {
 		assert.deepEqual(
-			rules(checkWorkspace(workspace(10080, ["'@appliedblockchain/*'"]), "f")),
+			rules(
+				checkWorkspace(
+					workspace(10080, ["'@appliedblockchain/*'"]),
+					"services/custom-example/pnpm-workspace.yaml",
+				),
+			),
 			[],
+		);
+	});
+
+	it("rejects the @appliedblockchain/* scope in the gateway workspace", () => {
+		const errs = checkWorkspace(
+			workspace(10080, ["'@appliedblockchain/*'"]),
+			"services/silent-data-gateway/pnpm-workspace.yaml",
+		);
+		assert.deepEqual(rules(errs), ["exclusion-not-versioned"]);
+		assert.match(errs[0].message, /'@appliedblockchain\/\*'/);
+	});
+
+	it("rejects the @appliedblockchain/* scope in the root workspace", () => {
+		assert.deepEqual(
+			rules(
+				checkWorkspace(
+					workspace(10080, ["'@appliedblockchain/*'"]),
+					"pnpm-workspace.yaml",
+				),
+			),
+			["exclusion-not-versioned"],
 		);
 	});
 

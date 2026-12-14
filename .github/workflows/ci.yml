@@ -140,7 +140,7 @@ jobs:
         run: node scripts/check-dockerfiles.mjs
 
   release-age-policy:
-    # ABIP-6 (docs/abip-compliance.md): both pnpm workspaces reject versions younger than 7 days,
+    # ABIP-6 (docs/abip-compliance.md): every pnpm workspace rejects versions younger than 7 days,
     # exclude only exact versions, and every CI and Dockerfile install is frozen. --registry also
     # fails on an exclusion that has outlived the window; with no exclusions it fetches nothing.
     name: Release-age policy (ABIP-6)
@@ -152,7 +152,7 @@ jobs:
           node-version-file: .nvmrc
       - name: Policy check unit tests
         run: node --test scripts/check-release-age.test.mjs
-      - name: Check both workspaces, every workflow and Dockerfile
+      - name: Check every workspace, workflow and Dockerfile
         run: node scripts/check-release-age.mjs --registry
 
   pinned-versions:
@@ -439,8 +439,8 @@ jobs:
           if-no-files-found: warn
 
   dependency-audit:
-    # G25 (openspec: ci-security-gates, design D5) and the dependency-security capability: both
-    # pnpm workspaces against the current advisory database. Fails on a high or critical advisory
+    # G25 (openspec: ci-security-gates, design D5) and the dependency-security capability: every
+    # pnpm workspace against the current advisory database. Fails on a high or critical advisory
     # that is not in security/accepted-findings.json for that workspace. pnpm audit reads the
     # lockfile only, so the job installs nothing and runs on fork PRs as well.
     name: Dependency audit (pnpm audit)
@@ -470,12 +470,20 @@ jobs:
         working-directory: services/custom-example
         run: |
           pnpm audit --json --registry https://registry.npmjs.org/ --config.https-proxy= --config.proxy= --ignore-pnpmfile > "$RUNNER_TEMP/reports/audit-custom-example.json" || true
+      - name: Audit services/silent-data-gateway
+        if: ${{ !cancelled() }}
+        working-directory: services/silent-data-gateway
+        run: |
+          pnpm audit --json --registry https://registry.npmjs.org/ --config.https-proxy= --config.proxy= --ignore-pnpmfile > "$RUNNER_TEMP/reports/audit-silent-data-gateway.json" || true
       - name: Root workspace advisories are fixed or accepted
         if: ${{ !cancelled() }}
         run: node scripts/check-accepted-findings.mjs --tool pnpm-audit --workspace . --report "$RUNNER_TEMP/reports/audit-root.json"
       - name: services/custom-example advisories are fixed or accepted
         if: ${{ !cancelled() }}
         run: node scripts/check-accepted-findings.mjs --tool pnpm-audit --workspace services/custom-example --report "$RUNNER_TEMP/reports/audit-custom-example.json"
+      - name: services/silent-data-gateway advisories are fixed or accepted
+        if: ${{ !cancelled() }}
+        run: node scripts/check-accepted-findings.mjs --tool pnpm-audit --workspace services/silent-data-gateway --report "$RUNNER_TEMP/reports/audit-silent-data-gateway.json"
       - name: Upload the reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

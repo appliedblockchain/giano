@@ -28,6 +28,10 @@ overrides:
   # GHSA-gcqx-w48m-w2h4 — RainbowKit pins @vanilla-extract/css 1.20.1, which uses deepmerge 4. No fixed
   # deepmerge release exists; @vanilla-extract/css 1.21.3 replaces deepmerge with deepmerge-ts.
   "@vanilla-extract/css@>=1.0.0 <1.21.3": "1.21.3"
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff — @vanilla-extract/css 1.21.3 asks
+  # for css-what 6 and only 8.1.0 is fixed. 8.x is ESM-only; Node 24 require()s it, and RainbowKit only
+  # imports @vanilla-extract/dynamic, so css-what is never loaded at runtime.
+  "css-what@>=2.0.0 <8.1.0": "8.1.0"
   # GHSA-qj3p-xc97-xw74 — via @wagmi/connectors 5.8; 0.33.1 is what @wagmi/connectors 5.11 pins.
   "@metamask/sdk@>=0.16.0 <0.33.1": "0.33.1"
   "@metamask/sdk-communication-layer@>=0.16.0 <0.33.1": "0.33.1"
