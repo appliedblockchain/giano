@@ -664,15 +664,39 @@ const runtimes = createWalletRuntimes(config);
 const host     = createWalletHost({ runtimes, config, walletVersion: '1.0.0' });
 
 host.requests.subscribe((pending) => {
-  if (!pending)                       return renderIdle();
-  if (pending.kind === 'connect')     return renderConnect(pending);      // → pending.approve() / .reject()
-  if (pending.kind === 'transaction') return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
-  if (pending.kind === 'sign')        return renderSign(pending);
-  if (pending.kind === 'manage')      return renderManagement(pending);   // mount createManagementController(...)
+  if (!pending) return renderIdle();
+  switch (pending.kind) {
+    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.connect below
+    case 'transaction': return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
+    case 'sign':        return renderSign(pending);
+    case 'manage':      return renderManagement(pending);   // mount createManagementController(...)
+    case 'invite':      return renderInvite(pending);       // params: { label }
+    case 'refusal':     return renderRefusal(pending);      // not consent: why the wallet refused; approve() or reject() closes it
+    default: {
+      const unhandled: never = pending.kind;                // a kind added in a later release fails to compile here
+      return unhandled;
+    }
+  }
 });
 
 host.start();
 ```
+
+Switch over `pending.kind` exhaustively, as above. A chain of `if`s compiles when a release adds a
+kind, and the new kind then falls through to whatever your last branch renders: a `refusal` shown
+as a signature request, say.
+
+- **`refusal`** is not a request for consent. The wallet refused a request the user already
+  approved, and tells the user why before the application hears of it. Its `params` are a
+  `RefusalNotice`; today the one reason is `not-an-owner-on-chain`, a passkey that is not an owner
+  of the wallet on the session's chain. Show the reason with a single close button; `approve()` and
+  `reject()` both just close it, and the application then gets EIP-1193 `4100` with
+  `data.reason: "not-an-owner-on-chain"`.
+- **`pending.connect`** says what the connect's buttons do (`ConnectOffer`). Under a session,
+  `primary: "session"` continues with the session's passkey, and the alternative,
+  `"other-passkey"`, signs in with any passkey the device holds and **replaces the session**: word
+  it so the user knows they leave the current wallet (stock wallet-web: "Use another passkey").
+  Every application connected to the previous wallet then has to connect again.
 
 What the kit holds **by construction**, so you cannot get it subtly wrong: fees are resolved
 before the paymaster hooks run (`AA34` otherwise); the sponsorship pre-flight precedes consent and

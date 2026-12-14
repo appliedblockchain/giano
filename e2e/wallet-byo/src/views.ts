@@ -1,6 +1,7 @@
 import {
 	describePersonalMessage,
 	type PendingRequest,
+	type RefusalNotice,
 	type SponsorshipPreflight,
 	type SponsorshipRefusalReason,
 	type TransactionDescription,
@@ -262,7 +263,35 @@ export function render(
 			}),
 		);
 
+	// Not a request for consent: the wallet already refused what the user approved, and says why
+	// before the app hears of it. Without this branch it would fall through to the signature screen.
+	if (pending.kind === "refusal") {
+		const notice = pending.params as RefusalNotice;
+		root.append(
+			el("h2", { dataset: { testid: "byo-refusal" } }, "Could not connect"),
+			originBadge(pending.dappOrigin),
+			chainBadge(pending.chainName),
+			el(
+				"div",
+				{ className: "notice", dataset: { reason: notice.reason } },
+				`This passkey is not an owner of the wallet on ${pending.chainName}, so it cannot use it there. ` +
+					"Connect with a passkey that owns the wallet on this network, or add this one from a device that does.",
+			),
+			el(
+				"div",
+				{ className: "row" },
+				el("button", {
+					textContent: "Close",
+					dataset: { testid: "byo-refusal-close" },
+					onclick: () => pending.approve(),
+				}),
+			),
+		);
+		return;
+	}
+
 	if (pending.kind === "connect") {
+		const offer = pending.connect?.primary;
 		root.append(
 			el("h2", {}, "Connection request"),
 			originBadge(pending.dappOrigin),
@@ -270,9 +299,11 @@ export function render(
 			el(
 				"div",
 				{ className: "idle" },
-				pending.connect?.primary === "held-passkey"
-					? "Unlock your BYO wallet with a passkey this device holds."
-					: "Unlock your BYO wallet (or create one) with a passkey.",
+				offer === "session"
+					? "Continue with the BYO wallet this device is signed in to."
+					: offer === "held-passkey"
+						? "Unlock your BYO wallet with a passkey this device holds."
+						: "Unlock your BYO wallet (or create one) with a passkey.",
 			),
 			buttons("Unlock with passkey", "byo-connect"),
 			// The kit offers the other choice; a tenant's own UI words it as it likes.
@@ -280,9 +311,11 @@ export function render(
 				? el("button", {
 						className: "secondary",
 						textContent:
-							pending.connect?.primary === "held-passkey"
-								? "Start a new wallet instead"
-								: "I already have a passkey",
+							offer === "session"
+								? "Use another passkey (signs out of this wallet)"
+								: offer === "held-passkey"
+									? "Start a new wallet instead"
+									: "I already have a passkey",
 						dataset: { testid: "byo-connect-alternative" },
 						onclick: () => pending.approveAlternative?.(),
 					})
