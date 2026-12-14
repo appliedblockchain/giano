@@ -325,6 +325,13 @@ describe("an hsm (AWS KMS) sponsorship signer", () => {
 			expect(readyz.json()).toMatchObject({
 				message: "the sponsorship signer is unavailable",
 			});
+			// The Helm readinessProbe's check leaves out the shared signer, so the pod stays in its Service.
+			const probe = await ctx.app.inject({
+				method: "GET",
+				url: "/readyz?signer=skip",
+			});
+			expect(probe.statusCode).toBe(200);
+			expect(probe.json()).toEqual({ status: "ready" });
 			const result = await helpers.sponsor();
 			expect(result.error?.data?.reason).toBe("temporarily-unavailable");
 			expect(refusedRules(result)).toContain("sign");
