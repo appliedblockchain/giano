@@ -112,8 +112,9 @@ to 6 are PRs 2 to 5.
 - [x] 3.6 Regenerate the OpenAPI document, and document the stored signer in the wallet-api README: the seed, that the
       environment variables do not switch the key once a row exists except in an environment with no admin app, and the
       platform routes. Verify: the generated-code drift check passes, and `grep` finds the routes in the README.
-- [ ] 3.7 Run `pnpm lint`, the wallet-api tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass,
-      then open PR 2 as a draft, stacked on PR 1.
+- [x] 3.7 Run `pnpm lint`, the wallet-api tests and typecheck, and `node scripts/ci-local.mjs`. Verify: all pass,
+      then open PR 2 as a draft, stacked on PR 1. Done: lint, typecheck and 943 tests passed; local CI: skipped
+      (developer's choice); PR 2 is #436, a draft stacked on #424.
 
 ## 4. paymaster-admin: the *Sponsorship signer* tab (PR 3)
 
