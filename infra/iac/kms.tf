@@ -40,6 +40,12 @@ resource "aws_kms_alias" "rds-kms-key-alias" {
 # are names for people. A switch between the pool's keys needs no Terraform change.
 #
 # prevent_destroy: losing a key loses its address, which is registered on every paymaster.
+#
+# Rollback: never a plain revert. A revert removes the keys and prevent_destroy together, so
+# the next apply schedules the keys' deletion. A key pending deletion cannot sign, even within
+# the 30-day window. Roll back with a change that keeps the keys and aliases and removes only
+# what must go, for example the task-role policy. To stop managing the keys in Terraform, run
+# `terraform state rm` on the keys and aliases first: the keys then stay in KMS.
 
 locals {
   sponsorship_signer_keys = toset([for n in range(1, var.sponsorship_signer_keys[terraform.workspace] + 1) : tostring(n)])
