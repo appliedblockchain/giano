@@ -15,6 +15,9 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         giano/component: wallet-api
     spec:
+      {{- with .Values.walletApi.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       containers:
         - name: wallet-api
           image: {{ include "giano.image" (dict "root" . "name" .Values.walletApi.image) }}
