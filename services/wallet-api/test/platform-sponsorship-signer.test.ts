@@ -154,6 +154,7 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				updatedAt: null,
 				updatedBy: null,
 			},
+			signerMissing: null,
 			health: "ok",
 			chains: [
 				{
@@ -255,6 +256,13 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				expect(await ctx.db.select().from(sponsorshipSignerHistory)).toEqual(
 					[],
 				);
+				// The view says why no signer is active, so the console does not call it "not configured".
+				expect((await view(replica, token)).json()).toMatchObject({
+					version: 0,
+					signer: null,
+					signerMissing: "environment-key-unavailable",
+					health: "unavailable",
+				});
 			} finally {
 				await replica.close();
 			}
@@ -592,6 +600,7 @@ describe("an hsm deployment with no key yet", () => {
 		expect((await view(ctx.app, token)).json()).toMatchObject({
 			version: 0,
 			signer: null,
+			signerMissing: "not-configured",
 			health: "unavailable",
 		});
 

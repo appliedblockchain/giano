@@ -39,6 +39,9 @@ export type SignerSnapshot = {
 
 export type StoredSigner = typeof sponsorshipSigner.$inferSelect;
 
+/** Why no signer is active: the environment names none, or KMS does not give its key's address. */
+export type SignerMissing = "not-configured" | "environment-key-unavailable";
+
 /** What the environment names: `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF`. */
 export type EnvironmentSigner =
 	| { kind: "local"; privateKey: Hex }
@@ -313,18 +316,26 @@ export function createSponsorshipSignerStore({
 
 	/**
 	 * The active signer as the platform view shows it: the row, or with no row (and always where the
-	 * environment chooses) the environment's signer; undefined when there is neither, or when KMS does not
-	 * give the environment key's address.
+	 * environment chooses) the environment's signer. With neither, `none` says why: the environment names
+	 * no signer (`not-configured`), or KMS does not give the environment key's address
+	 * (`environment-key-unavailable`).
 	 */
 	async function active(): Promise<
 		| { source: "stored"; row: StoredSigner; snapshot: SignerSnapshot }
 		| { source: "environment"; snapshot: SignerSnapshot }
-		| undefined
+		| { source: "none"; missing: SignerMissing }
 	> {
 		const row = environmentChooses ? undefined : await read();
 		if (row) return { source: "stored", row, snapshot: snapshotOf(row) };
-		const snapshot = await environmentSnapshot().catch(() => undefined);
-		return snapshot ? { source: "environment", snapshot } : undefined;
+		let snapshot: SignerSnapshot | undefined;
+		try {
+			snapshot = await environmentSnapshot();
+		} catch {
+			return { source: "none", missing: "environment-key-unavailable" };
+		}
+		return snapshot
+			? { source: "environment", snapshot }
+			: { source: "none", missing: "not-configured" };
 	}
 
 	return {

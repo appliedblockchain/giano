@@ -82,7 +82,7 @@ const viewSchema = z.object({
 	/**
 	 * The active signer (design D3): the stored one, or with none stored (and always where the
 	 * environment chooses) the one the environment names. Null when there is neither, or when KMS does
-	 * not give the environment key's address.
+	 * not give the environment key's address; `signerMissing` says which.
 	 */
 	signer: signerSnapshotSchema
 		.extend({
@@ -92,6 +92,14 @@ const viewSchema = z.object({
 			/** Null for the environment's signer. */
 			updatedBy: z.string().nullable(),
 		})
+		.nullable(),
+	/**
+	 * Why `signer` is null: the environment names no signer (`not-configured`), or KMS does not give the
+	 * address of the key the environment names (`environment-key-unavailable`). Null when a signer is
+	 * active.
+	 */
+	signerMissing: z
+		.enum(["not-configured", "environment-key-unavailable"])
 		.nullable(),
 	/** Whether the active signer signs now (its signing probe). */
 	health: z.enum(["ok", "unavailable"]),
@@ -185,7 +193,8 @@ export default async function platformSponsorshipSignerRoutes(
 	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
 
 	async function view(): Promise<SignerView> {
-		const active = await store.active();
+		const resolved = await store.active();
+		const active = resolved.source === "none" ? undefined : resolved;
 		const row = active?.source === "stored" ? active.row : undefined;
 		const [health, chains, previous] = await Promise.all([
 			store.health(),
@@ -206,6 +215,7 @@ export default async function platformSponsorshipSignerRoutes(
 						updatedBy: row ? row.updatedBy : null,
 					}
 				: null,
+			signerMissing: resolved.source === "none" ? resolved.missing : null,
 			health,
 			chains: chains.map(({ view }) => view),
 			local: {
