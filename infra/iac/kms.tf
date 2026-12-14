@@ -44,7 +44,9 @@ resource "aws_kms_alias" "rds-kms-key-alias" {
 # Rollback: never a plain revert. A revert removes the keys and prevent_destroy together, so
 # the next apply schedules the keys' deletion. A key pending deletion cannot sign, even within
 # the 30-day window. Roll back with a change that keeps the keys and aliases and removes only
-# what must go, for example the task-role policy. To stop managing the keys in Terraform, run
+# what must go. To stop wallet-api signing, remove the WalletApiSigns statement of the key
+# policy as well as the task-role policy: a key policy statement that names the role grants
+# kms:Sign by itself, without an IAM policy. To stop managing the keys in Terraform, run
 # `terraform state rm` on the keys and aliases first: the keys then stay in KMS.
 
 locals {
