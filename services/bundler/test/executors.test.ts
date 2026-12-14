@@ -2,6 +2,7 @@ import { pino } from "pino";
 import type { PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
+import { localLanes } from "../src/lanes.js";
 import { createMetrics } from "../src/metrics.js";
 import {
 	createSubmitter,
@@ -23,7 +24,7 @@ function submitter(client: Partial<PublicClient>) {
 		chainId: 84532,
 		chainType: "default",
 		entryPoint: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-		executors,
+		lanes: localLanes(executors),
 		resubmitTimeoutMs: 30_000,
 		maxReplacements: 3,
 		pollIntervalMs: 1_000,

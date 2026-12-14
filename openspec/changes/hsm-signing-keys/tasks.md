@@ -70,7 +70,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
       for each spec scenario of "Executor keys come from the environment or from KMS".
 - [x] 3.2 Replace `PrivateKeyAccount` with `LocalAccount` in `config.ts`, `registry.ts` and `submitter.ts`. Verify:
       `pnpm -F @appliedblockchain/giano-bundler typecheck` and the existing tests pass unchanged.
-- [ ] 3.3 `index.ts`: resolve descriptions into lanes at boot, with the 5-second KMS deadline (design D5). A KMS key
+- [x] 3.3 `index.ts`: resolve descriptions into lanes at boot, with the 5-second KMS deadline (design D5). A KMS key
       that does not answer becomes a pending lane, kept out of the submitters, the registry's balance reads and
       metrics, and the estimator. Refuse two references that resolve to the same address at boot. Wrap the KMS key
       provider so its errors reach the submitter as `KeyServiceError`. Verify: tests with the `mock` provider, a

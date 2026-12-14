@@ -9,7 +9,6 @@ import {
 	type RpcTransactionReceipt,
 } from "viem";
 import { entryPoint09Abi } from "viem/account-abstraction";
-import type { LocalAccount } from "viem/accounts";
 import type { ChainType } from "./config.js";
 import {
 	decodeEntryPointRevert,
@@ -18,6 +17,12 @@ import {
 	RpcError,
 	validationError,
 } from "./errors.js";
+import {
+	isKeyServiceFailure,
+	type Lane,
+	type LaneSet,
+	type PendingLane,
+} from "./lanes.js";
 import type { Metrics } from "./metrics.js";
 import { maxBigInt, scale, staticPreVerificationGas } from "./pvg.js";
 import {
@@ -58,7 +63,8 @@ export type SubmitterOptions = {
 	/** Whether the chain charges an L1 data fee, which a fee of 0 would leave unpaid. */
 	chainType: ChainType;
 	entryPoint: Address;
-	executors: LocalAccount[];
+	/** The executor lanes, shared by every chain: a lane out of service is out on every chain. */
+	lanes: LaneSet;
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
 	pollIntervalMs: number;
@@ -110,6 +116,8 @@ export type Submitter = ReturnType<typeof createSubmitter>;
 /** One executor lane, as `giano_executors` reports it. */
 export type ExecutorStatus = {
 	address: Address;
+	/** False while the lane's KMS key does not sign: it takes no new operation. */
+	available: boolean;
 	balance: bigint;
 	/** The lane holds a transaction in flight. */
 	busy: boolean;
@@ -120,58 +128,110 @@ export type ExecutorStatus = {
 	pendingNonce: number;
 };
 
+/** `giano_executors`' source: the lanes with an address, and the pending lanes apart. */
+export type ExecutorStatusAnswer = {
+	gasPrice: bigint;
+	executors: ExecutorStatus[];
+	/** KMS keys whose address is not known yet: listed by key reference only (design D5). */
+	pendingLanes: readonly PendingLane[];
+};
+
 export function createSubmitter(options: SubmitterOptions) {
-	const { client, chainId, entryPoint, executors, log, metrics } = options;
+	const { client, chainId, entryPoint, lanes, log, metrics } = options;
 	const chain = String(chainId);
 	const tracked = new Map<Hex, Tracked>();
 	/** Operations waiting for an earlier nonce of the same sender and key: predecessor → waiting. */
 	const successors = new Map<Hex, Hex>();
 
-	// ── executor lanes ──────────────────────────────────────────────────────────────────────
-	const idle: LocalAccount[] = [...executors];
-	const waiting: Array<(executor: LocalAccount) => void> = [];
+	// ── executor lanes (design D5) ──────────────────────────────────────────────────────────
+	// A lane on this chain is idle, held (by `submit`, then by `watch` while its transaction is
+	// pending), or aside: out of service and not held, until it returns. A held lane that goes out of
+	// service stays with its holder, so its nonces never have two users.
+	const idle: Lane[] = lanes.list().filter((lane) => lane.available);
+	const held = new Set<Lane>();
+	const waiting: Array<{
+		take: (lane: Lane) => void;
+		refuse: (error: Error) => void;
+	}> = [];
 	/** When each busy lane took the transaction it holds: a lane held far longer is stuck (B7). */
 	const busySince = new Map<Address, number>();
+	/** The error a client gets when no lane can sign: the internal error, at once. */
+	const noLane = () =>
+		new RpcError(
+			ERROR_CODES.internal,
+			"the bundler has no executor lane in service: its executor keys do not sign",
+		);
+	const hold = (lane: Lane) => {
+		held.add(lane);
+		busySince.set(lane.address, Date.now());
+	};
+	/** Waits only while some lane is in service but busy; with none in service, refuses at once. */
 	const acquire = () =>
-		new Promise<LocalAccount>((resolve) => {
-			const executor = idle.shift();
-			if (executor) {
-				busySince.set(executor.address, Date.now());
-				resolve(executor);
+		new Promise<Lane>((resolve, reject) => {
+			if (!lanes.anyAvailable()) return reject(noLane());
+			const lane = idle.shift();
+			if (lane) {
+				hold(lane);
+				resolve(lane);
 			} else
-				waiting.push((handed) => {
-					busySince.set(handed.address, Date.now());
-					resolve(handed);
+				waiting.push({
+					take: (handed) => {
+						hold(handed);
+						resolve(handed);
+					},
+					refuse: reject,
 				});
 		});
-	const release = (executor: LocalAccount) => {
+	/** A free lane in service goes to the first waiting operation, else to the idle pool. */
+	const place = (lane: Lane) => {
 		const next = waiting.shift();
-		if (next) next(executor);
+		if (next) next.take(lane);
 		else {
-			busySince.delete(executor.address);
-			idle.push(executor);
+			busySince.delete(lane.address);
+			idle.push(lane);
 		}
 	};
+	const release = (lane: Lane) => {
+		held.delete(lane);
+		if (lane.available) place(lane);
+		// Out of service: kept aside until it returns, given to no one.
+		else busySince.delete(lane.address);
+	};
+	const unsubscribe = lanes.subscribe({
+		unavailable(lane) {
+			const index = idle.indexOf(lane);
+			if (index >= 0) idle.splice(index, 1);
+			if (!lanes.anyAvailable())
+				for (const next of waiting.splice(0)) next.refuse(noLane());
+		},
+		available(lane) {
+			// Where it is still held, it stays with its holder until released.
+			if (held.has(lane) || idle.includes(lane)) return;
+			place(lane);
+		},
+		joined(lane) {
+			void refreshBalance(lane.address);
+			if (lane.available) place(lane);
+		},
+	});
 	/** The executors' status, shared for a few seconds: each read is 1 + 3N node calls. */
 	let recentStatus:
 		| {
 				at: number;
-				status: Promise<{ gasPrice: bigint; executors: ExecutorStatus[] }>;
+				status: Promise<ExecutorStatusAnswer>;
 		  }
 		| undefined;
 
-	const readExecutorStatus = async (): Promise<{
-		gasPrice: bigint;
-		executors: ExecutorStatus[];
-	}> => {
+	const readExecutorStatus = async (): Promise<ExecutorStatusAnswer> => {
+		const pendingLanes = lanes.pending();
 		const [gasPrice, rows] = await Promise.all([
 			client.getGasPrice(),
 			Promise.all(
-				executors.map(async (executor) => {
+				lanes.list().map(async (executor) => {
 					const { address } = executor;
 					// Read the lane before and after the nonces: a transaction mined during the reads
 					// would otherwise pair the old pending nonce with an idle lane, a false "stuck".
-					const busyBefore = !idle.includes(executor);
+					const busyBefore = held.has(executor);
 					const sinceBefore = busySince.get(address);
 					const [balance, latestNonce, pendingNonce] = await Promise.all([
 						client.getBalance({ address }),
@@ -184,11 +244,12 @@ export function createSubmitter(options: SubmitterOptions) {
 					);
 					return {
 						address,
+						available: executor.available,
 						balance,
 						...laneAcrossRead(
 							{ busy: busyBefore, since: sinceBefore },
 							{
-								busy: !idle.includes(executor),
+								busy: held.has(executor),
 								since: busySince.get(address),
 							},
 						),
@@ -198,7 +259,7 @@ export function createSubmitter(options: SubmitterOptions) {
 				}),
 			),
 		]);
-		return { gasPrice, executors: rows };
+		return { gasPrice, executors: rows, pendingLanes };
 	};
 
 	const handleOpsData = (op: UserOp, beneficiary: Address) =>
@@ -300,29 +361,42 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 	};
 
-	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
+	/**
+	 * Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool.
+	 * When a KMS lane's key does not sign the first broadcast, that lane is out of service and the
+	 * operation is tried once more on another lane.
+	 */
 	const submit = async (entry: Tracked) => {
-		const executor = await acquire();
-		let handedOff = false;
-		try {
-			const gasEstimate = await simulate(entry.op, executor.address);
-			const sent = await broadcast(entry, executor, gasEstimate);
-			entry.status = "submitted";
-			entry.updatedAt = Date.now();
-			metrics.userOperations.inc({ chain, outcome: "submitted" });
-			log.info(
-				{
-					userOpHash: entry.hash,
-					transactionHash: sent.hash,
-					executor: executor.address,
-					nonce: sent.nonce,
-				},
-				"user operation submitted",
-			);
-			handedOff = true;
-			void watch(entry, executor, sent).finally(() => release(executor));
-		} finally {
-			if (!handedOff) release(executor);
+		for (let attempt = 1; ; attempt++) {
+			const executor = await acquire();
+			let handedOff = false;
+			try {
+				const gasEstimate = await simulate(entry.op, executor.address);
+				const sent = await broadcast(entry, executor, gasEstimate);
+				entry.status = "submitted";
+				entry.updatedAt = Date.now();
+				metrics.userOperations.inc({ chain, outcome: "submitted" });
+				log.info(
+					{
+						userOpHash: entry.hash,
+						transactionHash: sent.hash,
+						executor: executor.address,
+						nonce: sent.nonce,
+					},
+					"user operation submitted",
+				);
+				handedOff = true;
+				void watch(entry, executor, sent).finally(() => release(executor));
+				return;
+			} catch (error) {
+				if (attempt > 1 || !isKeyServiceFailure(executor, error)) throw error;
+				log.warn(
+					{ userOpHash: entry.hash, executor: executor.address, err: error },
+					"executor key did not sign; trying the operation on another lane",
+				);
+			} finally {
+				if (!handedOff) release(executor);
+			}
 		}
 	};
 
@@ -337,7 +411,7 @@ export function createSubmitter(options: SubmitterOptions) {
 
 	const broadcast = async (
 		entry: Tracked,
-		executor: LocalAccount,
+		executor: Lane,
 		gasEstimate: bigint,
 	): Promise<Sent> => {
 		const { op } = entry;
@@ -362,8 +436,25 @@ export function createSubmitter(options: SubmitterOptions) {
 		});
 	};
 
+	/**
+	 * Signs with the lane's key. A `KeyServiceError` on a KMS lane takes the lane out of service on
+	 * every chain; any other signing error leaves it in service (design D5).
+	 */
+	const sign = async (
+		executor: Lane,
+		transaction: Parameters<Lane["account"]["signTransaction"]>[0],
+	): Promise<Hex> => {
+		try {
+			return await executor.account.signTransaction(transaction);
+		} catch (error) {
+			if (isKeyServiceFailure(executor, error))
+				lanes.markUnavailable(executor, error);
+			throw error;
+		}
+	};
+
 	const send = async (
-		executor: LocalAccount,
+		executor: Lane,
 		tx: {
 			to: Address;
 			data: Hex;
@@ -372,6 +463,8 @@ export function createSubmitter(options: SubmitterOptions) {
 			maxPriorityFeePerGas: bigint;
 			legacy: boolean;
 			nonce?: number;
+			/** Called once the transaction is signed, before it is broadcast. */
+			onSigned?: () => void;
 			onHash: (hash: Hex) => void;
 			value?: bigint;
 		},
@@ -383,7 +476,8 @@ export function createSubmitter(options: SubmitterOptions) {
 				blockTag: "pending",
 			}));
 		for (let attempt = 1; ; attempt++) {
-			const serialized = await executor.signTransaction(
+			const serialized = await sign(
+				executor,
 				tx.legacy
 					? {
 							chainId,
@@ -407,6 +501,7 @@ export function createSubmitter(options: SubmitterOptions) {
 							maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
 						},
 			);
+			tx.onSigned?.();
 			const hash = keccak256(serialized);
 			try {
 				await client.request({
@@ -457,7 +552,7 @@ export function createSubmitter(options: SubmitterOptions) {
 	 * Holds the lane until the nonce is used: by our transaction (included, or reverted), by one of
 	 * its re-priced replacements, or by the cancellation sent once those are exhausted.
 	 */
-	const watch = async (entry: Tracked, executor: LocalAccount, first: Sent) => {
+	const watch = async (entry: Tracked, executor: Lane, first: Sent) => {
 		let latest = first;
 		let lastSentAt = Date.now();
 		let replacements = 0;
@@ -527,15 +622,20 @@ export function createSubmitter(options: SubmitterOptions) {
 					sentHashes.push(hash);
 					if (!cancelled) entry.transactions.push(hash);
 				};
+				// The budgets and the "cancelled" result change only once a transaction is signed: a key
+				// that does not sign (a KMS outage) keeps the pending transaction and uses no budget, and
+				// the next interval tries again (design D5).
 				try {
 					if (stillValid) {
-						replacements++;
 						latest = await send(executor, {
 							to: entryPoint,
 							data: handleOpsData(entry.op, executor.address),
 							gas: latest.gas,
 							legacy: latest.legacy,
 							nonce: latest.nonce,
+							onSigned: () => {
+								replacements++;
+							},
 							onHash,
 							...bumped,
 						});
@@ -557,14 +657,6 @@ export function createSubmitter(options: SubmitterOptions) {
 							"executor nonce still stuck after cancelling; the lane waits for it — check the executor balance and the node",
 						);
 					} else {
-						cancelBumps++;
-						if (!cancelled) {
-							cancelled = true;
-							metrics.userOperations.inc({ chain, outcome: "dropped" });
-							finish(entry, "failed", {
-								error: "not included in time; the transaction was cancelled",
-							});
-						}
 						// A zero-value transfer to itself at the same nonce frees the lane; if the original
 						// is mined first instead, the receipt check above still finds it.
 						latest = await send(executor, {
@@ -573,6 +665,17 @@ export function createSubmitter(options: SubmitterOptions) {
 							gas: 21_000n,
 							legacy: latest.legacy,
 							nonce: latest.nonce,
+							onSigned: () => {
+								cancelBumps++;
+								if (!cancelled) {
+									cancelled = true;
+									metrics.userOperations.inc({ chain, outcome: "dropped" });
+									finish(entry, "failed", {
+										error:
+											"not included in time; the transaction was cancelled",
+									});
+								}
+							},
 							onHash,
 							...bumped,
 						});
@@ -672,17 +775,13 @@ export function createSubmitter(options: SubmitterOptions) {
 	pruner.unref();
 
 	return {
-		executors: executors.map((executor) => executor.address),
 		/**
 		 * Every executor's balance and nonces, read now, and whether its lane holds a transaction, with
 		 * the chain's gas price: what an operator needs to keep submission funded (B7). Addresses only.
 		 */
 		/** A lane held longer than this is stuck: see laneStuckAfterMs. */
 		laneStuckAfterMs: laneStuckAfterMs(options),
-		executorStatus(): Promise<{
-			gasPrice: bigint;
-			executors: ExecutorStatus[];
-		}> {
+		executorStatus(): Promise<ExecutorStatusAnswer> {
 			if (
 				recentStatus &&
 				Date.now() - recentStatus.at < EXECUTOR_STATUS_REUSE_MS
@@ -698,7 +797,7 @@ export function createSubmitter(options: SubmitterOptions) {
 		},
 		refreshBalances: () =>
 			Promise.all(
-				executors.map((executor) => refreshBalance(executor.address)),
+				lanes.list().map((executor) => refreshBalance(executor.address)),
 			),
 		get(hash: Hex): Tracked | undefined {
 			return tracked.get(hash.toLowerCase() as Hex);
@@ -711,6 +810,7 @@ export function createSubmitter(options: SubmitterOptions) {
 		},
 		stop() {
 			clearInterval(pruner);
+			unsubscribe();
 		},
 
 		/** eth_sendUserOperation: resolves with the operation hash once its transaction is broadcast. */

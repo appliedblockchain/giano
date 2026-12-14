@@ -20,6 +20,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry as anvilChain } from "viem/chains";
 import { type ChainConfig, DEFAULT_ENTRYPOINT } from "../src/config.js";
+import { localLanes } from "../src/lanes.js";
 import { createMetrics } from "../src/metrics.js";
 import { type ChainRegistry, createChainRegistry } from "../src/registry.js";
 import { createRpcServer } from "../src/rpc.js";
@@ -185,7 +186,7 @@ export async function startBundler(
 			})),
 			...(options.extraChains ?? []),
 		],
-		executors: [privateKeyToAccount(KEYS.executor)],
+		lanes: localLanes([privateKeyToAccount(KEYS.executor)]),
 		resubmitTimeoutMs: options.resubmitTimeoutMs ?? 60_000,
 		maxReplacements: options.maxReplacements ?? 3,
 		pollIntervalMs: 50,

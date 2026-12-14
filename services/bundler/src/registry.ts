@@ -5,9 +5,9 @@ import {
 } from "@appliedblockchain/giano-contracts";
 import type { Logger } from "pino";
 import { createPublicClient, formatEther, http, type PublicClient } from "viem";
-import type { LocalAccount } from "viem/accounts";
 import type { ChainConfig, ChainType } from "./config.js";
 import { createEstimator, type Estimator } from "./estimator.js";
+import type { LaneSet } from "./lanes.js";
 import { createLookup, type Lookup } from "./lookup.js";
 import type { Metrics } from "./metrics.js";
 import { createSubmitter, type Submitter } from "./submitter.js";
@@ -75,7 +75,8 @@ async function lookupRpcProblem(
 
 export function createChainRegistry(options: {
 	chains: ChainConfig[];
-	executors: LocalAccount[];
+	/** The executor lanes. A pending lane is not in `lanes.list()`, so it gets no balance read here. */
+	lanes: LaneSet;
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
 	pollIntervalMs: number;
@@ -84,7 +85,7 @@ export function createChainRegistry(options: {
 	log: Logger;
 	metrics: Metrics;
 }) {
-	const { executors, log, metrics } = options;
+	const { lanes, log, metrics } = options;
 	const retryMs = options.retryMs ?? 3000;
 	const entries = new Map<number, ChainEntry>(
 		options.chains.map((config) => [
@@ -181,14 +182,14 @@ export function createChainRegistry(options: {
 			chainId: config.chainId,
 			chainType,
 			entryPoint: config.entryPoint,
-			executors,
+			lanes,
 			resubmitTimeoutMs: options.resubmitTimeoutMs,
 			maxReplacements: options.maxReplacements,
 			pollIntervalMs: options.pollIntervalMs,
 			log: chainLog,
 			metrics,
 		});
-		for (const executor of executors) {
+		for (const executor of lanes.list()) {
 			const balance = await client.getBalance({ address: executor.address });
 			metrics.executorBalance.set(
 				{ chain: String(config.chainId), executor: executor.address },
@@ -216,7 +217,8 @@ export function createChainRegistry(options: {
 				entryPoint: config.entryPoint,
 				chainId: config.chainId,
 				chainType,
-				executor: executors[0].address,
+				// The first lane with an address, read at each estimate: a lane may join later.
+				executor: () => lanes.list()[0]?.address,
 				stateOverride: config.stateOverride,
 			}),
 			lookup: createLookup({
@@ -244,6 +246,8 @@ export function createChainRegistry(options: {
 				void connect(entry, 1);
 			}
 		},
+		/** The executor lanes, shared by every chain. */
+		lanes,
 		get: (chainId: number) => entries.get(chainId),
 		all: () => [...entries.values()],
 		servedChainIds: () => [...entries.keys()],

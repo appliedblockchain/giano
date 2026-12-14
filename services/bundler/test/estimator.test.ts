@@ -131,7 +131,7 @@ const estimatorOn = (
 		entryPoint,
 		chainId: 19874,
 		chainType: options.chainType ?? "default",
-		executor,
+		executor: () => executor,
 		stateOverride: options.stateOverride,
 	});
 

@@ -1,6 +1,7 @@
 import { pino } from "pino";
-import { privateKeyToAccount } from "viem/accounts";
 import { type BundlerConfig, ConfigError, loadConfig } from "./config.js";
+import { awsKmsKeyProvider } from "./kms.js";
+import { type LaneSet, resolveLanes } from "./lanes.js";
 import { logSerializers } from "./log-serializers.js";
 import { createMetrics } from "./metrics.js";
 import { createChainRegistry } from "./registry.js";
@@ -15,15 +16,6 @@ try {
 	process.exit(1);
 }
 
-if (config.executorKind === "hsm") {
-	// The KMS lanes come with the next change of this stack (OpenSpec hsm-signing-keys, task 3.3).
-	console.error("FATAL: BUNDLER_EXECUTOR_KIND=hsm is not supported yet");
-	process.exit(1);
-}
-const executors = config.executors.flatMap((executor) =>
-	executor.kind === "local" ? [privateKeyToAccount(executor.privateKey)] : [],
-);
-
 const log = pino({
 	level: config.logLevel,
 	base: { service: "giano-bundler" },
@@ -32,10 +24,25 @@ const log = pino({
 });
 for (const warning of config.warnings) log.warn(warning);
 
+// The executor lanes (design D5). A KMS key that does not answer at boot becomes a pending lane and
+// the bundler starts anyway; two keys with one address refuse start-up.
+let lanes: LaneSet;
+try {
+	lanes = await resolveLanes(config.executors, {
+		providerFor: (keyRef) => awsKmsKeyProvider(keyRef),
+		log,
+	});
+} catch (error) {
+	if (!(error instanceof ConfigError)) throw error;
+	log.fatal(error.message);
+	process.exit(1);
+}
+lanes.start();
+
 const metrics = createMetrics();
 const registry = createChainRegistry({
 	chains: config.chains,
-	executors,
+	lanes,
 	resubmitTimeoutMs: config.resubmitTimeoutMs,
 	maxReplacements: config.maxReplacements,
 	pollIntervalMs: config.pollIntervalMs,
@@ -50,7 +57,9 @@ server.listen(config.port, config.host, () => {
 		{
 			port: config.port,
 			chains: config.chains.map((chain) => chain.chainId),
-			executors: executors.length,
+			executorKind: config.executorKind,
+			executors: lanes.list().length,
+			pendingLanes: lanes.pending().length,
 		},
 		"giano-bundler listening",
 	);
@@ -63,6 +72,7 @@ server.listen(config.port, config.host, () => {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
 	process.once(signal, () => {
 		log.info({ signal }, "shutting down");
+		lanes.stop();
 		registry.stop();
 		server.close();
 		setTimeout(() => process.exit(0), 500).unref();

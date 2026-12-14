@@ -9,6 +9,8 @@ const entryPoint = "0x433709009B8330FDa32311DF1C2AFA402eD8D009";
 /** The busy lane took its transaction 90 s ago: the bundler reports that, by its own clock. */
 const HELD_SINCE = Date.now() - 90_000;
 const sent: unknown[] = [];
+const PENDING_KEY_REF =
+	"arn:aws:kms:eu-west-2:123456789012:key/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 const context = {
 	chainId: 84532,
 	entryPoint,
@@ -30,6 +32,7 @@ const context = {
 			executors: [
 				{
 					address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+					available: true,
 					balance: 10n ** 18n,
 					busy: true,
 					busySince: HELD_SINCE,
@@ -38,6 +41,7 @@ const context = {
 				},
 				{
 					address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+					available: false,
 					balance: 0n,
 					busy: false,
 					busySince: undefined,
@@ -45,6 +49,7 @@ const context = {
 					pendingNonce: 0,
 				},
 			],
+			pendingLanes: [{ keyRef: PENDING_KEY_REF }],
 		}),
 		laneStuckAfterMs: 270_000,
 	},
@@ -83,7 +88,7 @@ describe("JSON-RPC", () => {
 		).toEqual({ jsonrpc: "2.0", id: "a", result: [entryPoint] });
 	});
 
-	it("reports each executor lane for chain status, by address and never by key", async () => {
+	it("reports each executor lane for chain status, by address and never by key, with its availability and the pending lanes apart", async () => {
 		// Pin the bundler's clock 90 s after the lane was taken, so heldSeconds is exact on any runner.
 		vi.useFakeTimers({ now: HELD_SINCE + 90_000, toFake: ["Date"] });
 		const response = await call({
@@ -100,6 +105,7 @@ describe("JSON-RPC", () => {
 				executors: [
 					{
 						address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+						available: true,
 						balanceWei: "0xde0b6b3a7640000",
 						busy: true,
 						busySince: `0x${Math.floor(HELD_SINCE / 1000).toString(16)}`,
@@ -109,6 +115,7 @@ describe("JSON-RPC", () => {
 					},
 					{
 						address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+						available: false,
 						balanceWei: "0x0",
 						busy: false,
 						busySince: null,
@@ -117,6 +124,7 @@ describe("JSON-RPC", () => {
 						pendingNonce: "0x0",
 					},
 				],
+				pendingLanes: [{ keyRef: PENDING_KEY_REF, available: false }],
 			},
 		});
 		expect(JSON.stringify(response)).not.toMatch(/privateKey|[0-9a-f]{64}/i);

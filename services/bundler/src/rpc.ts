@@ -109,6 +109,8 @@ export function createMethods(context: RpcContext) {
 				laneStuckAfterSeconds: hex(BigInt(Math.ceil(laneStuckAfter / 1000))),
 				executors: status.executors.map((executor) => ({
 					address: executor.address,
+					// False while the lane's KMS key does not sign: it takes no new operation.
+					available: executor.available,
 					balanceWei: hex(executor.balance),
 					busy: executor.busy,
 					// Unix seconds the lane took its transaction; null while idle.
@@ -130,6 +132,12 @@ export function createMethods(context: RpcContext) {
 								),
 					latestNonce: hex(BigInt(executor.latestNonce)),
 					pendingNonce: hex(BigInt(executor.pendingNonce)),
+				})),
+				// KMS keys whose address is not known yet. Apart from `executors`, whose entries all have
+				// an address, a balance and nonces: wallet-api's reader requires those (design D5).
+				pendingLanes: status.pendingLanes.map((lane) => ({
+					keyRef: lane.keyRef,
+					available: false,
 				})),
 			};
 		},
@@ -373,7 +381,8 @@ export function createRpcServer(options: {
 			const path = (request.url ?? "/").split("?")[0];
 			if (request.method === "GET" && path === "/health") {
 				// Healthy while ANY chain serves: one chain's outage must not get the process — and with it
-				// every other chain — restarted by the orchestrator.
+				// every other chain — restarted by the orchestrator. Unhealthy while no executor lane is in
+				// service, because then every submission fails (design D5).
 				const chains = registry.all().map((entry) => ({
 					chainId: entry.config.chainId,
 					name: entry.config.name,
@@ -388,12 +397,17 @@ export function createRpcServer(options: {
 						: {}),
 				}));
 				const ready = chains.some((chain) => chain.status === "ready");
-				const executors =
-					registry.all().find((entry) => entry.services)?.services?.submitter
-						.executors ?? [];
-				return reply(response, ready ? 200 : 503, {
-					status: ready ? "ok" : "starting",
-					executors,
+				const inService = registry.lanes.anyAvailable();
+				return reply(response, ready && inService ? 200 : 503, {
+					status: !ready ? "starting" : inService ? "ok" : "no-executor-lane",
+					executors: registry.lanes.list().map((lane) => ({
+						address: lane.address,
+						available: lane.available,
+					})),
+					pendingLanes: registry.lanes.pending().map((lane) => ({
+						keyRef: lane.keyRef,
+						available: false,
+					})),
 					chains,
 				});
 			}

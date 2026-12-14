@@ -86,12 +86,25 @@ export function createEstimator(options: {
 	entryPoint: Address;
 	chainId: number;
 	chainType: ChainType;
-	/** `from` for the simulations, and the beneficiary the L1-fee transaction is sized for. */
-	executor: Address;
+	/**
+	 * `from` for the simulations, and the beneficiary the L1-fee transaction is sized for: the first
+	 * executor lane with an address, read at each call. Undefined while no lane has one.
+	 */
+	executor: () => Address | undefined;
 	/** False when the RPC refuses eth_call state overrides: no simulation, fixed limits. */
 	stateOverride?: boolean;
 }) {
-	const { client, entryPoint, chainId, chainType, executor } = options;
+	const { client, entryPoint, chainId, chainType } = options;
+	/** While no lane has an address, an estimate fails with the internal error, like a submission. */
+	const executorAddress = (): Address => {
+		const address = options.executor();
+		if (!address)
+			throw new RpcError(
+				ERROR_CODES.internal,
+				"the bundler has no executor lane with a known address yet",
+			);
+		return address;
+	};
 	const canSimulate = options.stateOverride ?? true;
 	// The SenderCreator EntryPointSimulations derives: the EntryPoint's first CREATE. A canonical
 	// deployment has it there already; anvil_setCode'd devnets do not, so it is always provided.
@@ -134,9 +147,11 @@ export function createEstimator(options: {
 				64n) /
 				63n +
 			1_000_000n;
+		// Outside the try: no lane address is the internal error, not a simulation revert.
+		const account = executorAddress();
 		try {
 			const result = await client.call({
-				account: executor,
+				account,
 				to: entryPoint,
 				data,
 				gas,
@@ -182,7 +197,7 @@ export function createEstimator(options: {
 					client,
 					{ ...estimated, preVerificationGas },
 					entryPoint,
-					executor,
+					executorAddress(),
 					chainId,
 				),
 				125n,
