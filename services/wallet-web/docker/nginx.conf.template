@@ -5,6 +5,11 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # A location with an add_header of its own would otherwise drop every header set here, so
+    # /config.json and /assets/ went out with no CSP, frame or nosniff header. Merged, each location
+    # adds its Cache-Control to these instead of replacing them.
+    add_header_inherit merge;
+
     # popup-only v1: the wallet must never be framed (P3.5)
     add_header X-Frame-Options "DENY" always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${GIANO_CSP_CONNECT_SRC}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;

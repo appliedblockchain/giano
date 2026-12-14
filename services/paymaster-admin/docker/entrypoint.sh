@@ -147,7 +147,12 @@ if [ "$GIANO_RPC_PROXY" = "true" ]; then
     echo "FATAL: GIANO_RPC_PROXY_RATE must look like 20r/s or 600r/m (got \"$GIANO_RPC_PROXY_RATE\")" >&2
     exit 1
   fi
-  GIANO_RPC_BURST=$((GIANO_RPC_RATE_NUMBER * 2))
+  # Two seconds of the rate. For a per-minute rate that is ceil(n/60) * 2, not n * 2: 600r/m is
+  # 10r/s, so its burst is 20, not 1200.
+  case "$GIANO_RPC_PROXY_RATE" in
+    *r/m) GIANO_RPC_BURST=$((((GIANO_RPC_RATE_NUMBER + 59) / 60) * 2)) ;;
+    *) GIANO_RPC_BURST=$((GIANO_RPC_RATE_NUMBER * 2)) ;;
+  esac
 
   # limit_req_zone keys on a variable, so a map gives it one that is the same for every request.
   GIANO_RPC_LIMIT_ZONE=$(printf '%s\n' \
