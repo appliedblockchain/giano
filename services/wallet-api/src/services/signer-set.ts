@@ -18,8 +18,10 @@ import type { SponsorshipSigner } from "./sponsorship-signer.js";
  * after wallet-api starts.
  *
  * Checks may overlap: the prober starts one per chain on every pass without waiting for the last, and a
- * slow `isSigner` read can outlast the probe interval. Only the answer of the latest check started on a
- * chain is kept, so a late `true` from before a signer was removed never replaces the newer `false`.
+ * slow `isSigner` read can outlast the probe interval. Each check is numbered when it starts, and its
+ * answer is kept only if no later-started check on the chain has answered yet (or failed). So a late
+ * `true` from before a signer was removed never replaces the newer `false`, and reads that are always
+ * slower than the interval, but answer in order, still update the value every time.
  */
 
 export type SignerSetCheckOptions = {
@@ -38,8 +40,9 @@ export function createSignerSetCheck({
 	log,
 }: SignerSetCheckOptions): SignerSetCheck {
 	let loggedAddress: Address | undefined;
-	// The number of the latest check started on each chain. An answer from an older check is dropped.
-	const latestCheck = new Map<number, number>();
+	// Per chain: the number of the latest check started, and of the latest check that answered or failed.
+	const started = new Map<number, number>();
+	const settled = new Map<number, number>();
 
 	async function checkChain(
 		chain: ChainServices,
@@ -48,16 +51,17 @@ export function createSignerSetCheck({
 	) {
 		const { paymaster } = chain;
 		if (!paymaster || !chain.sponsorship || chain.status !== "ready") return;
-		let registered: boolean;
+		let registered: boolean | undefined;
 		try {
 			registered = await paymaster.isSigner(address);
 		} catch {
 			// A read that fails says nothing about the signer set: the last answer stands, and the prober
 			// reports the chain itself.
-			return;
 		}
-		// A newer check started while this one waited: its answer is the current one, even if it failed.
-		if (latestCheck.get(chain.chainId) !== check) return;
+		// A check started later has already answered or failed: this answer is out of date.
+		if (check <= (settled.get(chain.chainId) ?? 0)) return;
+		settled.set(chain.chainId, check);
+		if (registered === undefined) return;
 		const previous = chain.signerRegistered;
 		chain.signerRegistered = registered;
 		if (previous === registered) return;
@@ -93,8 +97,8 @@ export function createSignerSetCheck({
 		if (sponsoring.length === 0) return;
 		// Numbered before any wait, so the order is the order in which the checks were started.
 		const checks = sponsoring.map((chain) => {
-			const check = (latestCheck.get(chain.chainId) ?? 0) + 1;
-			latestCheck.set(chain.chainId, check);
+			const check = (started.get(chain.chainId) ?? 0) + 1;
+			started.set(chain.chainId, check);
 			return check;
 		});
 		let address: Address;
