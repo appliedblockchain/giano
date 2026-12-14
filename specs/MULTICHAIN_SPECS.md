@@ -241,9 +241,11 @@ type BackendChainDescriptor = ChainDescriptor & {
     factory?: Address;                    // defaults from the registry
     /** Per-chain policy defaults. Address-valued fields are never inherited across chains (§9.5). */
     policy?: {
-      maxCallGas?: bigint; maxVerificationGas?: bigint;
-      maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint;
-      allowedTargets?: Address[]; allowedPaymasters?: Address[];
+      maxCallGas?: string; maxVerificationGas?: string;     // decimal strings
+      maxPreVerificationGas?: string; maxPaymasterVerificationGas?: string;
+      maxPaymasterPostOpGas?: string;                      // at least the paymaster's post-op minimum
+      maxFeePerGas?: string; maxPriorityFeePerGas?: string;
+      allowedTargets?: 'any' | Address[]; allowedPaymasters?: 'any' | Address[];
     };
     bundlerUrl?: string;                  // defaults to <BUNDLER_BASE_URL>/<chainId>
   };
@@ -1061,15 +1063,19 @@ otherwise inherit an allow (MC-61).
 Tenant `policy` jsonb gains an optional per-chain layer:
 
 ```ts
-type TenantPolicy = {
-  // chain-agnostic: safe to inherit
+type GasAndFeeCaps = {
   maxCallGas?: string; maxVerificationGas?: string;
+  maxPreVerificationGas?: string; maxPaymasterVerificationGas?: string; maxPaymasterPostOpGas?: string;
   maxFeePerGas?: string; maxPriorityFeePerGas?: string;
-  relayRateLimitPerMinute?: number;
-  // address-valued: NEVER inherited across chains
-  allowedTargets?: Address[]; allowedPaymasters?: Address[];
-  // NEW
-  perChain?: Record<number, Partial<TenantPolicy>>;
+};
+
+type TenantPolicy = GasAndFeeCaps & {
+  // chain-agnostic: safe to inherit
+  relayRateLimitPerMinute?: number;   // shared across chains (MC-63)
+  // address-valued policy exists ONLY per chain: a chain-agnostic allowlist is not expressible (MC-61)
+  perChain?: Record<number, GasAndFeeCaps & {
+    allowedTargets?: 'any' | Address[]; allowedPaymasters?: 'any' | Address[];
+  }>;
 };
 ```
 
