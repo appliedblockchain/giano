@@ -274,6 +274,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build contracts TS surface (the chain document schema)
         run: pnpm --filter @appliedblockchain/giano-contracts build:ts
+      - name: Build evm-hsm (the KMS executor keys)
+        run: pnpm --filter @appliedblockchain/giano-evm-hsm build
       - name: Typecheck
         run: pnpm --filter @appliedblockchain/giano-bundler typecheck
       - name: Vitest (unit + anvil integration, incl. the simulation bytecode drift check)

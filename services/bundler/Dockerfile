@@ -13,9 +13,12 @@ WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/vendor/account-abstraction packages/contracts/vendor/account-abstraction
+COPY packages/evm-hsm/package.json packages/evm-hsm/package.json
 COPY services/bundler/package.json services/bundler/package.json
 RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-bundler...
 COPY packages/contracts packages/contracts
+# the AWS KMS executor keys (BUNDLER_EXECUTOR_KIND=hsm), a private workspace package.
+COPY packages/evm-hsm packages/evm-hsm
 COPY services/bundler services/bundler
 # contracts: committed generated.ts/addresses.ts -> tsdown only, no solc. `deploy --prod` is the prune
 # step: /out holds dist/ and production dependencies only.
@@ -25,6 +28,7 @@ COPY services/bundler services/bundler
 # scan (G25), so it is removed once the build no longer needs it. The links to it then point to
 # nothing, so code that imports typescript at runtime fails with ENOENT.
 RUN pnpm --filter @appliedblockchain/giano-contracts build:ts \
+ && pnpm --filter @appliedblockchain/giano-evm-hsm build \
  && pnpm --filter @appliedblockchain/giano-bundler build \
  && pnpm --filter @appliedblockchain/giano-bundler --legacy deploy --prod /out \
  && rm -rf /out/node_modules/.pnpm/typescript@* /out/node_modules/.pnpm/@typescript+*
@@ -34,7 +38,8 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /out /app
 EXPOSE 4337
-# Healthy while any configured chain serves (GET /health lists each chain's own status).
+# Healthy while any configured chain serves and an executor lane is in service (GET /health lists
+# each chain's own status and each lane's availability).
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:4337/health',{signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["node", "dist/index.js"]
