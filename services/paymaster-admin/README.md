@@ -19,7 +19,7 @@ pnpm demo:admin            # from the repo root → http://localhost:4402
 ## The tabs
 
 One tab bar, each tab a page with its own URL (`/`, `/tenants`, `/tenants/<slug>`, `/paymaster`,
-`/roles`, `/timelock`, `/activity`, `/health`, `/admins`), so reloading, a new browser tab and Back
+`/roles`, `/timelock`, `/activity`, `/health`, `/relay-policy`, `/admins`), so reloading, a new browser tab and Back
 all land where they point. The deployment is chosen in the header, not in the URL.
 
 - **Overview** — first what needs an operator, each with a link to where it is fixed: the
@@ -67,6 +67,11 @@ all land where they point. The deployment is chosen in the header, not in the UR
   balance, the submissions that pays for at the chain's gas price (under 10 fails, under 100
   warns), whether it is submitting, and a stuck nonce. An empty or nearly empty executor also goes
   under Needs attention on the Overview. The thresholds are in `src/lib/health.ts`.
+- **Relay policy** — with the platform API: each served chain's relay caps and allowlists, stored in
+  wallet-api's database. Each field shows where its value comes from (stored, an override from
+  `GIANO_CHAINS` or an env var, which cannot be edited here, or a fallback); a save is checked
+  against the version it was read at, and the chain's change history is listed. A tenant's own
+  policy, where it sets a field, replaces the chain's value.
 - **Admins** — with the platform API: who may sign in, when each last did and how many sessions
   they have open, the change history, *Add admin* and *Remove*; and your own sessions from the last
   30 days, with *End* on any open one but the one you are using.
