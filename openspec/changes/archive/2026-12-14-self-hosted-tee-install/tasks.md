@@ -38,5 +38,5 @@
 ## 7. Verification
 
 - [x] 7.1 `pnpm lint`; wallet-api, bundler and contracts tests and type checks.
-- [ ] 7.2 Giano reviewers accept the two relaxed rules (tasks 1 and 5).
+- [x] 7.2 Giano reviewers accept the two relaxed rules (tasks 1 and 5). Done: Rui Sereno accepted both ("1: accept. 2: accept.") on 2026-12-14, https://github.com/appliedblockchain/giano/pull/428#issuecomment-7697225740
 - [x] 7.3 `openspec validate self-hosted-tee-install --strict`.
