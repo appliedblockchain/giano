@@ -23,6 +23,7 @@ import {
 	CHAIN_POLICY_ENV,
 	type ChainPolicyOverrides,
 } from "./services/chain-policy.js";
+import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "./services/kms-key-arn.js";
 
 const addressSchema = z
 	.string()
@@ -393,8 +394,8 @@ const envSchema = z
 		/** The production sponsorship paymaster. Defaults from the contracts registry for known chains. */
 		SPONSORSHIP_PAYMASTER_ADDRESS: addressSchema.optional(),
 		/**
-		 * Where the signing key lives. `hsm` asks a hardware-backed key service for each signature and
-		 * never sees the key; `local` holds it in this process and is refused for a production
+		 * Where the signing key lives. `hsm` asks AWS KMS (a hardware-backed key service) for each
+		 * signature and never sees the key; `local` holds it in this process and is refused for a production
 		 * deployment, because this key authorises spending against customer funds and an environment
 		 * variable is the worst blast radius of the available options. The one exception is a
 		 * self-hosted install in a TEE (GIANO_KEY_CUSTODY below).
@@ -415,7 +416,15 @@ const envSchema = z
 			.enum(["tee", ""])
 			.optional()
 			.transform((v) => (v ? v : undefined)),
-		/** The HSM key resource name, or — for `local` only — a 32-byte hex private key. */
+		/**
+		 * `hsm`: the ARN of the AWS KMS `ECC_SECG_P256K1` key
+		 * (`arn:<partition>:kms:<region>:<account>:key/<key id>`). A key ARN, never an alias ARN: the key's
+		 * address is cached for the life of the process, and an alias can be moved to another key while
+		 * it runs. A rotation changes this value and restarts wallet-api. The region comes from the ARN,
+		 * and the credentials from the runtime role (the ECS task role), never from static keys.
+		 *
+		 * `local`: a 32-byte hex private key.
+		 */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
 		 * The platform's cap on a single wallet-management operation, in wei.
@@ -862,6 +871,20 @@ const envSchema = z
 					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
 					message:
 						"must be a 32-byte hex private key when SPONSORSHIP_SIGNER_KIND=local",
+				});
+			}
+			if (
+				env.SPONSORSHIP_SIGNER_KIND === "hsm" &&
+				env.SPONSORSHIP_SIGNER_KEY_REF &&
+				!parseKmsKeyArn(env.SPONSORSHIP_SIGNER_KEY_REF)
+			) {
+				// Not echoed: a mistaken value could be a private key.
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
+					message:
+						`must be a KMS key ARN (${KMS_KEY_ARN_FORMAT}) when SPONSORSHIP_SIGNER_KIND=hsm. ` +
+						"An alias ARN is refused: a rotation changes the key ARN and never moves an alias",
 				});
 			}
 			if (
