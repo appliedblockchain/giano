@@ -65,11 +65,11 @@ to 6 are PRs 2 to 5.
       with the defaults, `hsm` with a KMS ARN renders without a private key, and the rendered readinessProbe path is
       `/readyz?signer=skip`; the wallet-api tests show `/readyz?signer=skip` answering 200 while the signer is
       unavailable and 503 when the database or every chain fails.
-- [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
+- [x] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
       Status: PR 1 is #424. Local CI on its head: 13 of 14 jobs pass. `ci-local-manifest` fails on one test of the
       local CI tool (`systemProbes reads each remote's fetch URL`), because the developer's global git config
-      rewrites GitHub HTTPS URLs to SSH. PR 1 does not change that tool.
+      rewrites GitHub HTTPS URLs to SSH. PR 1 does not change that tool. Ticked by the developer's decision.
 
 ## 3. wallet-api: the signer in the database (PR 2)
 
