@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChainServices } from "../src/services/chains.js";
 import { createSignerSetCheck } from "../src/services/signer-set.js";
 import type { SponsorshipSigner } from "../src/services/sponsorship-signer.js";
@@ -233,5 +233,59 @@ describe("the signer-set check", () => {
 		await check([chain]);
 		expect(state.isSignerCalls).toBe(0);
 		expect(chain.signerRegistered).toBeUndefined();
+	});
+
+	it("keeps the latest check's answer when an older check answers after it", async () => {
+		const { log } = fakeLog();
+		const { chain } = fakeChain(1);
+		// Each isSigner read waits until the test answers it, in any order.
+		const reads: ((registered: boolean) => void)[] = [];
+		(
+			chain.paymaster as unknown as { isSigner: () => Promise<boolean> }
+		).isSigner = () => new Promise<boolean>((resolve) => reads.push(resolve));
+		const check = createSignerSetCheck({
+			signer: fakeSigner().signer,
+			kind: "hsm",
+			log,
+		});
+		const older = check([chain]);
+		const newer = check([chain]);
+		await vi.waitFor(() => expect(reads).toHaveLength(2));
+		// The signer was removed: the newer read says false, then the slow older read says true.
+		reads[1]?.(false);
+		await newer;
+		expect(chain.signerRegistered).toBe(false);
+		reads[0]?.(true);
+		await older;
+		expect(chain.signerRegistered).toBe(false);
+	});
+
+	it("drops an older check's answer when the newer check's read fails", async () => {
+		const { log } = fakeLog();
+		const { chain } = fakeChain(1);
+		const reads: {
+			resolve: (registered: boolean) => void;
+			reject: (error: Error) => void;
+		}[] = [];
+		(
+			chain.paymaster as unknown as { isSigner: () => Promise<boolean> }
+		).isSigner = () =>
+			new Promise<boolean>((resolve, reject) =>
+				reads.push({ resolve, reject }),
+			);
+		const check = createSignerSetCheck({
+			signer: fakeSigner().signer,
+			kind: "hsm",
+			log,
+		});
+		chain.signerRegistered = false;
+		const older = check([chain]);
+		const newer = check([chain]);
+		await vi.waitFor(() => expect(reads).toHaveLength(2));
+		reads[1]?.reject(new Error("chain unreachable"));
+		await newer;
+		reads[0]?.resolve(true);
+		await older;
+		expect(chain.signerRegistered).toBe(false);
 	});
 });
