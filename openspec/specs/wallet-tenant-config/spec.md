@@ -1,7 +1,7 @@
 # wallet-tenant-config Specification
 
 ## Purpose
-TBD - created by archiving change tenant-config-endpoint. Update Purpose after archive.
+Defines how wallet-api serves each tenant's wallet settings (dApp allowlist, branding, RP ID) by `Host` at `/v1/tenant-config`, and how the stock wallet loads them.
 
 ## Requirements
 
