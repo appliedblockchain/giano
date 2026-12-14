@@ -66,14 +66,14 @@ export type BuildAppOptions = {
 	/** Overridable in tests. */
 	fetchImpl?: typeof fetch;
 	/**
-	 * Seed the database before the relay starts (default true): each served chain's relay policy, and
-	 * the sponsorship signer when none is stored. Turned off only where the app is built without a
-	 * database and serves no request: the OpenAPI generator and the logger test.
+	 * Seed the database before the relay starts (default true): each served chain's relay policy.
+	 * Turned off only where the app is built without a database and serves no request: the OpenAPI
+	 * generator and the logger test.
 	 */
 	seedDatabase?: boolean;
 	/**
 	 * Builds the adapter for an HSM key, by its KMS key ARN: the stored signer's key, a key a platform
-	 * admin checks or switches to, or the environment's key that seeds the store. Called once for each
+	 * admin checks or switches to, or the environment's key, which signs while none is stored. Called once for each
 	 * key ARN. By default, the AWS KMS adapter (`services/kms-signer-adapter.ts`); the key material never
 	 * enters this process. Overridable in tests.
 	 *
@@ -215,8 +215,9 @@ export async function buildApp({
 	// when explicitly enabled, so a deployment that does not sponsor carries none of it:
 	// no routes, no signer, no chain reads.
 	const ledger = createLedgerService(db);
-	// The active sponsorship signer is stored in the database, seeded from the environment below
-	// (openspec hsm-signing-keys, design D3). Each sponsorship request reads it once.
+	// The active sponsorship signer: the row in the database, or with no row the environment's signer
+	// (openspec hsm-signing-keys, design D3). Each sponsorship request reads it once. Only a platform
+	// admin's switch writes the row; nothing is written at boot.
 	const sponsorshipSigner = config.SPONSORSHIP_ENABLED
 		? createSponsorshipSignerStore({
 				db,
@@ -310,7 +311,7 @@ export async function buildApp({
 				"a chain has gas sponsorship but no sponsorship signer was built",
 			);
 		}
-		// The signer itself is logged by the seed and by the signer-set check.
+		// The signer itself is logged at boot (`logAtBoot`, src/index.ts) and by the signer-set check.
 		app.log.info(
 			{
 				chains: sponsoringChains.map((chain) => ({
@@ -364,10 +365,6 @@ export async function buildApp({
 	// operation; a database error here stops the boot, because a relay must not run without its
 	// policy. Every chain's remaining problems are logged at error level.
 	if (seedDatabase) await chainPolicies.seed(app.log);
-	// The sponsorship signer is seeded from the environment when none is stored (design D3). With an
-	// `hsm` key, this reads the key's address from KMS; when KMS does not answer, wallet-api starts with
-	// sponsorship unavailable, and the background prober tries again (`seedIfPending`).
-	if (seedDatabase) await sponsorshipSigner?.seed();
 
 	// One relay pipeline behind two doors: the REST endpoint and the JSON-RPC bundler facade
 	// share policy, audit log, idempotency and the per-tenant submission window. The chain's

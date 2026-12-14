@@ -31,9 +31,9 @@ import {
 import { stopPostgres } from "./postgres.js";
 
 /**
- * The stored sponsorship signer (openspec hsm-signing-keys, design D3, spec sponsorship-signer): the seed
- * at boot, the environments with no admin app, the signer each request resolves, and the previous signer
- * the platform view gives. Over a real database, with a fake KMS.
+ * The stored sponsorship signer (openspec hsm-signing-keys, design D3, spec sponsorship-signer): the
+ * stored signer first, then the environment's, with nothing written at boot; the environments with no
+ * admin app; the signer each request resolves; and the previous signer the platform view gives. Over a real database, with a fake KMS.
  */
 
 const OTHER_ARN =
@@ -125,65 +125,81 @@ describe("the stored sponsorship signer", () => {
 			.from(sponsorshipSignerHistory)
 			.orderBy(sponsorshipSignerHistory.createdAt);
 
-	describe("the seed", () => {
-		it("stores the local signer with its address and a seed history entry, and signs as before", async () => {
-			const { store: replica } = store({
+	/** A signer as a platform admin's switch stores it, written directly. */
+	const storeRow = (row: {
+		kind: "local" | "hsm";
+		keyRef: string | null;
+		address: string;
+	}) =>
+		db.insert(sponsorshipSigner).values({
+			...row,
+			updatedBy: "platform-admin:admin-test:0xf39f",
+		});
+	const switchActor = () => ({
+		actor: "platform-admin:admin-test:0xf39f",
+		platformAdminSessionId: sessionId,
+	});
+
+	describe("with no stored signer, the environment's signer", () => {
+		it("signs with the local key as before, and writes nothing", async () => {
+			const { store: replica, lines } = store({
 				kind: "local",
 				privateKey: LOCAL_KEY,
 			});
-			await replica.seed();
-			expect(await rows()).toMatchObject([
-				{
-					kind: "local",
-					keyRef: null,
-					address: address(LOCAL_KEY),
-					version: 1,
-					updatedBy: "system:seed",
-				},
-			]);
-			expect(await history()).toMatchObject([
-				{
-					action: "seed",
-					actor: "system:seed",
-					before: null,
-					after: { kind: "local", keyRef: null, address: address(LOCAL_KEY) },
-				},
-			]);
+			await replica.logAtBoot();
 			const active = await replica.resolve();
 			expect(active).toMatchObject({
 				ok: true,
 				kind: "local",
-				setKey: "version:1",
+				setKey: `address:${address(LOCAL_KEY)}`,
+				rank: 0,
 			});
 			expect(active.ok && active.address.toLowerCase()).toBe(
 				address(LOCAL_KEY),
 			);
+			expect(await rows()).toEqual([]);
+			expect(await history()).toEqual([]);
+			expect(lines).toContainEqual(
+				expect.objectContaining({
+					level: "info",
+					obj: {
+						signerKind: "local",
+						keyRef: undefined,
+						address: address(LOCAL_KEY),
+					},
+				}),
+			);
 		});
 
-		it("stores a KMS key from its key ARN, with the address from KMS, and logs the kind, the key and the address", async () => {
+		it("signs with a KMS key from its key ARN, with the address from KMS, and writes nothing", async () => {
 			const { store: replica, lines } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
-			expect(await rows()).toMatchObject([
-				{ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
-			]);
-			expect(lines).toContainEqual({
-				level: "info",
-				obj: { signerKind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
-				msg: "seeded the stored sponsorship signer from the environment",
-			});
+			await replica.logAtBoot();
+			const active = await replica.resolve();
+			expect(active).toMatchObject({ ok: true, kind: "hsm", rank: 0 });
+			expect(active.ok && active.address.toLowerCase()).toBe(address(KEY));
+			expect(await replica.health()).toBe("ok");
+			expect(await rows()).toEqual([]);
+			expect(lines).toContainEqual(
+				expect.objectContaining({
+					level: "info",
+					obj: expect.objectContaining({ signerKind: "hsm", keyRef: KEY_ARN }),
+				}),
+			);
 		});
 
-		it("stores exactly one signer and one seed entry when two replicas start at once", async () => {
+		it("lets two replicas that start together both sign, and stores nothing", async () => {
 			const first = store({ kind: "local", privateKey: LOCAL_KEY }).store;
 			const second = store({ kind: "local", privateKey: LOCAL_KEY }).store;
-			await Promise.all([first.seed(), second.seed()]);
-			expect(await rows()).toHaveLength(1);
-			expect(await history()).toHaveLength(1);
+			await Promise.all([first.logAtBoot(), second.logAtBoot()]);
+			const answers = await Promise.all([first.resolve(), second.resolve()]);
+			expect(answers.map((answer) => answer.ok)).toEqual([true, true]);
+			expect(await rows()).toEqual([]);
+			expect(await history()).toEqual([]);
 		});
 
-		it("stores nothing for hsm with no key ARN: the signer is unavailable until a platform admin sets a key", async () => {
+		it("is none for hsm with no key ARN: the signer is unavailable until a platform admin sets a key", async () => {
 			const { store: replica, lines } = store({ kind: "hsm" });
-			await replica.seed();
+			await replica.logAtBoot();
 			expect(await rows()).toEqual([]);
 			expect(await replica.resolve()).toEqual({
 				ok: false,
@@ -193,34 +209,69 @@ describe("the stored sponsorship signer", () => {
 			expect(lines.map((line) => line.level)).toEqual(["warn"]);
 		});
 
-		it("starts with no signer while KMS does not answer, and stores it once KMS answers, with no restart", async () => {
-			kms[KEY_ARN] = { key: KEY, failGetPublicKey: true };
+		it("is unavailable while KMS does not answer, and signs once it answers, with no restart", async () => {
+			kms[KEY_ARN] = { key: KEY, failGetPublicKey: true, failSign: true };
 			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
-			expect(replica.seedPending).toBe(true);
-			expect(await rows()).toEqual([]);
+			expect(await replica.resolve()).toEqual({
+				ok: false,
+				reason: "key-unavailable",
+			});
 			expect(await replica.health()).toBe("unavailable");
-			// The prober's pass while KMS is still down changes nothing.
-			await replica.seedIfPending();
-			expect(await rows()).toEqual([]);
 			(kms[KEY_ARN] as FakeKmsOptions).failGetPublicKey = false;
-			await replica.seedIfPending();
-			expect(replica.seedPending).toBe(false);
-			expect(await rows()).toMatchObject([
-				{ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
-			]);
+			(kms[KEY_ARN] as FakeKmsOptions).failSign = false;
+			expect(await replica.resolve()).toMatchObject({ ok: true, kind: "hsm" });
 			expect(await replica.health()).toBe("ok");
+			expect(await rows()).toEqual([]);
 		});
 
+		it("is recorded as the signer before the first switch", async () => {
+			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
+			const written = await replica.write(
+				{ kind: "hsm", keyRef: OTHER_ARN, address: address(OTHER_KEY) },
+				0,
+				switchActor(),
+			);
+			expect(written.row).toMatchObject({ version: 1, keyRef: OTHER_ARN });
+			expect(await history()).toMatchObject([
+				{
+					action: "update",
+					before: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
+					after: {
+						kind: "hsm",
+						keyRef: OTHER_ARN,
+						address: address(OTHER_KEY),
+					},
+				},
+			]);
+			// From then on, the row decides.
+			const active = await replica.resolve();
+			expect(active).toMatchObject({ ok: true, setKey: "version:1", rank: 1 });
+			expect(active.ok && active.address.toLowerCase()).toBe(
+				address(OTHER_KEY),
+			);
+		});
+
+		it("records no signer before the first switch when the environment names none", async () => {
+			const { store: replica } = store({ kind: "hsm" });
+			await replica.write(
+				{ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
+				0,
+				switchActor(),
+			);
+			expect(await history()).toMatchObject([{ before: null }]);
+		});
+	});
+
+	describe("once a signer is stored", () => {
 		it("keeps the stored signer when the environment names another key, and logs a warning naming both", async () => {
-			await store({ kind: "hsm", keyRef: KEY_ARN }).store.seed();
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica, lines } = store({
 				kind: "hsm",
 				keyRef: OTHER_ARN,
 			});
-			await replica.seed();
+			await replica.logAtBoot();
 			expect(await rows()).toMatchObject([{ keyRef: KEY_ARN, version: 1 }]);
-			expect(await history()).toHaveLength(1);
+			expect(await history()).toEqual([]);
 			expect(lines).toContainEqual(
 				expect.objectContaining({
 					level: "warn",
@@ -236,53 +287,52 @@ describe("the stored sponsorship signer", () => {
 		});
 
 		it("never logs or stores a local private key", async () => {
-			await store({ kind: "hsm", keyRef: KEY_ARN }).store.seed();
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica, lines } = store({
 				kind: "local",
 				privateKey: LOCAL_KEY,
 			});
-			await replica.seed();
+			await replica.logAtBoot();
+			await replica.write(
+				{ kind: "local", keyRef: null, address: address(LOCAL_KEY) },
+				1,
+				switchActor(),
+			);
 			expect(JSON.stringify(lines)).not.toContain(LOCAL_KEY.slice(2));
+			expect(JSON.stringify(await rows())).not.toContain(LOCAL_KEY.slice(2));
 			expect(JSON.stringify(await history())).not.toContain(LOCAL_KEY.slice(2));
 		});
 	});
 
 	describe("an environment with no admin app", () => {
-		it("writes no history entry when it restarts with the same signer", async () => {
-			const local = { kind: "local", privateKey: LOCAL_KEY } as const;
-			await store(local, { environmentChooses: true }).store.seed();
-			await store(local, { environmentChooses: true }).store.seed();
-			expect(await rows()).toMatchObject([{ version: 1 }]);
-			expect((await history()).map((entry) => entry.action)).toEqual(["seed"]);
-		});
-
-		it("signs with a local key changed after the seed, and records its address", async () => {
-			await store(
+		it("signs with its environment's signer, and never reads or writes the row", async () => {
+			// A row cannot be written there; even one left in the database is not used.
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
+			const { store: replica, lines } = store(
 				{ kind: "local", privateKey: LOCAL_KEY },
 				{ environmentChooses: true },
-			).store.seed();
+			);
+			await replica.logAtBoot();
+			const active = await replica.resolve();
+			expect(active.ok && active.address.toLowerCase()).toBe(
+				address(LOCAL_KEY),
+			);
+			expect(await rows()).toMatchObject([{ keyRef: KEY_ARN, version: 1 }]);
+			expect(await history()).toEqual([]);
+			expect(lines).toEqual([]);
+		});
+
+		it("signs with a local key changed in a local stack, and writes nothing", async () => {
 			const { store: replica } = store(
 				{ kind: "local", privateKey: SECOND_LOCAL_KEY },
 				{ environmentChooses: true },
 			);
-			await replica.seed();
-			expect(await rows()).toMatchObject([
-				{
-					address: address(SECOND_LOCAL_KEY),
-					version: 2,
-					updatedBy: "system:environment",
-				},
-			]);
-			expect((await history()).at(-1)).toMatchObject({
-				action: "environment",
-				actor: "system:environment",
-				before: { address: address(LOCAL_KEY) },
-				after: { address: address(SECOND_LOCAL_KEY) },
-			});
+			await replica.logAtBoot();
 			const active = await replica.resolve();
 			expect(active.ok && active.address.toLowerCase()).toBe(
 				address(SECOND_LOCAL_KEY),
 			);
+			expect(await rows()).toEqual([]);
 		});
 
 		it("rotates a self-hosted deployment by its environment: each replica signs with its own key", async () => {
@@ -290,18 +340,11 @@ describe("the stored sponsorship signer", () => {
 				{ kind: "hsm", keyRef: KEY_ARN },
 				{ environmentChooses: true },
 			).store;
-			await old.seed();
 			const next = store(
 				{ kind: "hsm", keyRef: OTHER_ARN },
 				{ environmentChooses: true },
 			).store;
-			await next.seed();
-			expect(await rows()).toMatchObject([
-				{ keyRef: OTHER_ARN, address: address(OTHER_KEY) },
-			]);
-			expect((await history()).at(-1)).toMatchObject({
-				action: "environment",
-			});
+			await Promise.all([old.logAtBoot(), next.logAtBoot()]);
 			// The old replica signs with its own key until it stops; results are kept by address.
 			const oldActive = await old.resolve();
 			const nextActive = await next.resolve();
@@ -313,9 +356,11 @@ describe("the stored sponsorship signer", () => {
 				setKey: `address:${address(OTHER_KEY)}`,
 				rank: 0,
 			});
+			expect(await rows()).toEqual([]);
+			expect(await history()).toEqual([]);
 		});
 
-		it("stores a production TEE install's local signer, and signs with the local key", async () => {
+		it("signs with a production TEE install's local key, and stores nothing", async () => {
 			const config = loadConfig({
 				NODE_ENV: "production",
 				GIANO_DEPLOYMENT_CLASS: "production",
@@ -340,12 +385,10 @@ describe("the stored sponsorship signer", () => {
 				{ kind: "local", privateKey: LOCAL_KEY },
 				{ environmentChooses: true },
 			);
-			await replica.seed();
-			expect(await rows()).toMatchObject([
-				{ kind: "local", address: address(LOCAL_KEY) },
-			]);
+			await replica.logAtBoot();
 			const active = await replica.resolve();
 			expect(active).toMatchObject({ ok: true, kind: "local" });
+			expect(await rows()).toEqual([]);
 		});
 	});
 
@@ -367,7 +410,11 @@ describe("the stored sponsorship signer", () => {
 
 	describe("the signer for a request", () => {
 		it("refuses a stored local signer when this wallet-api has no local key, and logs the stored address", async () => {
-			await store({ kind: "local", privateKey: LOCAL_KEY }).store.seed();
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
+			});
 			const { store: replica, lines } = store({ kind: "hsm", keyRef: KEY_ARN });
 			expect(await replica.resolve()).toEqual({
 				ok: false,
@@ -383,7 +430,11 @@ describe("the stored sponsorship signer", () => {
 		});
 
 		it("refuses a stored local signer when the local key has another address, and logs both", async () => {
-			await store({ kind: "local", privateKey: LOCAL_KEY }).store.seed();
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
+			});
 			const { store: replica, lines } = store({
 				kind: "local",
 				privateKey: SECOND_LOCAL_KEY,
@@ -402,7 +453,7 @@ describe("the stored sponsorship signer", () => {
 		});
 
 		it("refuses a stored KMS key whose address differs from the stored one, and logs both", async () => {
-			await store({ kind: "hsm", keyRef: KEY_ARN }).store.seed();
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			await db
 				.update(sponsorshipSigner)
 				.set({ address: address(OTHER_KEY) })
@@ -425,12 +476,7 @@ describe("the stored sponsorship signer", () => {
 
 		it("reports a key-service outage as unavailable, and recovers with no restart", async () => {
 			kms[KEY_ARN] = { key: KEY, failGetPublicKey: true, failSign: true };
-			await db.insert(sponsorshipSigner).values({
-				kind: "hsm",
-				keyRef: KEY_ARN,
-				address: address(KEY),
-				updatedBy: "system:seed",
-			});
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica } = store({ kind: "hsm" });
 			expect(await replica.resolve()).toEqual({
 				ok: false,
@@ -443,10 +489,7 @@ describe("the stored sponsorship signer", () => {
 	});
 
 	describe("a switch", () => {
-		const actor = () => ({
-			actor: "platform-admin:admin-test:0xf39f",
-			platformAdminSessionId: sessionId,
-		});
+		const actor = switchActor;
 		const hsmAt = (key: Hex, keyRef: string) => ({
 			kind: "hsm" as const,
 			keyRef,
@@ -455,7 +498,7 @@ describe("the stored sponsorship signer", () => {
 
 		it("refuses a second write with the same version", async () => {
 			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
+			await storeRow(hsmAt(KEY, KEY_ARN));
 			const results = await Promise.allSettled([
 				replica.write(hsmAt(OTHER_KEY, OTHER_ARN), 1, actor()),
 				replica.write(hsmAt(KEY, KEY_ARN), 1, actor()),
@@ -474,7 +517,7 @@ describe("the stored sponsorship signer", () => {
 		it("reaches a replica's next request, with no restart", async () => {
 			const first = store({ kind: "hsm", keyRef: KEY_ARN }).store;
 			const second = store({ kind: "hsm", keyRef: KEY_ARN }).store;
-			await first.seed();
+			await storeRow(hsmAt(KEY, KEY_ARN));
 			const before = await second.resolve();
 			expect(before.ok && before.address.toLowerCase()).toBe(address(KEY));
 			await first.write(hsmAt(OTHER_KEY, OTHER_ARN), 1, actor());
@@ -508,12 +551,12 @@ describe("the stored sponsorship signer", () => {
 		}
 
 		it("gives the previous signer and 31 minutes after the switch, whatever the replicas' validity now", async () => {
+			// The first switch: the environment's key signed until then.
 			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
 			await switchAt(
 				replica,
 				hsmAt(OTHER_KEY, OTHER_ARN),
-				1,
+				0,
 				"2026-12-14T12:00:00Z",
 			);
 			const previous = await replica.previous(address(OTHER_KEY));
@@ -533,18 +576,17 @@ describe("the stored sponsorship signer", () => {
 
 		it("skips a switch that kept the active address, and never gives the active address", async () => {
 			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
 			await switchAt(
 				replica,
 				hsmAt(OTHER_KEY, OTHER_ARN),
-				1,
+				0,
 				"2026-12-14T12:00:00Z",
 			);
 			// The same key saved again at 13:00.
 			await switchAt(
 				replica,
 				hsmAt(OTHER_KEY, OTHER_ARN),
-				2,
+				1,
 				"2026-12-14T13:00:00Z",
 			);
 			const previous = await replica.previous(address(OTHER_KEY));
@@ -555,8 +597,9 @@ describe("the stored sponsorship signer", () => {
 		});
 
 		it("gives no previous signer when every switch kept the address it replaced", async () => {
+			// The first switch kept the environment's key.
 			const { store: replica } = store({ kind: "hsm", keyRef: KEY_ARN });
-			await replica.seed();
+			await replica.write(hsmAt(KEY, KEY_ARN), 0, actor());
 			await replica.write(hsmAt(KEY, KEY_ARN), 1, actor());
 			expect(await replica.previous(address(KEY))).toBeUndefined();
 		});

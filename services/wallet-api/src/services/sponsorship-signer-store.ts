@@ -16,13 +16,13 @@ import {
 /**
  * The active sponsorship signer, stored in the database (openspec hsm-signing-keys, design D3).
  *
- * One row holds the kind (`local` or `hsm`), the KMS key ARN for `hsm`, and the address. It is seeded
- * from `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` at boot when there is none. After
- * that, in an environment with an admin app, the row decides: each sponsorship request reads it once,
- * and a platform admin switches it (routes/platform-sponsorship-signer.ts). Every replica uses a switch
- * from its next request. In an environment with no admin app (`environmentChoosesSigner` in
- * src/environments.ts), each replica signs with the signer its environment names, and the row only
- * records it.
+ * One row holds the kind (`local` or `hsm`), the KMS key ARN for `hsm`, and the address. Only a
+ * platform admin's switch writes it (routes/platform-sponsorship-signer.ts); nothing is written at boot.
+ * In an environment with an admin app, each sponsorship request takes the row when one exists, otherwise
+ * the signer that `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name, otherwise none.
+ * Every replica uses a switch from its next request. In an environment with no admin app
+ * (`environmentChoosesSigner` in src/environments.ts), each replica signs with the signer its
+ * environment names, and the row is never read or written.
  *
  * No private key is stored: a `local` row signs with the private key from this process's environment,
  * and only when that key has the stored address.
@@ -43,9 +43,6 @@ export type StoredSigner = typeof sponsorshipSigner.$inferSelect;
 export type EnvironmentSigner =
 	| { kind: "local"; privateKey: Hex }
 	| { kind: "hsm"; keyRef?: string };
-
-export const SIGNER_SEED_ACTOR = "system:seed";
-export const SIGNER_ENVIRONMENT_ACTOR = "system:environment";
 
 /** Added to a switch time, with the validity limit, before the previous signer can be removed. */
 export const REMOVAL_MARGIN_SECONDS = 60;
@@ -75,9 +72,6 @@ export const snapshotOf = (row: SignerSnapshot): SignerSnapshot => ({
 	address: row.address,
 });
 
-const sameSigner = (a: SignerSnapshot, b: SignerSnapshot) =>
-	a.kind === b.kind && a.keyRef === b.keyRef && a.address === b.address;
-
 /** An error's message, short enough for a platform API answer. */
 const messageOf = (error: unknown) =>
 	(error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -86,7 +80,7 @@ export type SponsorshipSignerStoreOptions = {
 	db: Db;
 	/** The signer the environment names. */
 	environment: EnvironmentSigner;
-	/** The environment chooses the signer, and the row only records it (design D3). */
+	/** The environment chooses the signer, and the row is not used (design D3). */
 	environmentChooses: boolean;
 	/** Builds the adapter for a KMS key ARN. Called once for each key ARN; the adapter is kept. */
 	adapterFor: (keyRef: string) => HsmSignerAdapter;
@@ -163,7 +157,7 @@ export function createSponsorshipSignerStore({
 		return undefined;
 	}
 
-	/** Where the environment chooses: this replica's own signer, kept by its address. */
+	/** The environment's signer, kept by its address: where the environment chooses, or with no row. */
 	async function resolveEnvironment(): Promise<SignerResolution> {
 		if (local)
 			return {
@@ -193,10 +187,10 @@ export function createSponsorshipSignerStore({
 		return { ok: false, reason: "not-configured" };
 	}
 
-	/** Elsewhere: the stored signer, read once for each request. */
+	/** Elsewhere: the stored signer, read once for each request, or with no row the environment's. */
 	async function resolveStored(): Promise<SignerResolution> {
 		const row = await read();
-		if (!row) return { ok: false, reason: "not-configured" };
+		if (!row) return resolveEnvironment();
 		const identity = {
 			address: getAddress(row.address),
 			setKey: `version:${row.version}`,
@@ -265,137 +259,49 @@ export function createSponsorshipSignerStore({
 		);
 	}
 
-	let seedPending = false;
-
-	/** Where the environment chooses: writes the row from the environment when it names another signer. */
-	async function recordEnvironment(snapshot: SignerSnapshot) {
-		const outcome = await db.transaction(async (tx) => {
-			const [current] = await tx
-				.select()
-				.from(sponsorshipSigner)
-				.where(eq(sponsorshipSigner.id, 1))
-				.for("update");
-			if (!current) {
-				const [inserted] = await tx
-					.insert(sponsorshipSigner)
-					.values({ id: 1, ...snapshot, updatedBy: SIGNER_SEED_ACTOR })
-					// With no row, FOR UPDATE locked nothing: another replica may have inserted it since.
-					.onConflictDoNothing()
-					.returning({ id: sponsorshipSigner.id });
-				if (!inserted) return "unchanged" as const;
-				await tx.insert(sponsorshipSignerHistory).values({
-					action: "seed",
-					actor: SIGNER_SEED_ACTOR,
-					after: snapshot,
-				});
-				return "seeded" as const;
-			}
-			if (sameSigner(current, snapshot)) return "unchanged" as const;
-			await tx
-				.update(sponsorshipSigner)
-				.set({
-					...snapshot,
-					version: current.version + 1,
-					updatedAt: new Date(),
-					updatedBy: SIGNER_ENVIRONMENT_ACTOR,
-				})
-				.where(eq(sponsorshipSigner.id, 1));
-			await tx.insert(sponsorshipSignerHistory).values({
-				action: "environment",
-				actor: SIGNER_ENVIRONMENT_ACTOR,
-				before: snapshotOf(current),
-				after: snapshot,
-			});
-			return "recorded" as const;
-		});
-		if (outcome === "seeded")
-			log.info(
-				{
-					signerKind: snapshot.kind,
-					keyRef: snapshot.keyRef,
-					address: snapshot.address,
-				},
-				"stored the sponsorship signer from the environment",
+	/**
+	 * Logs at boot what signs, and writes nothing (design D3). Where the environment chooses, nothing to
+	 * log here: the signer-set check logs the signer. Elsewhere: a warning when the environment names
+	 * another signer than the stored one, which then has no effect; with no row, which signer signs.
+	 * Reads no key service. A database error propagates.
+	 */
+	async function logAtBoot(): Promise<void> {
+		if (environmentChooses) return;
+		const row = await read();
+		if (row) {
+			warnIfEnvironmentDiffers(row);
+			return;
+		}
+		if (environment.kind === "hsm" && !environment.keyRef)
+			log.warn(
+				{},
+				"no sponsorship signer is stored, and SPONSORSHIP_SIGNER_KEY_REF names none: sponsorship is refused until a platform admin sets a key in the console (Sponsorship signer)",
 			);
-		else if (outcome === "recorded")
+		else
 			log.info(
 				{
-					signerKind: snapshot.kind,
-					keyRef: snapshot.keyRef,
-					address: snapshot.address,
+					signerKind: environment.kind,
+					keyRef: environment.kind === "hsm" ? environment.keyRef : undefined,
+					address: local?.address.toLowerCase(),
 				},
-				"recorded the environment's sponsorship signer: this environment chooses the signer",
+				"no sponsorship signer is stored: the signer from SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF signs until a platform admin switches it",
 			);
 	}
 
 	/**
-	 * Seeds the row at boot (design D3). With an admin app: inserts the environment's signer when no row
-	 * exists, with a `seed` history entry; safe on concurrent replicas, because an existing row is never
-	 * touched. With no admin app: records the environment's signer when it differs from the row. When KMS
-	 * does not answer, nothing is written, and {@link seedIfPending} tries again. A database error
-	 * propagates.
+	 * The active signer as the platform view shows it: the row, or with no row (and always where the
+	 * environment chooses) the environment's signer; undefined when there is neither, or when KMS does not
+	 * give the environment key's address.
 	 */
-	async function seed(): Promise<void> {
-		if (!environmentChooses) {
-			const row = await read();
-			if (row) {
-				seedPending = false;
-				warnIfEnvironmentDiffers(row);
-				return;
-			}
-		}
-		let snapshot: SignerSnapshot | undefined;
-		try {
-			snapshot = await environmentSnapshot();
-		} catch (error) {
-			seedPending = true;
-			log.warn(
-				{
-					err: error,
-					keyRef: environment.kind === "hsm" ? environment.keyRef : undefined,
-				},
-				"the sponsorship signer is not stored yet: KMS did not give the key's address. wallet-api tries again on each background pass, and sponsorship is unavailable until then",
-			);
-			return;
-		}
-		seedPending = false;
-		if (!snapshot) {
-			if (!(await read()))
-				log.warn(
-					{},
-					"no sponsorship signer is stored, and SPONSORSHIP_SIGNER_KEY_REF names none: sponsorship is refused until a platform admin sets a key in the console (Sponsorship signer)",
-				);
-			return;
-		}
-		if (environmentChooses) return recordEnvironment(snapshot);
-		const inserted = await db.transaction(async (tx) => {
-			const [row] = await tx
-				.insert(sponsorshipSigner)
-				.values({ id: 1, ...snapshot, updatedBy: SIGNER_SEED_ACTOR })
-				.onConflictDoNothing()
-				.returning({ id: sponsorshipSigner.id });
-			if (!row) return false;
-			await tx.insert(sponsorshipSignerHistory).values({
-				action: "seed",
-				actor: SIGNER_SEED_ACTOR,
-				after: snapshot,
-			});
-			return true;
-		});
-		if (inserted) {
-			log.info(
-				{
-					signerKind: snapshot.kind,
-					keyRef: snapshot.keyRef,
-					address: snapshot.address,
-				},
-				"seeded the stored sponsorship signer from the environment",
-			);
-			return;
-		}
-		// Another replica seeded it first.
-		const row = await read();
-		if (row) warnIfEnvironmentDiffers(row);
+	async function active(): Promise<
+		| { source: "stored"; row: StoredSigner; snapshot: SignerSnapshot }
+		| { source: "environment"; snapshot: SignerSnapshot }
+		| undefined
+	> {
+		const row = environmentChooses ? undefined : await read();
+		if (row) return { source: "stored", row, snapshot: snapshotOf(row) };
+		const snapshot = await environmentSnapshot().catch(() => undefined);
+		return snapshot ? { source: "environment", snapshot } : undefined;
 	}
 
 	return {
@@ -408,14 +314,8 @@ export function createSponsorshipSignerStore({
 			const resolution = await resolve();
 			return resolution.ok ? resolution.signer.health() : "unavailable";
 		},
-		seed,
-		/** Runs the seed again when KMS did not answer before; the background prober calls it. */
-		async seedIfPending() {
-			if (seedPending) await seed();
-		},
-		get seedPending() {
-			return seedPending;
-		},
+		logAtBoot,
+		active,
 		/** The stored row, read by primary key. */
 		read,
 		/** The local key's address, when this wallet-api has a local key. */
@@ -466,13 +366,20 @@ export function createSponsorshipSignerStore({
 
 		/**
 		 * Replaces the row with `next`, guarded by its version, and adds an `update` history entry, in one
-		 * transaction (design D5, rule 5). Throws a {@link SignerWriteError} for another version.
+		 * transaction (design D5, rule 5). The first switch inserts the row, and its entry's `before` is the
+		 * environment's signer, which signed until then. Throws a {@link SignerWriteError} for another
+		 * version.
 		 */
 		async write(
 			next: SignerSnapshot,
 			expectedVersion: number,
 			actor: { actor: string; platformAdminSessionId: string },
 		): Promise<{ row: StoredSigner; before: SignerSnapshot | null }> {
+			// Read before the transaction: a KMS call holds no row lock. Used only when no row exists.
+			const fromEnvironment =
+				expectedVersion === 0
+					? await environmentSnapshot().catch(() => undefined)
+					: undefined;
 			return db.transaction(async (tx) => {
 				const [current] = await tx
 					.select()
@@ -502,7 +409,7 @@ export function createSponsorshipSignerStore({
 					: await tx
 							.insert(sponsorshipSigner)
 							.values({ id: 1, ...next, updatedBy: actor.actor })
-							// With no row, FOR UPDATE locked nothing: a replica's seed may have inserted it since.
+							// With no row, FOR UPDATE locked nothing: another switch may have inserted it since.
 							.onConflictDoNothing()
 							.returning();
 				if (!written) {
@@ -512,7 +419,9 @@ export function createSponsorshipSignerStore({
 						.where(eq(sponsorshipSigner.id, 1));
 					throw mismatch(winner?.version ?? 0);
 				}
-				const before = current ? snapshotOf(current) : null;
+				const before = current
+					? snapshotOf(current)
+					: (fromEnvironment ?? null);
 				await tx.insert(sponsorshipSignerHistory).values({
 					action: "update",
 					actor: actor.actor,

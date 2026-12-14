@@ -896,15 +896,13 @@ export const chainRelayPolicyHistory = pgTable(
 // ── The sponsorship signer (openspec hsm-signing-keys, design D3) ─────────────────
 
 export const sponsorshipSignerKinds = ["local", "hsm"] as const;
-export const sponsorshipSignerActions = [
-	"seed",
-	"update",
-	"environment",
-] as const;
+/** Only a platform admin's switch writes the signer; nothing is written at boot. */
+export const sponsorshipSignerActions = ["update"] as const;
 
 /**
- * The active sponsorship signer: one row (`id = 1`), because one key signs for every chain. No private
- * key: a `local` row has no `keyRef`, and wallet-api signs with the key from its environment.
+ * The active sponsorship signer: one row (`id = 1`), because one key signs for every chain. Written only
+ * by a platform admin's switch; with no row, the environment's signer signs. No private key: a `local`
+ * row has no `keyRef`, and wallet-api signs with the key from its environment.
  */
 export const sponsorshipSigner = pgTable("sponsorship_signer", {
 	id: smallint("id").primaryKey().default(1),
@@ -917,7 +915,7 @@ export const sponsorshipSigner = pgTable("sponsorship_signer", {
 	updatedAt: timestamp("updated_at", { withTimezone: true })
 		.notNull()
 		.defaultNow(),
-	/** 'platform-admin:<id>:<address>' | 'system:seed' | 'system:environment' */
+	/** 'platform-admin:<id>:<address>' */
 	updatedBy: text("updated_by").notNull(),
 });
 

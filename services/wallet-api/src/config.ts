@@ -433,9 +433,9 @@ const envSchema = z
 		 *
 		 * `local`: a 32-byte hex private key. It is never stored in the database.
 		 *
-		 * The active signer is stored in the database (openspec hsm-signing-keys, design D3). These two
-		 * variables seed it when none is stored. After that, in an environment with an admin app, the
-		 * stored signer decides, and a platform admin switches it; a changed variable only logs a
+		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). In an
+		 * environment with an admin app, these two variables name the signer while none is stored; once a
+		 * platform admin switches it, the stored signer decides, and a changed variable only logs a
 		 * warning. In an environment with no admin app (`environmentChoosesSigner` in
 		 * src/environments.ts), each replica signs with the signer these variables name.
 		 */

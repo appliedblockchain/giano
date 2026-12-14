@@ -53,10 +53,13 @@ if (tenantCount === 0) {
 	);
 }
 
-// The sponsorship signer is stored in the database, seeded from SPONSORSHIP_SIGNER_KIND and
-// SPONSORSHIP_SIGNER_KEY_REF (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS key
-// through its default adapter, for the key ARN the stored signer names.
+// The sponsorship signer is the row in the database, or with no row the one SPONSORSHIP_SIGNER_KIND and
+// SPONSORSHIP_SIGNER_KEY_REF name (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS
+// key through its default adapter, for the key ARN the active signer names.
 const app = await buildApp({ config, db });
+// Says which signer signs, and warns when the environment names another than the stored one. Writes
+// nothing.
+await app.sponsorshipSigner?.logAtBoot();
 const registry = app.chains;
 
 /**
@@ -181,16 +184,6 @@ await registry.checkSignerSet();
 // (MC-54), keeping what it found on each chain for GET /v1/platform/chains (B3). After each probe it
 // runs the signer-set check on the chain again, so a signer added or removed while this runs is found.
 const prober = setInterval(() => {
-	// A seed that KMS did not answer at boot is tried again here, so the signer is stored once KMS
-	// answers, with no restart (design D3).
-	app.sponsorshipSigner
-		?.seedIfPending()
-		.catch((error: Error) =>
-			app.log.warn(
-				{ error: error.message },
-				"the sponsorship signer seed failed",
-			),
-		);
 	for (const chain of registry.all)
 		void probeChain(chain, {
 			log: app.log,

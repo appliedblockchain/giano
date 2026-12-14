@@ -78,13 +78,23 @@ const viewSchema = z.object({
 	environmentChoosesSigner: z.boolean(),
 	/** 0 when no signer is stored; send it in If-Match to switch. */
 	version: z.number().int(),
-	/** The stored signer; null when none is stored. */
+	/**
+	 * The active signer (design D3): the stored one, or with none stored (and always where the
+	 * environment chooses) the one the environment names. Null when there is neither, or when KMS does
+	 * not give the environment key's address.
+	 */
 	signer: signerSnapshotSchema
-		.extend({ updatedAt: z.string(), updatedBy: z.string() })
+		.extend({
+			source: z.enum(["stored", "environment"]),
+			/** Null for the environment's signer. */
+			updatedAt: z.string().nullable(),
+			/** Null for the environment's signer. */
+			updatedBy: z.string().nullable(),
+		})
 		.nullable(),
 	/** Whether the active signer signs now (its signing probe). */
 	health: z.enum(["ok", "unavailable"]),
-	/** The stored address's registration on each sponsoring chain. */
+	/** The active address's registration on each sponsoring chain. */
 	chains: z.array(chainRegistrationSchema),
 	/** Whether this wallet-api has a local key, and its address. */
 	local: z.object({
@@ -174,22 +184,25 @@ export default async function platformSponsorshipSignerRoutes(
 	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
 
 	async function view(): Promise<SignerView> {
-		const row = await store.read();
+		const active = await store.active();
+		const row = active?.source === "stored" ? active.row : undefined;
 		const [health, chains, previous] = await Promise.all([
 			store.health(),
-			registrations(registry, row ? (row.address as Address) : null),
-			row ? store.previous(row.address) : undefined,
+			registrations(
+				registry,
+				active ? (active.snapshot.address as Address) : null,
+			),
+			active ? store.previous(active.snapshot.address) : undefined,
 		]);
 		return {
 			environmentChoosesSigner: store.environmentChooses,
 			version: row?.version ?? 0,
-			signer: row
+			signer: active
 				? {
-						kind: row.kind,
-						keyRef: row.keyRef,
-						address: row.address,
-						updatedAt: row.updatedAt.toISOString(),
-						updatedBy: row.updatedBy,
+						...active.snapshot,
+						source: active.source,
+						updatedAt: row ? row.updatedAt.toISOString() : null,
+						updatedBy: row ? row.updatedBy : null,
 					}
 				: null,
 			health,
@@ -392,7 +405,7 @@ export default async function platformSponsorshipSignerRoutes(
 						entries: z.array(
 							z.object({
 								id: z.string(),
-								/** `seed`, `update` (a platform admin) or `environment` (no admin app). */
+								/** `update`: a platform admin's switch. */
 								action: z.string(),
 								actor: z.string(),
 								platformAdminSessionId: z.string().nullable(),

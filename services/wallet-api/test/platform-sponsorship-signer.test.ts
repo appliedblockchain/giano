@@ -130,19 +130,21 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 			expect((await call(ctx.app, method, url)).statusCode).toBe(401);
 	});
 
-	it("gives the stored signer, its health and its registration on each chain", async () => {
+	it("gives the environment's signer before the first switch, its health and its registration on each chain", async () => {
 		chain(31338).signers = new Set();
 		const response = await view(ctx.app, token);
 		expect(response.statusCode).toBe(200);
-		expect(response.headers.etag).toBe('"1"');
+		expect(response.headers.etag).toBe('"0"');
 		expect(response.json()).toMatchObject({
 			environmentChoosesSigner: false,
-			version: 1,
+			version: 0,
 			signer: {
 				kind: "hsm",
 				keyRef: KEY_ARN,
 				address: A,
-				updatedBy: "system:seed",
+				source: "environment",
+				updatedAt: null,
+				updatedBy: null,
 			},
 			health: "ok",
 			chains: [
@@ -179,9 +181,10 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 			],
 		});
 		expect((await view(ctx.app, token)).json()).toMatchObject({
-			version: 1,
+			version: 0,
 			signer: { address: A },
 		});
+		expect(await ctx.db.select().from(sponsorshipSigner)).toEqual([]);
 	});
 
 	describe("a switch", () => {
@@ -231,12 +234,12 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				ctx.app,
 				token,
 				{ kind: "hsm", keyRef: DENIED_ARN },
-				1,
+				0,
 			);
 			expect(response.statusCode).toBe(422);
 			expect(response.json()).toMatchObject({ error: "probe-failed" });
 			expect(response.json().message).toMatch(/did not sign the probe/);
-			expect((await view(ctx.app, token)).json().version).toBe(1);
+			expect((await view(ctx.app, token)).json().version).toBe(0);
 		});
 
 		it("refuses a key that is not a signer on a chain, with 422 naming the chain and its paymaster", async () => {
@@ -245,7 +248,7 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				ctx.app,
 				token,
 				{ kind: "hsm", keyRef: OTHER_ARN },
-				1,
+				0,
 			);
 			expect(response.statusCode).toBe(422);
 			expect(response.json()).toMatchObject({
@@ -253,36 +256,43 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				chains: [{ chainId: 31338, paymaster: TEST_PAYMASTER_ADDRESS }],
 			});
 			expect(response.json().message).toMatch(/chain 31338/);
-			expect((await view(ctx.app, token)).json().version).toBe(1);
+			expect((await view(ctx.app, token)).json().version).toBe(0);
 		});
 
 		it("is stored when a chain does not answer, lists it as unconfirmed, and leaves it unconfirmed", async () => {
 			chain(31337).signers = new Set([A, B]);
 			chain(31338).unreachable = true;
+			// The first switch: it inserts the row, with version 0 in If-Match.
 			const response = await put(
 				ctx.app,
 				token,
 				{ kind: "hsm", keyRef: OTHER_ARN },
-				1,
+				0,
 			);
 			expect(response.statusCode).toBe(200);
 			expect(response.json()).toMatchObject({
-				version: 2,
-				signer: { kind: "hsm", keyRef: OTHER_ARN, address: B },
+				version: 1,
+				signer: {
+					kind: "hsm",
+					keyRef: OTHER_ARN,
+					address: B,
+					source: "stored",
+					updatedBy: `platform-admin:admin-test:${ADMIN.address.toLowerCase()}`,
+				},
 				unconfirmedChains: [31338],
 			});
 			// This replica keeps its own check for the new version on the chain that answered.
 			expect(ctx.app.chains.get(31337).signerSet).toEqual({
-				key: "version:2",
-				rank: 2,
+				key: "version:1",
+				rank: 1,
 				registered: true,
 			});
-			expect(ctx.app.chains.get(31338).signerSet?.key).not.toBe("version:2");
+			expect(ctx.app.chains.get(31338).signerSet?.key).not.toBe("version:1");
 
 			// Back to A, so the next tests start from it.
 			chain(31338).unreachable = false;
 			expect(
-				(await put(ctx.app, token, { kind: "hsm", keyRef: KEY_ARN }, 2))
+				(await put(ctx.app, token, { kind: "hsm", keyRef: KEY_ARN }, 1))
 					.statusCode,
 			).toBe(200);
 		});
@@ -322,7 +332,12 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 				after: { kind: "hsm", keyRef: OTHER_ARN, address: B },
 			});
 			expect(newest.platformAdminSessionId).toEqual(expect.any(String));
-			expect(history.json().entries.at(-1)).toMatchObject({ action: "seed" });
+			// The first switch records the environment's signer, which signed until then.
+			expect(history.json().entries.at(-1)).toMatchObject({
+				action: "update",
+				before: { kind: "hsm", keyRef: KEY_ARN, address: A },
+				after: { kind: "hsm", keyRef: OTHER_ARN, address: B },
+			});
 		});
 
 		it("stores one of two concurrent switches and refuses the other with 412", async () => {
@@ -508,7 +523,7 @@ describe("an environment with no admin app (reference)", () => {
 
 	it("refuses every switch with 409, because the environment chooses the key, and stores nothing", async () => {
 		for (const body of [{ kind: "local" }, { kind: "hsm", keyRef: KEY_ARN }]) {
-			const response = await put(ctx.app, token, body, 1);
+			const response = await put(ctx.app, token, body, 0);
 			expect(response.statusCode).toBe(409);
 			// Not refused because of the deployment class: the TEE install has a local key.
 			expect(response.json()).toMatchObject({
@@ -518,11 +533,8 @@ describe("an environment with no admin app (reference)", () => {
 				/environment chooses the sponsorship signer/,
 			);
 		}
-		expect(
-			(await ctx.db.select().from(sponsorshipSignerHistory)).map(
-				(entry) => entry.action,
-			),
-		).toEqual(["seed"]);
+		expect(await ctx.db.select().from(sponsorshipSigner)).toEqual([]);
+		expect(await ctx.db.select().from(sponsorshipSignerHistory)).toEqual([]);
 	});
 
 	it("still reads the signer and checks a key", async () => {
@@ -531,8 +543,8 @@ describe("an environment with no admin app (reference)", () => {
 		).address.toLowerCase();
 		expect((await view(ctx.app, token)).json()).toMatchObject({
 			environmentChoosesSigner: true,
-			version: 1,
-			signer: { kind: "local", address: local },
+			version: 0,
+			signer: { kind: "local", address: local, source: "environment" },
 			local: { available: true, address: local },
 		});
 		const response = await check(ctx.app, token, { kind: "local" });

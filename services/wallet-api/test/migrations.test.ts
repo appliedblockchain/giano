@@ -625,7 +625,7 @@ describe("migration 0019_sponsorship_signer", () => {
 	it("stores one local signer with no key, and one hsm signer with its key ARN", async () => {
 		await client.query(
 			`INSERT INTO sponsorship_signer (kind, address, updated_by)
-       VALUES ('local', '0x1111111111111111111111111111111111111111', 'system:seed')`,
+       VALUES ('local', '0x1111111111111111111111111111111111111111', 'platform-admin:admin-test:0x1111')`,
 		);
 		const { rows } = await client.query(
 			"SELECT id, kind, key_ref, version FROM sponsorship_signer",
@@ -641,7 +641,7 @@ describe("migration 0019_sponsorship_signer", () => {
 	it("refuses a local signer with a key_ref, an hsm signer without one, a second row and a malformed address", async () => {
 		const insert = (columns: string, values: string) =>
 			client.query(
-				`INSERT INTO sponsorship_signer (${columns}, updated_by) VALUES (${values}, 'system:seed')`,
+				`INSERT INTO sponsorship_signer (${columns}, updated_by) VALUES (${values}, 'platform-admin:admin-test:0x1111')`,
 			);
 		const address = "'0x1111111111111111111111111111111111111111'";
 		await expect(
@@ -662,10 +662,13 @@ describe("migration 0019_sponsorship_signer", () => {
 				"'local', '0x1111111111111111111111111111111111111ABC'",
 			),
 		).rejects.toThrow(/sponsorship_signer_address_check/);
-		await expect(
-			client.query(
-				`INSERT INTO sponsorship_signer_history (action, actor, after) VALUES ('switch', 'system:seed', '{}')`,
-			),
-		).rejects.toThrow(/sponsorship_signer_history_action_check/);
+		// Only a platform admin's switch writes the signer: no seed or environment entry.
+		for (const action of ["switch", "seed", "environment"])
+			await expect(
+				client.query(
+					`INSERT INTO sponsorship_signer_history (action, actor, after) VALUES ($1, 'system:seed', '{}')`,
+					[action],
+				),
+			).rejects.toThrow(/sponsorship_signer_history_action_check/);
 	});
 });

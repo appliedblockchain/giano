@@ -4,12 +4,13 @@
 -- private key in wallet-api's environment) or 'hsm' (an AWS KMS key, named by its key ARN in
 -- `key_ref`). No private key is ever stored: a 'local' row has no key_ref, and wallet-api signs with
 -- the key from its environment only when that key has the stored address. `version` guards a write
--- with If-Match. wallet-api seeds the row from its environment at boot when there is none; nothing
--- here inserts one, because the signer is runtime configuration.
+-- with If-Match. Only a platform admin's switch writes the row: nothing inserts one here or at boot.
+-- With no row, wallet-api signs with the signer its environment names (SPONSORSHIP_SIGNER_KIND and
+-- SPONSORSHIP_SIGNER_KEY_REF).
 --
--- The history is append-only: 'seed' (written by wallet-api at boot), 'update' (a platform admin), or
--- 'environment' (in an environment with no admin app, where the environment chooses the signer and the
--- row only records it). `before` and `after` hold { kind, keyRef, address }.
+-- The history is append-only: one 'update' entry for each switch, with the platform admin and the
+-- session. `before` and `after` hold { kind, keyRef, address }; the first switch's `before` is the
+-- environment's signer, or null when the environment names none.
 
 CREATE TABLE sponsorship_signer (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -20,14 +21,14 @@ CREATE TABLE sponsorship_signer (
   address text NOT NULL CHECK (address ~ '^0x[0-9a-f]{40}$'),
   version integer NOT NULL DEFAULT 1,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  -- 'platform-admin:<id>:<address>' | 'system:seed' | 'system:environment'
+  -- 'platform-admin:<id>:<address>'
   updated_by text NOT NULL,
   CONSTRAINT sponsorship_signer_key_ref_only_for_hsm CHECK ((kind = 'hsm') = (key_ref IS NOT NULL))
 );
 
 CREATE TABLE sponsorship_signer_history (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  action text NOT NULL CHECK (action IN ('seed', 'update', 'environment')),
+  action text NOT NULL CHECK (action IN ('update')),
   actor text NOT NULL,
   platform_admin_session_id uuid REFERENCES platform_admin_sessions (id),
   before jsonb,
