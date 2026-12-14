@@ -133,7 +133,7 @@ fi
 
 if [ "$GIANO_RPC_PROXY" = "true" ]; then
   # One budget for every client together: what is being protected is the provider's quota, not
-  # fairness between visitors. `20r/s` or `600r/m`; the burst absorbs one console refresh.
+  # fairness between visitors. `20r/s` or `600r/m`; the burst absorbs one console refresh (below).
   GIANO_RPC_PROXY_RATE="${GIANO_RPC_PROXY_RATE:-20r/s}"
   GIANO_RPC_RATE_NUMBER="${GIANO_RPC_PROXY_RATE%r/?}"
   case "${GIANO_RPC_PROXY_RATE#"$GIANO_RPC_RATE_NUMBER"}:$GIANO_RPC_RATE_NUMBER" in
@@ -147,12 +147,24 @@ if [ "$GIANO_RPC_PROXY" = "true" ]; then
     echo "FATAL: GIANO_RPC_PROXY_RATE must look like 20r/s or 600r/m (got \"$GIANO_RPC_PROXY_RATE\")" >&2
     exit 1
   fi
-  # Two seconds of the rate. For a per-minute rate that is ceil(n/60) * 2, not n * 2: 600r/m is
-  # 10r/s, so its burst is 20, not 1200.
+  # Two seconds of the rate, and never less than one console refresh. For a per-minute rate two
+  # seconds is ceil(n/60) * 2, not n * 2: 600r/m is 10r/s, so two seconds of it is 20, not 1200.
+  # The rounding is up, to whole requests per second, so 1r/m to 60r/m all come to 2.
+  #
+  # The floor is one refresh of one chain (usePaymaster.ts), sent within a few hundred
+  # milliseconds with no JSON-RPC batching: eth_blockNumber, then getOverview's eth_chainId, four
+  # config reads, getDepositInfo, three roster reads, getSigners, eleven getRoleMembers, treasury
+  # and getDeposit, 24 in all. The first refresh of a client adds getCode, eth_chainId,
+  # tenantCount and two entryPoint reads, 29. Below that a low rate would refuse part of every
+  # refresh rather than slow it; 30 lets one through whole, and the rate then decides how often.
   case "$GIANO_RPC_PROXY_RATE" in
     *r/m) GIANO_RPC_BURST=$((((GIANO_RPC_RATE_NUMBER + 59) / 60) * 2)) ;;
     *) GIANO_RPC_BURST=$((GIANO_RPC_RATE_NUMBER * 2)) ;;
   esac
+  GIANO_RPC_BURST_FLOOR=30
+  if [ "$GIANO_RPC_BURST" -lt "$GIANO_RPC_BURST_FLOOR" ]; then
+    GIANO_RPC_BURST=$GIANO_RPC_BURST_FLOOR
+  fi
 
   # limit_req_zone keys on a variable, so a map gives it one that is the same for every request.
   GIANO_RPC_LIMIT_ZONE=$(printf '%s\n' \

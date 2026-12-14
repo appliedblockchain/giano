@@ -251,10 +251,15 @@ origin: one nginx location per chain, `/rpc/<chainId>`, with the keyed URL serve
 
 That hides the key, not its quota: nginx cannot read a JSON-RPC body, so **the proxy forwards any
 method the provider sells to whoever can reach it.** It is bounded — bodies over 16 KiB are refused
-with 413, and every client together is held to `GIANO_RPC_PROXY_RATE` (default `20r/s`, burst two
-seconds of it; `600r/m` style also accepted, burst 20), the excess refused with 429 — but it has no method allowlist and
-no notion of who is asking. **A standalone console must sit behind your own SSO, VPN or IP
-allowlist.** Anyone who can reach it spends your provider quota.
+with 413, and every client together is held to `GIANO_RPC_PROXY_RATE` (default `20r/s`; `600r/m`
+style also accepted), the excess refused with 429 — but it has no method allowlist and no notion of
+who is asking. The burst is two seconds of the rate, a per-minute rate rounded up to whole requests
+per second, and never less than 30: one refresh of one chain sends up to 29 reads at once (24 on a
+poll), and a smaller burst would refuse part of every refresh. So `20r/s` bursts 40, and `600r/m`,
+`60r/m` and `1r/m` all burst 30. The burst only lets a refresh through whole; the rate still has to
+cover the polling, about `100r/m` for one console on the default 15-second `refreshSeconds`.
+**A standalone console must sit behind your own SSO, VPN or IP allowlist.** Anyone who can reach it
+spends your provider quota.
 
 `GIANO_RPC_PROXY=false` opts out of the proxy, for a node that must be dialled directly or an
 upstream nginx cannot reach from where it runs — and then the URL, key and all, is what every visitor
