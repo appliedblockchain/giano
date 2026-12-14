@@ -217,6 +217,37 @@ describe("the signer-set check", () => {
 		expect(chain.signerSet?.registered).toBe(true);
 	});
 
+	it("never throws when the signer cannot be resolved, keeps each value, and checks once it resolves", async () => {
+		const { lines, log } = fakeLog();
+		const { chain, state } = fakeChain(1);
+		state.signers.add(ADDRESS);
+		const signer = fixedSignerSource(fakeSigner().signer, "hsm");
+		let failing = false;
+		const check = createSignerSetCheck({
+			// A source whose read fails, as the stored signer's read during a database failover.
+			signer: async () => {
+				if (failing) throw new Error("connection terminated");
+				return signer();
+			},
+			log,
+		}).check;
+		await check([chain]);
+		expect(chain.signerSet?.registered).toBe(true);
+		failing = true;
+		state.signers.delete(ADDRESS);
+		await expect(check([chain])).resolves.toBeUndefined();
+		expect(chain.signerSet?.registered).toBe(true);
+		expect(lines).toContainEqual(
+			expect.objectContaining({
+				level: "warn",
+				obj: { error: "connection terminated" },
+			}),
+		);
+		failing = false;
+		await check([chain]);
+		expect(chain.signerSet?.registered).toBe(false);
+	});
+
 	it("skips a chain without sponsorship", async () => {
 		const { log } = fakeLog();
 		const { chain, state } = fakeChain(1);

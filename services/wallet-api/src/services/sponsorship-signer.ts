@@ -200,7 +200,8 @@ export type SignerUnavailable = {
 		| "not-configured"
 		| "no-local-key"
 		| "address-mismatch"
-		| "key-unavailable";
+		| "key-unavailable"
+		| "store-unavailable";
 };
 
 export type SignerResolution =

@@ -486,6 +486,40 @@ describe("the stored sponsorship signer", () => {
 			(kms[KEY_ARN] as FakeKmsOptions).failSign = false;
 			expect(await replica.resolve()).toMatchObject({ ok: true, kind: "hsm" });
 		});
+
+		it("reports a failed read of the stored signer as unavailable, and never throws", async () => {
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
+			// A database that does not answer: its pool is closed, so every query rejects.
+			const down = createDb(container.getConnectionUri());
+			await down.pool.end();
+			const { lines, log } = fakeLog();
+			const replica = createSponsorshipSignerStore({
+				db: down.db,
+				environment: { kind: "hsm", keyRef: KEY_ARN },
+				environmentChooses: false,
+				adapterFor: (keyRef) =>
+					createKmsSignerAdapter({
+						keyRef,
+						client: fakeKms(kms[keyRef] ?? {}).client,
+						deadlineMs: 300,
+						pingCacheMs: 0,
+					}),
+				log,
+			});
+			expect(await replica.resolve()).toEqual({
+				ok: false,
+				reason: "store-unavailable",
+			});
+			expect(await replica.health()).toBe("unavailable");
+			expect(lines).toContainEqual(
+				expect.objectContaining({
+					level: "warn",
+					msg: expect.stringContaining(
+						"the stored sponsorship signer could not be read",
+					),
+				}),
+			);
+		});
 	});
 
 	describe("a switch", () => {

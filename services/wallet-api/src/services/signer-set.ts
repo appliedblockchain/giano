@@ -1,6 +1,10 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { ChainServices } from "./chains.js";
-import type { ActiveSigner, SignerSource } from "./sponsorship-signer.js";
+import type {
+	ActiveSigner,
+	SignerResolution,
+	SignerSource,
+} from "./sponsorship-signer.js";
 
 /**
  * The signer-set check (OpenSpec `hsm-signing-keys`, design D4): is the active sponsorship signer's
@@ -162,9 +166,20 @@ export function createSignerSetCheck({
 			if (sponsoring.length === 0) return;
 			// Numbered before any wait, so the order is the order in which the checks were started.
 			const checks = sponsoring.map((chain) => nextCheck(chain.chainId));
-			const active = await source();
-			// No stored signer, or the key service is down: every value stays as it is, and `/readyz`
-			// reports the signer.
+			// The check never throws (the prober calls it with no catch). A source that throws, like one that
+			// gives no signer, leaves every value as it is.
+			let active: SignerResolution;
+			try {
+				active = await source();
+			} catch (error) {
+				log.warn(
+					{ error: error instanceof Error ? error.message : String(error) },
+					"the signer-set check could not resolve the sponsorship signer: every chain keeps its last answer",
+				);
+				return;
+			}
+			// No stored signer, or the key service or the database is down: every value stays as it is, and
+			// `/readyz` reports the signer.
 			if (!active.ok) return;
 			if (active.setKey !== loggedKey) {
 				loggedKey = active.setKey;

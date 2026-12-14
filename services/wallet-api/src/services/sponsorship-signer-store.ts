@@ -187,9 +187,23 @@ export function createSponsorshipSignerStore({
 		return { ok: false, reason: "not-configured" };
 	}
 
-	/** Elsewhere: the stored signer, read once for each request, or with no row the environment's. */
+	/**
+	 * Elsewhere: the stored signer, read once for each request, or with no row the environment's. Never
+	 * throws: a failed read of the row (a database failover, a pool timeout) makes the signer unavailable
+	 * for this request, so a request is refused with `temporarily-unavailable`, `/readyz` answers 503, and
+	 * the signer-set check keeps its values.
+	 */
 	async function resolveStored(): Promise<SignerResolution> {
-		const row = await read();
+		let row: StoredSigner | undefined;
+		try {
+			row = await read();
+		} catch (error) {
+			log.warn(
+				{ error: messageOf(error) },
+				"the stored sponsorship signer could not be read: the signer is unavailable until the database answers",
+			);
+			return { ok: false, reason: "store-unavailable" };
+		}
 		if (!row) return resolveEnvironment();
 		const identity = {
 			address: getAddress(row.address),

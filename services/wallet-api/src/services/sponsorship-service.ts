@@ -175,6 +175,7 @@ const SIGNER_UNAVAILABLE_DETAIL: Record<
 	"no-local-key": "the sponsorship signer is unavailable",
 	"address-mismatch": "the sponsorship signer is unavailable",
 	"key-unavailable": "the sponsorship signer is unavailable",
+	"store-unavailable": "the sponsorship signer is unavailable",
 };
 
 /** How often a chain's relay-policy problem is logged at error level, as the relay does. */
