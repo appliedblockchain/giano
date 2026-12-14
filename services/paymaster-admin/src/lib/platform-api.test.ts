@@ -44,6 +44,7 @@ const switched: SponsorshipSignerSwitched = {
 		updatedBy:
 			"platform-admin:alice:0x00000000000000000000000000000000000000a1",
 	},
+	signerMissing: null,
 	health: "ok",
 	chains: [
 		{

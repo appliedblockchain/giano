@@ -22,15 +22,26 @@ export const KMS_KEY_ARN_FORMAT =
 	"arn:<partition>:kms:<region>:<account>:key/<key id>";
 
 export type SignerStatus =
-	| { state: "not-configured"; text: string }
+	| { state: "not-configured"; title: string; text: string }
+	| { state: "environment-key-unavailable"; title: string; text: string }
 	| { state: "environment"; text: string }
 	| { state: "stored"; text: string };
 
-/** Which signer is active: the stored one, the environment's, or none (design D3). */
+/**
+ * Which signer is active: the stored one, the environment's, or none (design D3). With none, wallet-api's
+ * `signerMissing` says why: the environment names no signer, or KMS does not give its key's address.
+ */
 export function signerStatus(view: SponsorshipSignerView): SignerStatus {
+	if (!view.signer && view.signerMissing === "environment-key-unavailable")
+		return {
+			state: "environment-key-unavailable",
+			title: "The environment's KMS key is unavailable",
+			text: "No signer is stored, and KMS does not give the address of the key that SPONSORSHIP_SIGNER_KEY_REF names. wallet-api sponsors no operation until KMS answers, and refuses the first switch until then, so that the history keeps that key. Check the key in KMS and its IAM policy, then refresh.",
+		};
 	if (!view.signer)
 		return {
 			state: "not-configured",
+			title: "Sponsorship is not configured",
 			text: "Sponsorship is not configured: no signer is stored, and the environment names none. wallet-api sponsors no operation until a signer is set. Check a key below and switch to it.",
 		};
 	if (view.signer.source === "environment")
@@ -164,7 +175,9 @@ export function switchConfirmation(
 ): string {
 	const from = view.signer
 		? describeSnapshot(view.signer)
-		: "no signer (sponsorship is not configured)";
+		: view.signerMissing === "environment-key-unavailable"
+			? "no signer (the environment's KMS key is unavailable)"
+			: "no signer (sponsorship is not configured)";
 	const to = describeSnapshot({
 		kind: check.kind,
 		keyRef: check.keyRef,

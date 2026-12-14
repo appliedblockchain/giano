@@ -537,8 +537,8 @@ export type SponsorshipSignerChain = {
 
 /**
  * GET /v1/platform/sponsorship-signer (openspec hsm-signing-keys, design D5). The active signer is the
- * stored one, or with none stored the environment's; null when there is neither, and sponsorship is
- * then not configured.
+ * stored one, or with none stored the environment's; null when there is neither, and `signerMissing`
+ * then says why.
  */
 export type SponsorshipSignerView = {
 	/** An environment with no admin app (`reference`, `local-dev`, `local-sepolia`): a switch is refused. */
@@ -552,6 +552,11 @@ export type SponsorshipSignerView = {
 				updatedBy: string | null;
 		  })
 		| null;
+	/**
+	 * Why `signer` is null: the environment names no signer, or KMS does not give the address of the key
+	 * it names. Null when a signer is active.
+	 */
+	signerMissing: "not-configured" | "environment-key-unavailable" | null;
 	health: "ok" | "unavailable";
 	chains: SponsorshipSignerChain[];
 	local: { available: boolean; address: string | null };

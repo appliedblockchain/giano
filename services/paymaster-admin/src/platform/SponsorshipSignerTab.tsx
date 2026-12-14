@@ -167,11 +167,11 @@ function ActiveSigner({ view }: { view: SponsorshipSignerView }) {
 	const { signer } = view;
 	return (
 		<Stack gap="3" data-testid="sponsorship-signer-active">
-			{status.state === "not-configured" ? (
+			{"title" in status ? (
 				<Alert.Root status="warning" size="sm">
 					<Alert.Indicator />
 					<Alert.Content>
-						<Alert.Title>Sponsorship is not configured</Alert.Title>
+						<Alert.Title>{status.title}</Alert.Title>
 						<Alert.Description>{status.text}</Alert.Description>
 					</Alert.Content>
 				</Alert.Root>

@@ -38,6 +38,7 @@ function view(
 			updatedAt: "2026-12-14T10:00:00.000Z",
 			updatedBy: "platform-admin:alice",
 		},
+		signerMissing: null,
 		health: "ok",
 		chains: [
 			{ chainId: 8453, name: "Base", paymaster: PAYMASTER, registered: true },
@@ -141,7 +142,11 @@ describe("The console shows and switches the sponsorship signer", () => {
 	});
 
 	it("Scenario: Not configured — the tab says so and offers the switch form", () => {
-		const none = view({ signer: null, version: 0 });
+		const none = view({
+			signer: null,
+			signerMissing: "not-configured",
+			version: 0,
+		});
 		const status = signerStatus(none);
 		expect(status.state).toBe("not-configured");
 		expect(status.text).toMatch(/Sponsorship is not configured/);
@@ -149,6 +154,25 @@ describe("The console shows and switches the sponsorship signer", () => {
 		expect(switchBlocker(none, hsmForm, checked())).toBeUndefined();
 		expect(switchConfirmation(none, check())).toMatch(
 			/from no signer \(sponsorship is not configured\) to KMS key .* \(0x2222/,
+		);
+	});
+
+	it("Scenario: Environment's key unavailable — the tab says so, not that sponsorship is not configured", () => {
+		const unavailable = view({
+			signer: null,
+			signerMissing: "environment-key-unavailable",
+			health: "unavailable",
+			version: 0,
+		});
+		const status = signerStatus(unavailable);
+		expect(status).toMatchObject({
+			state: "environment-key-unavailable",
+			title: "The environment's KMS key is unavailable",
+		});
+		expect(status.text).toMatch(/SPONSORSHIP_SIGNER_KEY_REF/);
+		expect(status.text).not.toMatch(/not configured/);
+		expect(switchConfirmation(unavailable, check())).toMatch(
+			/from no signer \(the environment's KMS key is unavailable\) to KMS key/,
 		);
 	});
 });
