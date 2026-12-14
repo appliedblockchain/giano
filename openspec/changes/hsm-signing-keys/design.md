@@ -348,7 +348,11 @@ A tab for platform admins, next to *Relay policy*, over the D5 routes:
 - The history.
 
 Every save reports its outcome on the page and in the browser console, as the *Relay policy* tab does. A refusal
-shows wallet-api's message.
+shows wallet-api's message. A refusal is a 4xx, or a 503 `environment-signer-unavailable`: wallet-api stores nothing
+then. Any other answer that is not a success leaves the outcome unknown: no answer at all, or another 5xx, which can
+come after the write (wallet-api reads the view again before it answers) or from a proxy. The tab then says, on the
+page until the next switch, that the signer may already be switched and to refresh before switching again. A new
+switch from the old version is safe: wallet-api refuses it with 412 when the first one was stored.
 
 ### D7. Terraform
 
