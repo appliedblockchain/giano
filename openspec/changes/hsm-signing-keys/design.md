@@ -313,8 +313,9 @@ admin saves the active key ARN again, or switches to `local` with the same addre
 could be removed. So the view never shows the active address as the previous signer, and with no such entry it shows no
 previous signer. `removableAfter` is the switch time of the entry it takes plus the largest value that
 `SPONSORSHIP_VALIDITY_SECONDS` may have (1800 seconds, the limit in `config.ts`) plus one minute. After the switch, no
-replica signs with the old key, except a request that read the row just before the switch. That request signs within the
-KMS deadline, and its authorisation expires `SPONSORSHIP_VALIDITY_SECONDS` later. The view does not use the current
+replica signs with the old key, except a request that read the row just before the switch. Its `validUntil` counts
+from the moment it read the row, not from when it signs, so its authorisation expires at most
+`SPONSORSHIP_VALIDITY_SECONDS` after the switch, however long its later chain and database reads take. The view does not use the current
 `SPONSORSHIP_VALIDITY_SECONDS` of the replica that answers. Replicas can run with different values, and the value can be
 lowered after the switch, so the current value could give a time before an old authorisation expires. The limit covers
 every value that any replica can have used. A rotation then waits about 31 minutes before the old address can be

@@ -349,6 +349,11 @@ export function createSponsorshipService(
 			// The signer next, resolved once: this request names and signs with this key only (design D3).
 			// With no usable signer (none stored, no local key, an address that does not match, or the key
 			// service down), the store logged the cause; the refusal carries a fixed detail.
+			// `validUntil` counts from now, before the signer is read: a request that read the old signer
+			// just before a switch then gives an authorisation that ends by the switch time plus the
+			// validity, however long its later reads take, so within the previous signer's `removableAfter`
+			// (design D5).
+			const resolvedAt = now();
 			const active = await signer();
 			if (!active.ok) {
 				return refuse({
@@ -502,7 +507,8 @@ export function createSponsorshipService(
 			}
 
 			const validAfter = 0;
-			const validUntil = Math.floor(now() / 1000) + options.validitySeconds;
+			const validUntil =
+				Math.floor(resolvedAt / 1000) + options.validitySeconds;
 
 			// The stub call reserves nothing and signs nothing. It runs during estimation, possibly
 			// several times per transaction, and reserving there would fill the ledger with claims for

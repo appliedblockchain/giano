@@ -1,6 +1,14 @@
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import {
 	sponsorshipSigner,
 	sponsorshipSignerHistory,
@@ -480,6 +488,51 @@ describe("a switch across two replicas over one database", () => {
 		});
 		const own = await primary.sponsor();
 		expect(signerIn(own.result?.paymasterData)).toBe(B);
+	});
+
+	it("counts validUntil from before the signer is read, however long the later reads take", async () => {
+		const realNow = Date.now.bind(Date);
+		let offsetMs = 0;
+		let armed = false;
+		const clock = vi
+			.spyOn(Date, "now")
+			.mockImplementation(() => realNow() + offsetMs);
+		// The paymaster's parameters are read after the signer: that read takes 90 seconds here, more
+		// than the one-minute margin of `removableAfter`.
+		const allowance = ctx.paymasterState.postOpGasAllowance;
+		Object.defineProperty(ctx.paymasterState, "postOpGasAllowance", {
+			configurable: true,
+			get: () => {
+				if (armed) {
+					armed = false;
+					offsetMs += 90_000;
+				}
+				return allowance;
+			},
+		});
+		try {
+			const startedAt = Math.floor(realNow() / 1000);
+			armed = true;
+			const result = await primary.sponsor();
+			expect(result.error).toBeUndefined();
+			expect(armed).toBe(false);
+			const validUntil = Number(
+				BigInt(
+					`0x${(result.result?.paymasterData ?? "").slice(2 + 17 * 2, 2 + 23 * 2)}`,
+				),
+			);
+			const validity = ctx.config.SPONSORSHIP_VALIDITY_SECONDS;
+			expect(validUntil).toBeGreaterThanOrEqual(startedAt + validity);
+			expect(validUntil).toBeLessThan(startedAt + validity + 60);
+		} finally {
+			clock.mockRestore();
+			Object.defineProperty(ctx.paymasterState, "postOpGasAllowance", {
+				configurable: true,
+				writable: true,
+				enumerable: true,
+				value: allowance,
+			});
+		}
 	});
 
 	it("refuses on the other replica when the new key is not a signer there", async () => {
