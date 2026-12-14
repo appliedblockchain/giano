@@ -96,7 +96,7 @@ PR 0 of the stack (design D7) holds only this change, so it has no tasks here. G
 - [x] 3.6 Copy and build `packages/evm-hsm` in `services/bundler/Dockerfile`, and document the two new variables
       wherever `BUNDLER_EXECUTOR_PRIVATE_KEYS` is documented today. Verify: the image builds in the local CI image job,
       and `grep` finds both variables in that document.
-- [ ] 3.7 Deployment templates (design D3): in `deploy/helm/giano/templates/bundler.yaml` and `values.yaml`, set
+- [x] 3.7 Deployment templates (design D3): in `deploy/helm/giano/templates/bundler.yaml` and `values.yaml`, set
       `BUNDLER_EXECUTOR_PRIVATE_KEYS` from the Secret only when the executor kind is `local`, and add
       `BUNDLER_EXECUTOR_KIND` and `BUNDLER_EXECUTOR_KEY_REFS`. In `deploy/docker-compose.infrastructure.aws.yml` and
       `deploy/infrastructure.aws.env.example`, do the same, with the `${…:?…}` requirement on the private keys only

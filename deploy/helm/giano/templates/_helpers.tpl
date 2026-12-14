@@ -26,8 +26,28 @@ exposes only its own keys.
 {{- required "walletApi.existingSecret is required (a k8s Secret with DATABASE_URL, GIANO_DEPLOYMENT_CLASS and, on testnet or production, METRICS_BEARER_TOKEN)" .Values.walletApi.existingSecret -}}
 {{- end -}}
 
+{{- define "giano.bundlerExecutorKind" -}}
+{{- $kind := .Values.bundler.executorKind | default "local" -}}
+{{- if not (has $kind (list "local" "hsm")) }}
+{{- fail (printf "bundler.executorKind must be local or hsm, not %q" $kind) }}
+{{- end }}
+{{- $kind -}}
+{{- end -}}
+
+{{- /*
+The executor key ARNs for bundler.executorKind=hsm, comma-separated. The bundler checks each one
+(a KMS key ARN, never an alias ARN, no ARN twice) and refuses to start otherwise.
+*/}}
+{{- define "giano.bundlerExecutorKeyRefs" -}}
+{{- $refs := .Values.bundler.executorKeyRefs | default list -}}
+{{- if not $refs }}
+{{- fail "bundler.executorKeyRefs is required when bundler.executorKind is hsm (one AWS KMS key ARN per executor lane)" }}
+{{- end }}
+{{- join "," $refs -}}
+{{- end -}}
+
 {{- define "giano.bundlerSecret" -}}
-{{- $name := required "bundler.existingSecret is required when bundler.enabled (a k8s Secret with BUNDLER_EXECUTOR_PRIVATE_KEYS)" .Values.bundler.existingSecret -}}
+{{- $name := required "bundler.existingSecret is required when bundler.enabled and bundler.executorKind is local (a k8s Secret with BUNDLER_EXECUTOR_PRIVATE_KEYS)" .Values.bundler.existingSecret -}}
 {{- if eq $name .Values.walletApi.existingSecret }}
 {{- fail "bundler.existingSecret must not be walletApi.existingSecret: wallet-api loads its whole Secret, so it would receive the executor keys" }}
 {{- end }}

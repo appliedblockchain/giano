@@ -364,11 +364,20 @@ services:
       # state overrides (estimation) but no debug_traceCall: there is no ERC-7562 tracer. A
       # chain's bundler.rpcUrl may name a separate submission endpoint.
       GIANO_CHAINS: ${GIANO_CHAINS:?set GIANO_CHAINS}
-      # [ASM] giano-<env>-alto-executor-key (the secret kept its Alto-era name). ⚠ MUST BE
-      # FUNDED: this account signs and pays gas for every handleOps transaction and is
-      # reimbursed by the EntryPoint, so it drains only by what reimbursement misses. A
-      # comma-separated list gives one submission lane per key.
-      BUNDLER_EXECUTOR_PRIVATE_KEYS: ${BUNDLER_EXECUTOR_PRIVATE_KEYS:?set BUNDLER_EXECUTOR_PRIVATE_KEYS}
+      # `local` (the default) or `hsm`: where the executor keys are. ⚠ EVERY EXECUTOR KEY MUST
+      # BE FUNDED: it signs and pays gas for every handleOps transaction and is reimbursed by
+      # the EntryPoint, so it drains only by what reimbursement misses. One submission lane per
+      # key. Set exactly one of the next two variables: the bundler refuses to start with
+      # neither, or with both. Compose cannot make one of them required by the kind, so that
+      # check is the bundler's own, at start-up.
+      BUNDLER_EXECUTOR_KIND: ${BUNDLER_EXECUTOR_KIND:-local}
+      # `local`: [ASM] giano-<env>-alto-executor-key (the secret kept its Alto-era name),
+      # comma-separated private keys. Empty with `hsm`.
+      BUNDLER_EXECUTOR_PRIVATE_KEYS: ${BUNDLER_EXECUTOR_PRIVATE_KEYS:-}
+      # `hsm`: comma-separated key ARNs of AWS KMS ECC_SECG_P256K1 keys, never alias ARNs. The
+      # bundler signs with the task role's credentials (kms:Sign and kms:GetPublicKey on each
+      # key). Not a secret. Empty with `local`.
+      BUNDLER_EXECUTOR_KEY_REFS: ${BUNDLER_EXECUTOR_KEY_REFS:-}
       # GIANO_DEV_MODE is DELIBERATELY UNSET. The bundler refuses to start if the well-known
       # Anvil key is an executor key unless this is `true`. Leaving it unset keeps that guard
       # armed, which is the only thing standing between a copy-pasted devnet key and a real chain.

@@ -20,6 +20,9 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         giano/component: bundler
     spec:
+      {{- with .Values.bundler.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       containers:
         - name: bundler
           image: {{ include "giano.image" (dict "root" . "name" .Values.bundler.image) }}
@@ -35,12 +38,20 @@ spec:
               {{- with .Values.config.entryPointAddress }}{{- $_ := set $chain "entryPoint" . }}{{- end }}
               value: {{ toJson (list $chain) | quote }}
               {{- end }}
+            {{- if eq (include "giano.bundlerExecutorKind" .) "hsm" }}
+            # AWS KMS executor keys, by key ARN: no Secret, and no private key in the pod.
+            - name: BUNDLER_EXECUTOR_KIND
+              value: "hsm"
+            - name: BUNDLER_EXECUTOR_KEY_REFS
+              value: {{ include "giano.bundlerExecutorKeyRefs" . | quote }}
+            {{- else }}
             # the executor keys only, from the bundler's own Secret
             - name: BUNDLER_EXECUTOR_PRIVATE_KEYS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "giano.bundlerSecret" . }}
                   key: BUNDLER_EXECUTOR_PRIVATE_KEYS
+            {{- end }}
 ---
 apiVersion: v1
 kind: Service

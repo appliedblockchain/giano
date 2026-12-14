@@ -300,6 +300,42 @@ describe("loadConfig: executor kinds", () => {
 		expect(config.warnings).toEqual([]);
 	});
 
+	it("reads an empty executor variable as unset, as the AWS compose file passes the one the kind does not use", () => {
+		expect(
+			loadConfig(
+				env([chain()], {
+					BUNDLER_EXECUTOR_KIND: "local",
+					BUNDLER_EXECUTOR_KEY_REFS: "",
+				}),
+			).executors,
+		).toEqual(loadConfig(env()).executors);
+		expect(
+			loadConfig(
+				hsmEnv({
+					BUNDLER_EXECUTOR_KEY_REFS: ARN_A,
+					BUNDLER_EXECUTOR_PRIVATE_KEYS: "",
+				}),
+			).executors,
+		).toEqual([{ kind: "hsm", keyRef: ARN_A }]);
+		// Neither set: the bundler's own start-up check, which compose cannot make by kind.
+		expect(() =>
+			loadConfig(
+				env([chain()], {
+					BUNDLER_EXECUTOR_PRIVATE_KEYS: "",
+					BUNDLER_EXECUTOR_KEY_REFS: "",
+				}),
+			),
+		).toThrow(/BUNDLER_EXECUTOR_PRIVATE_KEYS is required/);
+		expect(() =>
+			loadConfig(
+				hsmEnv({
+					BUNDLER_EXECUTOR_KEY_REFS: "",
+					BUNDLER_EXECUTOR_PRIVATE_KEYS: "",
+				}),
+			),
+		).toThrow(/BUNDLER_EXECUTOR_KEY_REFS is required/);
+	});
+
 	it("refuses a mixed configuration, naming both variables", () => {
 		expect(() =>
 			loadConfig(hsmEnv({ BUNDLER_EXECUTOR_PRIVATE_KEYS: KEY })),

@@ -831,8 +831,10 @@ the upgrade controls. Anything stronger would be a claim the architecture does n
   `walletApi.existingSecret` holds `DATABASE_URL`, `GIANO_DEPLOYMENT_CLASS` and, when the class is
   `testnet` or `production`, `METRICS_BEARER_TOKEN` (at least 16 characters), plus wallet-api's
   optional secrets (the migrations Job reads only its `DATABASE_URL`); `bundler.existingSecret`, a separate Secret, holds
-  `BUNDLER_EXECUTOR_PRIVATE_KEYS` if the bundler is enabled (`ALTO_EXECUTOR_PRIVATE_KEYS` is refused
-  at boot). The deployer Job gets no Secret. The in-chart bundler reads the same chain list as
+  `BUNDLER_EXECUTOR_PRIVATE_KEYS` if the bundler is enabled with `bundler.executorKind: local`, the
+  default (`ALTO_EXECUTOR_PRIVATE_KEYS` is refused at boot). With `bundler.executorKind: hsm`, the
+  bundler reads no Secret: `bundler.executorKeyRefs` lists the AWS KMS key ARNs, and
+  `bundler.serviceAccountName` names the service account that holds the KMS role. The deployer Job gets no Secret. The in-chart bundler reads the same chain list as
   wallet-api (`config.chains`, or the single-chain scalars as a one-entry document). `serviceMonitor.enabled=true` for Prometheus scraping.
 
 ### 5.8 Transaction display mappings (what users read before they sign)
