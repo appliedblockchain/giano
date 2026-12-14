@@ -29,6 +29,18 @@ It SHALL require a platform admin session.
 - **WHEN** the route is called without a platform admin session
 - **THEN** it is refused with 401
 
+### Requirement: The view says why no signer is active
+With no active signer, `GET /v1/platform/sponsorship-signer` SHALL say why: the environment names no signer, or KMS
+does not give the address of the key the environment names.
+
+#### Scenario: No signer configured
+- **WHEN** no signer is stored and the environment names none
+- **THEN** the response gives no active signer, and says that sponsorship is not configured
+
+#### Scenario: Environment's key unavailable
+- **WHEN** no signer is stored, `SPONSORSHIP_SIGNER_KEY_REF` names a KMS key, and KMS does not give that key's address
+- **THEN** the response gives no active signer, and says that the environment's key is unavailable
+
 ### Requirement: The view says when the previous signer can be removed
 The signer view SHALL give the signer that the last switch replaced, with the time after which its address can be
 removed from the paymasters: the switch time plus the largest allowed `SPONSORSHIP_VALIDITY_SECONDS` (1800 seconds)
