@@ -1,3 +1,4 @@
+import { inArray } from "drizzle-orm";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
@@ -435,6 +436,69 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 			token,
 		);
 		expect(response.statusCode).toBe(400);
+	});
+
+	it("pages the history through next, with entries that share a created_at, and skips or repeats none", async () => {
+		const snapshot = { kind: "hsm", keyRef: KEY_ARN, address: A };
+		const start = Date.parse("2026-01-01T00:00:00Z");
+		// 60 entries, three for each created_at, so the first page ends inside a group that shares one.
+		const inserted = await ctx.db
+			.insert(sponsorshipSignerHistory)
+			.values(
+				Array.from({ length: 60 }, (_, index) => ({
+					action: "update" as const,
+					actor: "platform-admin:pagination-test",
+					before: snapshot,
+					after: snapshot,
+					createdAt: new Date(start - Math.floor(index / 3) * 1000),
+				})),
+			)
+			.returning({ id: sponsorshipSignerHistory.id });
+		try {
+			// Newest first, by (created_at, id), as the cursor compares them.
+			const expected = (
+				await ctx.db
+					.select({
+						id: sponsorshipSignerHistory.id,
+						createdAt: sponsorshipSignerHistory.createdAt,
+					})
+					.from(sponsorshipSignerHistory)
+			)
+				.sort(
+					(a, b) =>
+						b.createdAt.getTime() - a.createdAt.getTime() ||
+						(a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+				)
+				.map((entry) => entry.id);
+			expect(expected.length).toBeGreaterThan(50);
+
+			const seen: string[] = [];
+			const sizes: number[] = [];
+			let before: string | null = null;
+			do {
+				const response = await call(
+					ctx.app,
+					"GET",
+					`/v1/platform/sponsorship-signer/history${before ? `?before=${before}` : ""}`,
+					token,
+				);
+				expect(response.statusCode).toBe(200);
+				const page = response.json();
+				sizes.push(page.entries.length);
+				seen.push(...page.entries.map((entry: { id: string }) => entry.id));
+				before = page.next;
+			} while (before && sizes.length < 10);
+
+			expect(sizes).toEqual([50, expected.length - 50]);
+			expect(seen).toEqual(expected);
+		} finally {
+			await ctx.db.delete(sponsorshipSignerHistory).where(
+				inArray(
+					sponsorshipSignerHistory.id,
+					inserted.map((entry) => entry.id),
+				),
+			);
+		}
 	});
 
 	it("still gives the view, and takes the switch that fixes it, when the stored key_ref is not a key ARN", async () => {
