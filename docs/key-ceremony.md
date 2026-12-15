@@ -151,7 +151,9 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
    - **Sponsorship signer:** the signer admin adds the address on each paymaster in the *Paymaster*
      tab (`addSigner`, `SIGNER_ADMIN_ROLE`), and a platform admin switches to the key in the
      *Sponsorship signer* tab. The [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md) gives each
-     step. Signer admin is an immediate role, so the timelock does not delay it.
+     step. Signer admin is an immediate role, so the timelock does not delay it. Where
+     paymaster-admin has the platform API, the wallet with `SIGNER_ADMIN_ROLE` must also be a
+     platform admin and sign in with it: the console reads nothing before that.
    - **Bundler executor and operator:** fund the address on each chain, and watch its balance
      (`giano.chain.balance`).
 5. **Rotate** a key that was generated outside a ceremony, or that the development team has seen. Do it

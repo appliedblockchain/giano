@@ -20,7 +20,7 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 |-----|-------|------|
 | **DevOps** | AWS access to the workspace | Applies the Terraform that creates the pool of KMS keys, and gives each key's ARN and address. The key policy gives DevOps no `kms:Sign`. But a key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself `kms:Sign`, so key administration is as trusted as signing. CloudTrail logs each policy change. Restricting key administration to named roles is a follow-up ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)). |
 | **Platform admin** | A platform admin session in paymaster-admin | Checks a key and switches the signer in the *Sponsorship signer* tab. |
-| **Signer admin** | A wallet with `SIGNER_ADMIN_ROLE` on each paymaster | Adds and removes signing keys in the *Paymaster* tab. `SIGNER_ADMIN_ROLE` is an immediate role: the timelock does not delay it. |
+| **Signer admin** | A wallet with `SIGNER_ADMIN_ROLE` on each paymaster, also on the workspace's platform admin list | Adds and removes signing keys in the *Paymaster* tab. `SIGNER_ADMIN_ROLE` is an immediate role: the timelock does not delay it. In these workspaces paymaster-admin has the platform API, so the console reads nothing until the connected wallet signs in as a platform admin. The session belongs to the wallet that signed in. So the wallet with `SIGNER_ADMIN_ROLE` must also be on the platform admin list. The roles stay separate: one person may hold both, or a platform admin adds the signer admin's address in the *Admins* tab. That address then has a platform admin's powers too. |
 
 ## What a switch is, and what it is not
 
@@ -67,8 +67,9 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 2. **Platform admin** sends the address to the signer admin. For an in-scope key, also send the link
    to its ceremony record.
 3. **Signer admin, *Paymaster* tab:** for each sponsoring chain, choose the chain's deployment in the
-   header, connect the wallet with `SIGNER_ADMIN_ROLE`, enter the address in **Add a signing key**, and
-   select **Add signing key**. The new key can sign from the next block. The old key stays a signer.
+   header, connect the wallet with `SIGNER_ADMIN_ROLE` and sign in with it, enter the address in
+   **Add a signing key**, and select **Add signing key**. The new key can sign from the next block.
+   The old key stays a signer.
 4. **Platform admin, *Sponsorship signer* tab:** select **Check** again. Every chain must show the new
    address as a signer. If a chain does not, go back to step 3 for that chain.
 5. **Platform admin** selects **Switch**. The confirmation names the active address and the new
