@@ -15,7 +15,6 @@ import { parseKmsKeyArn } from "../src/services/kms-key-arn.js";
 import {
 	createKmsSignerAdapter,
 	KMS_PROBE_DIGEST,
-	sponsorshipSignerAdapterFor,
 } from "../src/services/kms-signer-adapter.js";
 import { tenantIdToBytes16 } from "../src/services/paymaster-contract.js";
 import { packUints } from "../src/services/sponsorship-service.js";
@@ -311,72 +310,50 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 			...extra,
 		}) as NodeJS.ProcessEnv;
 
-	it("builds a KMS adapter only for hsm with sponsorship on", () => {
-		const hsm = loadConfig(
-			env({
-				SPONSORSHIP_SIGNER_KIND: "hsm",
-				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
-			}),
-		);
-		expect(sponsorshipSignerAdapterFor(hsm)?.keyId).toBe(KEY_ARN);
-		expect(
-			sponsorshipSignerAdapterFor({ ...hsm, SPONSORSHIP_ENABLED: false }),
-		).toBeUndefined();
-		const local = loadConfig(
-			env({
-				SPONSORSHIP_SIGNER_KIND: "local",
-				SPONSORSHIP_SIGNER_KEY_REF: KEY,
-			}),
-		);
-		expect(sponsorshipSignerAdapterFor(local)).toBeUndefined();
-	});
-
-	it("wires the KMS adapter into the HSM signer, and local stays as it was", async () => {
-		for (const kind of ["hsm", "local"] as const) {
-			const config = loadConfig(
-				env({
-					SPONSORSHIP_SIGNER_KIND: kind,
-					SPONSORSHIP_SIGNER_KEY_REF: kind === "hsm" ? KEY_ARN : KEY,
-				}),
-			);
-			const kms = fakeKms();
-			// buildApp never connects: the pool opens a connection only for a query, and the chain
-			// policy seed, the one query it runs at start, is off.
-			const { db, pool } = createDb(config.DATABASE_URL);
-			const app = await buildApp({
-				config,
-				db,
-				seedChainPolicies: false,
-				hsmSignerAdapter: sponsorshipSignerAdapterFor(config, {
-					client: kms.client,
-				}),
-			});
-			try {
-				const [chain] = app.chains.all;
-				await expect(chain?.sponsorship?.health()).resolves.toBe("ok");
-				// The HSM signer's health is the KMS signing probe; the local signer reaches no KMS.
-				expect(kms.calls.Sign).toBe(kind === "hsm" ? 1 : 0);
-			} finally {
-				await app.close();
-				await pool.end();
-			}
-		}
-	});
-
-	it("refuses hsm without an adapter, naming where the stock one comes from", async () => {
+	it("builds the app for hsm with no adapter passed: the AWS KMS adapter is the default", async () => {
 		const config = loadConfig(
 			env({
 				SPONSORSHIP_SIGNER_KIND: "hsm",
 				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 			}),
 		);
+		// buildApp never connects: the pool opens a connection only for a query, and the seed is off.
 		const { db, pool } = createDb(config.DATABASE_URL);
 		try {
-			await expect(
-				buildApp({ config, db, seedChainPolicies: false }),
-			).rejects.toThrow(/sponsorshipSignerAdapterFor/);
+			const app = await buildApp({ config, db, seedChainPolicies: false });
+			expect(app.sponsorshipSigner?.environmentChooses).toBe(false);
+			await app.close();
 		} finally {
 			await pool.end();
 		}
+	});
+
+	it("accepts hsm with no key ARN where an admin app can set one, and refuses it where the environment chooses", () => {
+		expect(() =>
+			loadConfig(env({ SPONSORSHIP_SIGNER_KIND: "hsm" })),
+		).not.toThrow();
+		for (const environment of ["reference", "local-dev", "local-sepolia"])
+			expect(() =>
+				loadConfig(
+					env({
+						SPONSORSHIP_SIGNER_KIND: "hsm",
+						GIANO_ENVIRONMENT: environment,
+					}),
+				),
+			).toThrow(/SPONSORSHIP_SIGNER_KEY_REF: required .* runs no admin app/);
+		// When it is set, it is still checked as a key ARN.
+		expect(() =>
+			loadConfig(
+				env({
+					SPONSORSHIP_SIGNER_KIND: "hsm",
+					SPONSORSHIP_SIGNER_KEY_REF:
+						"arn:aws:kms:eu-west-2:111122223333:alias/giano-sponsorship-signer-1",
+				}),
+			),
+		).toThrow(/must be a KMS key ARN/);
+		// A local signer still needs its key.
+		expect(() => loadConfig(env({ SPONSORSHIP_SIGNER_KIND: "local" }))).toThrow(
+			/SPONSORSHIP_SIGNER_KEY_REF: required when SPONSORSHIP_ENABLED=true/,
+		);
 	});
 });

@@ -8,18 +8,38 @@ signer and read its history, through the platform API and paymaster-admin.
 ## ADDED Requirements
 
 ### Requirement: Platform admins can read the sponsorship signer
-`GET /v1/platform/sponsorship-signer` SHALL return the stored signer (kind, KMS key ARN when it has one, address,
-version, and who changed it and when), or none with version 0. It SHALL also return the signer's health, the
-registration of its address on each sponsoring chain (yes, no or unknown), and whether wallet-api has a local key,
-with that key's address. It SHALL require a platform admin session.
+`GET /v1/platform/sponsorship-signer` SHALL return the active signer (kind, KMS key ARN, address, version, and
+whether it is stored or from the environment), its health, the registration of its address on each sponsoring chain
+(yes, no or unknown), and the local key's address when wallet-api has one. With none stored, the version SHALL be 0.
+It SHALL require a platform admin session.
 
 #### Scenario: Signer registered on one chain only
 - **WHEN** the stored KMS signer's address is a signer on chain 8453's paymaster and not on chain 84532's
 - **THEN** the response reports chain 8453 as registered and chain 84532 as not registered
 
+#### Scenario: Environment's signer before the first switch
+- **WHEN** no signer is stored and the environment names a local key
+- **THEN** the response gives the local key's address as the active signer, from the environment, with version 0
+
+#### Scenario: Stored signer
+- **WHEN** a platform admin has switched the signer
+- **THEN** the response gives the stored signer, its version, and who changed it and when
+
 #### Scenario: No session
 - **WHEN** the route is called without a platform admin session
 - **THEN** it is refused with 401
+
+### Requirement: The view says why no signer is active
+With no active signer, `GET /v1/platform/sponsorship-signer` SHALL say why: the environment names no signer, or KMS
+does not give the address of the key the environment names.
+
+#### Scenario: No signer configured
+- **WHEN** no signer is stored and the environment names none
+- **THEN** the response gives no active signer, and says that sponsorship is not configured
+
+#### Scenario: Environment's key unavailable
+- **WHEN** no signer is stored, `SPONSORSHIP_SIGNER_KEY_REF` names a KMS key, and KMS does not give that key's address
+- **THEN** the response gives no active signer, and says that the environment's key is unavailable
 
 ### Requirement: The view says when the previous signer can be removed
 The signer view SHALL give the signer that the last switch replaced, with the time after which its address can be
@@ -84,6 +104,17 @@ In an environment with no admin app (`reference`, `local-dev`, `local-sepolia`),
   to the local key
 - **THEN** the switch is not refused because of the deployment class
 
+### Requirement: The first switch needs the address of the environment's key
+On the first switch, when the environment names a KMS key and KMS does not give that key's address,
+`PUT /v1/platform/sponsorship-signer` SHALL refuse the switch with 503 and the code `environment-signer-unavailable`,
+and store nothing. Otherwise the history would lose the key that signed until then.
+
+#### Scenario: First switch while KMS does not give the environment key's address
+- **WHEN** no signer is stored, `SPONSORSHIP_SIGNER_KEY_REF` names a KMS key, and a platform admin switches the signer
+  while KMS does not give that key's address
+- **THEN** the switch is refused with 503 and `environment-signer-unavailable`, saying to try again, and no signer and
+  no history entry are stored
+
 ### Requirement: Every switch is recorded
 Each switch SHALL be added to the history with the platform admin and the session.
 `GET /v1/platform/sponsorship-signer/history` SHALL list the changes, newest first.
@@ -134,5 +165,5 @@ names both addresses. Every switch SHALL report its outcome on the page and in t
 - **THEN** the tab shows wallet-api's message, and nothing is reported as switched
 
 #### Scenario: Not configured
-- **WHEN** no signer is stored
+- **WHEN** no signer is stored and the environment names none
 - **THEN** the tab says that sponsorship is not configured and offers the switch form

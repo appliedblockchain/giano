@@ -23,7 +23,6 @@ import {
 	HOUSEKEEPING_INTERVAL_MS,
 	pruneExpiredChallenges,
 } from "./services/housekeeping.js";
-import { sponsorshipSignerAdapterFor } from "./services/kms-signer-adapter.js";
 import {
 	createPaymasterWatcher,
 	type PaymasterWatcher,
@@ -54,13 +53,13 @@ if (tenantCount === 0) {
 	);
 }
 
-// With SPONSORSHIP_SIGNER_KIND=hsm, the sponsorship key is the AWS KMS key SPONSORSHIP_SIGNER_KEY_REF
-// names. Building the adapter makes no network call.
-const app = await buildApp({
-	config,
-	db,
-	hsmSignerAdapter: sponsorshipSignerAdapterFor(config),
-});
+// The sponsorship signer is the row in the database, or with no row the one SPONSORSHIP_SIGNER_KIND and
+// SPONSORSHIP_SIGNER_KEY_REF name (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS
+// key through its default adapter, for the key ARN the active signer names.
+const app = await buildApp({ config, db });
+// Says which signer signs, and warns when the environment names another than the stored one. Writes
+// nothing.
+await app.sponsorshipSigner?.logAtBoot();
 const registry = app.chains;
 
 /**

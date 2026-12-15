@@ -13,6 +13,11 @@
  *   public, so committing them is safe — what matters is who holds the keys.
  * - `localStack`: a compose stack on a developer machine or in CI. Only these may load tenant
  *   fixtures, so no live configuration can create a tenant.
+ * - `environmentChoosesSigner`: the environment runs no admin app (paymaster-admin), so no one could
+ *   switch the sponsorship signer stored in the database. Each replica signs with the signer from its
+ *   own environment (`SPONSORSHIP_SIGNER_KIND`, `SPONSORSHIP_SIGNER_KEY_REF`), and the stored signer
+ *   only records it (openspec hsm-signing-keys, design D3). Set on `reference`, `local-dev` and
+ *   `local-sepolia` only. Everywhere else the stored signer decides, and a platform admin switches it.
  *
  * `reference` is the one exception to "in code". A self-hosted install is not Giano's, so Giano
  * cannot commit its console host or its admins. `reference` reads them from two variables instead
@@ -28,6 +33,7 @@ export type Environment = {
 	siweUri?: string;
 	bootstrapAdmins: readonly PlatformAdminSeed[];
 	localStack: boolean;
+	environmentChoosesSigner?: true;
 };
 
 const GIOVANNI: PlatformAdminSeed = {
@@ -65,7 +71,12 @@ export const ENVIRONMENTS = {
 	},
 	// A client-run deployment from deploy/docker-compose.reference.yml. No console unless the
 	// operator sets GIANO_CONSOLE_DOMAIN (see ReferenceConsole below).
-	reference: { siweDomain: null, bootstrapAdmins: [], localStack: false },
+	reference: {
+		siweDomain: null,
+		bootstrapAdmins: [],
+		localStack: false,
+		environmentChoosesSigner: true,
+	},
 
 	// ── Local stacks (deploy/docker-compose.*.yml) ───────────────────────────────────────────────
 	e2e: {
@@ -85,11 +96,13 @@ export const ENVIRONMENTS = {
 		siweDomain: null,
 		bootstrapAdmins: [GIOVANNI],
 		localStack: true,
+		environmentChoosesSigner: true,
 	},
 	"local-sepolia": {
 		siweDomain: null,
 		bootstrapAdmins: [GIOVANNI],
 		localStack: true,
+		environmentChoosesSigner: true,
 	},
 	// the wallet-api test suite; its platform admins are written by the suite itself
 	test: {
@@ -105,6 +118,16 @@ export const ENVIRONMENT_NAMES = Object.keys(ENVIRONMENTS) as [
 	EnvironmentName,
 	...EnvironmentName[],
 ];
+
+/** Whether the named environment chooses the sponsorship signer (see `environmentChoosesSigner` above). */
+export function environmentChoosesSigner(name: string | undefined): boolean {
+	return Boolean(
+		name &&
+			name in ENVIRONMENTS &&
+			(ENVIRONMENTS[name as EnvironmentName] as Environment)
+				.environmentChoosesSigner,
+	);
+}
 
 export type ResolvedEnvironment = Omit<Environment, "siweUri"> & {
 	name: EnvironmentName;

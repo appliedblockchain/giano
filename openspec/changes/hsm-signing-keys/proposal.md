@@ -33,11 +33,12 @@ database access and needs its own design.
   each time instead of a cached address.
 - wallet-api: the active sponsorship signer (its kind, its KMS key ARN and its address) is stored in the database,
   with a version and an append-only history, like the chain relay policy. `SPONSORSHIP_SIGNER_KIND` and
-  `SPONSORSHIP_SIGNER_KEY_REF` seed an empty table and are not read for the choice of key after that. Every replica
-  uses a new key from its next request, with no restart. A private key is never stored in the database: a `local`
+  `SPONSORSHIP_SIGNER_KEY_REF` choose the key until the first switch, and are not read for the choice of key after
+  that. wallet-api never writes the row at boot: only a switch writes it. Every replica uses a new key from its next
+  request, with no restart. A private key is never stored in the database: a `local`
   signer still takes its key from `SPONSORSHIP_SIGNER_KEY_REF`. The environments with no admin app (`reference`, the
   Self-Hosted Deployment, and the local stacks `local-dev` and `local-sepolia`) cannot switch the row, so there each
-  replica keeps signing with the key from its environment, and the row only records it.
+  replica keeps signing with the key from its environment, and the row is not used.
 - wallet-api: platform endpoints to read the signer, check a key, switch the signer and read its history. A switch
   to a KMS key is written only after the key signs a probe and its address is a signer on every reachable
   sponsoring chain.
@@ -88,14 +89,14 @@ Not in this change:
 - Database: migration `0019` adds the `sponsorship_signer` and `sponsorship_signer_history` tables.
 - Images: the wallet-api Dockerfile copies and builds `packages/evm-hsm`.
 - Deployment templates: `deploy/helm/giano` and `deploy/docker-compose.infrastructure.aws.yml` pass
-  `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` through as the seed. The defaults stay `local`. The
+  `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` through as the signer before the first switch. The defaults stay `local`. The
   Helm readinessProbe moves from `/readyz` to `/readyz?signer=skip`. It still checks the database and the chains, and
   a signer outage does not take the pods out of service.
 - Dependencies: `@aws-sdk/client-kms` and `@noble/curves` / `@noble/hashes`, exact versions at least 7 days old
   (ABIP-6, ABIP-7). The lockfile change goes in its own commit with its manifest.
 - Configuration: no new variable. With `hsm`, `SPONSORSHIP_SIGNER_KEY_REF` is a KMS key ARN, and it becomes optional:
   without it, an `hsm` deployment boots with sponsorship unavailable until a platform admin sets a key. No existing
-  deployment changes behaviour: each seeds its current `local` signer.
+  deployment changes behaviour: with no row, each keeps signing with its current `local` signer, and nothing is written.
 - API: new platform routes `GET /v1/platform/sponsorship-signer`, `POST /v1/platform/sponsorship-signer/check`,
   `PUT /v1/platform/sponsorship-signer` and `GET /v1/platform/sponsorship-signer/history`, in the OpenAPI document.
 - Infrastructure: `infra/iac` gains KMS keys and IAM policies. Applying it is a DevOps step, decided later.

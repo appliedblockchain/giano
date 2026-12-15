@@ -14,6 +14,7 @@ import {
 import { z } from "zod";
 import {
 	ENVIRONMENT_NAMES,
+	environmentChoosesSigner,
 	type ReferenceConsole,
 	resolveEnvironment,
 } from "./environments.js";
@@ -24,6 +25,12 @@ import {
 	type ChainPolicyOverrides,
 } from "./services/chain-policy.js";
 import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "./services/kms-key-arn.js";
+
+/**
+ * The largest SPONSORSHIP_VALIDITY_SECONDS any replica may run with. The platform signer view adds it
+ * to a switch time, so the previous signer is not removed while an authorisation it signed is valid.
+ */
+export const SPONSORSHIP_VALIDITY_SECONDS_MAX = 1800;
 
 const addressSchema = z
 	.string()
@@ -420,10 +427,17 @@ const envSchema = z
 		 * `hsm`: the ARN of the AWS KMS `ECC_SECG_P256K1` key
 		 * (`arn:<partition>:kms:<region>:<account>:key/<key id>`). A key ARN, never an alias ARN: the key's
 		 * address is cached for the life of the process, and an alias can be moved to another key while
-		 * it runs. A rotation changes this value and restarts wallet-api. The region comes from the ARN,
-		 * and the credentials from the runtime role (the ECS task role), never from static keys.
+		 * it runs. The region comes from the ARN, and the credentials from the runtime role (the ECS task
+		 * role), never from static keys. Optional with `hsm` where an admin app runs: a platform admin
+		 * then sets the key in the console.
 		 *
-		 * `local`: a 32-byte hex private key.
+		 * `local`: a 32-byte hex private key. It is never stored in the database.
+		 *
+		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). In an
+		 * environment with an admin app, these two variables name the signer while none is stored; once a
+		 * platform admin switches it, the stored signer decides, and a changed variable only logs a
+		 * warning. In an environment with no admin app (`environmentChoosesSigner` in
+		 * src/environments.ts), each replica signs with the signer these variables name.
 		 */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
@@ -453,7 +467,7 @@ const envSchema = z
 			.number()
 			.int()
 			.positive()
-			.max(1800)
+			.max(SPONSORSHIP_VALIDITY_SECONDS_MAX)
 			.default(180),
 		/**
 		 * Reservation lifetime. Must exceed the validity window, so an operation can never still be
@@ -832,11 +846,20 @@ const envSchema = z
 						"SPONSORSHIP_ENABLED=true but no configured chain resolves a sponsorship paymaster (sponsorshipPaymaster in GIANO_CHAINS, or the contracts registry)",
 				});
 			}
-			if (!env.SPONSORSHIP_SIGNER_KEY_REF) {
+			// With `hsm` in an environment with an admin app, the key can be set later in the console
+			// (openspec hsm-signing-keys, design D3): wallet-api starts with sponsorship unavailable. Where
+			// the environment chooses the signer, nothing else could ever set it.
+			const keyRefOptional =
+				env.SPONSORSHIP_SIGNER_KIND === "hsm" &&
+				!environmentChoosesSigner(env.GIANO_ENVIRONMENT);
+			if (!env.SPONSORSHIP_SIGNER_KEY_REF && !keyRefOptional) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
 					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
-					message: "required when SPONSORSHIP_ENABLED=true",
+					message:
+						env.SPONSORSHIP_SIGNER_KIND === "hsm"
+							? `required when SPONSORSHIP_ENABLED=true in GIANO_ENVIRONMENT=${env.GIANO_ENVIRONMENT}, which runs no admin app to set the key`
+							: "required when SPONSORSHIP_ENABLED=true",
 				});
 			}
 			// The key that authorises spending customer funds must not sit in this process where the

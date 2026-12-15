@@ -9,6 +9,7 @@ import {
 	validatorCompiler,
 	type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import type { Hex } from "viem";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/index.js";
 import { logSerializers } from "./log-serializers.js";
@@ -32,6 +33,7 @@ import platformChainPolicyRoutes from "./routes/platform-chain-policies.js";
 import platformChainRoutes from "./routes/platform-chains.js";
 import platformDriftRoutes from "./routes/platform-drift.js";
 import platformRpcRoutes from "./routes/platform-rpc.js";
+import platformSponsorshipSignerRoutes from "./routes/platform-sponsorship-signer.js";
 import platformTenantRoutes from "./routes/platform-tenants.js";
 import platformUsageRoutes from "./routes/platform-usage.js";
 import rpcRelayRoutes from "./routes/rpc-relay.js";
@@ -44,17 +46,17 @@ import { createChainPolicyService } from "./services/chain-policy.js";
 import { buildChainRegistry, type ChainRegistry } from "./services/chains.js";
 import { createChallengeService } from "./services/challenges.js";
 import { createDriftStore, type DriftStore } from "./services/drift.js";
+import { createKmsSignerAdapter } from "./services/kms-signer-adapter.js";
 import type { PaymasterReader } from "./services/paymaster-contract.js";
 import { createPlatformAdminService } from "./services/platform-admins.js";
 import { createPlatformSessionService } from "./services/platform-sessions.js";
 import { createSessionService } from "./services/sessions.js";
 import { createLedgerService } from "./services/sponsorship-ledger.js";
+import type { HsmSignerAdapter } from "./services/sponsorship-signer.js";
 import {
-	createHsmSponsorshipSigner,
-	createLocalSponsorshipSigner,
-	type HsmSignerAdapter,
-	type SponsorshipSigner,
-} from "./services/sponsorship-signer.js";
+	createSponsorshipSignerStore,
+	type SponsorshipSignerStore,
+} from "./services/sponsorship-signer-store.js";
 import { createTenantService } from "./services/tenants.js";
 import { createUseropRelay } from "./services/userop-relay.js";
 
@@ -70,20 +72,23 @@ export type BuildAppOptions = {
 	 */
 	seedChainPolicies?: boolean;
 	/**
-	 * Supplies the HSM-backed signer. Required when `SPONSORSHIP_SIGNER_KIND=hsm`, which `loadConfig`
-	 * forces for a production deployment. The stock entry point (`src/index.ts`) passes the AWS KMS
-	 * adapter for `SPONSORSHIP_SIGNER_KEY_REF` (`services/kms-signer-adapter.ts`); the key material
-	 * never enters this process.
+	 * Builds the adapter for an HSM key, by its KMS key ARN: the stored signer's key, a key a platform
+	 * admin checks or switches to, or the environment's key, which signs while none is stored. Called once for each
+	 * key ARN. By default, the AWS KMS adapter (`services/kms-signer-adapter.ts`); the key material never
+	 * enters this process. Overridable in tests.
 	 *
-	 * With `hsm`, every sponsoring chain refuses sponsorship (`signer-registered`) until the signer-set
-	 * check has confirmed the key's address on that chain. `buildApp` makes no network call, so it does
-	 * not run that check: a caller other than `src/index.ts` must call `app.chains.checkSignerSet()`
-	 * after boot, and again periodically (`src/index.ts` does it on every chain probe), or sponsorship
-	 * stays refused.
+	 * With an `hsm` signer, a sponsoring chain refuses sponsorship (`signer-registered`) until the
+	 * signer-set check has confirmed the key's address on that chain; a request with no result checks
+	 * the chain itself. A caller other than `src/index.ts` should also call `app.chains.checkSignerSet()`
+	 * after boot and periodically (`src/index.ts` does it on every chain probe), so a removed key is
+	 * found.
 	 */
-	hsmSignerAdapter?: HsmSignerAdapter;
-	/** Overridable in tests, so a sponsorship test needs no chain. Applied to every sponsoring chain. */
-	paymasterReader?: PaymasterReader;
+	hsmSignerAdapterFor?: (keyRef: string) => HsmSignerAdapter;
+	/**
+	 * Overridable in tests, so a sponsorship test needs no chain: one reader for every sponsoring chain,
+	 * or one for each chain.
+	 */
+	paymasterReader?: PaymasterReader | ((chainId: number) => PaymasterReader);
 };
 
 /**
@@ -97,7 +102,7 @@ export async function buildApp({
 	config,
 	db,
 	fetchImpl,
-	hsmSignerAdapter,
+	hsmSignerAdapterFor = (keyRef) => createKmsSignerAdapter({ keyRef }),
 	paymasterReader,
 	seedChainPolicies = true,
 }: BuildAppOptions) {
@@ -210,8 +215,29 @@ export async function buildApp({
 	// when explicitly enabled, so a deployment that does not sponsor carries none of it:
 	// no routes, no signer, no chain reads.
 	const ledger = createLedgerService(db);
-	const signer = config.SPONSORSHIP_ENABLED
-		? createSigner(config, hsmSignerAdapter)
+	// The active sponsorship signer: the row in the database, or with no row the environment's signer
+	// (openspec hsm-signing-keys, design D3). Each sponsorship request reads it once. Only a platform
+	// admin's switch writes the row; nothing is written at boot.
+	const sponsorshipSigner = config.SPONSORSHIP_ENABLED
+		? createSponsorshipSignerStore({
+				db,
+				environment:
+					config.SPONSORSHIP_SIGNER_KIND === "local"
+						? {
+								kind: "local",
+								privateKey: config.SPONSORSHIP_SIGNER_KEY_REF as Hex,
+							}
+						: {
+								kind: "hsm",
+								// An empty value names no key, as an unset one does.
+								keyRef: config.SPONSORSHIP_SIGNER_KEY_REF || undefined,
+							},
+				environmentChooses: Boolean(
+					config.ENVIRONMENT.environmentChoosesSigner,
+				),
+				adapterFor: hsmSignerAdapterFor,
+				log: app.log,
+			})
 		: undefined;
 	// Each chain's relay policy lives in the database (openspec chain-relay-policy-console). Built
 	// here so that sponsorship refuses what the relay would refuse under `chain-policy`; it is seeded
@@ -226,7 +252,7 @@ export async function buildApp({
 		db,
 		ledger,
 		fetchImpl,
-		signer,
+		signer: sponsorshipSigner?.resolve,
 		paymasterReader,
 		chainPolicies,
 		log: app.log,
@@ -259,6 +285,7 @@ export async function buildApp({
 		},
 	});
 	app.decorate("chains", registry);
+	app.decorate("sponsorshipSigner", sponsorshipSigner);
 	const drift = createDriftStore();
 	app.decorate("drift", drift);
 
@@ -279,23 +306,26 @@ export async function buildApp({
 		];
 	});
 	if (sponsoringChains.length > 0) {
-		if (!signer) {
+		if (!sponsorshipSigner) {
 			throw new Error(
 				"a chain has gas sponsorship but no sponsorship signer was built",
 			);
 		}
+		// The signer itself is logged at boot (`logAtBoot`, src/index.ts) and by the signer-set check.
 		app.log.info(
 			{
 				chains: sponsoringChains.map((chain) => ({
 					chainId: chain.chainId,
 					paymaster: chain.paymaster.address,
 				})),
-				signerKind: config.SPONSORSHIP_SIGNER_KIND,
-				keyId: signer.keyId,
 			},
 			"gas sponsorship enabled",
 		);
 	}
+	const signerHealth =
+		sponsoringChains.length > 0 && sponsorshipSigner
+			? () => sponsorshipSigner.health()
+			: undefined;
 
 	await app.register(chainPlugin, { registry });
 
@@ -304,12 +334,9 @@ export async function buildApp({
 		version: process.env.GIANO_VERSION ?? releaseVersion,
 		registry,
 		// The sponsorship service is on the critical path for transacting: if it cannot sign, this
-		// deployment cannot sponsor, and reporting itself healthy would hide that. The signer is
-		// shared, so asking any sponsoring chain answers for all of them (MC-72).
-		sponsorshipHealth:
-			sponsoringChains.length > 0
-				? () => sponsoringChains[0].sponsorship.health()
-				: undefined,
+		// deployment cannot sponsor, and reporting itself healthy would hide that. One signer, the
+		// stored one, serves every chain (MC-72); with none stored, the signer is unavailable.
+		sponsorshipHealth: signerHealth,
 	});
 	await app.register(wellKnownRoutes, { db });
 	await app.register(adminRoutes, { db, sessions });
@@ -376,11 +403,14 @@ export async function buildApp({
 			db,
 			config,
 			registry,
-			signerHealth:
-				sponsoringChains.length > 0
-					? () => sponsoringChains[0].sponsorship.health()
-					: undefined,
+			signerHealth,
 		});
+		if (sponsorshipSigner)
+			await app.register(platformSponsorshipSignerRoutes, {
+				config,
+				registry,
+				store: sponsorshipSigner,
+			});
 	}
 
 	return app;
@@ -392,32 +422,7 @@ declare module "fastify" {
 		chains: ChainRegistry;
 		/** Each chain's latest drift, from the watcher this replica runs for it (B5). */
 		drift: DriftStore;
+		/** The stored sponsorship signer; absent when sponsorship is off (design D3). */
+		sponsorshipSigner: SponsorshipSignerStore | undefined;
 	}
-}
-
-/**
- * Builds the signer the deployment asked for.
- *
- * `local` is refused for a production deployment by `loadConfig`, not here, so that a
- * misconfiguration fails at boot with a legible message rather than at the first sponsorship
- * request.
- */
-function createSigner(
-	config: AppConfig,
-	adapter?: HsmSignerAdapter,
-): SponsorshipSigner {
-	if (config.SPONSORSHIP_SIGNER_KIND === "hsm") {
-		if (!adapter) {
-			throw new Error(
-				"SPONSORSHIP_SIGNER_KIND=hsm requires an HSM signer adapter to be passed to buildApp. " +
-					"src/index.ts passes the AWS KMS adapter for SPONSORSHIP_SIGNER_KEY_REF " +
-					"(sponsorshipSignerAdapterFor in services/kms-signer-adapter.ts).",
-			);
-		}
-		return createHsmSponsorshipSigner(adapter);
-	}
-	return createLocalSponsorshipSigner(
-		config.SPONSORSHIP_SIGNER_KEY_REF as `0x${string}`,
-		"local-dev",
-	);
 }

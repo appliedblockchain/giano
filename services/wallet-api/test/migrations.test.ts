@@ -569,3 +569,106 @@ describe("migration 0017_sponsorship_rules", () => {
 		).rejects.toThrow(/tenant_sponsorship_rules_reference_key/);
 	});
 });
+
+/**
+ * 0019 adds the stored sponsorship signer (openspec hsm-signing-keys, design D3). It must apply both to
+ * an empty database and to a deployment that already has data, and its checks must refuse a row that
+ * could hold a private key or name a key for a local signer.
+ */
+describe("migration 0019_sponsorship_signer", () => {
+	let container: StartedPostgreSqlContainer;
+	let client: pg.Client;
+	let empty: StartedPostgreSqlContainer;
+
+	beforeAll(async () => {
+		[container, empty] = await Promise.all([
+			new PostgreSqlContainer("postgres:17-alpine").start(),
+			new PostgreSqlContainer("postgres:17-alpine").start(),
+		]);
+		// A deployment at the release before: every migration up to 0018, with a tenant and a relay policy.
+		await runMigrations(container.getConnectionUri(), upTo("0018"));
+		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await client.connect();
+		await client.query(
+			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
+       VALUES ('acme', 'https://wallet.acme.app', 'wallet.acme.app', 'Acme', ARRAY['https://wallet.acme.app'])`,
+		);
+		await client.query(
+			`INSERT INTO chain_relay_policy (chain_id, policy, updated_by) VALUES (8453, '{}', 'system:seed')`,
+		);
+	});
+
+	afterAll(async () => {
+		await client?.end();
+		await Promise.all([stopPostgres(container), stopPostgres(empty)]);
+	});
+
+	it("applies on an empty database", async () => {
+		const applied = await runMigrations(empty.getConnectionUri());
+		expect(applied).toContain("0019_sponsorship_signer.sql");
+	});
+
+	it("applies on a database at the release before, and leaves its data as it was, with no signer", async () => {
+		expect(
+			await runMigrations(container.getConnectionUri(), upTo("0019")),
+		).toEqual(["0019_sponsorship_signer.sql"]);
+		const tenants = await client.query("SELECT slug FROM tenants");
+		expect(tenants.rows).toEqual([{ slug: "acme" }]);
+		const policies = await client.query(
+			"SELECT chain_id FROM chain_relay_policy",
+		);
+		expect(policies.rows).toEqual([{ chain_id: "8453" }]);
+		const signer = await client.query("SELECT * FROM sponsorship_signer");
+		expect(signer.rows).toEqual([]);
+	});
+
+	it("stores one local signer with no key, and one hsm signer with its key ARN", async () => {
+		await client.query(
+			`INSERT INTO sponsorship_signer (kind, address, updated_by)
+       VALUES ('local', '0x1111111111111111111111111111111111111111', 'platform-admin:admin-test:0x1111')`,
+		);
+		const { rows } = await client.query(
+			"SELECT id, kind, key_ref, version FROM sponsorship_signer",
+		);
+		expect(rows).toEqual([{ id: 1, kind: "local", key_ref: null, version: 1 }]);
+		await client.query(
+			`UPDATE sponsorship_signer SET kind = 'hsm',
+         key_ref = 'arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab'`,
+		);
+		await client.query("DELETE FROM sponsorship_signer");
+	});
+
+	it("refuses a local signer with a key_ref, an hsm signer without one, a second row and a malformed address", async () => {
+		const insert = (columns: string, values: string) =>
+			client.query(
+				`INSERT INTO sponsorship_signer (${columns}, updated_by) VALUES (${values}, 'platform-admin:admin-test:0x1111')`,
+			);
+		const address = "'0x1111111111111111111111111111111111111111'";
+		await expect(
+			insert(
+				"kind, key_ref, address",
+				`'local', '0x${"11".repeat(32)}', ${address}`,
+			),
+		).rejects.toThrow(/sponsorship_signer_key_ref_only_for_hsm/);
+		await expect(insert("kind, address", `'hsm', ${address}`)).rejects.toThrow(
+			/sponsorship_signer_key_ref_only_for_hsm/,
+		);
+		await expect(
+			insert("id, kind, address", `2, 'local', ${address}`),
+		).rejects.toThrow(/sponsorship_signer_id_check/);
+		await expect(
+			insert(
+				"kind, address",
+				"'local', '0x1111111111111111111111111111111111111ABC'",
+			),
+		).rejects.toThrow(/sponsorship_signer_address_check/);
+		// Only a platform admin's switch writes the signer: no seed or environment entry.
+		for (const action of ["switch", "seed", "environment"])
+			await expect(
+				client.query(
+					`INSERT INTO sponsorship_signer_history (action, actor, after) VALUES ($1, 'system:seed', '{}')`,
+					[action],
+				),
+			).rejects.toThrow(/sponsorship_signer_history_action_check/);
+	});
+});
