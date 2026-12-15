@@ -118,8 +118,10 @@ export function createSponsorshipSignerStore({
 				}
 			: undefined;
 
-	// One adapter for each key ARN, for the life of the process: it keeps the key's address and its
-	// probe result, so a switch back to an earlier key reuses them.
+	// One adapter for each key ARN that is stored or that the environment names, for the life of the
+	// process: it keeps the key's address and its probe result, so a switch back to an earlier key reuses
+	// them. `probe()` keeps no adapter, so a mistyped or refused key ARN holds no KMS client. Building an
+	// adapter throws when the value is not a key ARN.
 	const hsm = new Map<
 		string,
 		{ adapter: HsmSignerAdapter; signer: SponsorshipSigner }
@@ -388,7 +390,17 @@ export function createSponsorshipSignerStore({
 							passed: false,
 							message: "this wallet-api has no local key",
 						};
-			const { adapter } = hsmFor(choice.keyRef);
+			// Reuse a kept adapter, but keep none for a key that is only checked.
+			let adapter: HsmSignerAdapter;
+			try {
+				adapter = hsm.get(choice.keyRef)?.adapter ?? adapterFor(choice.keyRef);
+			} catch (error) {
+				return {
+					address: null,
+					passed: false,
+					message: `the key ARN is not valid: ${messageOf(error)}`,
+				};
+			}
 			let address: Address;
 			try {
 				address = await adapter.getAddress();

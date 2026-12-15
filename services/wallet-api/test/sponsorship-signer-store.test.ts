@@ -546,6 +546,44 @@ describe("the stored sponsorship signer", () => {
 			]);
 		});
 
+		it("keeps no adapter for a key that is only checked, and keeps the stored key's", async () => {
+			let built = 0;
+			const replica = createSponsorshipSignerStore({
+				db,
+				environment: { kind: "hsm" },
+				environmentChooses: false,
+				adapterFor: (keyRef) => {
+					built += 1;
+					return createKmsSignerAdapter({
+						keyRef,
+						client: fakeKms(kms[keyRef] ?? {}).client,
+						deadlineMs: 300,
+						pingCacheMs: 0,
+					});
+				},
+				log: fakeLog().log,
+			});
+			expect(
+				await replica.probe({ kind: "hsm", keyRef: OTHER_ARN }),
+			).toMatchObject({ passed: true });
+			await replica.probe({ kind: "hsm", keyRef: OTHER_ARN });
+			expect(built).toBe(2);
+			expect(
+				await replica.probe({ kind: "hsm", keyRef: "not-a-key-arn" }),
+			).toMatchObject({
+				address: null,
+				passed: false,
+				message: expect.stringContaining("the key ARN is not valid"),
+			});
+
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
+			built = 0;
+			await replica.resolve();
+			await replica.resolve();
+			await replica.probe({ kind: "hsm", keyRef: KEY_ARN });
+			expect(built).toBe(1);
+		});
+
 		it("reports a failed read of the stored signer as unavailable, and never throws", async () => {
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			// A database that does not answer: its pool is closed, so every query rejects.
