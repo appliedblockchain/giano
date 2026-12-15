@@ -1928,6 +1928,10 @@ Two keys, not one shared key, because they protect different things with differe
 ASM key gates who can read application credentials, the RDS key gates who can restore a snapshot.
 Sharing one means a grant for either purpose is a grant for both.
 
+`kms.tf` also holds the sponsorship signer's pool: `ECC_SECG_P256K1` signing keys, 2 per workspace
+by default, separate from both keys above. They sign paymaster data and encrypt nothing. See
+[§10.4](#104-the-sponsorship-signer-constraint).
+
 **The RDS key cannot be changed after creation.** Re-keying an encrypted instance means a snapshot,
 a copy under the new key, and a restore — an outage and a new endpoint. Get it right at bring-up.
 
@@ -3844,11 +3848,11 @@ nothing here depends on it working.
 | RDS `db.t4g.micro` + 20 GB gp3 | $16 | $16 |
 | Public IPv4 — 2 ALB nodes + 2 NAT EIPs | $15 | $15 |
 | Secrets Manager — 12 secrets × $0.40 | $5 | $5 |
-| KMS — 2 customer-managed keys | $2 | $2 |
+| KMS — 2 customer-managed keys, and the 2 sponsorship signer keys ([§10.4](#104-the-sponsorship-signer-constraint)) | $4 | $4 |
 | ECR storage | $1 | $1 |
 | CloudWatch Logs — log routers only (7-day) | $0 | $0 |
 | Data transfer out | $1–3 | $1–3 |
-| **AWS total** | **≈ $263/mo** | **≈ $178/mo** |
+| **AWS total** | **≈ $265/mo** | **≈ $180/mo** |
 | **Datadog** — 8 Fargate tasks + log ingest | *billed to the org contract, see below* | |
 
 Notes on the lines that surprise people:
@@ -3860,8 +3864,8 @@ The alternative — tasks in public subnets with public IPs — was ~$32/mo of I
 delta is about $40/mo.
 
 **The schedule no longer halves the bill.** It only touches Fargate. The ALB, the NATs, RDS and the
-Elastic IPs all run whether or not a task does, which is why the two columns are $263 and $178 rather
-than something closer to half of $263 each way. If the out-of-hours saving matters more than the
+Elastic IPs all run whether or not a task does, which is why the two columns are $265 and $180 rather
+than something closer to half of $265 each way. If the out-of-hours saving matters more than the
 rehearsal value, destroying the
 whole workspace nightly is the only thing that actually moves the number — and `terraform destroy`
 on an environment holding passkeys is not a thing to automate.
