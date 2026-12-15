@@ -41,6 +41,12 @@ resource "aws_kms_alias" "rds-kms-key-alias" {
 #
 # prevent_destroy: losing a key loses its address, which is registered on every paymaster.
 #
+# The pool cannot shrink by itself. Lowering var.sponsorship_signer_keys for a workspace makes
+# the plan fail on prevent_destroy for the highest-numbered key and alias. First run
+# `terraform state rm` on that key and its alias (aws_kms_key.sponsorship-signer["<n>"] and
+# aws_kms_alias.sponsorship-signer["<n>"]): the key then stays in KMS, outside Terraform. Do
+# this only for a key that is not the active signer in the Sponsorship signer tab.
+#
 # Rollback: never a plain revert. A revert removes the keys and prevent_destroy together, so
 # the next apply schedules the keys' deletion. A key pending deletion cannot sign, even within
 # the 30-day window. Roll back with a change that keeps the keys and aliases and removes only

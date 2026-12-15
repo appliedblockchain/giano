@@ -5,6 +5,9 @@ variable "sponsorship_signer_keys" {
   type        = map(number)
   default     = { dev = 2, stg = 2, prd = 2 }
 
+  # Raising a workspace's count adds keys. Lowering it fails on prevent_destroy until the
+  # highest-numbered key and alias are taken out of the state: see the header of kms.tf.
+  #
   # kms.tf indexes the map by workspace. The cap of 100 keys comes from IAM, not from range():
   # kms.tf lists every key ARN in an inline policy on wallet-api's task role, and a role's
   # inline policies share a 10,240-character quota. At about 80 characters an ARN, 100 keys
