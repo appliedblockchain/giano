@@ -47,7 +47,11 @@ export type EnvironmentSigner =
 	| { kind: "local"; privateKey: Hex }
 	| { kind: "hsm"; keyRef?: string };
 
-/** Added to a switch time, with the validity limit, before the previous signer can be removed. */
+/**
+ * Added to a switch time, with the validity limit, before the previous signer can be removed. It covers
+ * the switch transaction's length (the switch time is `now()` at its start, on the database's clock) and
+ * the clock difference between the replicas, which count `validUntil`, and the database (design D5).
+ */
 export const REMOVAL_MARGIN_SECONDS = 60;
 
 /** A refused write, with the HTTP status and code the platform API answers with. */

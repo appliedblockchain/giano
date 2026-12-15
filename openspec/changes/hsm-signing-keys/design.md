@@ -318,7 +318,10 @@ from the moment it read the row, not from when it signs, so its authorisation ex
 `SPONSORSHIP_VALIDITY_SECONDS` after the switch, however long its later chain and database reads take. The view does not use the current
 `SPONSORSHIP_VALIDITY_SECONDS` of the replica that answers. Replicas can run with different values, and the value can be
 lowered after the switch, so the current value could give a time before an old authorisation expires. The limit covers
-every value that any replica can have used. A rotation then waits about 31 minutes before the old address can be
+every value that any replica can have used. The minute is a margin for two clocks: the switch time is the history
+entry's `created_at`, which Postgres sets at the start of the switch's transaction, on the database's clock, while
+`validUntil` counts on the replica's clock. The minute covers the transaction's length and the clock difference between
+the replicas and the database, so do not remove it. A rotation then waits about 31 minutes before the old address can be
 removed, which is short next to the rest of a rotation. `GianoPaymaster` rejects an authorisation as soon as its signer
 leaves the signer set, so removing the old address before `removableAfter` can fail operations already handed to a
 client.
