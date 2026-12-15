@@ -113,6 +113,7 @@ async function main(): Promise<void> {
 		paymaster: paymasterAddress,
 		sender,
 		nonce,
+		initCode: "0x",
 		callData,
 		accountGasLimits,
 		preVerificationGas,

@@ -580,6 +580,10 @@ export function createSponsorshipService(
 				});
 			}
 
+			const initCode: Hex = candidate.factory
+				? `${candidate.factory}${(candidate.factoryData ?? "0x").slice(2)}`
+				: "0x";
+
 			let signature: Hex;
 			try {
 				signature = await active.signer.signAuthorisation({
@@ -587,6 +591,7 @@ export function createSponsorshipService(
 					paymaster: paymaster.address,
 					sender: candidate.sender,
 					nonce: request.nonce,
+					initCode,
 					callData: candidate.callData,
 					accountGasLimits: request.accountGasLimits,
 					preVerificationGas: candidate.preVerificationGas,
@@ -643,9 +648,7 @@ export function createSponsorshipService(
 			const useropHash = computeUserOpHash({
 				sender: candidate.sender,
 				nonce: request.nonce,
-				initCode: candidate.factory
-					? `${candidate.factory}${(candidate.factoryData ?? "0x").slice(2)}`
-					: "0x",
+				initCode,
 				callData: candidate.callData,
 				accountGasLimits: request.accountGasLimits,
 				preVerificationGas: candidate.preVerificationGas,

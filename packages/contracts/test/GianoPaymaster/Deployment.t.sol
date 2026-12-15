@@ -113,6 +113,19 @@ contract DeploymentTest is PaymasterTestBase {
         paymaster.setPenaltyBps(9999);
     }
 
+    function test_paramAdminCannotSetAnOverheadOutsideItsBounds() public {
+        vm.startPrank(paramAdmin);
+        vm.expectRevert(abi.encodeWithSelector(GianoPaymaster.PostOpGasAllowanceOutOfRange.selector, type(uint32).max));
+        paymaster.setPostOpGasAllowance(type(uint32).max);
+        vm.expectRevert(abi.encodeWithSelector(GianoPaymaster.PostOpGasAllowanceOutOfRange.selector, uint32(0)));
+        paymaster.setPostOpGasAllowance(0);
+        vm.expectRevert(abi.encodeWithSelector(GianoPaymaster.PenaltyBpsTooLow.selector, uint16(0)));
+        paymaster.setPenaltyBps(0);
+        vm.stopPrank();
+        assertEq(paymaster.postOpGasAllowance(), POST_OP_GAS_ALLOWANCE);
+        assertEq(paymaster.penaltyBps(), PENALTY_BPS);
+    }
+
     // -----------------------------------------------------------------------------------------
     // Upgrades
     // -----------------------------------------------------------------------------------------

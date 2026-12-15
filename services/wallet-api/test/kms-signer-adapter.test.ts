@@ -244,6 +244,7 @@ describe("the HSM sponsorship signer over the KMS adapter", () => {
 		paymaster: "0x15a2075f2407427C5dd0BDe9d1966c48BD70E2f2",
 		sender: "0x1111111111111111111111111111111111111234",
 		nonce: 7n,
+		initCode: "0x",
 		callData: "0xdeadbeef",
 		accountGasLimits: packUints(500_000n, 200_000n),
 		preVerificationGas: 50_000n,

@@ -23,6 +23,8 @@ export type AuthorisationPayload = {
 	paymaster: Address;
 	sender: Address;
 	nonce: bigint;
+	/** `factory ++ factoryData`, or `0x`. Signed, so the operation submitted deploys what was evaluated. */
+	initCode: Hex;
 	callData: Hex;
 	accountGasLimits: Hex;
 	preVerificationGas: bigint;
@@ -50,6 +52,7 @@ export const AUTHORISATION_TYPES = {
 	SponsorshipAuthorisation: [
 		{ name: "sender", type: "address" },
 		{ name: "nonce", type: "uint256" },
+		{ name: "initCodeHash", type: "bytes32" },
 		{ name: "callDataHash", type: "bytes32" },
 		{ name: "accountGasLimits", type: "bytes32" },
 		{ name: "preVerificationGas", type: "uint256" },
@@ -79,10 +82,12 @@ export function authorisationDomain(chainId: number, paymaster: Address) {
 export function toTypedDataMessage(
 	payload: AuthorisationPayload,
 	callDataHash: Hex,
+	initCodeHash: Hex,
 ) {
 	return {
 		sender: payload.sender,
 		nonce: payload.nonce,
+		initCodeHash,
 		callDataHash,
 		accountGasLimits: payload.accountGasLimits,
 		preVerificationGas: payload.preVerificationGas,
@@ -119,7 +124,11 @@ export function createLocalSponsorshipSigner(
 				domain: authorisationDomain(payload.chainId, payload.paymaster),
 				types: AUTHORISATION_TYPES,
 				primaryType: "SponsorshipAuthorisation",
-				message: toTypedDataMessage(payload, keccak256(payload.callData)),
+				message: toTypedDataMessage(
+					payload,
+					keccak256(payload.callData),
+					keccak256(payload.initCode),
+				),
 			});
 		},
 		health: async () => "ok",
@@ -158,7 +167,11 @@ export function createHsmSponsorshipSigner(
 				domain: authorisationDomain(payload.chainId, payload.paymaster),
 				types: AUTHORISATION_TYPES,
 				primaryType: "SponsorshipAuthorisation",
-				message: toTypedDataMessage(payload, keccak256(payload.callData)),
+				message: toTypedDataMessage(
+					payload,
+					keccak256(payload.callData),
+					keccak256(payload.initCode),
+				),
 			});
 			return adapter.signDigest(digest);
 		},

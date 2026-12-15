@@ -110,8 +110,8 @@ contract PaymasterHandler is Test {
 
     function changeParams(uint256 gasUnits, uint256 bps) public {
         vm.startPrank(paramAdmin);
-        paymaster.setPostOpGasAllowance(uint32(bound(gasUnits, 0, 500_000)));
-        paymaster.setPenaltyBps(uint16(bound(bps, 0, 5000)));
+        paymaster.setPostOpGasAllowance(uint32(bound(gasUnits, 20_000, 200_000)));
+        paymaster.setPenaltyBps(uint16(bound(bps, 1000, 5000)));
         vm.stopPrank();
     }
 
