@@ -724,11 +724,15 @@ on the deployment kind.
 [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). A signer admin adds the
 new address on each paymaster, a platform admin switches the key in paymaster-admin's *Sponsorship
 signer* tab, and the signer admin removes the old address after the time the tab gives. No redeploy.
-The environment variable does not switch the key: `SPONSORSHIP_SIGNER_KEY_REF` names the signer before
-the first switch only, and after it wallet-api ignores a change to it and logs a warning at boot.
+The environment variables do not switch the key: `SPONSORSHIP_SIGNER_KIND` and
+`SPONSORSHIP_SIGNER_KEY_REF` choose the signer before the first switch only. After it, a change to
+them does not switch the key, and wallet-api logs a warning at boot. One exception: while the stored
+signer is the local key, wallet-api still takes that key from the environment. A change to the local
+key, or its removal, then stops every sponsorship until a platform admin switches the signer.
 
-*Self-Hosted Deployment* (the Helm chart and `docker-compose.reference.yml`): wallet-api stores no
-signer there and always signs with the environment's signer, so you switch with the environment:
+*Self-Hosted Deployment* (the Helm chart and `docker-compose.reference.yml`): wallet-api always signs
+with the environment's signer there, also when you run paymaster-admin with `GIANO_CONSOLE_DOMAIN`.
+So you switch with the environment:
 
 ```sh
 # 1. Add the new key on chain: addSigner(<new>), SIGNER_ADMIN_ROLE. An immediate role: the timelock

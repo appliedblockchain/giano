@@ -4,9 +4,12 @@ The sponsorship signer is the key that wallet-api signs each sponsorship with. I
 signer on the paymaster of every sponsoring chain. This runbook replaces it with another key, with no
 downtime and no redeploy.
 
-It applies to the `infra/iac` workspaces `dev`, `stg` and `prd`, which run paymaster-admin. A
-Self-Hosted Deployment has no admin app: rotate its key with the environment, as
-[`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing key") says.
+It applies to the `infra/iac` workspaces `dev`, `stg` and `prd`, where the stored signer decides. In a
+Self-Hosted Deployment (`GIANO_ENVIRONMENT=reference`), the environment always chooses the signer.
+This is true even when the operator runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`: wallet-api
+refuses a switch in the *Sponsorship signer* tab there. Rotate a Self-Hosted Deployment's key with
+the environment, as [`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing
+key") says.
 
 The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key inventory is in
 [`key-ceremony.md`](key-ceremony.md#inventory).
@@ -15,7 +18,7 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 
 | Who | Holds | Does |
 |-----|-------|------|
-| **DevOps** | AWS access to the workspace | Applies the Terraform that creates the pool of KMS keys, and gives each key's ARN and address. Cannot sign with the keys. |
+| **DevOps** | AWS access to the workspace | Applies the Terraform that creates the pool of KMS keys, and gives each key's ARN and address. The key policy gives DevOps no `kms:Sign`. But a key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself `kms:Sign`, so key administration is as trusted as signing. CloudTrail logs each policy change. Restricting key administration to named roles is a follow-up ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)). |
 | **Platform admin** | A platform admin session in paymaster-admin | Checks a key and switches the signer in the *Sponsorship signer* tab. |
 | **Signer admin** | A wallet with `SIGNER_ADMIN_ROLE` on each paymaster | Adds and removes signing keys in the *Paymaster* tab. `SIGNER_ADMIN_ROLE` is an immediate role: the timelock does not delay it. |
 
@@ -26,8 +29,14 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 - A switch never moves a KMS alias. The aliases (`alias/giano-<workspace>-sponsorship-signer-<n>`) are
   names for people. wallet-api accepts a key ARN only, never an alias ARN.
 - A switch never changes an environment variable. `SPONSORSHIP_SIGNER_KIND` and
-  `SPONSORSHIP_SIGNER_KEY_REF` name the signer before the first switch only. After the first switch,
-  a change to them has no effect: wallet-api logs a warning at boot and keeps the stored signer.
+  `SPONSORSHIP_SIGNER_KEY_REF` choose the signer before the first switch only. After the first
+  switch, a change to them does not switch the signer: wallet-api logs a warning at boot and keeps
+  the stored signer.
+- One exception: while the stored signer is "Local key", wallet-api still takes the local key from
+  the environment (`sponsorship-signer-key` in Secrets Manager). If DevOps changes or removes that
+  key, or sets `SPONSORSHIP_SIGNER_KIND` to `hsm`, the local key no longer matches the stored
+  address, and wallet-api refuses every sponsorship. DevOps changes the local key only after the
+  platform admin has switched to a KMS key.
 - A switch to a key outside the workspace's pool fails at the check: wallet-api's task role may sign
   only with the pool's keys. A new key beyond the pool is a Terraform change and a new ceremony
   record ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)).

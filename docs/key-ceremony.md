@@ -120,7 +120,11 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
    `SIGN_VERIFY` and the alias `alias/giano-<workspace>-sponsorship-signer-<n>`. The key policy lets
    the account administer the key and read its public key. Only wallet-api's task role may call
    `kms:Sign`, so the key policy gives DevOps no way to sign. A key administrator can still rewrite
-   the key policy (`kms:PutKeyPolicy`). Restricting key administration to named roles is a follow-up.
+   the key policy (`kms:PutKeyPolicy`) and grant itself `kms:Sign`, so key administration is as
+   trusted as signing. CloudTrail logs each policy change. Restricting key administration to named
+   roles is a follow-up. ECS also gives the task role to every container in wallet-api's task. When
+   Datadog is on (`stg` and `prd` by default), the Datadog Agent and FireLens sidecars can therefore
+   call `kms:Sign` too. Signing in a task without sidecars is a follow-up (`kms.tf`).
 2. **Reads each new key's ARN and address.** The address is the last 20 bytes of the keccak256 hash
    of the key's 64-byte public point. With the AWS CLI and Foundry's `cast`:
 
@@ -170,6 +174,10 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
   key at all.
 - wallet-api refuses an in-process sponsorship signer in the `production` deployment class.
 - The key policy of each sponsorship signer key in `infra/iac/kms.tf` grants `kms:Sign` to
-  wallet-api's task role only, and `prevent_destroy` keeps a plan from deleting a key.
+  wallet-api's task role only, and `prevent_destroy` keeps a plan from deleting a key. This has two
+  limits. A key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself
+  `kms:Sign`. When Datadog is on, the Datadog Agent and FireLens sidecars share the task role. Both
+  are follow-ups
+  ([Form 2](#form-2-a-key-generated-inside-kms)).
 - The development team has no read access to the `Giano prd` 1Password vault. That is enforced in
   1Password, not here, and is confirmed by DevOps.

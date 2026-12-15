@@ -1286,9 +1286,12 @@ The HSM signer is in place (OpenSpec change `hsm-signing-keys`). Its boundary is
 EIP-712 digest itself and asks the adapter only to sign it. The adapter for AWS KMS is in
 `services/wallet-api/src/services/kms-signer-adapter.ts`. It wraps the `HsmSigner` of
 `packages/evm-hsm`, a copy of `evm-hsm-signer`, which normalises `s` and finds the recovery bit. The
-stock image builds it from `SPONSORSHIP_SIGNER_KIND=hsm` and a key ARN. In an environment with an
-admin app, a platform admin chooses the key in paymaster-admin's *Sponsorship signer* tab, and the
-stored key comes before the environment's ([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)).
+stock image builds it from `SPONSORSHIP_SIGNER_KIND=hsm` and a key ARN. In the `infra/iac`
+workspaces (a Hosted Deployment), a platform admin chooses the key in paymaster-admin's *Sponsorship
+signer* tab, and the stored key comes before the environment's
+([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)). In a Self-Hosted
+Deployment (`GIANO_ENVIRONMENT=reference`), the environment always chooses the key, also when the
+operator runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`.
 
 secp256k1 signing is what HSM-backed services support best, and the recovered address is what the
 contract's signer set holds — no new curve work, and `ecrecover` stays the on-chain check.

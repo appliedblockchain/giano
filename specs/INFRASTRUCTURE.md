@@ -4865,6 +4865,11 @@ What a production workspace changes, and nothing else:
 - `enable_deletion_protection = true` on the ALB
 - `GIANO_DEPLOYMENT_CLASS = "production"` — which requires a switch to a pool KMS key first
   ([§10.4](#104-the-sponsorship-signer-constraint))
+- `SPONSORSHIP_SIGNER_KIND = "hsm"` in `ecs_services.tf`, in the same apply as the class, and no
+  local `SPONSORSHIP_SIGNER_KEY_REF`: remove it from `secret_arns`, or set it in `environment` to the
+  pool key's ARN. wallet-api refuses `local` in the `production` class, and with `hsm` it refuses
+  a `SPONSORSHIP_SIGNER_KEY_REF` that is not a key ARN. After this, "Local key" is no longer a way
+  back in the *Sponsorship signer* tab
 - `openRegistration: false` and server-to-server registration through tenant admin keys
 - `gha_allowed_refs = ["main"]`
 - its own DNS prefix, its own tenant hostnames, its own passkeys, its own 1Password note
