@@ -23,7 +23,7 @@ import {
 	startBundler,
 	startDevnet,
 } from "./harness.js";
-import { createOps, stubSignature, type UserOpReceipt } from "./ops.js";
+import { createOps, stubSignature } from "./ops.js";
 
 /** The `giano_executors` answer, as the RPC server builds it. */
 type ExecutorsAnswer = {
@@ -373,28 +373,18 @@ describe.skipIf(!anvilAvailable)("bundler against anvil", () => {
 			await slow.stop();
 		});
 
-		it("is re-priced, and the replacement is what gets mined", async () => {
+		it("is not re-priced above the operation's own fees, which the EntryPoint reimburses", async () => {
 			const { op, hash } = await prepare(1n, executeCall(recipient, 5n));
 			expect(
 				(await rpc(slow.url, "eth_sendUserOperation", [op, devnet.entryPoint]))
 					.result,
 			).toBe(hash);
-			await until(
-				() => (slow.submitter.get(hash)?.transactions.length ?? 0) >= 2,
-			);
+			await until(() => slow.submitter.get(hash)?.status === "failed");
+			expect(slow.submitter.get(hash)?.transactions).toHaveLength(1);
 			await devnet.test.mine({ blocks: 1 });
-			const receipt = await until(
-				async () =>
-					(
-						await rpc<UserOpReceipt>(slow.url, "eth_getUserOperationReceipt", [
-							hash,
-						])
-					).result,
-			);
-			expect(receipt.success).toBe(true);
-			expect(receipt.receipt.transactionHash).toBe(
-				slow.submitter.get(hash)?.transactions[1],
-			);
+			expect(
+				(await rpc(slow.url, "eth_getUserOperationReceipt", [hash])).result,
+			).toBeNull();
 		});
 
 		it("is cancelled once re-pricing is exhausted, which frees the executor nonce", async () => {

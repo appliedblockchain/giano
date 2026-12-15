@@ -19,7 +19,7 @@ import {
 	validationError,
 } from "./errors.js";
 import type { Metrics } from "./metrics.js";
-import { maxBigInt, scale, staticPreVerificationGas } from "./pvg.js";
+import { l1FeeGas, maxBigInt, scale, staticPreVerificationGas } from "./pvg.js";
 import {
 	nonceKey,
 	nonceSequence,
@@ -68,6 +68,8 @@ export type SubmitterOptions = {
 
 /** How long a finished operation stays answerable from memory, before lookups go to the chain. */
 const RETAIN_MS = 60 * 60 * 1000;
+/** How long a sender whose handleOps reverted on chain is refused: each such revert is the executor's loss. */
+const REVERT_BAN_MS = 24 * 60 * 60 * 1000;
 /** A replacement must outbid the transaction it replaces; nodes require at least 10%. */
 const REPLACEMENT_BUMP_PERCENT = 115n;
 const SEND_ATTEMPTS = 3;
@@ -105,6 +107,22 @@ export function laneStuckAfterMs(options: {
 	);
 }
 
+type Fees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+
+/**
+ * A cancellation's fees: the executor pays them, so they follow the market, never only the
+ * operation's own tip — a near-zero tip bumped by a percentage stays near zero and never lands.
+ */
+export function cancellationFees(bumped: Fees, market: Fees): Fees {
+	return {
+		maxFeePerGas: maxBigInt(bumped.maxFeePerGas, market.maxFeePerGas),
+		maxPriorityFeePerGas: maxBigInt(
+			bumped.maxPriorityFeePerGas,
+			market.maxPriorityFeePerGas,
+		),
+	};
+}
+
 export type Submitter = ReturnType<typeof createSubmitter>;
 
 /** One executor lane, as `giano_executors` reports it. */
@@ -126,6 +144,10 @@ export function createSubmitter(options: SubmitterOptions) {
 	const tracked = new Map<Hex, Tracked>();
 	/** Operations waiting for an earlier nonce of the same sender and key: predecessor → waiting. */
 	const successors = new Map<Hex, Hex>();
+	/** Senders (lower-case) whose handleOps was mined and reverted, and until when they are refused. */
+	const bannedUntil = new Map<string, number>();
+	const banned = (sender: Address) =>
+		(bannedUntil.get(sender.toLowerCase()) ?? 0) > Date.now();
 
 	// ── executor lanes ──────────────────────────────────────────────────────────────────────
 	const idle: PrivateKeyAccount[] = [...executors];
@@ -239,7 +261,17 @@ export function createSubmitter(options: SubmitterOptions) {
 				ERROR_CODES.invalidParams,
 				"user operation gas limits must be larger than 0",
 			);
-		const required = staticPreVerificationGas(op, "exact");
+		let required = staticPreVerificationGas(op, "exact");
+		// The executor pays the L1 data fee of its handleOps transaction too, and is reimbursed for
+		// it only through preVerificationGas.
+		if (options.chainType === "op-stack")
+			required += await l1FeeGas(
+				client,
+				op,
+				entryPoint,
+				executors[0].address,
+				chainId,
+			);
 		if (op.preVerificationGas < required) {
 			throw new RpcError(
 				ERROR_CODES.validationReverted,
@@ -302,6 +334,13 @@ export function createSubmitter(options: SubmitterOptions) {
 
 	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
 	const submit = async (entry: Tracked) => {
+		// A sender that already cost an executor a reverted handleOps is not simulated again: the
+		// simulation is what it got past.
+		if (banned(entry.op.sender))
+			throw new RpcError(
+				ERROR_CODES.banned,
+				`sender ${entry.op.sender} is banned: an earlier operation of its passed simulation and reverted on chain`,
+			);
 		const executor = await acquire();
 		let handedOff = false;
 		try {
@@ -342,6 +381,15 @@ export function createSubmitter(options: SubmitterOptions) {
 	): Promise<Sent> => {
 		const { op } = entry;
 		const block = await client.getBlock({ blockTag: "latest" });
+		const legacy = block.baseFeePerGas == null;
+		// A legacy transaction pays maxFeePerGas per gas, while the EntryPoint reimburses at most
+		// maxPriorityFeePerGas + basefee: anything lower leaves the executor paying the difference.
+		if (legacy && op.maxPriorityFeePerGas < op.maxFeePerGas) {
+			throw new RpcError(
+				ERROR_CODES.invalidParams,
+				`maxPriorityFeePerGas must equal maxFeePerGas on a chain without a base fee (current maxFeePerGas: ${op.maxFeePerGas}, maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
+			);
+		}
 		// EntryPoint v0.9 aborts the whole transaction (AA95) unless 63/64 of the gas left at the
 		// inner call covers the execution limits, so the estimate is floored at what that needs.
 		const floor =
@@ -357,7 +405,7 @@ export function createSubmitter(options: SubmitterOptions) {
 			gas,
 			maxFeePerGas: op.maxFeePerGas,
 			maxPriorityFeePerGas: op.maxPriorityFeePerGas,
-			legacy: block.baseFeePerGas == null,
+			legacy,
 			onHash: (hash) => entry.transactions.push(hash),
 		});
 	};
@@ -453,6 +501,17 @@ export function createSubmitter(options: SubmitterOptions) {
 			params: [hash],
 		})) as RpcTransactionReceipt | null;
 
+	/** What the node would ask of a transaction sent now. */
+	const marketFees = async (legacy: boolean): Promise<Fees> => {
+		if (legacy) {
+			const gasPrice = await client.getGasPrice();
+			return { maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice };
+		}
+		const { maxFeePerGas, maxPriorityFeePerGas } =
+			await client.estimateFeesPerGas();
+		return { maxFeePerGas, maxPriorityFeePerGas };
+	};
+
 	/**
 	 * Holds the lane until the nonce is used: by our transaction (included, or reverted), by one of
 	 * its re-priced replacements, or by the cancellation sent once those are exhausted.
@@ -514,7 +573,13 @@ export function createSubmitter(options: SubmitterOptions) {
 					maxPriorityFeePerGas:
 						scale(latest.maxPriorityFeePerGas, REPLACEMENT_BUMP_PERCENT) + 1n,
 				};
-				let stillValid = !cancelled && replacements < options.maxReplacements;
+				// The EntryPoint reimburses at the operation's own fees, so a replacement priced above
+				// them would leave the executor out of pocket: cancel instead of re-pricing past them.
+				let stillValid =
+					!cancelled &&
+					replacements < options.maxReplacements &&
+					bumped.maxFeePerGas <= entry.op.maxFeePerGas &&
+					bumped.maxPriorityFeePerGas <= entry.op.maxPriorityFeePerGas;
 				if (stillValid) {
 					stillValid = await simulate(entry.op, executor.address).then(
 						() => true,
@@ -571,6 +636,12 @@ export function createSubmitter(options: SubmitterOptions) {
 						}
 						// A zero-value transfer to itself at the same nonce frees the lane; if the original
 						// is mined first instead, the receipt check above still finds it.
+						// It is the executor's own transaction, so it is priced at the market: bumping a
+						// below-market tip by a percentage would never reach an includable price.
+						const fees = cancellationFees(
+							bumped,
+							await marketFees(latest.legacy).catch(() => bumped),
+						);
 						latest = await send(executor, {
 							to: executor.address,
 							data: "0x",
@@ -578,7 +649,7 @@ export function createSubmitter(options: SubmitterOptions) {
 							legacy: latest.legacy,
 							nonce: latest.nonce,
 							onHash,
-							...bumped,
+							...fees,
 						});
 						log.warn(
 							{
@@ -634,6 +705,11 @@ export function createSubmitter(options: SubmitterOptions) {
 			finish(entry, "included", { transactionHash: hash });
 		} else if (entry.transactions.includes(hash)) {
 			// Our handleOps was mined and reverted: the executor paid for it and nobody reimbursed it.
+			// The sender's validation passed simulation and failed on chain; refuse it from now on.
+			bannedUntil.set(
+				entry.op.sender.toLowerCase(),
+				Date.now() + REVERT_BAN_MS,
+			);
 			metrics.userOperations.inc({ chain, outcome: "reverted" });
 			log.error(
 				{ userOpHash: entry.hash, transactionHash: hash },
@@ -672,6 +748,8 @@ export function createSubmitter(options: SubmitterOptions) {
 			)
 				tracked.delete(hash);
 		}
+		for (const [sender, until] of bannedUntil)
+			if (until < Date.now()) bannedUntil.delete(sender);
 	}, 60_000);
 	pruner.unref();
 
