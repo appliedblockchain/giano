@@ -255,6 +255,9 @@ export function resolveUserOpFees(
  * from the one the dApp sent and the consent screen showed.
  */
 export function toPersonalMessageBytes(message: string): Uint8Array {
+	if (typeof message !== "string") {
+		throw new Error("The message to sign must be a string");
+	}
 	return isHex(message) && message.length % 2 === 0
 		? hexToBytes(message)
 		: stringToBytes(message);

@@ -5,6 +5,7 @@ import {
 	type UnknownTransaction,
 } from "../src/index";
 import {
+	addressWord,
 	approveData,
 	CHAIN,
 	type ContractContext,
@@ -18,6 +19,7 @@ import {
 	transferData,
 	transferFromData,
 	USDC,
+	uintWord,
 	usdcMapping,
 } from "./fixtures";
 
@@ -188,6 +190,49 @@ describe("caller-supplied mappings", () => {
 		});
 	});
 
+	it("adds the value field when the mapping's @.value field does not render it as an amount", async () => {
+		const payable = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "deposit",
+							stateMutability: "payable",
+							inputs: [],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"deposit()": {
+						intent: "Deposit",
+						fields: [{ path: "@.value", label: "Fee", format: "raw" }],
+					},
+				},
+			},
+		});
+		const r = described(
+			await describeTransaction(
+				{
+					chainId: CHAIN,
+					to: USDC,
+					data: SEL.deposit,
+					value: 2_000_000_000_000_000_000n,
+				},
+				{ mappings: [payable] },
+			),
+		);
+		expect(r.fields.at(-1)).toEqual({
+			label: "Value",
+			value: "2 ETH",
+			kind: "amount",
+		});
+	});
+
 	it("prefers the caller mapping over a built-in for the same selector", async () => {
 		const r = described(
 			await describeTransaction(
@@ -284,6 +329,16 @@ describe("built-in generic mappings", () => {
         "Set 0x3333…3333 as operator for all your collectibles: true",
       ]
     `);
+	});
+
+	it("refuses a setApprovalForAll whose bool is not canonically encoded", async () => {
+		// 0x…0100: the engine reads the last byte (false); a lax contract reads non-zero (true)
+		const data = `${SEL.setApprovalForAll}${addressWord(SPENDER)}${uintWord(0x100n)}`;
+		const r = unknown(
+			await describeTransaction({ chainId: CHAIN, to: OTHER, data }),
+		);
+		expect(r.reason).toBe("decode-failed");
+		expect(r.selector).toBe(SEL.setApprovalForAll);
 	});
 
 	it("shows an ERC-721 approve unscaled when the contract has no decimals", async () => {

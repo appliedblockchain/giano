@@ -178,10 +178,17 @@ export async function describeTransaction(
 	}
 
 	const fields = [...result.fields];
-	if (value > 0n && !mentionsContainerValue(descriptor, functionKey)) {
+	const nativeAmount = `${formatUnits(value, nativeCurrency.decimals)} ${nativeCurrency.symbol}`;
+	if (
+		value > 0n &&
+		!(
+			mentionsContainerValue(descriptor, functionKey) &&
+			fields.some((f) => f.kind === "amount" && f.value === nativeAmount)
+		)
+	) {
 		fields.push({
 			label: "Value",
-			value: `${formatUnits(value, nativeCurrency.decimals)} ${nativeCurrency.symbol}`,
+			value: nativeAmount,
 			kind: "amount",
 		});
 	}

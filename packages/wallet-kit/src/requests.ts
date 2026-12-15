@@ -37,10 +37,11 @@ export type PendingRequest = {
 	/** The request's parameters, as the application sent them. */
 	params: unknown;
 	/**
-	 * For 'transaction' only: the calls the request makes, in order. One entry for
-	 * `eth_sendTransaction`, every call of the batch for `wallet_sendCalls`. A view renders this
-	 * one shape for both methods: a single transaction is a batch of one. An approved
-	 * `wallet_sendCalls` is submitted with exactly these calls.
+	 * For 'transaction', and for the 'sign' of an `eth_signUserOperation`: the calls the request
+	 * makes, in order. One entry for `eth_sendTransaction`, every call of the batch for
+	 * `wallet_sendCalls`, and the calls of a user operation's execute / executeBatch callData. A
+	 * view renders this one shape for every method: a single transaction is a batch of one. An
+	 * approved `wallet_sendCalls` is submitted with exactly these calls.
 	 */
 	calls?: readonly RequestCall[];
 	dappOrigin: string;

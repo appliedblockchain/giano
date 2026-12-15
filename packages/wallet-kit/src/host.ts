@@ -28,7 +28,11 @@ import {
 	toRpcError,
 } from "./requests";
 import type { WalletRuntime, WalletRuntimes } from "./runtimes";
-import { checkSelfCall, OPERATION_METHODS } from "./self-calls";
+import {
+	checkSelfCall,
+	OPERATION_METHODS,
+	userOperationCalls,
+} from "./self-calls";
 
 const CONSENT_METHODS = new Set([
 	"eth_sendTransaction",
@@ -394,10 +398,16 @@ export function createHostRequestHandler({
 			method === "wallet_sendCalls" ? checkBatch(runtime, params) : undefined;
 		const checked = assertNoSelfCall(runtime, method, params);
 		if (checked) pinSender(method, params, checked);
-		// What a 'transaction' consent shows: one call for eth_sendTransaction, every call of a batch.
+		// What a consent shows: one call for eth_sendTransaction, every call of a batch, and the
+		// calls a user operation to sign makes, decoded from its callData. The signature goes back
+		// to the application, which can submit it, so the user must see those calls, not raw JSON.
 		const calls: readonly RequestCall[] | undefined =
 			batch ??
-			(method === "eth_sendTransaction" ? transactionCalls(params) : undefined);
+			(method === "eth_sendTransaction"
+				? transactionCalls(params)
+				: method === "eth_signUserOperation"
+					? userOperationCalls(params)
+					: undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const connect =
 			method === "eth_requestAccounts" ? connectOfferFor(runtime) : undefined;

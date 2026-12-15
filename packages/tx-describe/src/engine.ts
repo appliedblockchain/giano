@@ -17,12 +17,14 @@ import {
 	isFieldGroup,
 } from "@ethereum-sourcify/clear-signing";
 import {
+	canonicalSignature,
 	checksumAddress,
 	functionSelector,
 	isAddress,
 	isSelector,
 	isTokenDecimals,
 	shortAddress,
+	splitTopLevel,
 } from "./signature";
 import type {
 	DescriptionField,
@@ -70,6 +72,9 @@ export async function formatCall(input: EngineInput): Promise<EngineResult> {
 	const address = input.to.toLowerCase();
 	const path = "mapping.json";
 	const descriptor = withSignatureKeys(input.descriptor);
+	const nonCanonical = nonCanonicalArgument(descriptor, input.data);
+	if (nonCanonical)
+		return { ok: false, reason: "decode-failed", message: nonCanonical };
 	const model: DisplayModel = await format(
 		{
 			chainId: input.chainId,
@@ -213,6 +218,147 @@ function typeOf(p: AbiInput): string {
 	if (p.type.startsWith("tuple"))
 		return `(${(p.components ?? []).map(typeOf).join(",")})${p.type.slice("tuple".length)}`;
 	return p.type;
+}
+
+type AbiType = {
+	base: string;
+	components?: AbiType[];
+	dims: (number | null)[];
+};
+
+/**
+ * The engine reads words loosely (a bool is its last byte, a uint8 the whole word) while a
+ * contract may read the same word differently, so a non-canonical word could be shown as a
+ * value the contract does not act on. Such calldata is refused: returns a message for the
+ * first static word that is not canonically ABI-encoded for the matched format key, or null.
+ */
+function nonCanonicalArgument(
+	descriptor: Descriptor,
+	data: string,
+): string | null {
+	const selector = data.slice(0, 10).toLowerCase();
+	for (const key of Object.keys(descriptor.display?.formats ?? {})) {
+		try {
+			if (functionSelector(key) !== selector) continue;
+			const signature = canonicalSignature(key);
+			const types = splitTopLevel(
+				signature.slice(signature.indexOf("(") + 1, -1),
+			).map(parseType);
+			const problem = checkComponents(types, data.slice(10).toLowerCase(), 0);
+			if (problem) return problem;
+		} catch {
+			// a key that cannot be parsed is left to the engine, which reports it
+		}
+	}
+	return null;
+}
+
+function parseType(text: string): AbiType {
+	const t = text.trim();
+	let base: string;
+	let suffix: string;
+	let components: AbiType[] | undefined;
+	if (t.startsWith("(")) {
+		const close = t.lastIndexOf(")");
+		components = splitTopLevel(t.slice(1, close)).map(parseType);
+		base = "tuple";
+		suffix = t.slice(close + 1);
+	} else {
+		const match = t.match(/^([a-z][a-z0-9]*)((?:\[\d*\])*)$/);
+		if (!match) throw new Error(`not a solidity type: ${t}`);
+		base = match[1];
+		suffix = match[2];
+	}
+	const dims = [...suffix.matchAll(/\[(\d*)\]/g)].map((m) =>
+		m[1] === "" ? null : Number(m[1]),
+	);
+	return { base, components, dims };
+}
+
+const elementOf = (t: AbiType): AbiType => ({
+	...t,
+	dims: t.dims.slice(0, -1),
+});
+
+function isDynamic(t: AbiType): boolean {
+	if (t.dims.length)
+		return t.dims[t.dims.length - 1] === null || isDynamic(elementOf(t));
+	if (t.components) return t.components.some(isDynamic);
+	return t.base === "bytes" || t.base === "string";
+}
+
+function headSize(t: AbiType): number {
+	if (t.dims.length)
+		return (t.dims[t.dims.length - 1] ?? 0) * headSize(elementOf(t));
+	if (t.components) return t.components.reduce((s, c) => s + headSize(c), 0);
+	return 32;
+}
+
+/** The 32-byte word at a byte offset of the argument data, or undefined past its end. */
+function wordAt(args: string, offset: number): bigint | undefined {
+	if (offset * 2 + 64 > args.length) return undefined;
+	return BigInt(`0x${args.slice(offset * 2, offset * 2 + 64)}`);
+}
+
+function checkComponents(
+	types: AbiType[],
+	args: string,
+	base: number,
+): string | null {
+	let cursor = base;
+	for (const t of types) {
+		let problem: string | null = null;
+		if (isDynamic(t)) {
+			const rel = wordAt(args, cursor);
+			if (rel === undefined) return null;
+			const offset = BigInt(base) + rel;
+			if (offset < BigInt(args.length / 2))
+				problem = checkValue(t, args, Number(offset));
+			cursor += 32;
+		} else {
+			problem = checkValue(t, args, cursor);
+			cursor += headSize(t);
+		}
+		if (problem) return problem;
+	}
+	return null;
+}
+
+function checkValue(t: AbiType, args: string, offset: number): string | null {
+	if (t.dims.length) {
+		const size = t.dims[t.dims.length - 1];
+		const count = size === null ? wordAt(args, offset) : BigInt(size);
+		const start = size === null ? offset + 32 : offset;
+		// a count the calldata cannot hold is left to the engine to reject
+		if (count === undefined || count * 32n > BigInt(args.length / 2))
+			return null;
+		return checkComponents(
+			Array<AbiType>(Number(count)).fill(elementOf(t)),
+			args,
+			start,
+		);
+	}
+	if (t.components) return checkComponents(t.components, args, offset);
+	if (t.base === "bytes" || t.base === "string") return null;
+	const word = wordAt(args, offset);
+	if (word === undefined || isCanonicalWord(t.base, word)) return null;
+	return `the ${t.base} argument at calldata byte ${4 + offset} is not canonically ABI-encoded`;
+}
+
+function isCanonicalWord(base: string, word: bigint): boolean {
+	if (base === "bool") return word <= 1n;
+	if (base === "address") return word >> 160n === 0n;
+	const uint = base.match(/^uint(\d*)$/);
+	if (uint) return word >> BigInt(uint[1] || 256) === 0n;
+	const int = base.match(/^int(\d*)$/);
+	if (int) {
+		const bits = BigInt(int[1] || 256);
+		const signed = word >> 255n ? word - (1n << 256n) : word;
+		return signed >= -(1n << (bits - 1n)) && signed < 1n << (bits - 1n);
+	}
+	const fixed = base.match(/^bytes(\d+)$/);
+	if (fixed) return word % (1n << BigInt(8 * (32 - Number(fixed[1])))) === 0n;
+	return true;
 }
 
 function intentText(intent: string | Record<string, string>): string {

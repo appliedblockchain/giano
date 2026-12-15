@@ -126,3 +126,5 @@ export {
 // ── requests that would make the account call itself (refused by the host; the review
 // screen blocks them too) ──
 export { checkSelfCall, type SelfCallCheck } from "./self-calls";
+// ── how a consent screen shows an eth_signTypedData_v4 payload ──
+export { describeTypedData, type TypedDataDisplay } from "./typed-data";
