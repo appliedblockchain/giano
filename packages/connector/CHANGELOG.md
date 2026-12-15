@@ -1,5 +1,11 @@
 # @appliedblockchain/giano-connector
 
+## 9.3.0
+
+### Patch Changes
+
+- @appliedblockchain/giano-wallet-transport@9.3.0
+
 ## 9.2.0
 
 ### Minor Changes
