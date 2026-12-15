@@ -10,7 +10,7 @@ export type PersonalMessageDisplay = {
 };
 
 /** Invisible or reordering characters (Unicode category C and default-ignorables), except tab and line breaks. */
-export const HIDDEN_CHARACTER =
+export const HIDDEN_CHARACTER: RegExp =
 	/(?![\t\n\r])[\p{C}\p{Default_Ignorable_Code_Point}]/u;
 
 /**
