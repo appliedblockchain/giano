@@ -320,7 +320,7 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 		// buildApp never connects: the pool opens a connection only for a query, and the seed is off.
 		const { db, pool } = createDb(config.DATABASE_URL);
 		try {
-			const app = await buildApp({ config, db, seedDatabase: false });
+			const app = await buildApp({ config, db, seedChainPolicies: false });
 			expect(app.sponsorshipSigner?.environmentChooses).toBe(false);
 			await app.close();
 		} finally {

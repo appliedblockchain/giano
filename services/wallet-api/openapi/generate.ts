@@ -55,7 +55,7 @@ const app = await buildApp({
 	config,
 	db,
 	// No database behind `db`: generating the document touches no route handler and seeds nothing.
-	seedDatabase: false,
+	seedChainPolicies: false,
 	// Never called: generating the document touches no route handler.
 	hsmSignerAdapterFor: () => ({
 		keyId: "openapi-codegen",

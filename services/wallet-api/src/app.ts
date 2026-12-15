@@ -66,11 +66,11 @@ export type BuildAppOptions = {
 	/** Overridable in tests. */
 	fetchImpl?: typeof fetch;
 	/**
-	 * Seed the database before the relay starts (default true): each served chain's relay policy.
-	 * Turned off only where the app is built without a database and serves no request: the OpenAPI
-	 * generator and the logger test.
+	 * Seed each served chain's relay policy before the relay starts (default true). Turned off only
+	 * where the app is built without a database and serves no request: the OpenAPI generator and
+	 * the logger test.
 	 */
-	seedDatabase?: boolean;
+	seedChainPolicies?: boolean;
 	/**
 	 * Builds the adapter for an HSM key, by its KMS key ARN: the stored signer's key, a key a platform
 	 * admin checks or switches to, or the environment's key, which signs while none is stored. Called once for each
@@ -104,7 +104,7 @@ export async function buildApp({
 	fetchImpl,
 	hsmSignerAdapterFor = (keyRef) => createKmsSignerAdapter({ keyRef }),
 	paymasterReader,
-	seedDatabase = true,
+	seedChainPolicies = true,
 }: BuildAppOptions) {
 	const app = Fastify({
 		// request.ip is the client, not the ALB or nginx in front of it, only when this names
@@ -364,7 +364,7 @@ export async function buildApp({
 	// A chain without a relay policy is seeded with safe defaults before the relay can take an
 	// operation; a database error here stops the boot, because a relay must not run without its
 	// policy. Every chain's remaining problems are logged at error level.
-	if (seedDatabase) await chainPolicies.seed(app.log);
+	if (seedChainPolicies) await chainPolicies.seed(app.log);
 
 	// One relay pipeline behind two doors: the REST endpoint and the JSON-RPC bundler facade
 	// share policy, audit log, idempotency and the per-tenant submission window. The chain's

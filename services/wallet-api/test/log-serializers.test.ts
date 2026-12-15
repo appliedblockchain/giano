@@ -134,7 +134,7 @@ describe("wallet-api's logger", () => {
 		// buildApp never connects: the pool opens a connection only for a query, and the chain
 		// policy seed, the one query it runs at start, is off.
 		const { db, pool } = createDb(config.DATABASE_URL);
-		const app = await buildApp({ config, db, seedDatabase: false });
+		const app = await buildApp({ config, db, seedChainPolicies: false });
 		try {
 			for (const logger of [app.log, app.log.child({ chainId: 31337 })]) {
 				const serializers = (
