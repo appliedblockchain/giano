@@ -272,6 +272,8 @@ export const RPC_ERRORS = {
 	CHAIN_DISCONNECTED: 4901,
 	/** EIP-3326's "Unrecognized chain ID" — this deployment does not serve that chain (permanent). */
 	UNSUPPORTED_CHAIN: 4902,
+	/** JSON-RPC "Invalid params": the request is malformed, refused before any popup or consent. */
+	INVALID_PARAMS: -32602,
 	INTERNAL: -32603,
 } as const;
 
@@ -281,3 +283,21 @@ export const RPC_ERRORS = {
  * this one means the dApp's cached connection is stale.
  */
 export const NOT_CONNECTED_REASON = "not-connected";
+
+/**
+ * `data.reason` on the 4100 a wallet host answers when the passkey the user signed in with is not
+ * an owner of the wallet on the session's chain: it was added on another chain, and the change
+ * never reached this one (an owner change skips a chain where the wallet is not deployed yet).
+ * Signing in again with the same passkey will not help; the wallet's owners must be brought up to
+ * date on this chain from a device that already works there.
+ */
+export const NOT_AN_OWNER_REASON = "not-an-owner-on-chain";
+
+/**
+ * Reserved event name: a wallet announces, before it shows a screen on a request that has
+ * already failed, the error the request ends with. `data` is `{ id, error }`: the rpc message id
+ * and an RpcError. If the popup is then closed, or the request times out, before the response
+ * arrives, the dApp settles that request with this error instead of POPUP_CLOSED or
+ * REQUEST_TIMEOUT. A client that does not know the event ignores it.
+ */
+export const PENDING_ERROR_EVENT = "giano:pending-error";

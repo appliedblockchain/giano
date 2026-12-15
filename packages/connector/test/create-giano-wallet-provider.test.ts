@@ -1,0 +1,391 @@
+import { custom, defineChain } from "viem";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** What the provider did with the popup transport, in order. */
+const popup = vi.hoisted(() => ({
+	events: [] as string[],
+	requests: [] as { method: string; params: unknown }[],
+	answer: (async () => undefined) as (
+		method: string,
+		params: unknown,
+	) => Promise<unknown>,
+}));
+
+// The popup transport is the one part that needs a browser: everything else runs as shipped.
+vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
+	class TransportClient {
+		isConnected = false;
+		supportedChainIds: readonly number[] = [];
+		async connect() {
+			popup.events.push("connect");
+			this.isConnected = true;
+		}
+		async request(method: string, params: unknown) {
+			popup.events.push(`request:${method}`);
+			popup.requests.push({ method, params });
+			return popup.answer(method, params);
+		}
+		on() {
+			return () => {};
+		}
+		dismissPopup() {
+			popup.events.push("dismiss");
+		}
+		disconnect() {
+			this.isConnected = false;
+		}
+	}
+	return { ...(await original<object>()), TransportClient };
+});
+
+const { createGianoWalletProvider, GIANO_CAPABILITIES, TransportRpcError } =
+	await import("../src");
+
+const chain = defineChain({
+	id: 31337,
+	name: "test",
+	nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+	rpcUrls: { default: { http: ["http://rpc.test"] } },
+});
+const HEX_CHAIN = "0x7a69";
+const ACCOUNT = "0x1111111111111111111111111111111111111111";
+const USER_OP_HASH = `0x${"ab".repeat(32)}`;
+const BUNDLE_TX = `0x${"cd".repeat(32)}`;
+const BLOCK_HASH = `0x${"ef".repeat(32)}`;
+
+/** A user operation receipt, as the bundler's eth_getUserOperationReceipt gives it. */
+const userOperationReceipt = (success: boolean) => ({
+	userOpHash: USER_OP_HASH,
+	sender: ACCOUNT,
+	nonce: "0x1",
+	actualGasCost: "0x5208",
+	actualGasUsed: "0x5208",
+	success,
+	// The operation's own logs: a subset of the bundle transaction's.
+	logs: [
+		{
+			address: "0x2222222222222222222222222222222222222222",
+			data: "0x01",
+			topics: [`0x${"aa".repeat(32)}`],
+			blockNumber: "0x10",
+			logIndex: "0x3",
+		},
+	],
+	receipt: {
+		transactionHash: BUNDLE_TX,
+		blockHash: BLOCK_HASH,
+		blockNumber: "0x10",
+		gasUsed: "0x1e240",
+		// The bundle transaction itself succeeded, whatever the operation did.
+		status: "0x1",
+		logs: [{ address: "0x3333333333333333333333333333333333333333" }, {}, {}],
+	},
+});
+
+function build() {
+	/** The chain's RPC node: nothing in this file may reach it. */
+	const readPath = vi.fn(async ({ method }: { method: string }) => {
+		throw new Error(`the read path was asked for ${method}`);
+	});
+	const stored = new Map<string, string>();
+	const provider = createGianoWalletProvider({
+		walletUrl: "https://wallet.test/popup",
+		chain,
+		transport: custom({ request: readPath }, { retryCount: 0 }),
+		storage: {
+			getItem: (key) => stored.get(key) ?? null,
+			setItem: (key, value) => void stored.set(key, value),
+			removeItem: (key) => void stored.delete(key),
+		},
+	});
+	return { provider, readPath };
+}
+
+const fetchMock = vi.fn<typeof fetch>();
+/** Makes the receipt route answer this receipt (or none). */
+const receiptRoute = (
+	receipt: unknown,
+	status = 200,
+	extra: Record<string, unknown> = {},
+) =>
+	fetchMock.mockImplementation(
+		async () =>
+			new Response(JSON.stringify({ receipt, ...extra }), {
+				status,
+				headers: { "content-type": "application/json" },
+			}),
+	);
+
+beforeEach(() => {
+	popup.events.length = 0;
+	popup.requests.length = 0;
+	popup.answer = async () => undefined;
+	fetchMock.mockReset();
+	vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("wallet_sendCalls", () => {
+	const request = [
+		{
+			version: "2.0.0",
+			chainId: HEX_CHAIN,
+			from: ACCOUNT,
+			atomicRequired: true,
+			calls: [
+				{
+					to: "0x2222222222222222222222222222222222222222",
+					data: "0x095ea7b3",
+				},
+				{ to: "0x3333333333333333333333333333333333333333", value: "0x5" },
+			],
+		},
+	];
+
+	it("opens the wallet with the request as sent, and closes the popup once it is answered", async () => {
+		const { provider, readPath } = build();
+		popup.answer = async () => ({ id: USER_OP_HASH });
+		await expect(
+			provider.request({ method: "wallet_sendCalls", params: request }),
+		).resolves.toEqual({ id: USER_OP_HASH });
+		expect(popup.events).toEqual([
+			"connect",
+			"request:wallet_sendCalls",
+			"dismiss",
+		]);
+		expect(popup.requests[0].params).toBe(request);
+		expect(readPath).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("closes the popup when the wallet refuses, and passes the refusal on", async () => {
+		const { provider, readPath } = build();
+		popup.answer = async () => {
+			throw new TransportRpcError(4001, "User rejected the request");
+		};
+		await expect(
+			provider.request({ method: "wallet_sendCalls", params: request }),
+		).rejects.toMatchObject({ code: 4001 });
+		expect(popup.events.at(-1)).toBe("dismiss");
+		expect(readPath).not.toHaveBeenCalled();
+	});
+});
+
+describe("wallet_getCapabilities", () => {
+	const supported = { [HEX_CHAIN]: { atomic: { status: "supported" } } };
+
+	it("answers atomic batches for the provider's chain, with no popup and no session", async () => {
+		const { provider, readPath } = build();
+		expect(provider.isConnected()).toBe(false);
+		for (const params of [undefined, [], [ACCOUNT], [ACCOUNT, undefined]]) {
+			await expect(
+				provider.request({ method: "wallet_getCapabilities", params }),
+			).resolves.toEqual(supported);
+		}
+		expect(GIANO_CAPABILITIES).toEqual({ atomic: { status: "supported" } });
+		expect(popup.events).toEqual([]);
+		expect(readPath).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("answers only the chains asked about", async () => {
+		const { provider, readPath } = build();
+		// Its own chain, however the id is written, alone or among others.
+		for (const chainIds of [[HEX_CHAIN], ["0x7A69"], ["0x1", HEX_CHAIN]]) {
+			await expect(
+				provider.request({
+					method: "wallet_getCapabilities",
+					params: [ACCOUNT, chainIds],
+				}),
+			).resolves.toEqual(supported);
+		}
+		// A chain the provider is not bound to: no entry for it, and none for its own either.
+		for (const chainIds of [["0x1"], ["0x1", "0x2105"], [], ["not-a-chain"]]) {
+			await expect(
+				provider.request({
+					method: "wallet_getCapabilities",
+					params: [ACCOUNT, chainIds],
+				}),
+			).resolves.toEqual({});
+		}
+		expect(popup.events).toEqual([]);
+		expect(readPath).not.toHaveBeenCalled();
+	});
+});
+
+describe("wallet_getCallsStatus", () => {
+	const status = (provider: ReturnType<typeof build>["provider"]) =>
+		provider.request({
+			method: "wallet_getCallsStatus",
+			params: [USER_OP_HASH],
+		});
+
+	it("reads the receipt route once, with no popup and no RPC node", async () => {
+		const { provider, readPath } = build();
+		receiptRoute(null);
+		await status(provider);
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(String(fetchMock.mock.calls[0][0])).toBe(
+			`https://wallet.test/api/v1/userops/${USER_OP_HASH}/receipt`,
+		);
+		expect(popup.events).toEqual([]);
+		expect(readPath).not.toHaveBeenCalled();
+	});
+
+	it("answers 100 with no receipts while the operation has no receipt", async () => {
+		const { provider } = build();
+		receiptRoute(null);
+		await expect(status(provider)).resolves.toEqual({
+			version: "2.0.0",
+			id: USER_OP_HASH,
+			chainId: HEX_CHAIN,
+			atomic: true,
+			status: 100,
+			receipts: [],
+		});
+	});
+
+	it("answers 200 with the bundle transaction and the operation's own logs when it succeeded", async () => {
+		const { provider } = build();
+		receiptRoute(userOperationReceipt(true));
+		await expect(status(provider)).resolves.toEqual({
+			version: "2.0.0",
+			id: USER_OP_HASH,
+			chainId: HEX_CHAIN,
+			atomic: true,
+			status: 200,
+			receipts: [
+				{
+					logs: [
+						{
+							address: "0x2222222222222222222222222222222222222222",
+							data: "0x01",
+							topics: [`0x${"aa".repeat(32)}`],
+						},
+					],
+					status: "0x1",
+					blockHash: BLOCK_HASH,
+					blockNumber: "0x10",
+					gasUsed: "0x1e240",
+					transactionHash: BUNDLE_TX,
+				},
+			],
+		});
+	});
+
+	it("answers 500 and a 0x0 receipt when the operation reverted inside a successful bundle", async () => {
+		const { provider } = build();
+		const receipt = userOperationReceipt(false);
+		expect(receipt.receipt.status).toBe("0x1");
+		receiptRoute(receipt);
+		const result = (await status(provider)) as {
+			status: number;
+			receipts: { status: string; transactionHash: string }[];
+		};
+		expect(result.status).toBe(500);
+		expect(result.receipts).toHaveLength(1);
+		expect(result.receipts[0]).toMatchObject({
+			status: "0x0",
+			transactionHash: BUNDLE_TX,
+		});
+	});
+
+	it("writes a block number and gas the bundler gave as numbers as hex", async () => {
+		const { provider } = build();
+		const receipt = userOperationReceipt(true);
+		receiptRoute({
+			...receipt,
+			receipt: { ...receipt.receipt, blockNumber: 16, gasUsed: 123456 },
+		});
+		const result = (await status(provider)) as {
+			receipts: { blockNumber: string; gasUsed: string }[];
+		};
+		expect(result.receipts[0]).toMatchObject({
+			blockNumber: "0x10",
+			gasUsed: "0x1e240",
+		});
+	});
+
+	it("reports the batch's own chain, from the route, when it went through another chain's provider", async () => {
+		const { provider } = build();
+		const other = chain.id + 1;
+		const otherHex = `0x${other.toString(16)}`;
+		receiptRoute(null, 200, { chainId: other });
+		await expect(status(provider)).resolves.toMatchObject({
+			chainId: otherHex,
+			status: 100,
+		});
+		receiptRoute(userOperationReceipt(true), 200, { chainId: other });
+		await expect(status(provider)).resolves.toMatchObject({
+			chainId: otherHex,
+			status: 200,
+		});
+	});
+
+	it("assumes its own chain when the route names none (a wallet-api older than the field)", async () => {
+		const { provider } = build();
+		for (const chainId of [undefined, null, "0x1", 1.5, 0, -1]) {
+			receiptRoute(userOperationReceipt(true), 200, { chainId });
+			await expect(status(provider)).resolves.toMatchObject({
+				chainId: HEX_CHAIN,
+			});
+		}
+	});
+
+	it("refuses an id that cannot be a user operation hash with 5730, without asking anything", async () => {
+		const { provider, readPath } = build();
+		for (const params of [undefined, [], ["0x1234"], ["my-batch"], [42]]) {
+			await expect(
+				provider.request({ method: "wallet_getCallsStatus", params }),
+			).rejects.toMatchObject({ code: 5730 });
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(readPath).not.toHaveBeenCalled();
+	});
+
+	it("reports a failed read as an error, never as pending", async () => {
+		const { provider } = build();
+		receiptRoute(null, 429);
+		await expect(status(provider)).rejects.toMatchObject({
+			code: -32603,
+			message: expect.stringContaining("429"),
+		});
+		fetchMock.mockRejectedValue(new Error("network down"));
+		await expect(status(provider)).rejects.toMatchObject({
+			code: -32603,
+			message: expect.stringContaining("network down"),
+		});
+	});
+});
+
+describe("wallet_showCallsStatus", () => {
+	it("is refused with 4200, with no popup, no fetch and no RPC node", async () => {
+		const { provider, readPath } = build();
+		await expect(
+			provider.request({
+				method: "wallet_showCallsStatus",
+				params: [USER_OP_HASH],
+			}),
+		).rejects.toMatchObject({ code: 4200 });
+		expect(popup.events).toEqual([]);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(readPath).not.toHaveBeenCalled();
+	});
+});
+
+describe("the read path", () => {
+	it("still answers an ordinary read, so the checks above mean something", async () => {
+		const readPath = vi.fn(async () => "0x10");
+		const provider = createGianoWalletProvider({
+			walletUrl: "https://wallet.test",
+			chain,
+			transport: custom({ request: readPath }, { retryCount: 0 }),
+			storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+		});
+		await expect(provider.request({ method: "eth_blockNumber" })).resolves.toBe(
+			"0x10",
+		);
+		expect(readPath).toHaveBeenCalledOnce();
+		expect(popup.events).toEqual([]);
+	});
+});

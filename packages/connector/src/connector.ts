@@ -1,7 +1,10 @@
 import type { Address, Chain, Hash, TransactionRequest, Transport } from "viem";
 import type { UserOperationReceipt } from "viem/account-abstraction";
 import { type CreateConnectorFn, createConnector } from "wagmi";
-import type { GianoWalletProvider } from "./thin/create-giano-wallet-provider";
+import {
+	GIANO_CAPABILITIES,
+	type GianoWalletProvider,
+} from "./thin/create-giano-wallet-provider";
 
 export type SendTransactionFnParams = {
 	chain: Chain;
@@ -55,8 +58,8 @@ export function createGianoConnector({
 			id: "giano",
 			name: "Giano Connector",
 			type: "custom",
-			// wagmi 2.16+ may ask for each account with its capabilities. Giano reports none, as the
-			// injected connector does for a wallet without EIP-5792 capabilities.
+			// wagmi 2.16+ may ask for each account with its capabilities. Giano reports atomic batches
+			// (EIP-5792 `wallet_sendCalls`), the same answer as `wallet_getCapabilities` gives.
 			connect: async ({
 				withCapabilities,
 			}: {
@@ -68,7 +71,10 @@ export function createGianoConnector({
 				const chainId = await connector.getChainId();
 				return {
 					accounts: (withCapabilities
-						? accounts.map((address) => ({ address, capabilities: {} }))
+						? accounts.map((address) => ({
+								address,
+								capabilities: GIANO_CAPABILITIES,
+							}))
 						: accounts) as never,
 					chainId,
 				};

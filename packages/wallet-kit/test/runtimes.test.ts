@@ -1,6 +1,11 @@
-import { createWalletApiInjection } from "@appliedblockchain/giano-wallet-core";
-import { defineChain } from "viem";
-import { describe, expect, it, vi } from "vitest";
+import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
+import {
+	createWalletApiInjection,
+	toGianoSmartAccount,
+} from "@appliedblockchain/giano-wallet-core";
+import { decodeFunctionData, defineChain, type Hex } from "viem";
+import { toWebAuthnAccount } from "viem/account-abstraction";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WalletChainConfig, WalletConfig } from "../src/config";
 import {
 	bundlerOptions,
@@ -60,6 +65,169 @@ describe("createWalletRuntimes (WK-01…WK-03)", () => {
 		await expect(
 			runtimes.runtimeFor(31337).checkSponsorship({}),
 		).resolves.toEqual({ state: "not-applicable" });
+	});
+});
+
+describe("the sponsorship pre-flight for a batch (WK-13, WK-14)", () => {
+	const WALLET = "0x00000000000000000000000000000000000acc01" as const;
+	const TOKEN = "0x2222222222222222222222222222222222222222" as const;
+	const ESCROW = "0x3333333333333333333333333333333333333333" as const;
+	const PAYMASTER = "0x4444444444444444444444444444444444444444" as const;
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		localStorage.clear();
+	});
+
+	/**
+	 * A runtime with the sponsorship service on and a real Giano account connected. `fetch` answers
+	 * the chain's RPC, and records what the sponsorship service is asked.
+	 */
+	async function sponsoredRuntime(
+		/** What the sponsorship service answers; sponsors everything by default. */
+		service: object = { result: { paymaster: PAYMASTER, paymasterData: "0x" } },
+	) {
+		const asked: { callData: Hex; sender: string }[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const body = JSON.parse(String(init?.body)) as {
+					id: number;
+					method: string;
+					params: unknown[];
+				};
+				const answer = (result: unknown) =>
+					new Response(
+						JSON.stringify({ jsonrpc: "2.0", id: body.id, result }),
+						{
+							headers: { "content-type": "application/json" },
+						},
+					);
+				if (String(input).endsWith("/v1/paymaster")) {
+					asked.push(body.params[0] as { callData: Hex; sender: string });
+					return new Response(
+						JSON.stringify({ jsonrpc: "2.0", id: body.id, ...service }),
+						{ headers: { "content-type": "application/json" } },
+					);
+				}
+				switch (body.method) {
+					case "eth_getBlockByNumber":
+						return answer({
+							number: "0x1",
+							hash: `0x${"11".repeat(32)}`,
+							parentHash: `0x${"00".repeat(32)}`,
+							timestamp: "0x1",
+							baseFeePerGas: "0x3b9aca00",
+							transactions: [],
+						});
+					case "eth_maxPriorityFeePerGas":
+					case "eth_gasPrice":
+						return answer("0x3b9aca00");
+					// The account's nonce at the EntryPoint.
+					case "eth_call":
+						return answer(`0x${"00".repeat(32)}`);
+					default:
+						throw new Error(`unexpected RPC ${body.method}`);
+				}
+			}),
+		);
+		// The service binds the request to a session; without one the client does not ask at all.
+		localStorage.setItem("giano:session-token", "session-token");
+		const runtime = createWalletRuntimes({
+			...config,
+			chains: [{ ...chain(31337), sponsorship: "service" }],
+		}).runtimeFor(31337);
+		const account = await toGianoSmartAccount({
+			client: runtime.publicClient,
+			owners: [
+				toWebAuthnAccount({
+					credential: { id: "credential", publicKey: `0x${"12".repeat(64)}` },
+				}),
+			],
+			address: WALLET,
+			factoryAddress: runtime.factoryAddress,
+		});
+		vi.spyOn(runtime.provider, "getSmartAccount").mockReturnValue(account);
+		return { runtime, account, asked };
+	}
+
+	it("asks once, about the executeBatch callData the provider would submit", async () => {
+		const { runtime, account, asked } = await sponsoredRuntime();
+		const calls = [
+			{ to: TOKEN, value: "0x0", data: "0x095ea7b3" },
+			{ to: ESCROW, value: "0x5", data: "0xabcdef01" },
+		] as const;
+
+		await expect(runtime.checkSponsorship(calls)).resolves.toEqual({
+			state: "sponsored",
+		});
+
+		expect(asked).toHaveLength(1);
+		expect(asked[0].sender).toBe(WALLET);
+		// wallet_sendCalls hands the provider's submitUserOperation these calls, and viem encodes
+		// them with the account's own encoder: the bytes the user operation carries and the
+		// passkey signs.
+		const submitted = await account.encodeCalls(
+			calls.map((call) => ({
+				to: call.to,
+				value: BigInt(call.value),
+				data: call.data,
+			})),
+		);
+		expect(asked[0].callData).toBe(submitted);
+		expect(
+			decodeFunctionData({
+				abi: gianoSmartWalletAbi,
+				data: asked[0].callData,
+			}),
+		).toEqual({
+			functionName: "executeBatch",
+			args: [
+				[
+					{ target: TOKEN, value: 0n, data: "0x095ea7b3" },
+					{ target: ESCROW, value: 5n, data: "0xabcdef01" },
+				],
+			],
+		});
+	});
+
+	it("asks about a batch of one exactly as about a single transaction", async () => {
+		const { runtime, asked } = await sponsoredRuntime();
+		const transaction = {
+			to: TOKEN,
+			value: "0x0",
+			data: "0x095ea7b3",
+		} as const;
+		await runtime.checkSponsorship(transaction);
+		await runtime.checkSponsorship([transaction]);
+		expect(asked).toHaveLength(2);
+		expect(asked[1].callData).toBe(asked[0].callData);
+		expect(
+			decodeFunctionData({
+				abi: gianoSmartWalletAbi,
+				data: asked[0].callData,
+			}).functionName,
+		).toBe("execute");
+	});
+
+	it("answers one refusal for the whole batch", async () => {
+		const { runtime, asked } = await sponsoredRuntime({
+			error: {
+				code: -32002,
+				message: "contract not allowed",
+				data: { reason: "contract-not-allowed", ruleResults: [] },
+			},
+		});
+		await expect(
+			runtime.checkSponsorship([
+				{ to: TOKEN, data: "0x095ea7b3" },
+				{ to: ESCROW, data: "0xabcdef01" },
+			]),
+		).resolves.toMatchObject({
+			state: "refused",
+			reason: "contract-not-allowed",
+		});
+		expect(asked).toHaveLength(1);
 	});
 });
 

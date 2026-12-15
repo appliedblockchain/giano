@@ -140,7 +140,7 @@ describe("admin + well-known", () => {
 		expect(res.statusCode).toBe(401);
 	});
 
-	it("manages ROR origins and serves them on /.well-known/webauthn by Host", async () => {
+	it("manages Related Origins and serves them on /.well-known/webauthn by Host", async () => {
 		const created = await ctx.app.inject({
 			method: "POST",
 			url: "/v1/admin/ror-origins",
@@ -1181,11 +1181,36 @@ describe("userop relay", () => {
 			url: `/v1/userops/${userOperationHash}/receipt`,
 		});
 		expect(res.statusCode).toBe(200);
-		expect(res.json()).toEqual({ receipt: null });
+		// No receipt yet, and the chain the operation went to.
+		expect(res.json()).toEqual({ receipt: null, chainId: 31337 });
 		expect(ctx.bundlerCalls.at(-1)).toMatchObject({
 			method: "eth_getUserOperationReceipt",
 			params: [userOperationHash],
 		});
+	});
+
+	it("names the chain the logged op went to, not a served one, and never asks a bundler for it", async () => {
+		const tenantA = await ctx.db.query.tenants.findFirst({
+			where: eq(tenants.slug, TENANT_A.slug),
+		});
+		if (!tenantA) throw new Error("tenant A is missing");
+		const hash = `0x${"5c".repeat(32)}`;
+		// Logged on a chain this deployment does not serve (any more): another chain's op.
+		await ctx.db.insert(useropLog).values({
+			useropHash: hash,
+			chainId: 999,
+			sender: "0x000000000000000000000000000000000000beef",
+			tenantId: tenantA.id,
+			status: "submitted",
+		});
+		const before = ctx.bundlerCalls.length;
+		const res = await ctx.app.inject({
+			method: "GET",
+			url: `/v1/userops/${hash}/receipt`,
+		});
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toEqual({ receipt: null, chainId: 999 });
+		expect(ctx.bundlerCalls.length).toBe(before);
 	});
 
 	it("finds a relayed op's receipt whatever the hex casing of the hash", async () => {

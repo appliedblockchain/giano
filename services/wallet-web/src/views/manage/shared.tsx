@@ -68,9 +68,65 @@ export function ChainProgressList({ progress }: { progress: ChainProgress[] }) {
 					<span className="k">
 						{row.chainName} ({row.chainId})
 					</span>
-					<span className="v">{describe(row)}</span>
+					{/* Prose ("not deployed — skipped"), so wrapped between words, not monospace. */}
+					<span className="v plain">{describe(row)}</span>
 				</div>
 			))}
+		</div>
+	);
+}
+
+/**
+ * A claim code as both devices show it: uppercase, separators dropped, a hyphen after the fourth
+ * character ("3X8K-GVVG"). wallet-api strips separators, so the formatted code submits as is.
+ */
+export function formatClaimCode(code: string): string {
+	const bare = code.toUpperCase().replace(/[^0-9A-Z]/g, "");
+	return bare.length > 4 ? `${bare.slice(0, 4)}-${bare.slice(4)}` : bare;
+}
+
+/** "A", "A and B", "A, B and C". */
+function listNames(names: string[]): string {
+	if (names.length <= 1) return names.join("");
+	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Where a new owner can act after an addition: the networks the change confirmed on, and the
+ * networks it skipped because the wallet is not deployed there. An account deployed later starts
+ * with its original owners only, so the new owner cannot use the wallet there until the owners
+ * are brought up to date from a device that already can.
+ */
+export function AppliedChainsNote({
+	subject,
+	progress,
+}: {
+	/** Who was added, as the sentence's subject: "The other device", "The member". */
+	subject: string;
+	progress: ChainProgress[];
+}) {
+	const applied = progress
+		.filter((row) => row.state === "confirmed")
+		.map((row) => row.chainName);
+	const skipped = progress
+		.filter((row) => row.state === "skipped")
+		.map((row) => row.chainName);
+	if (applied.length === 0) return null;
+	return (
+		<div data-testid="manage-applied-chains-note">
+			<p>
+				{subject} can now sign in and use this wallet on{" "}
+				<b>{listNames(applied)}</b>.
+			</p>
+			{skipped.length > 0 ? (
+				<p data-testid="manage-skipped-chains-note">
+					It can't use the wallet on <b>{listNames(skipped)}</b> yet: the wallet
+					is not deployed there, so the change was skipped. Once the wallet is
+					deployed on {skipped.length === 1 ? "that network" : "one of them"},
+					open <b>Manage wallet</b> from a device that already works there and
+					bring the owners up to date.
+				</p>
+			) : null}
 		</div>
 	);
 }

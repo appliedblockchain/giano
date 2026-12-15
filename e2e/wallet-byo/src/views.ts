@@ -1,6 +1,8 @@
 import {
 	describePersonalMessage,
 	type PendingRequest,
+	type RefusalNotice,
+	type RequestCall,
 	type SponsorshipPreflight,
 	type SponsorshipRefusalReason,
 	type TransactionDescription,
@@ -67,49 +69,44 @@ function describeSignPayload(
 	};
 }
 
-function rawTransaction(params: unknown): string {
-	const tx = (Array.isArray(params) ? params[0] : params) as
-		| { to?: string; value?: string; data?: string }
-		| undefined;
+function rawCall(call: RequestCall | undefined): string {
 	return [
-		`to:    ${tx?.to ?? "(contract creation)"}`,
-		`value: ${tx?.value ?? "0x0"}`,
-		`data:  ${tx?.data ?? "0x"}`,
+		`to:    ${call?.to ?? "(contract creation)"}`,
+		`value: ${call?.value ?? "0x0"}`,
+		`data:  ${call?.data ?? "0x"}`,
 	].join("\n");
 }
 
 /**
- * The transaction, in the BYO UI's own words, from the kit's description (WK-30: the same
- * `describeTransaction` the stock wallet uses, rendered differently). The raw dump survives only
- * for the `unknown` case — raw data is what is left when nothing readable exists, not a default.
+ * One call, in the BYO UI's own words, from the kit's description (WK-30: the same description
+ * the stock wallet uses, rendered differently). The raw dump survives only for the `unknown`
+ * case — raw data is what is left when nothing readable exists, not a default.
+ *
+ * `suffix` is "" for a single transaction and "-<position>" for a call of a batch, so every
+ * call's intent sits under its own test id (`byo-tx-intent-1`, `byo-tx-intent-2`, …).
  */
-function transactionSummary(
-	pending: PendingRequest,
-	description: TransactionDescription | null,
+function callSummary(
+	call: RequestCall | undefined,
+	description: TransactionDescription,
+	suffix: string,
 ): HTMLElement[] {
-	if (description === null) {
-		return [
-			el(
-				"div",
-				{ className: "idle", dataset: { testid: "byo-tx-describing" } },
-				"Working out what this does…",
-			),
-		];
-	}
 	if (description.kind === "unknown") {
 		return [
 			el(
 				"div",
 				{
 					className: "notice",
-					dataset: { testid: "byo-tx-unknown", reason: description.reason },
+					dataset: {
+						testid: `byo-tx-unknown${suffix}`,
+						reason: description.reason,
+					},
 				},
 				"This wallet cannot work out what this call does. Raw request follows.",
 			),
 			el(
 				"pre",
-				{ className: "payload", dataset: { testid: "byo-tx-raw" } },
-				rawTransaction(pending.params),
+				{ className: "payload", dataset: { testid: `byo-tx-raw${suffix}` } },
+				rawCall(call),
 			),
 		];
 	}
@@ -118,7 +115,10 @@ function transactionSummary(
 			"div",
 			{
 				className: "intent",
-				dataset: { testid: "byo-tx-intent", source: description.source },
+				dataset: {
+					testid: `byo-tx-intent${suffix}`,
+					source: description.source,
+				},
 			},
 			description.intent,
 		),
@@ -136,11 +136,78 @@ function transactionSummary(
 		nodes.push(
 			el(
 				"div",
-				{ className: "notice", dataset: { testid: "byo-tx-generic" } },
+				{ className: "notice", dataset: { testid: `byo-tx-generic${suffix}` } },
 				"Read as a standard token action; the app has not described this contract.",
 			),
 		);
 	}
+	return nodes;
+}
+
+/**
+ * The request's calls: one for eth_sendTransaction, every call of a wallet_sendCalls batch. A
+ * batch is listed step by step, each call with its own summary, under one Confirm: the calls
+ * happen together or not at all. A call the kit cannot describe is named before the list, so
+ * the user knows the whole confirmation covers something unexplained.
+ */
+function transactionSummary(
+	pending: PendingRequest,
+	descriptions: TransactionDescription[] | null,
+): HTMLElement[] {
+	if (descriptions === null) {
+		return [
+			el(
+				"div",
+				{ className: "idle", dataset: { testid: "byo-tx-describing" } },
+				"Working out what this does…",
+			),
+		];
+	}
+	const calls = pending.calls ?? [];
+	if (descriptions.length <= 1) {
+		const [description] = descriptions;
+		return description ? callSummary(calls[0], description, "") : [];
+	}
+
+	const unknown = descriptions.flatMap((description, index) =>
+		description.kind === "unknown" ? [index + 1] : [],
+	);
+	const nodes: HTMLElement[] = [
+		el(
+			"div",
+			{
+				className: "idle",
+				dataset: { testid: "byo-tx-count", count: String(descriptions.length) },
+			},
+			`${descriptions.length} steps, done together or not at all:`,
+		),
+	];
+	if (unknown.length > 0) {
+		nodes.push(
+			el(
+				"div",
+				{
+					className: "notice",
+					dataset: { testid: "byo-batch-unknown", calls: unknown.join(",") },
+				},
+				`This wallet cannot work out what step ${unknown.join(", ")} does. Confirming confirms every step.`,
+			),
+		);
+	}
+	descriptions.forEach((description, index) => {
+		const position = index + 1;
+		nodes.push(
+			el(
+				"div",
+				{
+					className: "field",
+					dataset: { testid: `byo-tx-call-${position}` },
+				},
+				el("div", { className: "idle" }, `Step ${position}`),
+				...callSummary(calls[index], description, `-${position}`),
+			),
+		);
+	});
 	return nodes;
 }
 
@@ -186,12 +253,16 @@ const NEXT_STEP: Record<SponsorshipRefusalReason, string> = {
  */
 function sponsorshipNotice(
 	preflight: SponsorshipPreflight,
+	/** A batch is sponsored whole or not at all, so one notice covers every step. */
+	batch: boolean,
 ): HTMLElement | null {
 	if (preflight.state === "sponsored") {
 		return el(
 			"div",
 			{ className: "idle", dataset: { testid: "byo-sponsorship-covered" } },
-			"Fees for this transaction are covered by the app.",
+			batch
+				? "Fees for all of these steps are covered by the app."
+				: "Fees for this transaction are covered by the app.",
 		);
 	}
 	if (preflight.state === "not-applicable") return null;
@@ -207,7 +278,9 @@ function sponsorshipNotice(
 			dataset: { testid: "byo-sponsorship-refusal", reason },
 		},
 		preflight.state === "refused"
-			? `This app will not cover the fee for this transaction (${preflight.reason}).`
+			? batch
+				? `This app will not cover the fee for these steps together (${preflight.reason}).`
+				: `This app will not cover the fee for this transaction (${preflight.reason}).`
 			: "Fee coverage is temporarily unavailable — try again shortly.",
 		el(
 			"p",
@@ -229,7 +302,8 @@ export function render(
 	pending: PendingRequest | null,
 	busy: boolean,
 	preflight: SponsorshipPreflight | null = { state: "not-applicable" },
-	description: TransactionDescription | null = null,
+	/** One description per call of a transaction request; null until they have all settled. */
+	descriptions: TransactionDescription[] | null = null,
 ): void {
 	root.replaceChildren();
 
@@ -262,7 +336,35 @@ export function render(
 			}),
 		);
 
+	// Not a request for consent: the wallet already refused what the user approved, and says why
+	// before the app hears of it. Without this branch it would fall through to the signature screen.
+	if (pending.kind === "refusal") {
+		const notice = pending.params as RefusalNotice;
+		root.append(
+			el("h2", { dataset: { testid: "byo-refusal" } }, "Could not connect"),
+			originBadge(pending.dappOrigin),
+			chainBadge(pending.chainName),
+			el(
+				"div",
+				{ className: "notice", dataset: { reason: notice.reason } },
+				`This passkey is not an owner of the wallet on ${pending.chainName}, so it cannot use it there. ` +
+					"Connect with a passkey that owns the wallet on this network, or add this one from a device that does.",
+			),
+			el(
+				"div",
+				{ className: "row" },
+				el("button", {
+					textContent: "Close",
+					dataset: { testid: "byo-refusal-close" },
+					onclick: () => pending.approve(),
+				}),
+			),
+		);
+		return;
+	}
+
 	if (pending.kind === "connect") {
+		const offer = pending.connect?.primary;
 		root.append(
 			el("h2", {}, "Connection request"),
 			originBadge(pending.dappOrigin),
@@ -270,9 +372,11 @@ export function render(
 			el(
 				"div",
 				{ className: "idle" },
-				pending.connect?.primary === "held-passkey"
-					? "Unlock your BYO wallet with a passkey this device holds."
-					: "Unlock your BYO wallet (or create one) with a passkey.",
+				offer === "session"
+					? "Continue with the BYO wallet this device is signed in to."
+					: offer === "held-passkey"
+						? "Unlock your BYO wallet with a passkey this device holds."
+						: "Unlock your BYO wallet (or create one) with a passkey.",
 			),
 			buttons("Unlock with passkey", "byo-connect"),
 			// The kit offers the other choice; a tenant's own UI words it as it likes.
@@ -280,9 +384,11 @@ export function render(
 				? el("button", {
 						className: "secondary",
 						textContent:
-							pending.connect?.primary === "held-passkey"
-								? "Start a new wallet instead"
-								: "I already have a passkey",
+							offer === "session"
+								? "Use another passkey (signs out of this wallet)"
+								: offer === "held-passkey"
+									? "Start a new wallet instead"
+									: "I already have a passkey",
 						dataset: { testid: "byo-connect-alternative" },
 						onclick: () => pending.approveAlternative?.(),
 					})
@@ -296,12 +402,12 @@ export function render(
 			el("h2", { dataset: { testid: "byo-tx" } }, "Confirm transaction"),
 			originBadge(pending.dappOrigin),
 			chainBadge(pending.chainName),
-			...transactionSummary(pending, description),
+			...transactionSummary(pending, descriptions),
 		);
 
 		// Nothing is approvable until the user has been shown what this is (or told that the wallet
-		// cannot say) AND the pre-flight has answered.
-		if (preflight === null || description === null) {
+		// cannot say), for every call, AND the pre-flight has answered for the whole request.
+		if (preflight === null || descriptions === null) {
 			if (preflight === null)
 				root.append(
 					el(
@@ -327,7 +433,7 @@ export function render(
 			return;
 		}
 
-		const notice = sponsorshipNotice(preflight);
+		const notice = sponsorshipNotice(preflight, descriptions.length > 1);
 		if (notice) root.append(notice);
 
 		if (preflight.state === "refused" || preflight.state === "unavailable") {

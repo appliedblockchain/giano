@@ -67,7 +67,7 @@ The same addresses on both chains (CREATE3, testnet canonical deployer). Records
 | D5 | Tenants and what they sponsor | Both `dev` tenants; a test ERC-20 deployed with `deploy:cli test-token` (#303) and allow-listed |
 | D6 | RPCs | Keyed endpoints (they serve `eth_getLogs` over up to 10,000 blocks, so the bundler needs no override) |
 | D7 | Testnet ETH | Funded from accounts that belong to the project only |
-| D8 | Custody of the testnet canonical deployer key | Its own 1Password item, for the developers who deploy and the tech lead (#296); the vault's membership is still to confirm |
+| D8 | Custody of the testnet Canonical Deployer | Its own 1Password item, for the developers who deploy and the tech lead (#296); the vault's membership is still to confirm |
 | D9 | Fix the six deploy-tooling review follow-ups (G42) before the first live deploy? | Yes, all six, in #298 |
 | N4 | wallet-api and an RPC that caps `eth_getLogs` at 200 blocks | Reduce the watcher's span to 200 now (#294); optimise later |
 

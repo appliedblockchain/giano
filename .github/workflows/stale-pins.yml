@@ -2,7 +2,7 @@ name: Stale pins
 
 # openspec: dependency-freshness. Replaces Dependabot version updates; ported from the toolbox's
 # weekly freshness run. Every Monday, scripts/check-stale-pins.mjs compares each pin (exact npm
-# versions in both workspaces, SHA-pinned actions, Node, pnpm, Foundry and the CI tools pinned
+# versions in every workspace, SHA-pinned actions, Node, pnpm, Foundry and the CI tools pinned
 # outside npm) with its newest stable release that is at least 7 days old (ABIP-6). The report keeps
 # one open issue labelled `stale-pins` up to date, and closes it once every pin is current or held
 # by a row in docs/version-deferrals.md. Upgrades are made by hand, one PR each (AGENTS.md). It is

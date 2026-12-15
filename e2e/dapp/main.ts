@@ -3,7 +3,15 @@ import {
 	TransportRpcError,
 	UnsupportedChainError,
 } from "@appliedblockchain/giano-connector";
-import { defineChain, http } from "viem";
+import {
+	type Address,
+	createWalletClient,
+	custom,
+	defineChain,
+	type Hex,
+	http,
+} from "viem";
+import { sendCalls, waitForCallsStatus } from "viem/actions";
 
 const chain = defineChain({
 	id: Number(process.env.CHAIN_ID),
@@ -228,6 +236,185 @@ byId("send-unlisted").addEventListener("click", async () => {
 				? `rpc:${error.code}`
 				: (error as Error).message,
 		);
+	}
+});
+
+// ── EIP-5792 batches (wallet_sendCalls) ──────────────────────────────────────
+
+/** A contract no tenant allow-lists, and that no mapping describes. */
+const UNLISTED_CONTRACT = "0x000000000000000000000000000000000000dEaD";
+const DEMO_TOKEN = process.env.TEST_ERC20_ADDRESS as Address;
+
+const word = (value: string) => value.replace(/^0x/, "").padStart(64, "0");
+/** `approve(address,uint256)` and `transfer(address,uint256)`, both for 0 tokens. */
+const approveData = (spender: string): Hex =>
+	`0x095ea7b3${word(spender)}${word("0")}`;
+const transferData = (to: string): Hex => `0xa9059cbb${word(to)}${word("0")}`;
+
+type BatchCall = { to: string; value?: Hex; data?: Hex };
+type CallsStatus = {
+	id: string;
+	status: number;
+	atomic: boolean;
+	receipts: { status: string; transactionHash: string; logs: unknown[] }[];
+};
+
+/**
+ * Writes an outcome to the page and to the console. The page is what a test reads. The console
+ * is what is left when someone looks at a failure afterwards.
+ */
+function report(label: string, value: unknown, failed = false) {
+	log(label, value);
+	(failed ? console.error : console.info)(`[giano-e2e-dapp] ${label}`, value);
+}
+
+function reportBatchError(label: string, error: unknown) {
+	report(
+		`${label}:error`,
+		error instanceof TransportRpcError
+			? `rpc:${error.code} ${error.message}`
+			: (error as Error).message,
+		true,
+	);
+}
+
+/** The status of a batch, asked once a second until it is final. It never asks the chain. */
+async function waitForBatch(
+	id: string,
+	timeoutMs = 60_000,
+): Promise<CallsStatus> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const status = await provider.request<CallsStatus>({
+			method: "wallet_getCallsStatus",
+			params: [id],
+		});
+		if (status.status !== 100) return status;
+		if (Date.now() > deadline)
+			throw new Error(`batch ${id} still has no receipt after ${timeoutMs} ms`);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+	}
+}
+
+/**
+ * Sends the calls as one `wallet_sendCalls` batch, then shows its status from
+ * `wallet_getCallsStatus`: the id, the status code, and the one receipt of the user operation.
+ */
+async function sendBatch(
+	label: string,
+	calls: (account: string) => BatchCall[],
+) {
+	try {
+		const [account] = await provider.request<string[]>({
+			method: "eth_accounts",
+		});
+		const { id } = await provider.request<{ id: string }>({
+			method: "wallet_sendCalls",
+			params: [
+				{
+					version: "2.0.0",
+					chainId: `0x${chain.id.toString(16)}`,
+					from: account,
+					atomicRequired: true,
+					calls: calls(account),
+				},
+			],
+		});
+		report(`${label}:id`, id);
+		const status = await waitForBatch(id);
+		report(`${label}:status`, status.status, status.status !== 200);
+		report(`${label}:result`, {
+			id,
+			status: status.status,
+			atomic: status.atomic,
+			receipts: status.receipts.length,
+			receiptStatus: status.receipts[0]?.status ?? null,
+			transactionHash: status.receipts[0]?.transactionHash ?? null,
+			logs: status.receipts[0]?.logs.length ?? 0,
+		});
+	} catch (error) {
+		reportBatchError(label, error);
+	}
+}
+
+/**
+ * Two calls every tenant sponsors and describes: let a spender spend 0 demo tokens, then send 0
+ * demo tokens to self. The calls have to be valid, not meaningful.
+ */
+byId("send-batch").addEventListener("click", () =>
+	sendBatch("batch", (account) => [
+		{ to: DEMO_TOKEN, value: "0x0", data: approveData(UNLISTED_CONTRACT) },
+		{ to: DEMO_TOKEN, value: "0x0", data: transferData(account) },
+	]),
+);
+
+/** A batch of one call: the wallet must show it as it shows a single transaction. */
+byId("send-batch-single").addEventListener("click", () =>
+	sendBatch("batch-single", (account) => [
+		{ to: DEMO_TOKEN, value: "0x0", data: transferData(account) },
+	]),
+);
+
+/**
+ * The second call targets a contract no rule allows, with calldata nothing can describe. The
+ * batch is one user operation, so the whole batch is refused sponsorship.
+ */
+byId("send-batch-unlisted").addEventListener("click", () =>
+	sendBatch("batch-unlisted", (account) => [
+		{ to: DEMO_TOKEN, value: "0x0", data: transferData(account) },
+		{ to: UNLISTED_CONTRACT, value: "0x0", data: "0xa9059cbb" },
+	]),
+);
+
+/**
+ * The second call targets the wallet itself with calldata. Such a call can change the wallet's
+ * owners, so the wallet refuses the batch (4100) before it shows any consent screen.
+ */
+byId("send-batch-self-call").addEventListener("click", () =>
+	sendBatch("batch-self-call", (account) => [
+		{ to: DEMO_TOKEN, value: "0x0", data: transferData(account) },
+		// removeOwnerAtIndex(uint256,bytes)'s selector: what a hostile application would hide here.
+		{ to: account, value: "0x0", data: "0x89625b57" },
+	]),
+);
+
+/**
+ * The same two-call batch through viem's own EIP-5792 actions, unchanged: `sendCalls` and
+ * `waitForCallsStatus` over the provider, as an application that uses viem or wagmi would.
+ */
+byId("send-batch-viem").addEventListener("click", async () => {
+	try {
+		const [account] = await provider.request<Address[]>({
+			method: "eth_accounts",
+		});
+		const client = createWalletClient({
+			account,
+			chain,
+			transport: custom(provider),
+		});
+		const { id } = await sendCalls(client, {
+			calls: [
+				{ to: DEMO_TOKEN, data: approveData(UNLISTED_CONTRACT) },
+				{ to: DEMO_TOKEN, data: transferData(account) },
+			],
+		});
+		report("viem:id", id);
+		const result = await waitForCallsStatus(client, {
+			id,
+			pollingInterval: 1_000,
+			timeout: 60_000,
+		});
+		report("viem:status", result.status, result.status !== "success");
+		report("viem:result", {
+			id,
+			status: result.status,
+			statusCode: result.statusCode,
+			atomic: result.atomic,
+			receipts: result.receipts?.length ?? 0,
+			receiptStatus: result.receipts?.[0]?.status ?? null,
+		});
+	} catch (error) {
+		reportBatchError("viem", error);
 	}
 });
 

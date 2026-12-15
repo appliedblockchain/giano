@@ -7,7 +7,7 @@
  * every role in {@link TIMELOCKED_ROLES}; every other role stays on an operational key so its
  * functions take effect immediately. specs/PAYMASTER-REQUIREMENTS.md §G9 records the decisions.
  *
- * The deploy CLI, giano-doctor, the giano-paymaster CLI and the operator console all read this
+ * The deploy CLI, giano-doctor, the giano-paymaster CLI and paymaster-admin all read this
  * module, so the policy lives in one place.
  */
 import {

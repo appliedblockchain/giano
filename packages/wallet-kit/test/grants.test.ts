@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createConnectionGrants } from "../src/grants";
+import { createConnectionGrants, USER_ID_KEY } from "../src/grants";
 
 const KEY = "giano:connection-grant:https://app.test";
 
@@ -66,7 +66,45 @@ describe("connection grants (WK-34)", () => {
 		};
 		createConnectionGrants(spy).grant("https://app.test");
 		createConnectionGrants(spy).revoke("https://app.test");
-		expect(calls).toEqual([`set ${KEY}`, `remove ${KEY}`]);
+		// Reading which wallet is in use is not a read of the grant: the grant key is only written.
+		expect(calls.filter((call) => call.endsWith(KEY))).toEqual([
+			`set ${KEY}`,
+			`remove ${KEY}`,
+		]);
+	});
+
+	it("ties a grant to the wallet in use: another wallet signing in ends it, the first one back restores it", () => {
+		const storage = memoryStorage({ [USER_ID_KEY]: "wallet-a" });
+		const grants = createConnectionGrants(storage);
+		grants.grant("https://app.test");
+		expect(grants.has("https://app.test")).toBe(true);
+
+		// "Use another passkey" signed in to wallet B.
+		storage.setItem(USER_ID_KEY, "wallet-b");
+		expect(grants.has("https://app.test")).toBe(false);
+		expect(createConnectionGrants(storage).has("https://app.test")).toBe(false);
+
+		storage.setItem(USER_ID_KEY, "wallet-a");
+		expect(grants.has("https://app.test")).toBe(true);
+	});
+
+	it("does not honour a grant saved before grants named a wallet", () => {
+		const grants = createConnectionGrants(
+			memoryStorage({
+				[KEY]: "2026-12-01T10:00:00.000Z",
+				[USER_ID_KEY]: "wallet-a",
+			}),
+		);
+		expect(grants.has("https://app.test")).toBe(false);
+	});
+
+	it("ties a grant to the wallet in use without storage too", () => {
+		let user = "wallet-a";
+		const grants = createConnectionGrants(null, () => user);
+		grants.grant("https://app.test");
+		expect(grants.has("https://app.test")).toBe(true);
+		user = "wallet-b";
+		expect(grants.has("https://app.test")).toBe(false);
 	});
 
 	it("treats unreadable storage as no grant", () => {

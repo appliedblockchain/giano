@@ -16,7 +16,8 @@ publishing, and with nothing to version it fails with "No commits between main a
 changeset-release/main". Put release notes for the apps in the PR description. Use a changeset only
 for the publishable packages.
 
-The example app (`services/custom-example`) is not in `ignore` because it is not in this workspace:
-it is its own pnpm workspace, so changesets cannot see it. Every `ignore` and `fixed` entry must name
+The example app (`services/custom-example`) and the Silent Data gateway (`services/silent-data-gateway`)
+are not in `ignore` because they are not in this workspace: each is its own pnpm workspace, so
+changesets cannot see them. Every `ignore` and `fixed` entry must name
 a workspace package, or config validation fails and `changeset publish` aborts. CI checks this on
 every pull request.

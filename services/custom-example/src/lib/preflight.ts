@@ -30,6 +30,8 @@ export type PreflightResult = {
 	/** The wallet origin fetch failed: receipts will not be readable from this origin. */
 	receiptsAtRisk: boolean;
 	walletApiVersion?: string;
+	/** The chains wallet-api reports it serves (GET /v1/version), when the wallet origin answered. */
+	servedChainIds?: number[];
 };
 
 export type VersionResponse = {
@@ -49,6 +51,7 @@ async function checkWalletOrigin(
 ): Promise<{
 	checks: PreflightCheck[];
 	apiVersion?: string;
+	servedChainIds?: number[];
 	corsFailed: boolean;
 }> {
 	const url = `${new URL(walletUrl).origin}${walletApiPath}/v1/version`;
@@ -99,7 +102,12 @@ async function checkWalletOrigin(
 						detail: `connector ${connectorVersion} · wallet-api ${body.version}`,
 					},
 		);
-		return { checks, apiVersion: body.version, corsFailed: false };
+		return {
+			checks,
+			apiVersion: body.version,
+			servedChainIds: body.chains.map((chain) => chain.chainId),
+			corsFailed: false,
+		};
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return {
@@ -310,6 +318,7 @@ export async function runPreflight(
 		),
 		receiptsAtRisk: wallet.corsFailed,
 		walletApiVersion: wallet.apiVersion,
+		servedChainIds: wallet.servedChainIds,
 	};
 }
 

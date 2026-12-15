@@ -2,9 +2,11 @@ import { ulid } from "ulid";
 import { TransportRpcError } from "./errors";
 import {
 	type HandshakeNackReason,
+	PENDING_ERROR_EVENT,
 	PROTOCOL_VERSION,
 	parseTransportMessage,
 	RPC_ERRORS,
+	type RpcError,
 	type TransportMessage,
 } from "./protocol";
 
@@ -18,6 +20,12 @@ export type RequestContext = {
 	 * no path by which a request reaches a different chain's runtime.
 	 */
 	chainId: number;
+	/**
+	 * Set on a request context only. Tells the dApp the error this request will end with, before the
+	 * wallet shows a screen about it: if the popup is closed meanwhile, the dApp settles the request
+	 * with this error rather than a transport error. Has no effect once the response is sent.
+	 */
+	announceError?: (error: RpcError) => void;
 };
 
 export type RequestHandler = (
@@ -268,6 +276,8 @@ export class TransportHost {
 						dappOrigin: this.pinnedOrigin,
 						sdkVersion: this.sdkVersion,
 						chainId: this.sessionChainId,
+						announceError: (error) =>
+							this.sendEvent(PENDING_ERROR_EVENT, { id: message.id, error }),
 					},
 				);
 				this.post({

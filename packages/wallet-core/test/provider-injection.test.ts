@@ -940,6 +940,35 @@ describe("createWalletApiInjection with several credentials per user", () => {
 		expect(info.address).toBe(WALLET);
 	});
 
+	it("with a session, lets the authenticator choose when the user asks for another passkey (QA-1 bug 6)", async () => {
+		const { fetchImpl, requests } = walletApi({
+			"/v1/webauthn/options": options([DEVICE_A]),
+			"/v1/me": {
+				body: {
+					externalUserId: "u",
+					walletAddress: WALLET,
+					credentialId: DEVICE_B,
+				},
+			},
+		});
+		const injection = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			sessionToken: "tok-b",
+			fetch: fetchImpl as never,
+		});
+
+		const info = await injection.getCredentialInfo({
+			connectChoice: "other-passkey",
+		});
+
+		expect(info.credentialId).toBe("user-pick");
+		expect(info.address).toBeUndefined();
+		expect(
+			requests.find((request) => request.path === "/v1/webauthn/options")?.body,
+		).toMatchObject({ discoverable: true });
+	});
+
 	it("uses the session's credential and wallet even when the options list does not name it", async () => {
 		// The list is fetched for this device's external user id, which can differ from the
 		// session's user. The session still decides: the list's one id would derive another account.

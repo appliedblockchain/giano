@@ -17,6 +17,10 @@ The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-conf
 - **WHEN** the request to `/v1/tenant-config` fails or times out
 - **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano Wallet" as brand name, and logs a warning
 
+#### Scenario: Another wallet built on the kit
+- **WHEN** a wallet calls `loadWalletConfig`
+- **THEN** the kit reads the tenant's settings from `${walletApiUrl}/v1/tenant-config`; a wallet that builds its `WalletConfig` in code makes no request
+
 #### Scenario: An old config file
 - **WHEN** `/config.json` still sets `allowedDappOrigins`, `rpId` or `branding`
 - **THEN** the wallet ignores them

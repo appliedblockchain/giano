@@ -56,7 +56,7 @@ const addresses = tenantsOverride
 /**
  * The allowlist: the demo ERC-20, the private test token, then SPONSOR_ALLOWLIST, each contract
  * once, every function. The private test token (`privateTestErc20`) comes only from
- * addresses.json: every local chain carries it at the same address, and the demo's private token
+ * addresses.json: every devnet chain carries it at the same address, and the demo's private token
  * section on Devnet SD (31339) mints and transfers it. The list is the same on every chain, so the
  * entry is on Devnet A and B too, where it is harmless. A SPONSOR_TENANTS stack has no
  * addresses.json and names its contracts in SPONSOR_ALLOWLIST.

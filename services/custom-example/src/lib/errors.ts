@@ -36,9 +36,17 @@ export const RPC_CODE_LABEL: Record<number, string> = {
 	4902: "chain not served by this wallet",
 };
 
+/**
+ * The `data.reason` of the 4100 a wallet answers a connect with when the passkey is not an owner of
+ * the wallet on the chain being connected (QA-1 bug 5). NOT_AN_OWNER_REASON in
+ * @appliedblockchain/giano-wallet-transport from the release after 8.0.0; spelled out here because
+ * this demo installs the published connector.
+ */
+export const NOT_AN_OWNER_REASON = "not-an-owner-on-chain";
+
 export function describeError(
 	error: unknown,
-	context?: { sponsoredSend?: boolean; method?: string },
+	context?: { sponsoredSend?: boolean; method?: string; chainName?: string },
 ): ErrorRecord {
 	if (error instanceof UnsupportedChainError) {
 		return {
@@ -103,15 +111,24 @@ export function describeError(
 				record.meaning =
 					"Member invites are off for this tenant (or this wallet has no wallet origin to put in a link), so the wallet refused before showing any screen.";
 				record.action =
-					"A Giano platform admin turns member invites on for the tenant in the paymaster console (Tenants, Edit, Member invites).";
+					"A Giano Platform Admin turns member invites on for the tenant in paymaster-admin (Tenants, Edit, Member invites).";
 			} else {
 				record.meaning =
 					"Expected. Giano binds one chain per provider instance; a switch or add is refused with 4200.";
 			}
 		}
-		if (error.code === -32602 && context?.method === "giano_inviteMember") {
+		const dataReason = (error.data as { reason?: unknown } | undefined)?.reason;
+		if (error.code === 4100 && dataReason === NOT_AN_OWNER_REASON) {
+			const chain = context?.chainName ?? "this chain";
+			record.reason = NOT_AN_OWNER_REASON;
+			record.meaning = `This passkey is not an owner of the wallet on ${chain} yet. A passkey added from another device becomes an owner only on the chains where the wallet was already deployed when it was added.`;
+			record.action = `Use this passkey on a chain where it is an owner, or connect on ${chain} with the device that created the wallet and add this passkey there from Manage wallet once the wallet is deployed on ${chain}.`;
+		}
+		if (error.code === -32602) {
 			record.meaning =
-				"Invalid params: for giano_inviteMember, the label must be 1 to 120 characters of text, with no control or formatting characters.";
+				context?.method === "giano_inviteMember"
+					? "Invalid params: for giano_inviteMember, the label must be 1 to 120 characters of text, with no control or formatting characters."
+					: "Invalid params: the wallet refused the request as malformed, before opening any screen (for example a `to` that is not a 20-byte address, or `data` that is not hex).";
 		}
 		if (error.code === 4900) {
 			record.meaning =

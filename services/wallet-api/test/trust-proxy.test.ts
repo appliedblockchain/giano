@@ -8,7 +8,7 @@ import {
 } from "./setup.js";
 
 /**
- * The ceremony rate limit is keyed on tenant + request.ip. Behind the ALB or the wallet UI's nginx,
+ * The ceremony rate limit is keyed on tenant + request.ip. Behind the ALB or wallet-web's nginx,
  * request.ip is the client only when TRUST_PROXY names those proxies; otherwise every user shares
  * the proxy's address and one client can exhaust the limit for the whole tenant.
  */
@@ -134,5 +134,31 @@ describe("per-IP rate limits behind a trusted proxy", () => {
 			codes.push(await options("203.0.113.9", `192.0.2.${i + 10}`));
 		}
 		expect(codes).toEqual([200, 200, 429]);
+	});
+
+	// The new device polls /claim for the other device's decision; the approving device is often on
+	// the same IP. The poll has its own bucket, so it cannot 429 the other ceremony routes.
+	it("keeps the claim poll's budget apart from the other ceremony routes", async () => {
+		const claim = () =>
+			ctx.app
+				.inject({
+					method: "POST",
+					url: "/v1/wallet/pending-additions/claim",
+					remoteAddress: PROXY,
+					headers: {
+						origin: TENANT_A.walletOrigin,
+						"x-forwarded-for": "198.51.100.40",
+					},
+					payload: { claimCode: "NOSUCHCD" },
+				})
+				.then((res) => res.statusCode);
+
+		const polls = [];
+		for (let i = 0; i <= LIMIT; i++) polls.push(await claim());
+		expect(polls[LIMIT]).toBe(429);
+		expect(polls.slice(0, LIMIT)).not.toContain(429);
+
+		// Same tenant and client: another ceremony route still answers.
+		expect(await options(PROXY, "198.51.100.40")).toBe(200);
 	});
 });

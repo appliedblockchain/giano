@@ -12,6 +12,13 @@
          the two halves of a sponsorship allowlist test. -->
     <button type="button" id="send-erc20">Transfer demo ERC-20</button>
     <button type="button" id="send-unlisted">Call an unlisted contract</button>
+    <!-- EIP-5792 batches (wallet_sendCalls): several calls, one review, one passkey prompt, one
+         user operation. Each outcome is written to the output and to the console. -->
+    <button type="button" id="send-batch">Batch: approve + transfer demo ERC-20</button>
+    <button type="button" id="send-batch-single">Batch of one call</button>
+    <button type="button" id="send-batch-unlisted">Batch with an unlisted contract</button>
+    <button type="button" id="send-batch-self-call">Batch with a call to the wallet itself</button>
+    <button type="button" id="send-batch-viem">Batch through viem (sendCalls + waitForCallsStatus)</button>
     <button type="button" id="sign">Sign message</button>
     <button type="button" id="sign-typed">Sign typed data</button>
     <!-- Opens the wallet-management interface (WM-63): the SDK function is the dApp's ONE

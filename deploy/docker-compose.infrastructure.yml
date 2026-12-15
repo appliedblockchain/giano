@@ -2,7 +2,7 @@
 # Giano — the whole platform, running locally.
 #
 # Everything a deployment has, on one machine, with nothing to fill in: two tenants, both
-# demo dApps, both wallet UIs, the multi-tenant API, the paymaster console, three chains and one
+# demo dApps, both Wallet Origin apps, the multi-tenant API, paymaster-admin, three chains and one
 # bundler for all of them. No .env file, no keys to source, no accounts to fund.
 #
 #   docker compose -f deploy/docker-compose.infrastructure.yml up --build --wait
@@ -50,7 +50,7 @@
 #   http://byo.giano.localhost             tenant `byo`'s dApp          → custom-example-byo
 #   http://wallet.byo.giano.localhost      its wallet origin, its RP ID → wallet-byo
 #   http://api.giano.localhost             wallet-api
-#   http://paymaster.giano.localhost       the paymaster console
+#   http://paymaster.giano.localhost       paymaster-admin
 #   http://wallet.giano.localhost          the shared UI serving host — never a relying party
 #   http://rpc.giano.localhost  /  rpc-b   the two plain anvil chains (31337, 31338)
 #   http://rpc-sd.giano.localhost          Devnet SD (31339): Silent Data's gateway → anvil-sd
@@ -71,7 +71,7 @@
 #
 # ── The two tenants, and why they are the two shapes ──────────────────────────────────────
 #
-# `stock` takes Giano's wallet UI and points a hostname at it. `byo` serves a wallet SPA it
+# `stock` takes the Stock Wallet and points a hostname at it. `byo` serves a wallet SPA it
 # wrote itself (e2e/wallet-byo — the reference a real BYO tenant copies). They are
 # INDISTINGUISHABLE to wallet-api, which has no notion of who wrote the SPA behind a wallet
 # origin, and a stack with only one of them cannot show that.
@@ -633,7 +633,7 @@ services:
       # The OTHER tenant's wallet origin, which does not allow-list this dApp: the failure lab's
       # "disallowed origin" control expects HandshakeRefusedError origin-not-allowed from it.
       GIANO_OTHER_WALLET_URL: http://wallet.byo.giano.localhost
-      GIANO_APP_LABEL: tenant stock — the stock wallet UI
+      GIANO_APP_LABEL: tenant stock — the Stock Wallet
 
   custom-example-byo:
     build:
@@ -653,7 +653,7 @@ services:
       # The values that differ. Everything else is identical to custom-example above.
       GIANO_WALLET_URL: http://wallet.byo.giano.localhost
       GIANO_OTHER_WALLET_URL: http://wallet.stock.giano.localhost
-      GIANO_APP_LABEL: tenant byo — a tenant-built wallet UI
+      GIANO_APP_LABEL: tenant byo — a BYO Wallet
 
   # ════════════════════════════════════════════════════════════════════════════════════════
   # paymaster-admin — the operator's view of the same paymaster the wallets sponsor through.

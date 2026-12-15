@@ -71,7 +71,7 @@ to the contracts the tenant's dApp calls: the wallet-api sponsors nothing, walle
 for a tenant with an empty allowlist, and `contracts:sponsorship` refuses to install one. Wallet
 management and self-calls then follow platform policy. Missing policies refuse sponsorship.
 
-Wallet UI: http://wallet.localhost:8081. Bundler: http://localhost:4337. The API is available through
+Stock Wallet (wallet-web): http://wallet.localhost:8081. Bundler: http://localhost:4337. The API is available through
 the wallet's `/api` proxy. Start the sample dApp using the matching `CHAIN_ID` and RPC URL rather
 than its anvil defaults, create a passkey account, and send a sponsored transaction. Verify its
 receipt in the selected chain's explorer. Run the readiness checks described in the main runbook.

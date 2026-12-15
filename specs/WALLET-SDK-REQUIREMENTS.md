@@ -1,4 +1,4 @@
-# Giano wallet SDK — requirements
+# Giano wallet-kit — requirements
 
 A Giano **wallet origin** — the trusted popup that runs every passkey ceremony, holds the
 wallet-api session, gates consent, and now serves wallet management — is not a screen. It is a
@@ -8,7 +8,7 @@ Giano's stock wallet (`services/wallet-web`, React) and once, re-written by hand
 bring-your-own-UI reference (`e2e/wallet-byo`, vanilla TypeScript). A tenant building its own wallet
 UI has no third option but to write it a third time.
 
-This document specifies a single **wallet SDK** — a framework-agnostic package that packages that
+This document specifies **wallet-kit** — a single framework-agnostic package that packages that
 orchestration once, so that Giano's own wallet and a tenant's wallet are the *same logic behind
 different pixels*. It is a requirements document, not an implementation plan.
 
@@ -134,8 +134,8 @@ Giano's wallet and a tenant's wallet become the same logic behind different pixe
 Deferred, with reasoning in [§6](#6-accepted-limitations-and-roadmap):
 
 - **Any rendering.** No components, no DOM, no CSS ship in the kit ([D1](#d1--the-kit-is-headless-logic-only-no-views)).
-- **A hosted or drop-in wallet UI.** The kit is not a wallet you deploy; it is what you build one
-  with. A reference UI is the stock wallet-web, which is not a kit deliverable.
+- **A hosted or drop-in Wallet Origin app.** The kit is not a wallet you deploy; it is what you build one
+  with. A reference UI is the Stock Wallet, wallet-web, which is not a kit deliverable.
 - **Non-EVM chain families**, which the provider does not yet serve.
 - **Any change to the transport protocol or the wallet-api surface.** The kit is a client of both as
   they stand.
@@ -187,11 +187,11 @@ exactly as a tenant would. It adds no import a tenant lacks and reaches into no 
 *Consequence:* the kit is itself evidence the primitives are sufficient — it is a worked example
 that happens to be shippable.
 
-### D4 — Every Giano-built wallet UI uses the kit
+### D4 — Every Giano-built Wallet Origin app uses the kit
 
-There is no wallet UI Giano ships that is deliberately kept off the kit. The stock wallet
-(`services/wallet-web`) and the bring-your-own-UI reference (`e2e/wallet-byo`) both build on it, and
-any future Giano-built wallet UI does too. The kit is not a stock-only convenience with the
+There is no Wallet Origin app Giano ships that is deliberately kept off the kit. The Stock Wallet
+(`services/wallet-web`) and the reference BYO Wallet (`e2e/wallet-byo`) both build on it, and
+any future Giano-built Wallet Origin app does too. The kit is not a stock-only convenience with the
 reference re-implementing around it — it is the one way a Giano wallet origin is built, which is the
 whole point: Giano's wallet and a tenant's wallet are the same logic behind different pixels.
 
@@ -218,7 +218,7 @@ needed: the wallet-api's own integration suite drives those endpoints directly, 
 them end-to-end through both wallet UIs.
 
 *Consequence:* WM-61's "the raw API is sufficient" property is carried by the wallet-api integration
-tests (which call the endpoints directly, WK-29) rather than by a bespoke second wallet UI.
+tests (which call the endpoints directly, WK-29) rather than by a bespoke second Wallet Origin app.
 
 ### D6 — The invariants are encoded once, where they cannot be skipped
 
@@ -362,7 +362,7 @@ TypeScript/DOM, proven by the BYO reference consuming it (WK-31).
 the core's subscriptions as hooks and adding no capability the core lacks (D2).
 
 **WK-24** — The kit MUST ship types and MUST NOT export internal paths of `wallet-core` or
-`wallet-transport` as its own surface; it re-exports only what a wallet UI needs.
+`wallet-transport` as its own surface; it re-exports only what a Wallet Origin app needs.
 
 **WK-25** — The kit MUST follow the repository's fixed-version release policy and its
 wallet-api/wallet-web/SDK compatibility ordering (COMPATIBILITY.md), and MUST NOT require a
@@ -415,7 +415,7 @@ Each MUST be encoded in the kit and defended by the kit's own tests (WK-27).
 |---|---|---|
 | Fees resolved before paymaster hooks | The paymaster signs over the fees | On-chain `AA34`, unexplained, long after submission |
 | One `prepareUserOperation`, not estimate-then-prepare, with a paymaster attached | Each call re-runs the hooks and picks a fresh nonce key | Two signed authorisations and two reservations per tx; the tenant's available balance silently halves |
-| Sponsorship pre-flight before consent and the passkey prompt | A refusal after consent asks for a ceremony that could never succeed | The user is walked through a passkey prompt that then fails |
+| Sponsorship pre-flight before consent and the passkey prompt | A refusal after consent asks for a passkey signature that could never succeed | The user is walked through a passkey prompt that then fails |
 | One chain per session, negotiated in the handshake | The chain travels the wire and is enforced end-to-end | A transaction reaches a different chain than the user believes |
 | One shared injection across runtimes | The injection holds the session | Duplicating it duplicates (and desynchronises) the session |
 | Chain written before registry binds | The chain governs; the registry is a cache | The registry claims an owner the chain does not have |
@@ -432,7 +432,7 @@ Each MUST be encoded in the kit and defended by the kit's own tests (WK-27).
 **The kit cannot be seen on its own.** It is proven only through a consuming UI (D1); "does the kit
 work" is answered by wallet-web and wallet-byo, not by the kit in isolation.
 
-**No wallet UI is kept off the kit.** The stock wallet and the BYO reference both build on it (D4);
+**No Wallet Origin app is kept off the kit.** The Stock Wallet and wallet-byo both build on it (D4);
 the raw-API guarantee is carried by the wallet-api integration suite driving the endpoints directly
 (WK-29), not by a retained second wallet implementation. This removes the duplication that exists
 today rather than relocating it.
@@ -465,7 +465,7 @@ decision.**
 
 **Q2 — Is there one SDK per side, or one umbrella?** The kit is the **wallet-origin** side; the
 existing `giano-connector` is the **dApp** side, and the dApp demos (`services/custom-example`,
-`e2e/dapp`) build on the connector. Every UI Giano ships now sits on a shared SDK — a wallet UI on
+`e2e/dapp`) build on the connector. Every UI Giano ships now sits on a shared SDK — a Wallet Origin app on
 the kit, a dApp on the connector — with nothing re-implemented by hand. Whether the two are left as
 two focused packages (recommended: they solve different problems and a dApp must not be able to
 import wallet-origin trust code) or presented under one documentation umbrella is a packaging and
@@ -497,8 +497,8 @@ worth stating.
 | **Host** | The `TransportHost` wired with consent gating and the management method — the kit's transport-facing half |
 | **Headless** | Owning logic and state but no rendering: the kit emits state and actions; the tenant draws the pixels |
 | **Primitives** | The lower-level published packages the kit is built on: `giano-wallet-core` and `giano-wallet-transport` |
-| **Bring-your-own UI** | A tenant serving its own wallet interface (BR-18). With the kit, it depends on a package rather than re-implementing the reference |
-| **Raw-API sufficiency** | The property (WM-61) that Giano's wallet API is drivable from scratch, without the stock interface or the kit — preserved by construction (the kit is a published-only layer, D5) and kept tested by the wallet-api integration suite (WK-29) |
+| **BYO Wallet** | A tenant serving its own wallet interface (BR-18). With the kit, it depends on a package rather than re-implementing the reference |
+| **Raw-API sufficiency** | The property (WM-61) that wallet-api is drivable from scratch, without the stock interface or the kit — preserved by construction (the kit is a published-only layer, D5) and kept tested by the wallet-api integration suite (WK-29) |
 
 ---
 

@@ -5,12 +5,43 @@
  */
 const GRANT_KEY_PREFIX = "giano:connection-grant:";
 
+/** Where the wallet origin keeps the external user id of the wallet in use (see runtimes). */
+export const USER_ID_KEY = "giano:external-user-id";
+
+/**
+ * What a saved grant holds: the user, and so the wallet, the origin was connected to. A grant is
+ * honoured only while that wallet is still the one in use. Without this, signing in with another
+ * passkey ("Use another passkey") would hand the new wallet's address to every origin that had
+ * connected to the old one, with no consent. A grant saved before this field existed names no
+ * wallet and is not honoured: the origin connects once more.
+ */
+type SavedGrant = { grantedAt: string; user: string | null };
+
+function parseGrant(raw: string | null): SavedGrant | null {
+	if (raw === null) return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<SavedGrant> | null;
+		if (
+			parsed &&
+			typeof parsed === "object" &&
+			typeof parsed.grantedAt === "string" &&
+			(typeof parsed.user === "string" || parsed.user === null)
+		) {
+			return { grantedAt: parsed.grantedAt, user: parsed.user };
+		}
+	} catch {
+		// A grant from before grants named a wallet (a bare timestamp).
+	}
+	return null;
+}
+
 const grantKey = (dappOrigin: string) => `${GRANT_KEY_PREFIX}${dappOrigin}`;
 
 /**
  * The dApp origins the user has connected to this wallet (WK-34).
  *
- * A grant is recorded when the user approves `eth_requestAccounts` for an origin. Without one, an
+ * A grant is recorded when the user approves `eth_requestAccounts` for an origin, and is tied to
+ * the wallet in use then: once another wallet is in use, the origin has no grant. Without one, an
  * origin cannot read the account or reach any method that uses it. The popup is ephemeral, so the
  * grants are kept in the wallet origin's storage, not in memory: each request after the connect
  * arrives in a fresh popup and must still find the grant.
@@ -46,6 +77,15 @@ function defaultStorage(): GrantStorage | null {
 	};
 }
 
+function readUser(storage: GrantStorage | null): string | null {
+	if (!storage) return null;
+	try {
+		return storage.getItem(USER_ID_KEY);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Grants backed by `storage` (the wallet origin's `localStorage` by default). The storage is the
  * only place a grant lives, so a revoke in any popup ends it in every popup: `has` reads the
@@ -55,30 +95,52 @@ function defaultStorage(): GrantStorage | null {
  */
 export function createConnectionGrants(
 	storage: GrantStorage | null = defaultStorage(),
+	/**
+	 * The user, and so the wallet, in use now. Read on every check, so a sign-in with another
+	 * passkey ends every grant made for the wallet before it. Defaults to the wallet origin's
+	 * stored external user id.
+	 */
+	currentUser: () => string | null = () => readUser(storage),
 ): ConnectionGrants {
-	// With no storage, this popup's grants. With storage, only `false`, for an origin whose revoke
-	// the storage refused: the storage still holds that grant, and this popup must not honour it.
-	const local = new Map<string, boolean>();
+	// With no storage, this popup's grants, each with the user it was made for. With storage, only
+	// `false`, for an origin whose revoke the storage refused: the storage still holds that grant,
+	// and this popup must not honour it.
+	const local = new Map<string, { user: string | null } | false>();
 
-	const saved = (dappOrigin: string): boolean => {
+	const saved = (dappOrigin: string): { user: string | null } | false => {
 		if (!storage) return false;
 		try {
-			return storage.getItem(grantKey(dappOrigin)) !== null;
+			return parseGrant(storage.getItem(grantKey(dappOrigin))) ?? false;
 		} catch {
 			// Unreadable storage grants nothing.
 			return false;
 		}
 	};
 
+	const user = (): string | null => {
+		try {
+			return currentUser();
+		} catch {
+			return null;
+		}
+	};
+
 	return {
-		has: (dappOrigin) => local.get(dappOrigin) ?? saved(dappOrigin),
+		has: (dappOrigin) => {
+			const grant = local.get(dappOrigin) ?? saved(dappOrigin);
+			return grant !== false && grant.user === user();
+		},
 		grant: (dappOrigin) => {
+			const record: SavedGrant = {
+				grantedAt: new Date().toISOString(),
+				user: user(),
+			};
 			if (!storage) {
-				local.set(dappOrigin, true);
+				local.set(dappOrigin, { user: record.user });
 				return;
 			}
 			// A refused write throws to the caller and grants nothing.
-			storage.setItem(grantKey(dappOrigin), new Date().toISOString());
+			storage.setItem(grantKey(dappOrigin), JSON.stringify(record));
 			local.delete(dappOrigin);
 		},
 		revoke: (dappOrigin) => {

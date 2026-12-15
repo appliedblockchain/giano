@@ -95,6 +95,9 @@ under the `@appliedblockchain` scope. Six packages, exhaustively:
 | 5 | `@appliedblockchain/giano-wallet-kit` | `0.1.0` |
 | 6 | `@appliedblockchain/giano-paymaster-sdk` | `0.1.0` |
 
+A seventh, `@appliedblockchain/giano-tx-describe`, was added after this was written; it is in the same
+`fixed` group and `release.yml` builds and checks it with the others.
+
 Five workspace packages are `private: true` and must stay unpublished: `giano-wallet-api`,
 `giano-wallet-web`, `giano-paymaster-admin`, `giano-example`, `giano-e2e`.
 
@@ -218,7 +221,7 @@ consumer of these six packages needs a token whether or not the packages are pub
 
 ### 4.2 The set is enumerated
 
-`release.yml` names the six packages explicitly, in dependency order, and keeps doing so (D-b).
+`release.yml` names the seven packages explicitly, in dependency order, and keeps doing so (D-b).
 
 That list controls what is **built**, not what is published. `changeset publish` walks the whole
 workspace and publishes everything that is not `private: true`, so the two sets are independent. A
@@ -502,7 +505,7 @@ from a CI job, so every one of them has to be in the gate:
 | Foundry test failure | `Foundry tests` (`forge test -vvv`) | `ci.yml` |
 | ABI drift against the committed `generated.ts` | `generated.ts drift check (solc)` | `ci.yml` |
 | `addresses.ts` drift | `Build & typecheck packages (no solc)` | `ci.yml` |
-| A release that does not reproduce from its solc input, `release-fingerprints.ts` drift (`pnpm gen:releases`), an unreported immutable (`pnpm test:releases`), a configured class deployer (or the local one) whose CREATE3 deployment misses its address or release code (`pnpm check:determinism`), or a deploy CLI that deploys off its deterministic addresses or is not idempotent | `Releases, fingerprints and deterministic addresses` | `determinism.yml` |
+| A release that does not reproduce from its solc input, `release-fingerprints.ts` drift (`pnpm gen:releases`), an unreported immutable (`pnpm test:releases`), a configured Canonical Deployer (or the local one) whose CREATE3 deployment misses its address or release code (`pnpm check:determinism`), or a deploy CLI that deploys off its deterministic addresses or is not idempotent | `Releases, fingerprints and deterministic addresses` | `determinism.yml` |
 | Unsafe paymaster storage layout | `Paymaster storage layout is upgrade-safe` (`pnpm storage:check`) | `determinism.yml` |
 
 No job in either workflow sets `continue-on-error`, so any of these fails its workflow, and a failed
@@ -965,7 +968,8 @@ copy-by-digest guarantee.
 | **O-4** | **Is GitHub Packages the right registry at all?** Answered: **yes, R1 as written.** The repository is public, so the six packages are public, and every integrator still needs a `read:packages` PAT and an all-or-nothing scope route to install one — [§8.2](#82-a-public-package-that-still-needs-a-token) has the comparison. Not revisited here; changing it is a change to R1. |
 | **O-5** | No GHCR retention. Eight images × one `sha-` tag per merge, forever. Not an H2 requirement; worth a follow-up ticket with an `actions/delete-package-versions` scheduled job that keeps `latest`, every `v*` tag, and the last N `sha-` tags. |
 | **O-6** | `ecr_lifecycle_image_count.dev` is 10, against a workflow comment that assumed 30 ([§7.2](#72-discrepancy-1--the-retention-comment-is-wrong-and-the-floor-may-be-real)). Ten merges to `main` after a deploy, the image `infra/versions.json` still pins can expire, and a task replacement or scale-out fails to pull. `infra/versions.json` pinned `dev` three commits behind `main` when this was written. **For devops** — `infra/iac/` is outside H2, and this spec changes nothing there. |
-| **O-8** | Nothing enforces that the publishable set is the six packages `release.yml` builds. `changeset publish` publishes whatever is not `private: true`, so a seventh package added under `packages/` without the flag, or an existing one that loses it, publishes an unbuilt `dist` at a permanent version. A `pnpm ls -r --depth -1 --json` assertion in `ci.yml`'s `packages` job closes it; it was drafted and is not in the pipeline. Until a seventh package exists the exposure is theoretical, and the acceptance check in [§9.4](#94-post-release--r1) catches it after the fact rather than before — which under [§6](#6-r3--a-published-version-is-never-overridden) is after it is unrecoverable. |
+| **O-8** | Nothing enforces that the publishable set is the seven packages `release.yml` builds. `changeset publish` publishes whatever is not `private: true`, so a seventh package added under `packages/` without the flag, or an existing one that loses it, publishes an unbuilt `dist` at a permanent version. A `pnpm ls -r --depth -1 --json` assertion in `ci.yml`'s `packages` job closes it; it was drafted and is not in the pipeline. A seventh package (`giano-tx-describe`) has since been added by hand to the build and to the
+`dist` check, so the exposure is real; the acceptance check in [§9.4](#94-post-release--r1) catches it after the fact rather than before — which under [§6](#6-r3--a-published-version-is-never-overridden) is after it is unrecoverable. |
 | **R-1** | `@changesets/cli` is pinned `^2.31.1`. The GitHub-Packages `latest`-tag handling that makes the idempotent re-run work ([§6.1](#61-a-workflow-re-run-at-the-same-commit--closed)) arrived in that line. A major bump must be re-verified against [§9.2](#92-post-merge--r2-r3) before merging. |
 | **R-2** | `changesets/action` runs `changeset version` on the runner in its version mode, rewriting `package.json` before it force-pushes the branch. The tag-and-dispatch step reads `packages/contracts/package.json` *after* the action, which is correct in publish mode — that tree is the merged version PR's — but a future step must not assume the checkout still matches the commit. |
 

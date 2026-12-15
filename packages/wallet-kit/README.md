@@ -1,9 +1,9 @@
 # @appliedblockchain/giano-wallet-kit
 
-The Giano wallet SDK: the framework-agnostic orchestration a Giano wallet origin is built
+The framework-agnostic library that every Giano Wallet Origin app is built
 from. It provides per-chain runtimes, the transport host with its consent gate, the
 wallet-management controller, and React bindings at `@appliedblockchain/giano-wallet-kit/react`.
-The stock Giano wallet (`services/wallet-web`) is built on it; a custom wallet brings its
+The Stock Wallet (`services/wallet-web`) is built on it; a BYO Wallet brings its
 own UI on top. dApps never install it; they use
 [`@appliedblockchain/giano-connector`](https://github.com/appliedblockchain/giano/tree/main/packages/connector).
 

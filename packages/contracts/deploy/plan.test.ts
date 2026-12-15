@@ -234,7 +234,7 @@ describe("planCore", () => {
 		);
 	});
 
-	it("reports a contract the record lists away from its expected address as existing-elsewhere", async () => {
+	it("reports a contract the record lists away from its Deterministic Address as existing-elsewhere", async () => {
 		const wallet = getAddress("0x5000000000000000000000000000000000000005");
 		const plan = await planCore(
 			chain({ [wallet]: place("walletImplementation", wallet) }),
@@ -264,7 +264,7 @@ describe("planCore", () => {
 		assert.equal(fixedAddresses(plan).walletImplementation, wallet);
 	});
 
-	it("refuses foreign code at an expected address", async () => {
+	it("refuses foreign code at a Deterministic Address", async () => {
 		const plan = await planCore(
 			chain({ [expected("factory")]: "0x6080604052" }),
 			{ network: "mainnet", signer: MAINNET, deployer: MAINNET },
@@ -334,7 +334,7 @@ describe("planCore", () => {
 		);
 	});
 
-	it("a recorded contract away from its expected address must hold the selected release", async () => {
+	it("a recorded contract away from its Deterministic Address must hold the selected release", async () => {
 		const wallet = getAddress("0x5000000000000000000000000000000000000005");
 		const plan = await planCore(
 			chain({ [wallet]: place("walletImplementation", wallet) }),
@@ -441,7 +441,7 @@ describe("planCore", () => {
 		}
 	});
 
-	it("still plans, but blocks signing, while the class deployer is not configured", async () => {
+	it("still plans, but blocks signing, while the Canonical Deployer is not configured", async () => {
 		const plan = await planCore(chain({}), {
 			network: "mainnet",
 			signer: OTHER_KEY,
@@ -1023,7 +1023,7 @@ describe("undeclaredDeviations (giano-doctor --profile)", () => {
 		})),
 	});
 
-	it("marks each address deterministic or not for the class deployer", () => {
+	it("marks each address deterministic or not for the Canonical Deployer", () => {
 		assert.deepEqual(
 			placements(inUse, MAINNET).map((p) => [p.key, p.deterministic]),
 			[

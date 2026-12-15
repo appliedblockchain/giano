@@ -2,14 +2,14 @@
  * The deployment plan: for every core contract, where its class says it should be (expected), where
  * this run will put or find it (actual), what code is there, and whether that is a deviation.
  *
- * The expected address is CREATE3(the chain's class deployer, the contract's label), or, for an
+ * The Deterministic Address is CREATE3(the chain's Canonical Deployer, the contract's label), or, for an
  * implementation the chain has been upgraded to, CREATE3 of its versioned label
  * (`giano.paymaster.impl@v2`, listed in the record's `upgrades`). The actual address is, in order:
  *   1. the profile's override (`addresses` in deploy/chains/<profile>.json);
  *   2. the address the chain's deployment record already lists, when that is not the expected one;
- *   3. the expected address, when a contract is already there;
+ *   3. the Deterministic Address, when a contract is already there;
  *   4. CREATE3(the signing key's address, the label): CreateX's permissioned salt binds the address
- *      to the sender, so a key other than the class deployer can never land on the expected address.
+ *      to the sender, so a key other than the Canonical Deployer can never land on the Deterministic Address.
  *
  * Nothing here signs or sends. The guided wizard and `deploy:cli core` both build this plan, print it,
  * gate on its deviations (mainnet) and then hand the actual addresses to deployCore.
@@ -78,9 +78,9 @@ export type PlannedContract = {
 	/** The base label, or the versioned one of a canonical upgrade target the record lists. */
 	label: string;
 	contract: ReleaseContractName;
-	/** CREATE3(class deployer, label); null when the class's deployer is not configured, or for the timelock. */
+	/** CREATE3(Canonical Deployer, label); null when the Canonical Deployer is not configured, or for the timelock. */
 	expected: Address | null;
-	/** Where this run finds or deploys it; null when neither a key nor the class deployer is known. */
+	/** Where this run finds or deploys it; null when neither a key nor the Canonical Deployer is known. */
 	actual: Address | null;
 	source: "override" | "recorded" | "deterministic" | "signer" | "unknown";
 	code: CodeState;
@@ -147,7 +147,7 @@ export type PlanInput = {
 	 * code may be any release's. A keyless `--plan` previews a deployment and keeps the check.
 	 */
 	verifyOnly?: boolean;
-	/** For tests: the class deployer instead of deploy/config.ts. */
+	/** For tests: the Canonical Deployer instead of deploy/config.ts. */
 	deployer?: Address | null;
 	/**
 	 * Accept a paymaster implementation read from the proxy's `Upgraded` logs, because the RPC
@@ -212,7 +212,7 @@ export function canonicalUpgrade(
 }
 
 /**
- * Where `address`, recorded under `key`, sits for the class deployer: its expected address (the
+ * Where `address`, recorded under `key`, sits for the Canonical Deployer: its Deterministic Address (the
  * versioned label's for a canonical upgrade target, else the base label's) and whether it is there.
  */
 export function placementOf(
@@ -516,7 +516,7 @@ async function immutableProblems(
 /**
  * The addresses deployCore must use rather than derive from the signer: overrides, recorded
  * addresses, and anything already deployed (a non-canonical signer reuses a contract already at the
- * expected address instead of deploying its own).
+ * Deterministic Address instead of deploying its own).
  */
 export function fixedAddresses(plan: Plan): Partial<Record<CoreKey, Address>> {
 	const fixed: Partial<Record<CoreKey, Address>> = {};
@@ -714,7 +714,7 @@ export function deviationGate(
 export type Placement = {
 	key: CoreKey;
 	address: Address;
-	/** CREATE3(class deployer, label); null when the class deployer is not configured. */
+	/** CREATE3(Canonical Deployer, label); null when the Canonical Deployer is not configured. */
 	expected: Address | null;
 	deterministic: boolean;
 };
@@ -722,7 +722,7 @@ export type Placement = {
 /**
  * For each contract address in use, whether it is the deterministic one for `deployer`. An upgrade
  * target deployed under a versioned label (`giano.paymaster.impl@v2`, listed in the record's
- * `upgrades`) is deterministic too: its expected address is CREATE3 of that label, not the base one.
+ * `upgrades`) is deterministic too: its Deterministic Address is CREATE3 of that label, not the base one.
  */
 export function placements(
 	addresses: Partial<Record<CoreKey, Address>>,

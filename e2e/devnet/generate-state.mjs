@@ -191,7 +191,7 @@ const deployed = {
 		record.contracts.paymasterImplementation.address,
 	testPaymaster: record.contracts.testPaymaster.address,
 	testErc20: record.contracts.testErc20.address,
-	// local:deploy deploys the private test token on every local chain (privateTestErc20Wanted in
+	// local:deploy deploys the private test token on every devnet chain (privateTestErc20Wanted in
 	// packages/contracts/deploy/deploy.ts). Without it, the demo's private token section has nothing
 	// to read on 31339.
 	privateTestErc20: record.contracts.privateTestErc20?.address,
@@ -263,7 +263,7 @@ run("pnpm", [
 	ANVIL.sponsorshipSigner.address,
 ]);
 
-// ── 6. Cross-chain address identity ───────────────────────────────────────────
+// ── 6. Address Identity ──────────────────────────────────────────────────────
 // The whole multi-chain design rests on the factory (and everything downstream) sitting at
 // identical addresses on every chain (MC-16, MC-19). Every chain's state comes from this one
 // generator, and a divergent state is REFUSED rather than committed: the check runs before the
@@ -291,7 +291,7 @@ if (CHAIN_ID !== 31337 && fs.existsSync(path.join(dir, "addresses.json"))) {
 		if (canonical[field].toLowerCase() !== String(address).toLowerCase()) {
 			throw new Error(
 				`chain ${CHAIN_ID} deployed ${field} at ${address}, but chain 31337's state has ${canonical[field]} — ` +
-					"every local chain MUST carry identical addresses (MC-116); refusing to write a divergent state",
+					"every devnet chain MUST carry identical addresses (MC-116); refusing to write a divergent state",
 			);
 		}
 	}

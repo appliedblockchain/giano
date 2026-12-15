@@ -194,10 +194,10 @@ export function CreateTenantDialog({
 												</Alert.Title>
 												<Alert.Description overflowWrap="anywhere">
 													Serve the wallet origin {created.tenant.walletOrigin}:
-													DNS, a certificate and a wallet UI are infrastructure
-													work. And the tenant has no sponsorship rules until
-													one of the keys above is used to set them (PUT
-													/v1/admin/sponsorship).
+													DNS, a certificate and a Wallet Origin app are
+													infrastructure work. And the tenant has no sponsorship
+													rules until one of the keys above is used to set them
+													(PUT /v1/admin/sponsorship).
 												</Alert.Description>
 											</Alert.Content>
 										</Alert.Root>
@@ -322,7 +322,7 @@ export function CreateTenantDialog({
 													: fieldError("branding")}
 											</Field.ErrorText>
 											<Field.HelperText>
-												Stored, but not yet read by any wallet UI (O-7).
+												Stored, but not yet read by any Wallet Origin app (O-7).
 											</Field.HelperText>
 										</Field.Root>
 										<Field.Root invalid={!!fieldError("id")}>

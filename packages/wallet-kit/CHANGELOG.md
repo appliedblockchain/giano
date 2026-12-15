@@ -1,5 +1,63 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 9.2.0
+
+### Minor Changes
+
+- da6ac7b: Malformed requests are refused as invalid params (QA-1 bugs 1 and 2). An `eth_sendTransaction` whose `to` is not a 20-byte hex address or whose `data` is not hex, and a `signed_eth_call` without `to` or `data`, are refused with JSON-RPC -32602: by the connector before the popup opens, and by the wallet host before consent. They no longer reach a review screen that showed them as a temporary sponsorship outage. wallet-transport exports `invalidParamsReason` and `RPC_ERRORS.INVALID_PARAMS`. The kit's sponsorship pre-flight has a new `invalid` state for a transaction that cannot be encoded, kept apart from `unavailable` (an outage worth retrying).
+- da6ac7b: A passkey that is not an owner of the wallet on the session's chain is no longer refused silently (QA-1 bug 5). This happens to a passkey or member added while the wallet was not deployed on that chain. The wallet tells the user why on its own screen, and the application then gets EIP-1193 4100 with `data.reason: "not-an-owner-on-chain"` (`NOT_AN_OWNER_REASON`, exported by wallet-transport) instead of a generic -32603. The kit adds a `refusal` kind of pending request (params: `RefusalNotice`), which a wallet UI shows and closes with `approve()` or `reject()`. `toRpcError` also maps a passkey prompt cancelled under an ox wrapper to 4001.
+
+  **A wallet UI must handle the new `refusal` kind.** A UI that branches on `pending.kind` with a chain of `if`s still compiles, and the refusal then falls through to its last branch: a signature screen, in the pattern `specs/INTEGRATION.md` used to show. Add a `refusal` branch that shows the reason with one close button, or switch over `pending.kind` exhaustively so a later kind fails to compile.
+
+  The refusal also reaches the application when the user closes the wallet window instead of pressing Close, and when the request times out while the screen is up: the wallet announces the error to the application before it shows the screen (the reserved event `PENDING_ERROR_EVENT`, `giano:pending-error`, from `RequestContext.announceError`), and the application settles the request with it, EIP-1193 4100 with `data.reason: "not-an-owner-on-chain"`, in place of `POPUP_CLOSED` or `REQUEST_TIMEOUT`. A client that does not know the event ignores it.
+
+- da6ac7b: A connect can use another passkey than the session's (QA-1 bug 6). On a device that holds passkeys for two wallets, connect used to land on the last signed-in wallet with no way to choose. The kit's connect offer under a session now has an alternative, `other-passkey`, and the wallet-core connect choice `other-passkey` makes the browser list every passkey the device holds for the wallet origin; the sign-in replaces the session. The account connected until then stays until the new one connects: a cancelled passkey prompt or a failed sign-in leaves it, and its cached signatures, as they were.
+
+  When the new passkey signs in but its wallet cannot connect (it is not an owner on the session's chain, say), the previous session and external user id are put back and the new session is revoked, so the session never names a wallet other than the connected account. `GianoProviderInjection` gains an optional `snapshotSession()` hook for this; the wallet-api injection implements it.
+
+  Connection grants are now tied to the wallet in use (its external user id). After a sign-in with another passkey, every application connected to the previous wallet gets `[]` from `eth_accounts` and must connect again, instead of being handed the new wallet's address. Grants saved by an earlier release name no wallet and are not honoured, so each application connects once more after the upgrade.
+
+- da6ac7b: The management controller now says which owners are missing on which deployed network and can add them there. An owner added while the wallet was not deployed on a network was skipped there, and nothing added it later. `state.ownerPresence` lists every owner with the networks that list it (`listedOn`) and the deployed networks that do not (`missingOn`). When the sets differ, `state.repair` is the plan: the passkeys to add on each network, the networks the signed-in passkey cannot sign for (`blockedChains`), owners the registry shows removed, which are never added back, and Ethereum accounts (`addressOwners`), which the repair never adds: the registry keeps no row for them, so nothing tells an account never added on a network from one removed there, and the user adds one by hand if it should own the wallet there. `startRepairOwners()` opens a `repair` flow: the same pre-flight as the other owner changes, a confirm step that shows the exact plan and needs `acknowledge(true)` before `approve()`, then one consented, sponsored self-call per owner and network. The repair never removes an owner, and it reads the registry again right before each passkey addition: a passkey removed meanwhile on another device, or a registry that cannot be read, fails that network instead of adding it back. `applyOwnerChange` takes an optional `chainIds` to change only those chains.
+- da6ac7b: Management flows (QA-1):
+
+  - The new device's `claim` flow now waits for the authorising device's decision after the deposit and ends in a new `approved`, `declined` or `expired` step, so a declined addition is no longer left unsaid on the joining device. It polls the claim endpoint with the claim code, backing off like the invite join. `expired` is not final: wallet-api still binds a slot approved just before its deadline once the chain confirms, so the flow keeps checking for 10 minutes (`CLAIM_EXPIRED_GRACE_MS`) and turns to `approved` if it is bound. A claim answer that arrives after its flow was dismissed no longer touches a newer flow's polling.
+  - A dismissed passkey prompt is reported as `cancelled` in the claim and join flows, also when ox wraps the browser's `NotAllowedError` (for instance in `Registration.CreateFailedError`), instead of as a network failure.
+  - A claim that failed on an unknown code (a likely typo) or a cancelled prompt keeps the code when the user goes back to edit it.
+  - The second-device `confirm-fingerprint` step has an optional `cancel()`: it declines the slot as `cancelled`, which is not recorded as a fingerprint mismatch.
+
+- de162ca: The wallet origin accepts `wallet_sendCalls` (EIP-5792): an application's batch of calls gets one consent, one passkey prompt and one user operation.
+
+  - The host treats `wallet_sendCalls` as a `transaction` consent. It needs the origin's connection grant, restores a lost account without a prompt, and refuses a batch in which any call targets the account itself with calldata, before consent and again after it.
+  - The host checks a batch before it raises consent, and refuses it with the EIP-5792 code: `5710` for another chain, `4100` for a `from` other than the connected account, `5740` for more than 10 calls, `5700` for a capability not marked `optional` (including `paymasterService`), and `-32602` for a malformed request, a `version` other than `2.0.0`, a batch with no call, a call with no `to`, or an `id` chosen by the application.
+  - An `eth_sendTransaction` whose `value` is not a number, or is negative, is refused with `-32602` before consent. It was shown to the user for approval, and the provider then failed to submit it.
+  - `PendingRequest` has a new field `calls` (new type `RequestCall`) on every `transaction` request: one entry for `eth_sendTransaction`, every call for `wallet_sendCalls`. `params` is unchanged. An approved batch is forwarded to the provider with exactly these calls, bound to the account they were checked against.
+  - `WalletRuntime.describeCalls(calls)`: one description per call, in order, each as `describeTransaction` describes it alone. It fetches the tenant's mappings at most once for the batch and never rejects.
+  - `WalletRuntime.checkSponsorship` also accepts an array of calls. It asks the sponsorship service once, about the `executeBatch` callData the provider will submit.
+  - `checkSelfCall` reads the calls of a `wallet_sendCalls` request.
+
+  A wallet UI built on the kit must render `calls` for a batch to be readable: a view that reads only `params[0]` as a transaction shows nothing useful for `wallet_sendCalls`. See `specs/WALLET-SDK-SPECS.md` §3.1, §4 and §6.
+
+### Patch Changes
+
+- Updated dependencies [da6ac7b]
+- Updated dependencies [da6ac7b]
+- Updated dependencies [da6ac7b]
+- Updated dependencies [da6ac7b]
+- Updated dependencies [de162ca]
+  - @appliedblockchain/giano-wallet-transport@9.2.0
+  - @appliedblockchain/giano-wallet-core@9.2.0
+  - @appliedblockchain/giano-contracts@9.2.0
+  - @appliedblockchain/giano-tx-describe@9.2.0
+
+## 9.1.0
+
+### Patch Changes
+
+- @appliedblockchain/giano-contracts@9.1.0
+- @appliedblockchain/giano-wallet-core@9.1.0
+- @appliedblockchain/giano-wallet-transport@9.1.0
+- @appliedblockchain/giano-tx-describe@9.1.0
+
 ## 9.0.1
 
 ### Patch Changes

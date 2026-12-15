@@ -1,6 +1,6 @@
 # Integrating Giano
 
-> This is the concise ops runbook. For a full, self-contained walkthrough (dApp SDK integration,
+> This is the concise ops runbook. For a full, self-contained walkthrough (connector integration,
 > new-chain stand-up, the `giano-doctor` verification CLI, and a production checklist) see
 > [`DEVELOPER-GUIDE.md`](./DEVELOPER-GUIDE.md).
 
@@ -10,10 +10,10 @@ many client projects, each as a tenant that Giano's platform admins create in th
 console's Platform area. A complete
 integration is:
 
-1. A **tenant-owned wallet origin** (`wallet.yourapp.com`) serving a wallet UI —
+1. A **tenant-owned wallet origin** (`wallet.yourapp.com`) serving a Wallet Origin app —
    `giano-wallet-web`, or a UI you built yourself (reference: `e2e/wallet-byo/`) —
    fronting the wallet-api.
-2. Your dApp depending only on the thin SDK `@appliedblockchain/giano-connector` and the
+2. Your dApp depending only on the connector, `@appliedblockchain/giano-connector`, and the
    wallet URL.
 
 Your dApp bundle contains no WebAuthn, credential, signing or bundler code — all wallet
@@ -26,7 +26,7 @@ tenants, and wallet-api tenant-scopes everything beneath that.
 - Give each tenant's wallet its own host: `wallet.yourapp.com`. This host is the tenant's
   WebAuthn **Relying Party ID** and is **irreversible** — passkeys bind to it. Choose it
   before going to production; it must match the tenant's `walletOrigin`.
-- Terminate TLS at your ingress/proxy in front of the wallet UI (the wallet-web container
+- Terminate TLS at your ingress/proxy in front of the Wallet Origin app (the wallet-web container
   listens on `:8080`). WebAuthn requires a secure context.
 - The dApp lives on a separate origin (`app.yourapp.com`); the two communicate only via
   the popup postMessage transport.
@@ -62,7 +62,7 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
 
 - **wallet-api** — see `services/wallet-api/README.md` and
   `deploy/docker-compose.reference.yml` for the full env matrix. Key values: `DATABASE_URL`,
-  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, userop policy defaults, and `GIANO_ENVIRONMENT` — which
+  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
   has no console host, so it registers no platform route, unless you run your own console:
@@ -134,7 +134,7 @@ the record, so they need no flag.
 ## 6. Tenants
 
 Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins (on a
-`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in the paymaster console's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
+`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in paymaster-admin's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
 The platform admins are rows too: the init step bootstraps an environment's first platform admins
 into an empty table, and from then on they add and remove each other in the console's Admins tab.
 wallet-api boots with no tenants. Each tenant carries its `walletOrigin` (host = RP ID),
@@ -331,7 +331,7 @@ should key off (never the message, which may be reworded):
 `temporarily-unavailable` is separate from every rule refusal on purpose: the sponsorship service is
 on the critical path for transacting, and an outage must not be mistaken for a misconfiguration.
 
-**Your wallet UI must check before it offers approval.** Call `checkSponsorship` (the same request,
+**Your Wallet Origin app must check before it offers approval.** Call `checkSponsorship` (the same request,
 with a refusal returned as a value) when the review screen mounts, and render no approve button
 until it answers. A user must never be asked for a fingerprint or a face scan for a transaction that
 cannot be paid for. `e2e/wallet-byo/` is the working reference.
@@ -440,6 +440,113 @@ nothing (MC-11, MC-12).
   another (MC-65, MC-67, MC-69). See `specs/CHAIN-ADOPTION.md` for what serving a new chain
   involves.
 
+### Batches: several calls, one approval (`wallet_sendCalls`)
+
+When several calls belong together, such as an ERC-20 `approve` followed by the call that spends
+the allowance, send them as one batch with EIP-5792 `wallet_sendCalls`. The user sees every call on
+one review screen and approves once, with one passkey prompt. The wallet submits the calls as one
+user operation, so they all take effect or none does.
+
+viem and wagmi speak EIP-5792 already, so their actions work unchanged:
+
+```ts
+import { createWalletClient, custom } from 'viem';
+import { sendCalls, waitForCallsStatus } from 'viem/actions';
+
+const client = createWalletClient({ account, chain: baseSepolia, transport: custom(provider) });
+
+const { id } = await sendCalls(client, {
+  calls: [
+    { to: token, abi: erc20Abi, functionName: 'approve', args: [escrow, amount] },
+    { to: escrow, abi: escrowAbi, functionName: 'fund', args: [milestoneId, amount] },
+  ],
+});
+const { status, receipts } = await waitForCallsStatus(client, { id }); // 'success' | 'failure'
+```
+
+Or directly on the provider:
+
+```ts
+const { id } = await provider.request({
+  method: 'wallet_sendCalls',
+  params: [{ version: '2.0.0', chainId: '0x14a34', atomicRequired: true, calls: [{ to, data }, { to, data }] }],
+});
+const status = await provider.request({ method: 'wallet_getCallsStatus', params: [id] });
+```
+
+**What the provider answers.**
+
+| Method | Answer |
+|---|---|
+| `wallet_sendCalls` | Opens the wallet popup. Resolves with `{ id }` once the user approved and the operation was accepted for relay. `id` is the user operation's hash. `4001` when the user rejects. |
+| `wallet_getCallsStatus` | Answered without a popup, from wallet-api's public receipt route. One read per call: poll it yourself, or use viem's `waitForCallsStatus`. |
+| `wallet_getCapabilities` | Answered without a popup or a session: `{ "<your chain, hex>": { "atomic": { "status": "supported" } } }`. A question about another chain alone gets `{}`. The wagmi connector reports the same when wagmi connects with capabilities. |
+| `wallet_showCallsStatus` | Refused with `4200`: the wallet has no status screen. |
+
+**The status.** `wallet_getCallsStatus` answers `version: "2.0.0"`, the `id`, the batch's chain id
+and `atomic: true`, with one of three statuses. The chain id is the chain the batch was sent on, which
+wallet-api records. It is not necessarily the chain of the provider you ask: a batch sent through
+another chain's provider is reported on its own chain.
+
+| `status` | Meaning | `receipts` |
+|---|---|---|
+| `100` | No receipt yet. | `[]` |
+| `200` | The operation succeeded: every call took effect. | One receipt, `status: "0x1"`. |
+| `500` | The operation reverted: no call took effect. | One receipt, `status: "0x0"`. |
+
+The receipt carries the bundle transaction's `transactionHash`, `blockHash`, `blockNumber` and
+`gasUsed`, and the logs of your operation only. Its `status` is the operation's own outcome. Do not
+read the bundle transaction's status instead: an operation that reverts sits inside a bundle
+transaction that succeeded.
+
+An id that is not a 32-byte hash is refused with `5730`. A hash this deployment never relayed
+reads as `100` for as long as you ask, because wallet-api cannot tell it from an operation that is
+not included yet. Use the id `wallet_sendCalls` returned, and give your wait a timeout (viem's
+`waitForCallsStatus` has one).
+
+**What the wallet refuses, before the user sees anything.**
+
+| Refused when | Code |
+|---|---|
+| the request is malformed, or its `version` is not `2.0.0` | `-32602` |
+| `chainId` is not the provider's chain | `5710` |
+| `from` is not the connected account | `4100` |
+| the batch has no call | `-32602` |
+| the batch has more than **10** calls | `5740` |
+| a call has no `to` (a contract creation) | `-32602` |
+| the request carries an `id` of your own | `-32602` |
+| a capability is not marked `optional: true` | `5700` |
+| a call targets the user's own account with calldata | `4100` |
+
+- **`paymasterService` (ERC-7677) is not supported.** Sponsorship is the tenant's decision, through
+  its rules (§7), and an application cannot name a paymaster. Sent as required, the capability is
+  refused with `5700`. Sent with `optional: true`, it is ignored. Drop it, or mark it optional.
+- **`atomicRequired` may be true or false.** Every batch is atomic.
+- **The batch id is the wallet's.** You cannot choose it.
+
+**Sponsorship covers a batch whole or not at all.** wallet-api decodes every call of the batch and
+checks each against your rules (§7.1). When one call is not allowed, the whole batch is refused:
+the review screen shows the refusal and offers no approve control. A batch is never partly
+sponsored. Add a rule for every contract and function your batches call.
+
+**Review `maxCostPerTxWei` when you adopt batches.** The cap applies to the whole user operation,
+and a batch costs more gas than any one of its calls. A batch above the cap is refused with
+`cost-exceeds-cap`, on the review screen, before any passkey prompt.
+
+**Publish a description for every contract a batch calls** (see "Transaction descriptions on the
+review screen" below). Each call is described on its own. One call the wallet cannot describe puts
+the "cannot explain" warning above the whole batch, naming the call, and shows its raw data.
+
+**A reverted batch still costs gas**, which the tenant pays when it is sponsored, as for a single
+call.
+
+**A wallet origin on an older release** answers `wallet_sendCalls` with "method not supported".
+viem's `sendCalls` then fails, or, with `experimental_fallback`, sends one `eth_sendTransaction`
+per call: several approvals, not atomic. Upgrade the wallet origin with the connector.
+
+`eth_sendTransaction` is unchanged. It still returns a user operation hash, to be awaited with
+`waitForUserOperationReceipt`. For a batch, use `wallet_getCallsStatus`.
+
 ### Wallet management (opening it from your app)
 
 Your application's entire involvement in wallet management is **opening the interface** — it
@@ -484,8 +591,8 @@ with no session uses, and which authorise nothing):
 The full request/response shapes are in the OpenAPI document (`/docs`), and
 `packages/wallet-core`'s `management` module (`readOwnerSet`, `ownerFingerprint`, the
 `addOwner*`/`removeOwnerAtIndex` encoders, `createWalletManagementApi`) is the reference client.
-In practice you rarely drive these endpoints by hand: the wallet SDK below packages the whole
-management flow as a headless controller, and both Giano wallet UIs are built on it.
+In practice you rarely drive these endpoints by hand: wallet-kit, below, packages the whole
+management flow as a headless controller, and the Stock Wallet and wallet-byo are built on it.
 
 ### Member invites (security level 1)
 
@@ -636,7 +743,7 @@ const balance = await privateClient.readContract({
   operation's calldata (recipients, amounts). The Giano operator therefore sees what the chain
   hides from outsiders, as with any ERC-4337 bundler.
 
-### Building your own wallet interface: the wallet SDK
+### Building your own wallet interface: wallet-kit
 
 `@appliedblockchain/giano-wallet-kit` is the package a **wallet origin** is built from — Giano's
 stock `wallet-web` and the bring-your-own reference (`e2e/wallet-byo`) are both consumers, so a
@@ -664,15 +771,39 @@ const runtimes = createWalletRuntimes(config);
 const host     = createWalletHost({ runtimes, config, walletVersion: '1.0.0' });
 
 host.requests.subscribe((pending) => {
-  if (!pending)                       return renderIdle();
-  if (pending.kind === 'connect')     return renderConnect(pending);      // → pending.approve() / .reject()
-  if (pending.kind === 'transaction') return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
-  if (pending.kind === 'sign')        return renderSign(pending);
-  if (pending.kind === 'manage')      return renderManagement(pending);   // mount createManagementController(...)
+  if (!pending) return renderIdle();
+  switch (pending.kind) {
+    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.connect below
+    case 'transaction': return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
+    case 'sign':        return renderSign(pending);
+    case 'manage':      return renderManagement(pending);   // mount createManagementController(...)
+    case 'invite':      return renderInvite(pending);       // params: { label }
+    case 'refusal':     return renderRefusal(pending);      // not consent: why the wallet refused; approve() or reject() closes it
+    default: {
+      const unhandled: never = pending.kind;                // a kind added in a later release fails to compile here
+      return unhandled;
+    }
+  }
 });
 
 host.start();
 ```
+
+Switch over `pending.kind` exhaustively, as above. A chain of `if`s compiles when a release adds a
+kind, and the new kind then falls through to whatever your last branch renders: a `refusal` shown
+as a signature request, say.
+
+- **`refusal`** is not a request for consent. The wallet refused a request the user already
+  approved, and tells the user why before the application hears of it. Its `params` are a
+  `RefusalNotice`; today the one reason is `not-an-owner-on-chain`, a passkey that is not an owner
+  of the wallet on the session's chain. Show the reason with a single close button; `approve()` and
+  `reject()` both just close it, and the application then gets EIP-1193 `4100` with
+  `data.reason: "not-an-owner-on-chain"`.
+- **`pending.connect`** says what the connect's buttons do (`ConnectOffer`). Under a session,
+  `primary: "session"` continues with the session's passkey, and the alternative,
+  `"other-passkey"`, signs in with any passkey the device holds and **replaces the session**: word
+  it so the user knows they leave the current wallet (stock wallet-web: "Use another passkey").
+  Every application connected to the previous wallet then has to connect again.
 
 What the kit holds **by construction**, so you cannot get it subtly wrong: fees are resolved
 before the paymaster hooks run (`AA34` otherwise); the sponsorship pre-flight precedes consent and
@@ -712,7 +843,7 @@ and the [G4 report](https://claude.ai/artifact/KDXpKqiifSnZTCpjA3ecEa).
 ## 10. Upgrade runbook
 
 All artifacts share one version (Changesets fixed mode). Upgrade order: **wallet-api
-(with migrations) → wallet-web → dApp SDK**; roll back in reverse. Never run web/SDK newer
+(with migrations) → wallet-web → connector**; roll back in reverse. Never run wallet-web or the connector newer
 than the wallet-api. Full policy: `COMPATIBILITY.md`.
 
 ## Quick start (local)
@@ -720,7 +851,7 @@ than the wallet-api. Full policy: `COMPATIBILITY.md`.
 ```bash
 # pre-baked E2E stack (instant-boot devnet, contracts included) — its init
 # one-shot creates TWO tenants:
-# "stock" (Giano's wallet-web at wallet.localhost) and "byo" (bring-your-own UI,
+# "stock" (Giano's wallet-web at wallet.localhost) and "byo" (BYO Wallet,
 # served host-side via `pnpm --filter @appliedblockchain/giano-e2e wallet-byo`).
 # --profile portless adds the relay that lets those addresses omit a port; the names
 # themselves come from `pnpm -F @appliedblockchain/giano-e2e portless:up` (see e2e/README.md).

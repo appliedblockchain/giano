@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolveWalletConfig } from "../src/config";
-import { createTransactionDescriber } from "../src/describe";
+import { createDescriber, createTransactionDescriber } from "../src/describe";
 
 /**
  * The kit's side of transaction descriptions: mapping fetch, token reads, caching, degradation.
@@ -221,6 +221,144 @@ describe("describeTransaction on a runtime", () => {
 			data: "0xzz" as `0x${string}`,
 		});
 		expect(result.kind).toBe("unknown");
+	});
+});
+
+describe("describeCalls on a runtime", () => {
+	const OTHER_TOKEN = "0x3333333333333333333333333333333333333333" as const;
+	const approve = (amount: bigint) =>
+		`0x095ea7b3${RECIPIENT.slice(2).padStart(64, "0")}${amount.toString(16).padStart(64, "0")}` as `0x${string}`;
+	const describer = (
+		fetch: typeof globalThis.fetch,
+		client = erc20Client(),
+		extra: Record<string, unknown> = {},
+	) =>
+		createDescriber({
+			chainId: CHAIN,
+			walletApiUrl: "/api",
+			publicClient: client as never,
+			nativeCurrency: { symbol: "ETH", decimals: 18 },
+			fetch,
+			...extra,
+		});
+
+	it("describes every call in the batch's order, each from its own source", async () => {
+		const { describeCalls } = describer(okFetch([mapping]) as never);
+		const results = await describeCalls([
+			{ to: USDC, data: transfer(10_500_000n) },
+			// No mapping covers this token: the generic ERC-20 reading, by selector alone.
+			{ to: OTHER_TOKEN, data: approve(5_000_000n) },
+			{ to: RECIPIENT, value: "0xde0b6b3a7640000" },
+		]);
+		expect(results.map((result) => result.kind)).toEqual([
+			"described",
+			"described",
+			"described",
+		]);
+		expect(
+			results.map((result) => result.kind === "described" && result.source),
+		).toEqual(["mapping", "generic", "native"]);
+		expect(results[0].kind === "described" && results[0].intent).toBe(
+			"Send 10.5 USDC to 0x2222…2222",
+		);
+		expect(results[2].kind === "described" && results[2].intent).toBe(
+			"Send 1 ETH to 0x2222…2222",
+		);
+		expect(results.map((result) => result.raw.to?.toLowerCase())).toEqual([
+			USDC,
+			OTHER_TOKEN,
+			RECIPIENT,
+		]);
+	});
+
+	it("describes each call as describeTransaction describes it alone", async () => {
+		const calls = [
+			{ to: USDC, data: transfer(1n) },
+			{ to: OTHER_TOKEN, data: approve(2n) },
+			{ to: USDC, data: "0xdeadbeef" as const },
+			{ data: "0x6080" as const },
+		];
+		const batch = describer(okFetch([mapping]) as never);
+		const single = describer(okFetch([mapping]) as never);
+		const alone = [];
+		for (const call of calls)
+			alone.push(await single.describeTransaction(call));
+		expect(await batch.describeCalls(calls)).toEqual(alone);
+	});
+
+	it("fetches the mapping set once for three calls, and shares the cache with describeTransaction", async () => {
+		const fetch = okFetch([mapping]);
+		const { describeCalls, describeTransaction } = describer(fetch as never);
+		await describeCalls([
+			{ to: USDC, data: transfer(1n) },
+			{ to: USDC, data: transfer(2n) },
+			{ to: OTHER_TOKEN, data: approve(3n) },
+		]);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		await describeTransaction({ to: USDC, data: transfer(4n) });
+		await describeCalls([{ to: USDC, data: transfer(5n) }]);
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads a token's metadata once for a cold batch of calls to that token", async () => {
+		const client = erc20Client();
+		const { describeCalls } = describer(okFetch([mapping]) as never, client);
+		const results = await describeCalls(
+			Array.from({ length: 10 }, (_, index) => ({
+				to: USDC,
+				data: transfer(BigInt(index + 1) * 1_000_000n),
+			})),
+		);
+		// One symbol and one decimals read, shared by the ten calls while they were in flight.
+		expect(client.readContract).toHaveBeenCalledTimes(2);
+		expect(results[9].kind === "described" && results[9].intent).toBe(
+			"Send 10 USDC to 0x2222…2222",
+		);
+	});
+
+	it("still resolves, with a warning on every call, when the mapping fetch fails", async () => {
+		const fetch = vi.fn(async () => {
+			throw new Error("network down");
+		});
+		const { describeCalls } = describer(fetch as never);
+		const results = await describeCalls([
+			{ to: USDC, data: transfer(1_000_000n) },
+			{ to: OTHER_TOKEN, data: "0xdeadbeef" },
+		]);
+		// Asked once, not once per call.
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(results).toHaveLength(2);
+		// The generic reading is what is left of a transfer; the other call is simply unknown.
+		expect(results[0].kind === "described" && results[0].source).toBe(
+			"generic",
+		);
+		expect(results[1].kind).toBe("unknown");
+		for (const result of results) {
+			expect(result.warnings.map((warning) => warning.code)).toContain(
+				"mappings-unavailable",
+			);
+		}
+	});
+
+	it("never rejects: garbage, an empty batch and a failing token read all resolve", async () => {
+		const { describeCalls } = describer(
+			okFetch([mapping]) as never,
+			erc20Client({
+				symbol: async () => {
+					throw new Error("reverted");
+				},
+			}),
+		);
+		await expect(describeCalls([])).resolves.toEqual([]);
+		const results = await describeCalls([
+			{ to: USDC, data: "0xzz" as `0x${string}` },
+			{ to: USDC, data: transfer(7n) },
+		]);
+		expect(results[0].kind).toBe("unknown");
+		expect(
+			results[1].kind === "described" &&
+				results[1].warnings.map((warning) => warning.code),
+		).toEqual(["token-unresolved"]);
 	});
 });
 

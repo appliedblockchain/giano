@@ -57,7 +57,7 @@ Each row SHALL be reachable by keyboard and SHALL open that tenant's page. Refre
 ### Requirement: The tenant page shows one tenant in full
 Selecting a tenant SHALL open its page at `/tenants/<slug>`. The page SHALL show:
 - every registry field, with its lifecycle state and version;
-- the sponsorship policy as structured fields, not raw JSON;
+- the tenant's own Relay Policy as structured fields, not raw JSON;
 - its admin keys by label, hash prefix, creator and creation time, never key material;
 - user and credential counts, and the last user operation time.
 
@@ -108,7 +108,7 @@ Branding SHALL be labelled as stored but not yet used by any UI.
 - expected, dApp and CORS origins;
 - open registration;
 - admin-key labels;
-- sponsorship policy;
+- the tenant's own Relay Policy;
 - branding;
 - an optional fixed id.
 

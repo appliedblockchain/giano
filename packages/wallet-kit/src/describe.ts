@@ -40,9 +40,27 @@ type MappingsCache = { mappings: Mapping[]; fetchedAt: number };
 
 const MAPPINGS_UNAVAILABLE = "mappings-unavailable" as const;
 
-export function createTransactionDescriber(
+/** The single and the batch form of a description, over one mapping cache. */
+export type TransactionDescriber = {
+	describeTransaction: (
+		tx: TransactionRequest,
+	) => Promise<TransactionDescription>;
+	/**
+	 * One description per call, in the order given, each as `describeTransaction` would describe
+	 * that call alone. The mapping set is resolved once for the whole batch. Never rejects.
+	 */
+	describeCalls: (
+		calls: readonly TransactionRequest[],
+	) => Promise<TransactionDescription[]>;
+};
+
+/**
+ * Both forms over ONE cache of mappings and token metadata, so a batch and a single transaction
+ * reviewed on the same runtime share what was fetched.
+ */
+export function createDescriber(
 	options: CreateTransactionDescriberOptions,
-) {
+): TransactionDescriber {
 	const ttl = options.mappingsTtlMs ?? 60_000;
 	const timeoutMs = options.timeoutMs ?? 3_000;
 	const now = options.now ?? (() => Date.now());
@@ -51,6 +69,8 @@ export function createTransactionDescriber(
 	let cache: MappingsCache | null = null;
 	let inflight: Promise<Mapping[]> | null = null;
 	const tokens = new Map<string, { info: TokenInfo | null; at: number }>();
+	/** Metadata reads in progress, per token: the calls of a batch that name one token share them. */
+	const tokenReads = new Map<string, Promise<TokenInfo | null>>();
 
 	const fetchMappings = async (): Promise<Mapping[]> => {
 		const url = `${options.walletApiUrl}/v1/tx-mappings?chainId=${options.chainId}`;
@@ -93,6 +113,21 @@ export function createTransactionDescriber(
 		const key = address.toLowerCase();
 		const cached = tokens.get(key);
 		if (cached && now() - cached.at < ttl) return cached.info;
+		let read = tokenReads.get(key);
+		if (!read) {
+			read = readToken(address).then((info) => {
+				tokens.set(key, { info, at: now() });
+				return info;
+			});
+			tokenReads.set(key, read);
+			// Never rejects: readToken answers null on any failure.
+			void read.finally(() => tokenReads.delete(key));
+		}
+		return read;
+	};
+
+	/** A token's symbol and decimals, read from the chain, or null when they cannot be read. */
+	const readToken = async (address: string): Promise<TokenInfo | null> => {
 		let info: TokenInfo | null = null;
 		try {
 			const token = address as `0x${string}`;
@@ -122,14 +157,14 @@ export function createTransactionDescriber(
 		} catch {
 			info = null;
 		}
-		tokens.set(key, { info, at: now() });
 		return info;
 	};
 
-	return async function describeTransaction(
+	/** One call against a mapping set that is already loaded. */
+	const describeWith = async (
 		tx: TransactionRequest,
-	): Promise<TransactionDescription> {
-		const { mappings, unavailable } = await loadMappings();
+		{ mappings, unavailable }: { mappings: Mapping[]; unavailable: boolean },
+	): Promise<TransactionDescription> => {
 		const description = await describeWithLibrary(
 			{ chainId: options.chainId, to: tx.to, value: tx.value, data: tx.data },
 			{ mappings, nativeCurrency: options.nativeCurrency, resolveToken },
@@ -142,6 +177,62 @@ export function createTransactionDescriber(
 			});
 		}
 		return description;
+	};
+
+	return {
+		async describeTransaction(tx) {
+			return describeWith(tx, await loadMappings());
+		},
+		async describeCalls(calls) {
+			// Loaded once for the batch, whatever its size, then every call is described as
+			// describeTransaction would describe it alone.
+			const loaded = await loadMappings();
+			return Promise.all(
+				calls.map((call) =>
+					// One call that cannot be described must not cost the user the others' descriptions.
+					describeWith(call, loaded).catch((error: unknown) =>
+						undescribed(call, error),
+					),
+				),
+			);
+		},
+	};
+}
+
+/**
+ * What the screen needs to know about one transaction request: the same operation the per-chain
+ * runtime offers as `describeTransaction`.
+ */
+export function createTransactionDescriber(
+	options: CreateTransactionDescriberOptions,
+): (tx: TransactionRequest) => Promise<TransactionDescription> {
+	return createDescriber(options).describeTransaction;
+}
+
+/** The description of a call whose description failed: unknown, with the raw request. */
+function undescribed(
+	tx: TransactionRequest,
+	error: unknown,
+): TransactionDescription {
+	return {
+		kind: "unknown",
+		reason: "decode-failed",
+		selector: tx.data && tx.data.length >= 10 ? tx.data.slice(0, 10) : null,
+		contract: tx.to ?? null,
+		warnings: [
+			{
+				code: "engine",
+				message: error instanceof Error ? error.message : "description failed",
+			},
+		],
+		raw: {
+			to: tx.to ?? null,
+			value:
+				typeof tx.value === "bigint"
+					? `0x${tx.value.toString(16)}`
+					: (tx.value ?? "0x0"),
+			data: tx.data ?? "0x",
+		},
 	};
 }
 

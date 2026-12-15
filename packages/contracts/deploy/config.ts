@@ -1,6 +1,6 @@
 /**
  * The inputs every deterministic address is derived from: one deployer EOA per network class, and
- * the labels. A contract's expected address on a chain is CREATE3(the chain's class deployer, its
+ * the labels. A contract's Deterministic Address on a chain is CREATE3(the chain's Canonical Deployer, its
  * label) (deploy/create3.ts), so every chain in a class shares one set of addresses, and a chain
  * profile can still override single contracts (deploy/profiles.ts).
  */

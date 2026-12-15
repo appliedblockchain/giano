@@ -17,7 +17,7 @@
 // service at start-up.
 //
 // In a devnet checkout (../devnet/addresses.json and ../origins.mjs present) and with no chain
-// variable set, the list is every local chain, from CHAINS in e2e/origins.mjs: Devnet A (31337),
+// variable set, the list is every devnet chain, from CHAINS in e2e/origins.mjs: Devnet A (31337),
 // Devnet B (31338) and Devnet SD (Silent Data) (31339). With only some of the pair's variables
 // set, the pair applies, with the devnet's ids and names for the ones left unset, as before
 // CHAINS existed.

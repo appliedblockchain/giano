@@ -24,14 +24,14 @@ import {
 	createBundlerClient,
 } from "viem/account-abstraction";
 import type { WalletChainConfig, WalletConfig } from "./config";
-import { createTransactionDescriber } from "./describe";
+import { createDescriber } from "./describe";
+import { USER_ID_KEY } from "./grants";
 import {
 	forgetPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
 } from "./passkey-on-device";
 
-const USER_ID_KEY = "giano:external-user-id";
 const SESSION_KEY = "giano:session-token";
 
 /**
@@ -65,6 +65,12 @@ export type SponsorshipPreflight =
 	  }
 	| { state: "unavailable"; message: string }
 	/**
+	 * The transaction cannot be encoded (a `to` that is not an address, `data` that is not hex): the
+	 * request is malformed, so retrying it can never help. Distinct from `unavailable`, which is an
+	 * outage worth retrying.
+	 */
+	| { state: "invalid"; message: string }
+	/**
 	 * wallet-api refused the session (G5): it is idle, expired or revoked, and it has already been
 	 * dropped. Nothing can be sponsored or sent until the user signs in again.
 	 */
@@ -94,8 +100,13 @@ export type WalletRuntime = {
 	 * Asks the rules engine whether this transaction would be sponsored — *before* the user is
 	 * offered an approve button, and therefore before any passkey prompt (WK-13, WM-68). Evaluated
 	 * for THIS chain, by this chain's runtime; the answer is never reused across chains (MC-71).
+	 *
+	 * Given the calls of a batch, it asks ONCE, about the one user operation those calls make,
+	 * encoded as it will be submitted: a batch is sponsored whole or not at all.
 	 */
-	checkSponsorship: (tx: TransactionRequest) => Promise<SponsorshipPreflight>;
+	checkSponsorship: (
+		tx: TransactionRequest | readonly TransactionRequest[],
+	) => Promise<SponsorshipPreflight>;
 	/** What `value` is denominated in on this chain; the review screen names it, never "ETH" by assumption. */
 	nativeCurrency: WalletChainConfig["nativeCurrency"];
 	/**
@@ -106,6 +117,14 @@ export type WalletRuntime = {
 	describeTransaction: (
 		tx: TransactionRequest,
 	) => Promise<TransactionDescription>;
+	/**
+	 * The batch form: one description per call, in the order given, each as `describeTransaction`
+	 * would describe that call alone. The tenant's mappings are fetched at most once for the batch.
+	 * Never rejects.
+	 */
+	describeCalls: (
+		calls: readonly TransactionRequest[],
+	) => Promise<TransactionDescription[]>;
 };
 
 export type WalletRuntimes = {
@@ -377,7 +396,7 @@ function buildRuntime(
 	});
 
 	const checkSponsorship = async (
-		tx: TransactionRequest,
+		tx: TransactionRequest | readonly TransactionRequest[],
 	): Promise<SponsorshipPreflight> => {
 		if (!sponsorshipClient) return { state: "not-applicable" };
 
@@ -391,17 +410,35 @@ function buildRuntime(
 			};
 		}
 
+		let callData: `0x${string}`;
 		try {
 			// The account's own encoder, so the calldata the rules engine decodes is byte-identical to
 			// what will actually be submitted (WK-14). Re-encoding it here by hand is how the
-			// pre-flight and the real decision come to disagree.
-			const callData = await account.encodeCalls([
-				{
-					to: tx.to ?? account.address,
-					value: tx.value === undefined ? 0n : BigInt(tx.value),
-					data: tx.data ?? "0x",
-				},
-			]);
+			// pre-flight and the real decision come to disagree. A batch goes through the same
+			// encoder as one list, as the provider submits it: one call encodes as `execute`, two or
+			// more as `executeBatch`.
+			const requests: readonly TransactionRequest[] = Array.isArray(tx)
+				? tx
+				: [tx as TransactionRequest];
+			callData = await account.encodeCalls(
+				requests.map((call) => ({
+					to: call.to ?? account.address,
+					value: call.value === undefined ? 0n : BigInt(call.value),
+					data: call.data ?? "0x",
+				})),
+			);
+		} catch (error) {
+			// Nothing was sent anywhere: the request itself cannot be encoded.
+			return {
+				state: "invalid",
+				message:
+					error instanceof Error
+						? error.message
+						: "the transaction is malformed",
+			};
+		}
+
+		try {
 			const [nonce, fees] = await Promise.all([
 				account.getNonce(),
 				estimateFeesPerGas(),
@@ -443,7 +480,8 @@ function buildRuntime(
 		}
 	};
 
-	const describeTransaction = createTransactionDescriber({
+	// One describer, so a batch and a single transaction share the mapping cache.
+	const { describeTransaction, describeCalls } = createDescriber({
 		chainId: chainConfig.chainId,
 		walletApiUrl,
 		publicClient: publicClient as PublicClient,
@@ -462,6 +500,7 @@ function buildRuntime(
 		checkSponsorship,
 		nativeCurrency,
 		describeTransaction,
+		describeCalls,
 	};
 }
 

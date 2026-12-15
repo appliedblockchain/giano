@@ -445,7 +445,7 @@ describe("member invites (openspec member-invites)", () => {
 });
 
 describe("no seed-managed tenants", () => {
-	it("fixture tenants are ordinary tenants: every write is allowed", async () => {
+	it("Tenant fixtures are ordinary tenants: every write is allowed", async () => {
 		const [beta] = await ctx.db
 			.select()
 			.from(tenants)

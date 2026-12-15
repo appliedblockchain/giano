@@ -1,6 +1,6 @@
 {
 	"name": "@appliedblockchain/giano-connector",
-	"version": "9.0.1",
+	"version": "9.2.0",
 	"description": "wagmi connector and RainbowKit wallet for Giano passkey smart wallets",
 	"license": "MIT",
 	"repository": {
@@ -36,6 +36,7 @@
 	"scripts": {
 		"build": "tsdown",
 		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
 		"prepublishOnly": "pnpm build"
 	},
 	"peerDependencies": {
@@ -62,6 +63,7 @@
 		"tsdown": "0.23.8",
 		"typescript": "7.0.2",
 		"viem": "2.58.8",
+		"vitest": "5.1.2",
 		"wagmi": "2.19.5"
 	}
 }

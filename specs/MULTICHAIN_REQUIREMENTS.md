@@ -83,7 +83,7 @@ this work estimable:
 - **The gas-sponsorship layer is already chain-keyed throughout.** Every sponsorship table carries a
   chain id — most in the primary key — and every sponsorship service already takes the chain as a
   parameter. It is simply handed the same constant everywhere.
-- **The wallet-api process, the wallet origin's runtime, the popup protocol and the SDK are
+- **The wallet-api process, the wallet origin's runtime, wallet-transport and the connector are
   genuinely single-chain**, and this is where the work is.
 
 The consequence is that the request as usually stated — "let the SDK pick the chain" — is the
@@ -116,12 +116,12 @@ they are approving. Funds sent to the user's address on any served chain reach t
 - Gas sponsorship on each served chain, with per-chain tenant configuration, balances and funding.
 - Chain identity on every consent screen, and in the relay audit trail.
 - Per-chain health, metrics and operational verification.
-- **Two deployment profiles from one set of artefacts**: on-premises, which serves one chain, and
-  standalone, which serves several. The chain list is configuration in both.
+- **Two deployment profiles from one set of artefacts**: the Self-Hosted Deployment, which serves
+  one chain, and the Hosted Deployment, which serves several. The chain list is configuration in both.
 - A **two-chain end-to-end stack** as the default local and CI environment, with cross-chain
   coverage in the test suite.
-- **Cross-chain submission in both demonstration applications** — the barebones Playwright fixture
-  and the example app — so the behaviour is exercised and visible.
+- **Cross-chain submission in both demonstration applications** — the dApp Fixture
+  and custom-example — so the behaviour is exercised and visible.
 
 ### 2.3 Out of scope for v1
 
@@ -138,18 +138,18 @@ Deliberately deferred, with reasoning in [§6](#6-accepted-limitations-and-roadm
 - **Removing a chain** from a live deployment ([Q11](#7-open-questions)).
 - **Pooled cross-chain gas balances.** Tenants fund per chain, as they do now.
 
-### 2.4 Two profiles: on-premises is single-chain, standalone is multi-chain
+### 2.4 Two profiles: self-hosted is single-chain, hosted is multi-chain
 
 Giano is deployed in two shapes, and the number of chains is the main thing that differs between
 them.
 
-**On-premises.** Giano runs inside a client's own infrastructure. These deployments will, in almost
-every case, serve exactly **one** chain — the client's own network, or the one public chain their
-product uses. They are also the deployments with the least appetite for operational surface: every
+**Self-Hosted Deployment.** Giano runs inside a client's own infrastructure. These deployments will,
+in almost every case, serve exactly **one** chain — the client's own network, or the one public chain
+their product uses. They are also the deployments with the least appetite for operational surface: every
 additional chain is another endpoint to run, another submission account to fund, and another thing
 to monitor, for no benefit if only one chain is used.
 
-**Standalone.** The deployment Giano operates, serving many tenants, is where several chains are
+**Hosted Deployment.** The deployment Giano operates, serving many tenants, is where several chains are
 actually wanted, and where a tenant may reasonably want its users on more than one.
 
 **Both run the same artefacts.** The profile is configuration, not a build, not a flag, and not a
@@ -159,8 +159,8 @@ case, and it must stay as simple as it is today.
 Concretely: a single-chain deployment must remain configurable exactly as it is now, must require no
 knowledge of the multi-chain configuration shape, and must acquire no per-chain ceremony in its
 requests, its consent screens or its operations beyond naming the one chain it serves. If a
-multi-chain feature would put a chain picker, a chain column or a per-chain step in front of an
-on-premises operator or their users, it must disappear when one chain is served (MC-89).
+multi-chain feature would put a chain picker, a chain column or a per-chain step in front of a
+self-hosted operator or their users, it must disappear when one chain is served (MC-89).
 
 ---
 
@@ -252,7 +252,7 @@ unenforced. It is rejected because it destroys the product: the user has one cre
 wallets, funds sent to "their address" arrive somewhere that depends on the chain, and every
 address-bearing surface in the system has to become chain-qualified.
 
-*Consequence:* adding a chain acquires a hard prerequisite. A chain whose factory cannot run release code
+*Consequence:* Chain Adoption acquires a hard prerequisite. A chain whose factory cannot run release code
 deriving the same accounts cannot join, and that will occasionally be an external constraint rather than
 something Giano can fix. The failure must be at configuration time with an explanation, never at a
 user's first transaction.
@@ -332,7 +332,7 @@ Both the wallet origin and the backend hold an explicit list of chains they serv
 it is refused. There is no path by which a chain id arriving in a request, a handshake or a
 configuration file's free text causes the system to reach an endpoint nobody chose.
 
-This follows the pattern the paymaster operator console already uses: it is configured with a list
+This follows the pattern paymaster-admin already uses: it is configured with a list
 of deployments it may administer, and the list is the whole of what it can reach, precisely so that
 switching between known environments is routine while reaching an unknown one by accident is
 impossible.
@@ -404,30 +404,30 @@ reference chain that could itself be wrong (MC-19).
 
 Giano ships in two shapes, and they differ only in configuration.
 
-An **on-premises** deployment runs inside a client's own infrastructure and serves exactly one chain.
-The **standalone** deployment — the one Giano operates — serves several, adopted on client demand
-rather than from a fixed list (Q7). Both run the same published artefacts: the same SDK, the same
-wallet interface, the same backend, the same operator console.
+A **Self-Hosted Deployment** runs inside a client's own infrastructure and serves exactly one chain.
+The **Hosted Deployment** — the one Giano operates — serves several, adopted on client demand
+rather than from a fixed list (Q7). Both run the same published artefacts: the same connector, the same
+Wallet Origin app, the same backend, the same paymaster-admin.
 
 So the set of chains a deployment serves is **configuration**, applied at deployment time and read at
 runtime. It is not a build-time constant, not a compile flag, and not a code branch. There is no
 "single-chain build" and no "multi-chain build".
 
 *Rejected: a build flag, or a separate single-chain artefact.* It doubles the release matrix, and it
-puts on-premises clients — the deployments with the least tolerance for surprises — on a code path
+puts self-hosted clients — the deployments with the least tolerance for surprises — on a code path
 that is not the one exercised most.
 
 *Rejected: adding chains to a live deployment through an administrative API.* A chain needs verified
 contract deployment and funded submission infrastructure before it can be served (MC-25, MC-98,
 MC-146), and neither is something an API call can establish. Admitting a chain through an
 authorisation check would also make the closed-list guarantee (D8) contingent on that check rather
-than on configuration. Adding a chain stays a deployment action.
+than on configuration. Chain Adoption stays a deployment action.
 
-*Rejected: enforcing single-chain in the on-premises profile.* There is no code path to enforce it
-against, and adding one would contradict this decision's own premise. Single-chain on-premises is an
+*Rejected: enforcing single-chain in the self-hosted profile.* There is no code path to enforce it
+against, and adding one would contradict this decision's own premise. Single-chain self-hosting is an
 assumption documented and supported, not a restriction imposed (Q12).
 
-*Consequence:* an on-premises operator must never need to understand the multi-chain configuration
+*Consequence:* a self-hosted operator must never need to understand the multi-chain configuration
 shape. The single-chain shape stays a complete configuration in its own right (MC-132), and every
 multi-chain surface must reduce to nothing a single-chain operator or user has to act on (MC-89).
 
@@ -581,7 +581,7 @@ addresses differ *(amended: per-chain-contract-addresses)*.
 account implementation hardcodes that address, so a chain carrying a different EntryPoint produces
 different account bytecode and therefore different addresses for everything downstream — which is
 precisely how the pre-freeze registry came to hold divergent entries. Where a chain lacks it, most
-likely a private chain in an on-premises deployment, it MUST be deployed at the canonical address
+likely a private chain in a Self-Hosted Deployment, it MUST be deployed at the canonical address
 **before** any Giano contract is deployed there *(decided: Q1, Q12)*.
 
 ### 4.3 Owner sets across chains
@@ -682,7 +682,7 @@ machine-readable reason.
 
 **MC-53** — Where a *backend request* omits the chain, the backend MUST apply it to the single
 configured chain if exactly one is configured, and MUST refuse as ambiguous if more than one is. It
-MUST NOT guess. This is a single-chain affordance for the on-premises profile (MC-88) and is not a
+MUST NOT guess. This is a single-chain affordance for the self-hosted profile (MC-88) and is not a
 default chain: it never applies when several chains are served, and it has no counterpart in the
 connection handshake, where naming the chain is mandatory (MC-11).
 
@@ -727,7 +727,7 @@ misread *(decided: Q4)*.
 because fee levels differ between chains by orders of magnitude and one figure cannot be correct for
 all of them.
 
-**MC-63** — A tenant's relay rate limit MUST be **shared across all chains**. Adding a chain MUST NOT
+**MC-63** — A tenant's relay rate limit MUST be **shared across all chains**. Chain Adoption MUST NOT
 increase a tenant's effective ceiling; a tenant needing more capacity raises it through the existing
 per-tenant policy override *(decided: Q6)*.
 
@@ -817,8 +817,8 @@ because its chain is not served. The refusal MUST come first.
 and read at runtime. It MUST NOT be a build-time constant, a compiled-in list, or selected by a code
 branch.
 
-**MC-87** — One published set of artefacts — SDK, wallet interface, backend, operator console — MUST
-serve both the on-premises and the standalone profile. There MUST NOT be a separate single-chain
+**MC-87** — One published set of artefacts — connector, Wallet Origin app, backend, paymaster-admin — MUST
+serve both the self-hosted and the hosted profile. There MUST NOT be a separate single-chain
 build.
 
 **MC-88** — A deployment serving one chain MUST be configurable with no more information than a
@@ -836,7 +836,7 @@ single-chain as a complete configuration in its own right rather than as multi-c
 omitted.
 
 **MC-91** — Chains MUST NOT be addable to a live deployment through an API or an administrative
-interface. Adding a chain MUST be a deployment action.
+interface. Chain Adoption MUST be a deployment action.
 
 **MC-92** — Structural misconfiguration and unavailability MUST NOT share a failure mode. A chain
 that fails structural verification — the endpoint reports a different chain id, the factory or
@@ -844,7 +844,7 @@ implementation at the registered address is absent or not release code, the Entr
 starting. A chain that is merely unreachable at load time MUST NOT: the deployment MUST start, report
 that chain unavailable, and serve its other chains (MC-54).
 
-**MC-93** — The standalone deployment's chain list MUST be changeable without any tenant changing
+**MC-93** — The Hosted Deployment's chain list MUST be changeable without any tenant changing
 or redeploying its dApp, and a tenant MUST NOT be affected by the addition of a chain it does not
 use.
 
@@ -854,14 +854,14 @@ from the other.
 
 ### 4.11 Configuration, deployment and operations
 
-**MC-95** — Chain configuration MUST follow one shape across the wallet origin, the backend and the
-operator console, rather than each introducing its own.
+**MC-95** — Chain configuration MUST follow one shape across the wallet origin, the backend and
+paymaster-admin, rather than each introducing its own.
 
 **MC-96** — A chain MUST NOT be reachable by a deployment unless it is in that deployment's configured
 list. There MUST be no path — request field, free-text configuration or fallback — by which an
 unconfigured endpoint is contacted.
 
-**MC-97** — Adding a chain to a running deployment MUST be a configuration change plus a verified
+**MC-97** — Chain Adoption on a running deployment MUST be a configuration change plus a verified
 contract deployment, and MUST NOT require changes to the SDK, the wallet interface or the database
 schema.
 
@@ -944,8 +944,8 @@ The requirements in this section are what make [§4.13](#413-verification-and-co
 can only assert multi-chain behaviour against an environment that actually has more than one chain,
 and the two demonstration applications are where the guarantee becomes visible to a person.
 
-Two applications are involved and they have different jobs. The **demo fixture** is the barebones
-static page the Playwright suite drives — stable element ids, no framework. The **example app** is
+Two applications are involved and they have different jobs. The **dApp Fixture** is the barebones
+static page the Playwright suite drives — stable element ids, no framework. **custom-example** is
 the real UI, and is the thing shown to people who want to see Giano working. Both need cross-chain
 submission, for different reasons.
 
@@ -962,8 +962,8 @@ step, so the two-chain stack is what contributors and continuous integration run
 **MC-119** — The pre-baked chain state the stack starts from MUST be reproducible for both chains
 from a committed generator, and MUST be regenerable with the pinned toolchain.
 
-**MC-120** — The stack backing the **example app** MUST also run two chains, on the same terms, so
-the example app can demonstrate cross-chain submission without a bespoke environment.
+**MC-120** — The stack backing **custom-example** MUST also run two chains, on the same terms, so
+custom-example can demonstrate cross-chain submission without a bespoke environment.
 
 **MC-121** — The **demo fixture** MUST expose a control that submits a transaction to the second
 chain, with a stable element id, alongside its existing single-chain controls.
@@ -976,15 +976,15 @@ the SDK. A test that passes against a simulated path would assert nothing.
 transaction went to and the account address used, so a test can assert both directly rather than
 inferring them.
 
-**MC-124** — The **example app** MUST offer cross-chain submission as a first-class part of its UI:
+**MC-124** — **custom-example** MUST offer cross-chain submission as a first-class part of its UI:
 the user selects a chain, submits a transaction, and sees which chain it landed on together with the
 resulting receipt.
 
-**MC-125** — The example app MUST display the account address alongside the selected chain, so that
-the address being identical on both chains (MC-16) is visible rather than asserted. The example app
+**MC-125** — custom-example MUST display the account address alongside the selected chain, so that
+the address being identical on both chains (MC-16) is visible rather than asserted. custom-example
 is where this guarantee should be demonstrable to a person in a few seconds.
 
-**MC-126** — The example app MUST surface the outcome of a cross-chain submission — success and
+**MC-126** — custom-example MUST surface the outcome of a cross-chain submission — success and
 failure alike — both on screen and in the browser console, consistent with how its existing panels
 report outcomes.
 
@@ -1006,7 +1006,7 @@ MUST be visibly different, so a test that silently used the wrong one fails rath
 
 **MC-131** — The stack documentation MUST state which chains it runs and their ids, and how to add or
 remove one locally — including how to run the stack with a single chain, since that is the
-on-premises profile (MC-88) and must stay easy to reproduce.
+self-hosted profile (MC-88) and must stay easy to reproduce.
 
 ### 4.15 Compatibility and migration
 
@@ -1017,7 +1017,7 @@ rather than deleted, because other documents cite them.
 
 **MC-132** — A deployment serving one chain MUST remain configurable through the existing scalar
 configuration, normalised internally into a one-entry chain list. This is not a compatibility
-promise to existing deployments — there are none — but a simplicity promise to the on-premises
+promise to existing deployments — there are none — but a simplicity promise to the self-hosted
 profile (MC-88, MC-90).
 
 **MC-133** — *(Removed — Q9. Naming the chain is mandatory, so an SDK that does not name one is
@@ -1139,7 +1139,7 @@ serving N chains multiplies a tenant's funding and monitoring work by N (D7).
 
 **Infrastructure cost is linear per chain.** Each chain needs its own transaction-submission
 resources and the submission account funded on it (MC-98). The resources may share one process; the
-funding, and its monitoring, is the dominant recurring cost of adding a chain and it does not
+funding, and its monitoring, is the dominant recurring cost of Chain Adoption and it does not
 amortise.
 
 **A chain with a divergent factory cannot be served.** Address identity is a precondition (MC-19,
@@ -1214,7 +1214,7 @@ is kept as the seam at which to split if that proves insufficient.
 
 **Q4 — Are policy allowlists per tenant, or per tenant and chain? — ANSWERED: per chain, always, with
 no migration.** *(Reverses an earlier position in this document, which proposed inheriting a tenant's
-base list to a default chain.)* The precedent was already in the schema: sponsorship configuration is
+base list to a default chain.)* The precedent was already in the schema: Sponsorship Rules are
 keyed `(tenant, chain)` with no inheritance. Relay policy protects the same kind of thing and now has
 the same shape (MC-61). Because nothing is in production, the compatibility problem the inheritance
 rule existed to solve does not arise — which also removes MC-60 and most of §4.15.
@@ -1247,7 +1247,7 @@ shape to any origin. Additive later if that changes (MC-13).
 **Q9 — Default chain per wallet origin or per dApp origin? — ANSWERED: neither; naming the chain is
 mandatory.** *(Stricter than this document originally proposed.)* The SDK's chain parameter is already
 required, so putting its value on the wire costs integrators nothing and eliminates the
-silent-mismatch case outright — including in on-premises deployments, where pointing a dApp at the
+silent-mismatch case outright — including in Self-Hosted Deployments, where pointing a dApp at the
 wrong environment is the classic failure (MC-11, MC-12). Two consequences: the account is deployed at
 registration on the **negotiated** chain rather than a fixed one, and "canonical" becomes an
 explicitly frozen constant rather than whatever a reference chain happens to hold (MC-19).
@@ -1260,16 +1260,16 @@ construction will eventually be trusted, so it is better absent than deprecated 
 
 **Q11 — Can a chain be withdrawn from a deployment? — ANSWERED: design for safe re-adoption now,
 defer the exit story.** Withdrawing a chain withdraws nothing real: accounts stay deployed, users may
-hold assets, the tenant's paymaster balance remains on that chain, and owner sets freeze. The sharp
+hold assets, the Tenant Balance remains on that chain, and owner sets freeze. The sharp
 edge — and the only part expensive to retrofit — is that a re-adopted chain must not silently
-resurrect a stale owner set, which MC-144 prevents. Tenant notice, asset egress and paymaster balance
+resurrect a stale owner set, which MC-144 prevents. Tenant notice, asset egress and Tenant Balance
 withdrawal remain out of scope ([§2.3](#23-out-of-scope-for-v1)).
 
-**Q12 — Will any on-premises deployment ever serve more than one chain? — ANSWERED: assume one,
+**Q12 — Will any Self-Hosted Deployment ever serve more than one chain? — ANSWERED: assume one,
 document it as complete, do not forbid more.** The artefacts are identical in both profiles (D13), so
 there is no code path to forbid; the decision is one of documentation and support scope (MC-90).
-MC-141 applies to on-premises with particular force: a private chain will not have the canonical
-EntryPoint unless someone deploys it there.
+MC-141 applies to Self-Hosted Deployments with particular force: a private chain will not have the
+canonical EntryPoint unless someone deploys it there.
 
 **Q13 — Which two chains does the test stack run? — ANSWERED: two local networks, `31337` and
 `31338`.** Retaining `31337` as the first chain means every existing single-chain test passes
@@ -1286,7 +1286,7 @@ Precompile availability is covered where it belongs, in the per-chain verificati
 |---|---|
 | **Chain** | One EVM blockchain, identified by its chain id, on which a Giano deployment can execute transactions |
 | **Served chain** | A chain in a deployment's explicit configured list, verified at load time. The only chains a deployment can reach |
-| **Default chain** | The served chain used for a dApp that names none. Explicitly declared, never inferred |
+| **Default chain** | Retired: there is none. A dApp always names its chain (Q9) |
 | **Granted chain** | The chain the wallet origin actually assigned to a popup session, reported back to the dApp |
 | **Chain negotiation** | The exchange in which the dApp names its chain and the wallet origin grants or refuses it |
 | **Wallet origin** | The tenant-owned web origin serving the wallet interface. Its host is the WebAuthn relying party, and it is the trust boundary for signing and consent |
@@ -1303,11 +1303,11 @@ Precompile availability is covered where it belongs, in the per-chain verificati
 | **Tenant balance** | A tenant's funds held by a chain's paymaster, spendable only by that tenant and only on that chain |
 | **Sponsorship authorisation** | The signature that permits a paymaster to pay for one operation. Bound to one chain and one paymaster instance |
 | **Submission infrastructure** | The service that submits operations to a chain and fronts their gas. One process may serve several chains, with its resources isolated per chain and its account funded on each (MC-98) |
-| **On-premises deployment** | Giano running inside a client's own infrastructure. Expected to serve exactly one chain |
-| **Standalone deployment** | The multi-tenant deployment Giano operates. Where several served chains are actually wanted |
+| **Self-Hosted Deployment** | Giano running inside a client's own infrastructure. Expected to serve exactly one chain |
+| **Hosted Deployment** | The multi-tenant deployment Giano operates. Where several served chains are actually wanted |
 | **Deployment profile** | Which of the two shapes a deployment is. A matter of configuration only: both run the same published artefacts |
-| **Demo fixture** | The barebones static page the end-to-end suite drives — stable element ids, no framework. A test target, not a demonstration |
-| **Example app** | The real example interface, the thing shown to someone who wants to see Giano working. Where the address-identity guarantee should be visible in seconds |
+| **dApp Fixture** | The barebones static page the end-to-end suite drives — stable element ids, no framework. A test target, not a demonstration |
+| **custom-example** | The real example interface, the thing shown to someone who wants to see Giano working. Where the address-identity guarantee should be visible in seconds |
 
 ---
 
@@ -1324,7 +1324,7 @@ Precompile availability is covered where it belongs, in the per-chain verificati
   (D7) and adds the per-chain routing and deny-by-default requirements
 - [`specs/PAYMASTER-SPECS.md`](./PAYMASTER-SPECS.md) — the sponsorship technical specification, whose
   chain-keyed ledger and configuration this work relies on and must not alter
-- [`README.md`](../README.md) — distinguishes the example app from the barebones end-to-end fixture,
+- [`README.md`](../README.md) — distinguishes custom-example from the dApp Fixture,
   and describes the stacks that must gain a second chain ([§4.14](#414-test-demo-and-example-stacks))
 - [`MULTICHAIN-SUPPORT-REPORT.md`](../MULTICHAIN-SUPPORT-REPORT.md) — the preceding analysis: the
   current single-chain inventory, the alternatives considered, and why the approach in this document

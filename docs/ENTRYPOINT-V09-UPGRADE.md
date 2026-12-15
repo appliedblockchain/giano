@@ -111,7 +111,7 @@ Contract-based executor accounts are incompatible with that rule.
 Local validation completed:
 
 - 180 Solidity tests, including sponsored Giano wallet execution and accounting invariants.
-- 377 package tests, 44 bundler tests, and 406 wallet API tests.
+- 377 package tests, 44 bundler tests, and 406 wallet-api tests.
 - Full workspace typecheck, package builds, Biome, Dockerfile policy and chain-document tests.
 - Canonical v2 hashes, both pinned-Anvil devnet generators and their doctor checks.
 - v1/v2 release reproduction and final upstream creation/simulation artifact reproduction.

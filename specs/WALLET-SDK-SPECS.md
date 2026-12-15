@@ -1,13 +1,13 @@
-# Giano wallet SDK — API specification
+# Giano wallet-kit — API specification
 
-The client-facing API of the wallet SDK ("the kit") specified by
+The client-facing API of wallet-kit ("the kit") specified by
 [`WALLET-SDK-REQUIREMENTS.md`](./WALLET-SDK-REQUIREMENTS.md): the functions, types and state a
-client writes against to build a Giano **wallet origin** — Giano's stock wallet and a
-bring-your-own-UI tenant alike.
+client writes against to build a Giano **wallet origin** — Giano's Stock Wallet and a
+BYO Wallet alike.
 
 This document describes **what a client calls and what it gets back**, with usage examples. It
 contains no implementation — every code block is a client using the kit, or a type the kit exports.
-The type declarations are the API contract; the surrounding examples show how a wallet UI is
+The type declarations are the API contract; the surrounding examples show how a Wallet Origin app is
 assembled from them. The kit is **headless**: it owns the orchestration and emits state and actions;
 the client owns every pixel.
 
@@ -59,13 +59,17 @@ import type { WalletConfig, WalletChainConfig } from '@appliedblockchain/giano-w
 interface WalletConfig {
   /** Base URL of the wallet-api; '/api' when proxied same-origin. */
   walletApiUrl: string
-  /** dApp origins allowed to open this wallet. Empty = none (fail closed). */
+  /** dApp origins allowed to open this wallet. Empty = none (fail closed). From `/v1/tenant-config`. */
   allowedDappOrigins: string[]
-  /** The WebAuthn relying-party id — the wallet origin's hostname. */
+  /** The WebAuthn relying-party id — the wallet origin's hostname. From `/v1/tenant-config`. */
   rpId: string
+  /** From `/v1/tenant-config`. */
   branding: { name: string; logoUrl?: string }
   /** The closed list of chains this wallet serves. Never empty. */
   chains: WalletChainConfig[]
+  /** Owned by the wallet deployment, never by the dApp. 'prefer-mobile' adds WebAuthn's
+   *  `hints: ["hybrid"]`; omitted = 'browser-default'. */
+  passkeyDevicePreference?: 'browser-default' | 'prefer-mobile'
 }
 
 interface WalletChainConfig {
@@ -147,13 +151,20 @@ interface WalletRuntime {
   readonly injection: WalletApiInjection
   /** Whether the account has code on this chain; null when the chain could not be read. */
   isAccountDeployed(address: `0x${string}`): Promise<boolean | null>
-  /** Answered before any approve button or passkey prompt is offered. */
-  checkSponsorship(tx: { to?: `0x${string}`; value?: bigint; data?: `0x${string}` }): Promise<SponsorshipPreflight>
+  /**
+   * Answered before any approve button or passkey prompt is offered. Given the calls of a batch,
+   * it asks once about the one user operation they make — see §6.
+   */
+  checkSponsorship(tx: TransactionRequest | readonly TransactionRequest[]): Promise<SponsorshipPreflight>
   /** What `value` is denominated in on this chain (from the chain config; ETH / 18 by default). */
   readonly nativeCurrency: { symbol: string; decimals: number; name?: string }
   /** A human-readable account of a request — see §3.1. Never rejects. */
-  describeTransaction(tx: { to?: `0x${string}`; value?: bigint | `0x${string}`; data?: `0x${string}` }): Promise<TransactionDescription>
+  describeTransaction(tx: TransactionRequest): Promise<TransactionDescription>
+  /** One description per call of a batch, in order — see §3.1. Never rejects. */
+  describeCalls(calls: readonly TransactionRequest[]): Promise<TransactionDescription[]>
 }
+
+type TransactionRequest = { to?: `0x${string}`; value?: bigint | `0x${string}`; data?: `0x${string}` }
 ```
 
 **Usage:**
@@ -201,19 +212,44 @@ type TransactionDescription =
     }
 ```
 
-What a wallet UI owes the user, and what the stock wallet does: lead with `intent` and `fields`;
+What a Wallet Origin app owes the user, and what the Stock Wallet does: lead with `intent` and `fields`;
 flag `source: 'generic'` as an unverified reading; show `raw.data` **only** for `kind: 'unknown'`,
 under a warning that says so; and render no approve control until this has settled *and* the
 sponsorship pre-flight has answered (§6). Nothing on this path rejects — a mapping fetch that fails
 leaves the built-ins with a `mappings-unavailable` warning, a token read that fails leaves an
 unscaled amount with `token-unresolved`.
 
+**Batches.** `describeCalls(calls)` is the same operation for the calls of a batch
+(`wallet_sendCalls`, §4). It resolves to one description per call, in the order given, each exactly
+as `describeTransaction` would describe that call alone. It fetches the tenant's mappings at most
+once for the whole batch and shares the cache with `describeTransaction`. It never rejects: a call
+that cannot be described comes back as `kind: 'unknown'`, and the other calls keep their
+descriptions.
+
+```ts
+const descriptions = await pending.runtime.describeCalls(pending.calls ?? [])
+// descriptions[i] describes pending.calls[i]
+const unknown = descriptions.flatMap((d, i) => (d.kind === 'unknown' ? [i + 1] : []))
+if (unknown.length > 0) warnAboveTheBatch(unknown)   // "cannot explain call 2", before any approve control
+```
+
+What a wallet UI owes the user for a batch, and what the stock wallet does:
+
+- show the number of calls, then each call in order with its own description;
+- show the network, the requesting origin, the sponsorship status and the approve control once;
+- show the total native value when any call carries value;
+- when any call is `unknown`, show the "cannot explain" warning above the batch, naming each
+  unknown call by its position, and show that call's raw data;
+- render no approve control until every description has settled and the pre-flight has answered
+  for the whole batch (§6).
+
 ---
 
 ## 4. The host and consent
 
 Realises WK-08…WK-12. `createWalletHost` wires the popup transport — origin pinning, chain
-negotiation, the consent gate, and the `giano_openWalletManagement` method — and exposes the pending
+negotiation, the consent gate, and Giano's own `giano_openWalletManagement` and `giano_inviteMember`
+methods — and exposes the pending
 request as **subscribable state**. The host awaits the user's decision; the client renders the
 request and calls `approve()` / `reject()`. A rejection becomes EIP-1193 `4001`; the client writes no
 transport code.
@@ -236,17 +272,35 @@ interface WalletHost {
 }
 
 interface PendingRequest {
-  /** 'manage' opens the management view; the others gate a ceremony. */
-  kind: 'connect' | 'transaction' | 'sign' | 'manage'
+  /** 'manage' opens the management view; 'invite' is giano_inviteMember, params `{ label }`;
+   *  the others gate a ceremony. */
+  kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite'
   method: string
+  /** The request's parameters, as the application sent them. */
   params: unknown
+  /** For 'transaction' only: the calls the request makes, in order — see "Batches" below. */
+  calls?: readonly RequestCall[]
   dappOrigin: string
   chainId: number
   chainName: string           // every consent screen names the chain
   runtime: WalletRuntime
+  /** For 'connect' only: what approving signs in with, and the alternative the screen may offer. */
+  connect?: ConnectOffer
   approve(): void
+  /** For a 'connect' whose offer has an alternative: approves with that choice instead. */
+  approveAlternative?(): void
   reject(): void
+  /** Answers EIP-1193 4100 (the wallet session ended), not 4001 (the user refused). */
+  sessionEnded(): void
 }
+
+type ConnectOffer =
+  | { primary: 'session' }
+  | { primary: 'held-passkey'; alternative: 'new-wallet' }
+  | { primary: 'default'; alternative: 'held-passkey' }
+
+/** One call, normalised. `to` is absent only for an eth_sendTransaction that creates a contract. */
+type RequestCall = { to?: `0x${string}`; value: `0x${string}`; data: `0x${string}` }
 ```
 
 **Usage — a vanilla wallet origin's whole request loop:**
@@ -259,7 +313,7 @@ host.requests.subscribe((pending) => {
   if (!pending) return renderIdle()
   switch (pending.kind) {
     case 'connect':     return renderConnect(pending)      // "Connect your wallet" → pending.approve()
-    case 'transaction': return renderReview(pending)       // describeTransaction (§3.1) + sponsorship pre-flight (§6)
+    case 'transaction': return renderReview(pending)       // describeCalls(pending.calls) (§3.1) + sponsorship pre-flight (§6)
     case 'sign':        return renderSign(pending)         // show the payload
     case 'manage':      return renderManagement(pending)   // mount the management controller (§5)
   }
@@ -270,10 +324,48 @@ The client decides what a consent screen looks like; the kit decides *when* one 
 it is about. A `manage` request resolves — `pending.approve()` — when the user closes the management
 view, which is what returns nothing to the calling application (WM-40).
 
+**Batches (`wallet_sendCalls`, EIP-5792).** An application can ask for several calls as one atomic
+batch. The host treats the request as a `transaction` consent, exactly like `eth_sendTransaction`:
+it needs the origin's connection grant, it restores a lost account without a prompt (WK-12), and it
+refuses a batch in which any call targets the account itself with calldata, before consent and
+again after it.
+
+A `transaction` request carries `calls` for both methods: one entry for `eth_sendTransaction`,
+every call of the batch for `wallet_sendCalls`. A view therefore renders one shape, and a single
+transaction is a batch of one. `params` stays as the application sent it.
+
+Before it raises consent for a batch, the host checks the request with wallet-core's
+`checkSendCallsRequest`, so the user is never shown an approve control for a request that would
+fail. A refusal carries the EIP-5792 code:
+
+| Refused when | Code |
+|---|---|
+| the request is malformed, or its `version` is not `2.0.0` | `-32602` |
+| `chainId` is not the session's chain | `5710` |
+| `from` names an account other than the connected one | `4100` |
+| it has no call | `-32602` |
+| it has more than 10 calls (`MAX_BATCH_CALLS`) | `5740` |
+| a call has no `to` (a contract creation) | `-32602` |
+| it carries an `id` chosen by the application | `-32602` |
+| a capability, on the request or on a call, is not marked `optional` | `5700` |
+
+A capability marked `optional: true` is ignored. That includes `paymasterService` (ERC-7677): the
+tenant's sponsorship rules decide who pays, not the application. `atomicRequired` may be true or
+false, because every batch is atomic.
+
+After approval the host does not forward the application's request. It forwards a request built
+from the calls the consent screen showed, with `from` set to the account they were checked against,
+so the provider submits exactly what the user saw and refuses the batch if it holds another account
+by then. The provider submits the calls as one user operation (`executeBatch`), signed with one
+passkey prompt, and answers `{ id }`, where `id` is the user operation's hash.
+
 **Connection grants (WK-34).** The host keeps the dApp origins the user connected in the wallet
 origin's `localStorage`, one key per origin (`giano:connection-grant:<origin>`). A grant and a
 revoke each write only their own key, so two popups cannot overwrite each other's change. A grant is
-recorded when the user approves a `connect` request and the provider returns an account. If the
+recorded when the user approves a `connect` request and the provider returns an account. It names
+the wallet in use then (its external user id), and holds only while that wallet is still the one in
+use: after a sign-in with another passkey, every origin connected to the previous wallet has no
+grant until it connects again. A grant saved before grants named a wallet is not honoured. If the
 storage refuses that write, the host answers `-32603` and records nothing: a grant kept only in the
 popup's memory would outlive a revoke made in another popup. `wallet_revokePermissions` from that
 origin removes the grant; if the storage refuses that write, the host answers `-32603`, and the popup
@@ -298,7 +390,7 @@ call and is refused (`4200`) when an application sends it.
 
 Realises WK-16…WK-21. `createManagementController` drives the whole of wallet management as a
 headless state machine. It reads the owner set from the chain, reconciles it against the registry,
-and runs the add/remove/handoff flows — holding every ordering invariant (chain-before-registry,
+and runs the add/remove/handoff and member-invite flows — holding every ordering invariant (chain-before-registry,
 per-chain index re-read, fingerprint recompute) inside itself. The client renders `state` and calls
 actions; it never constructs an owner-set operation.
 
@@ -308,6 +400,7 @@ import type { ManagementController, ManagementState, OwnerRow, ManagementFlow } 
 
 interface ManagementController {
   readonly state: ManagementState
+  readonly flow: ManagementFlow | null           // act within the active flow
   subscribe(listener: (state: ManagementState) => void): () => void
   load(): Promise<void>
 
@@ -316,9 +409,10 @@ interface ManagementController {
   createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
   signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
+  logoutAll(): Promise<void>                    // every device holding a session for this user (G5)
 
   // ── the set ──
-  rename(credentialId: string, name: string | null): Promise<void>
+  rename(credentialId: string, name: string | null): Promise<boolean> // true when wallet-api saved it
   saveUnsaved(owner: OwnerRow, name?: string | null): Promise<boolean> // an owner added on-chain whose save failed
 
   // ── start a flow (each drives its own sub-state, below) ──
@@ -326,10 +420,16 @@ interface ManagementController {
   startAddSecondDevice(): void                  // WM-18…WM-23
   startAddAddress(): void                       // WM-24…WM-26
   startRemove(owner: OwnerRow): void            // WM-27…WM-32
-  startClaimOnThisDevice(code?): void           // the NEW device's side of a handoff
+  startClaimOnThisDevice(code?: string): void   // the NEW device's side of a handoff; code from a pairing link
 
-  // ── act within the active flow ──
-  readonly flow: ManagementFlow | null
+  // ── member invites (openspec member-invites; refused unless the tenant turned them on) ──
+  createInvite(label: string): Promise<{ inviteUrl: string; expiresAt: string }>
+  startApproveInvite(id: string): void          // a waiting invite, with its fingerprint and the warning
+  cancelInvite(id: string): Promise<boolean>    // an unused invite, or refuse one waiting
+  joinFromInvite(inviteToken: string): void     // the member's side, from the link's token
+
+  dismissFlow(): void                           // leave the active flow; reloads when it changed the set
+  destroy(): void                               // stop timers, drop listeners (idempotent)
 }
 
 interface ManagementState {
@@ -344,22 +444,40 @@ interface ManagementState {
   /** True when wallet-api could not say which owners are passkeys whose save failed. */
   unsavedUnknown: boolean
   /** Per-chain deployment/readability, so the client can say "unreachable" vs "one credential". */
-  chains: { chainId: number; chainName: string; deployed: boolean | null }[]
+  chains: { chainId: number; chainName: string; deployed: boolean | null; owners: number | null; error?: string }[]
+  /** The chain the rendered set was read from — named when more than one chain is served. */
+  referenceChainName: string | null
+  /** True when the account has code on at least one served chain — owner changes need it. */
+  deployed: boolean
+  busy: boolean
   error: string | null
+  /** What the session's tenant allows; null before load or from an older wallet-api. */
+  memberInvites: { enabled: boolean; ttlSeconds: number } | null
+  /** The admin's invites that are open or waiting for approval, newest first. */
+  pendingInvites: PendingInviteRow[]
+  /** Why the user is signed out, when there is something to say (G5). Cleared on the next sign-in. */
+  notice: 'session-ended' | 'signed-out-everywhere' | 'signed-out-everywhere-unconfirmed' | null
 }
 
 interface OwnerRow {
   kind: 'passkey' | 'address'
   /** Stable, human-comparable id derived from the owner bytes (WM-03). */
   fingerprint: string
+  /** The owner's canonical on-chain encoding — what owners are matched by (WM-02). */
+  ownerBytes: `0x${string}`
   /** Set for kind 'address'. */
   address?: `0x${string}`
   /** The user-set name, when the registry has a row for this owner. */
   name: string | null
+  /** The registry row's id — what rename() takes. Null for address owners and rows not in the registry. */
+  credentialId: string | null
   /** True for the credential the current session uses (WM-10). */
   isCurrent: boolean
   createdAt: string | null
   transports: string[] | null
+  /** Where the passkey is stored, and the device and browser it was added from (PS-1). Null without a row. */
+  storage: { provider: string | null; synced: boolean | null } | null
+  addedFrom: { device: string | null; browser: string | null } | null
   /** Present when the registry shows it removed but the chain still lists it, or vice-versa. */
   removedAt: string | null
   /**
@@ -369,26 +487,48 @@ interface OwnerRow {
    */
   unsaved: boolean
 }
+
+interface PendingInviteRow {
+  id: string
+  label: string                                 // what the tenant's app called the member; display only
+  status: 'open' | 'filled'                     // 'filled': the member set up a passkey, awaiting approval
+  createdAt: string
+  expiresAt: string
+  filledAt: string | null
+  fingerprint: string | null                    // compare with the member by another channel
+  publicKey: { x: `0x${string}`; y: `0x${string}` } | null
+  addedFrom: { device: string | null; browser: string | null } | null
+  provider: string | null
+}
 ```
 
 The **flow** is where a client renders each step. Every step carries exactly the data the screen
-needs — the client compares nothing itself:
+needs — the client compares nothing itself. Every flow but `refused` also has an
+`{ step: 'error'; message: string }` step (`claim` and `join` add `code` and a `retry`), and each
+`done` step carries `appliedChainIds: number[]` and, when a chain refused sponsorship,
+`refusal?: SponsorshipRefusal`:
 
 ```ts
 type ManagementFlow =
   // add on this device / from a second device
   | { type: 'add'; step: 'preparing' }
-  | { type: 'add'; step: 'claim-code'; claimCode: string; expiresAt: string }        // show on device A
-  | { type: 'add'; step: 'confirm-fingerprint'; fingerprint: string;                 // compare on both screens
-      setName(name: string): void; approve(): void; decline(): void }
-  | { type: 'add'; step: 'applying'; chains: ChainProgress[] }                        // per-chain progress
-  | { type: 'add'; step: 'done'; ok: boolean; chains: ChainProgress[] }
+  | { type: 'add'; step: 'claim-code'; claimCode: string; expiresAt: string;      // show on device A
+      pairingUrl: string | null; cancel(): void }                                 // pairingUrl: render as a QR code (PS-2)
+  | { type: 'add'; step: 'confirm-fingerprint'; fingerprint: string;              // compare on both screens
+      addedFrom: { device: string | null; browser: string | null } | null;
+      name: string; setName(name: string): void; approve(): void; decline(): void }
+  | { type: 'add'; step: 'applying'; chains: ChainProgress[] }                     // per-chain progress
+  | { type: 'add'; step: 'done'; ok: boolean; chains: ChainProgress[];
+      saveFailed?: boolean; retrySave?(): void; retrying?: boolean }              // on-chain, but wallet-api did not save it
   | { type: 'add'; step: 'declined' } | { type: 'add'; step: 'expired' }
 
   // add an externally-owned account
-  | { type: 'address'; step: 'input'; setAddress(v: string): void; error: string | null; continue(): void }
-  | { type: 'address'; step: 'confirm'; address: `0x${string}`;                       // full, unabbreviated (WM-25)
-      grantNotice: string; acknowledge(): void; approve(): void }                     // "full and equal control" (WM-26)
+  | { type: 'address'; step: 'preparing' }
+  | { type: 'address'; step: 'input'; value: string; setAddress(v: string): void;
+      error: 'invalid-address' | 'not-checksummed' | 'own-wallet' | 'already-owner' | null; continue(): void }
+  | { type: 'address'; step: 'confirm'; address: `0x${string}`;                    // full, unabbreviated (WM-25)
+      grantNotice: string; acknowledged: boolean;                                 // "full and equal control" (WM-26)
+      acknowledge(value: boolean): void; approve(): void; back(): void }
   | { type: 'address'; step: 'applying'; chains: ChainProgress[] }
   | { type: 'address'; step: 'done'; ok: boolean; chains: ChainProgress[] }
 
@@ -398,12 +538,30 @@ type ManagementFlow =
   | { type: 'remove'; step: 'done'; ok: boolean; endedSession: boolean; chains: ChainProgress[] }
 
   // the new device claiming a code
-  | { type: 'claim'; step: 'input'; setCode(v: string): void; submit(): void }
-  | { type: 'claim'; step: 'deposited'; fingerprint: string }                         // now compare on device A
-  | { type: 'claim'; step: 'error'; code: string; message: string }                   // actionable, distinct from a network error
+  | { type: 'claim'; step: 'input'; code: string; setCode(v: string): void; submit(): void }
+  | { type: 'claim'; step: 'depositing' }
+  | { type: 'claim'; step: 'deposited'; fingerprint: string; walletAddress: `0x${string}` | null } // now compare on device A
+
+  // the admin approving a member invite
+  | { type: 'invite'; step: 'confirm'; invite: PendingInviteRow; fingerprint: string;
+      warning: string; approve(): void; decline(): void; back(): void }           // warning: INVITE_APPROVAL_WARNING or the tenant's
+  | { type: 'invite'; step: 'preparing' }
+  | { type: 'invite'; step: 'applying'; chains: ChainProgress[] }
+  | { type: 'invite'; step: 'done'; ok: boolean; chains: ChainProgress[];
+      saveFailed?: boolean; retrySave?(): void; retrying?: boolean }
+  | { type: 'invite'; step: 'declined' }
+
+  // a member joining from an invite link (needs no session — the token routes)
+  | { type: 'join'; step: 'checking' }
+  | { type: 'join'; step: 'ready'; start(): void }                                 // call from a user gesture
+  | { type: 'join'; step: 'creating' }
+  | { type: 'join'; step: 'waiting'; fingerprint: string | null; label: string | null; walletAddress: `0x${string}` | null }
+  | { type: 'join'; step: 'approved'; onThisDevice: boolean }
+  | { type: 'join'; step: 'declined' } | { type: 'join'; step: 'expired' }
 
   // a sponsorship refusal met before any passkey prompt (WM-48, WM-49)
-  | { type: 'refused'; reason: SponsorshipRefusalReason; message: string; back(): void }
+  | { type: 'refused'; reason: SponsorshipRefusalReason; message: string;
+      ruleResults: SponsorshipRuleResult[]; back(): void }
 
 interface ChainProgress {
   chainId: number
@@ -441,7 +599,7 @@ function renderOwnerList(state: ManagementState, mgmt: ManagementController) {
   for (const owner of state.owners) {
     line(owner.name ?? (owner.kind === 'address' ? 'Ethereum account' : 'Passkey'),
          owner.fingerprint, owner.isCurrent ? 'this session' : '')
-    if (owner.name !== undefined) button('Rename', () => mgmt.rename(credentialIdOf(owner), promptName()))
+    if (owner.credentialId) button('Rename', () => mgmt.rename(owner.credentialId!, promptName()))
     // the last remaining owner offers no remove button (WM-28)
     button('Remove', () => mgmt.startRemove(owner), { disabled: state.owners.length <= 1 })
   }
@@ -505,6 +663,19 @@ if (preflight.state === 'refused') {
   showApprove(() => pending.approve())
 }
 ```
+
+**Batches.** `checkSponsorship` also takes the calls of a batch, and a `transaction` request always
+carries them (§4), so one call covers both methods:
+
+```ts
+const preflight = await pending.runtime.checkSponsorship(pending.calls ?? [])
+```
+
+The runtime encodes the calls with the account's own encoder, as the provider will submit them
+(WK-14): one call as `execute`, two or more as `executeBatch`. It asks the sponsorship service
+once, about that one user operation, and the answer has the same states as for a single
+transaction. A batch is sponsored whole or refused whole: when one call is not allowed, the answer
+is `refused` for the batch, and the screen offers no approve control.
 
 ---
 
@@ -622,5 +793,5 @@ so an integrator debugging a deployment is not dependent on a transient banner.
 - [`specs/WALLET-MANAGEMENT-REQUIREMENTS.md`](./WALLET-MANAGEMENT-REQUIREMENTS.md) — the `WM-nn` the
   management controller (§5) realises
 - [`specs/INTEGRATION.md`](./INTEGRATION.md) — where this surface is documented for tenants (WK-33)
-- [`specs/MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §6 — the dApp SDK (`giano-connector`), the
+- [`specs/MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §6 — the connector (`giano-connector`), the
   wallet side's counterpart

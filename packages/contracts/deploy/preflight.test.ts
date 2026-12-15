@@ -558,7 +558,7 @@ test("CLI --plan is read-only and plans a testnet at its canonical deployer's ad
 			chain,
 		]);
 		// Still refused here, but only by this fake chain (no CreateX, no EntryPoint, an unfunded
-		// deployer), never because the class deployer is missing.
+		// deployer), never because the Canonical Deployer is missing.
 		assert.equal(code, 1);
 		assert.doesNotMatch(stdout, /not configured/);
 		assert.match(stdout, new RegExp(`canonical deployer: ${testnet}`));

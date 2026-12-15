@@ -12,8 +12,11 @@ on:
 permissions: {}
 
 concurrency:
-  group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  # A PR's runs share one group per branch, so a new push cancels the superseded run. Off a PR (a
+  # push to main, a dispatch) the group is the commit: a re-run of an older main commit used to join
+  # `e2e-refs/heads/main` and cancel the run of the commit after it, which then reported a failure.
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The suite runs one test at a time (workers: 1 — one shared backend, stateful wallet popups), so a

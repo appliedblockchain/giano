@@ -35,7 +35,7 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
 - **Challenges are single-use and tenant-bound**, consumed atomically (`UPDATE … WHERE
   consumed_at IS NULL AND expires_at > now() RETURNING *`), so replay loses even under
   concurrency — and a challenge issued for one tenant cannot be redeemed on another.
-- **The EntryPoint is never taken from a request.** The relay computes the userop hash itself
+- **The EntryPoint is never taken from a request.** The Relay computes the User Operation hash itself
   against the configured EntryPoint/chain and submits only to the configured bundler.
 - **Every relayed op passes a policy pipeline** (see [Relay policy](#relay-policy)) — sender
   must match the session credential's wallet, gas/fee caps, target and paymaster allowlists —
@@ -77,7 +77,7 @@ which decides whether a tenant pays.
 | `priority-fee-cap` | Tenant and user cost: a tip far above the chain's market, paid to the bundler |
 | `target-allowlist` | Tenant: its users calling contracts it did not choose. Decoded from `execute`/`executeBatch`; undecodable calldata is refused when a list is set |
 | `paymaster-allowlist` | Tenant and operator: an operation paid by a paymaster the tenant did not choose |
-| `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the paymaster signature already binds the tenant) |
+| `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the Sponsorship Approval already binds the tenant) |
 
 **Not checked: `factory` / `factoryData`.** A mismatched factory can do nothing an attacker gains
 from. `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode` that
@@ -178,13 +178,16 @@ Swagger UI at `/docs` outside production).
 | `POST /v1/bundler/:chainId` | session; per-tenant rate limits | JSON-RPC bundler facade for wallet origins: `eth_sendUserOperation` through the same pipeline as `/v1/userops`, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
 | `POST /v1/rpc/:chainId` | `Origin` → tenant; per-tenant rate limit | JSON-RPC read relay to the chain node (allowlisted `eth_*` reads only) — so a wallet origin needs no node URL and a keyed provider URL never reaches a browser |
 | `GET /v1/userops/:hash` | session (tenant-scoped) | relay log/status incl. policy audit |
-| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (thin-SDK receipt waiting); `null` for an op this deployment did not relay |
+| `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (the connector's receipt waiting); `{ receipt, chainId }`, with `chainId` the chain the op went to; `{ receipt: null }` for an op this deployment did not relay |
 | `GET /.well-known/webauthn` | `Host` → tenant | that tenant's Related Origin Requests document |
-| `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's ROR origins |
+| `GET /v1/tenant-config` | `Host` → tenant (the `Origin` is ignored); `404` for a host that is no active tenant | the stock wallet's settings for that tenant: `rpId`, `allowedDappOrigins` and `branding` (`name`, falling back to `rpName`, and `logoUrl`); `Cache-Control: no-store` |
+| `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's Related Origins |
 | `GET/PUT/PATCH /v1/admin/sponsorship` | tenant admin key | the tenant's sponsorship settings on one chain (`enabled`, caps, wallet management), versioned: send `If-Match: "<version>"`, a stale one gets `412 version-mismatch`. Its `allowlist` field is deprecated (`specs/INTEGRATION.md` §7.1) |
 | `POST/GET /v1/admin/sponsorship/rules`, `GET/PATCH/DELETE /v1/admin/sponsorship/rules/:id`, `GET /v1/admin/sponsorship/rules/events` | tenant admin key | the contracts the tenant sponsors, one rule each: idempotent create by `clientReference`, optional `expiresAt`, at most `SPONSORSHIP_MAX_RULES_PER_CHAIN` (1000) active per chain, every change recorded |
 | `POST /v1/platform/auth/challenge`, `/verify`, `/logout` | none / platform admin session; any `Origin` refused | platform admin sign-in with a wallet (EIP-4361): a server-issued message, exchanged once for a `gps_` session |
-| `GET/POST /v1/platform/tenants`, `GET/PATCH/DELETE /v1/platform/tenants/:slug`, `…/suspend`, `…/resume`, `…/admin-keys`, `…/history` | platform admin session; any `Origin` refused | runtime tenant CRUD and lifecycle (active → suspended → deleted tombstone), generated admin keys, history |
+| `GET/POST /v1/platform/tenants`, `GET/PATCH/DELETE /v1/platform/tenants/:slug`, `…/suspend`, `…/resume`, `…/admin-keys`, `…/sessions/revoke`, `…/history` | platform admin session; any `Origin` refused | runtime tenant CRUD and lifecycle (active → suspended → deleted tombstone), generated admin keys, revoking one user's sessions (G5), history |
+| `GET /v1/platform/chain-policies`, `PUT /v1/platform/chain-policies/:chainId`, `GET …/:chainId/history` | platform admin session; any `Origin` refused | each served chain's relay policy (stored, overrides, effective, problems); replace one chain's with `If-Match` on its version (`412 version-mismatch`, `428` without it); its change history |
+| `POST /v1/platform/rpc/:chainId` | platform admin session; any `Origin` refused; its own rate limit | the console's chain read relay: the `/v1/rpc` read allowlist, `eth_getLogs` bounded to `PLATFORM_RPC_MAX_LOG_BLOCKS` |
 | `GET/POST /v1/platform/admins`, `DELETE /v1/platform/admins/:id`, `GET /v1/platform/admins/history` | platform admin session; any `Origin` refused | the platform admins: list (with each one's `lastSignInAt` and `activeSessions`), add (can sign in at once), remove (revokes their sessions; `409 self-removal` / `409 last-admin`), and the append-only change history |
 | `GET /v1/platform/admins/:id/sessions`, `DELETE /v1/platform/sessions/:sessionId` | platform admin session; any `Origin` refused | an admin's sessions from the last 30 days, newest first, with chain, and the user agent for the caller's own only, which are marked `current` (never a token or its hash, and no IP: behind the console's proxy it is the proxy's); ending one of **your own** sessions (`404` for another admin's: removing them ends all of theirs) |
 | `GET /v1/platform/chains` | platform admin session; any `Origin` refused | each served chain's status, probed in parallel with a 3-second timeout each: the prober's verdict, last verification and last probe; the node's head and its age; whether the bundler answers and lists the configured EntryPoint, and its executor keys (address, balance, lane and how long it has been held, nonces) with the gas price, from giano-bundler's `giano_executors`; and, where it sponsors, the paymaster's ledger and the watcher's lag. The signer's health once. Never a node or bundler URL |
@@ -206,7 +209,9 @@ example). Highlights:
 | Variable | Notes |
 | --- | --- |
 | `DATABASE_URL` | required |
-| `GIANO_ENVIRONMENT` | required: `dev`, `stg`, `prd`, `reference`, `e2e`, `local-infra`, `local-dev`, `local-sepolia` or `test`. Selects the entry in `src/environments.ts`: the console host every platform admin sign-in message names (`siweDomain`/`siweUri`, changed only by a release, never stored), the init step's bootstrap platform admins, and whether this is a local stack. An environment with no console host registers no platform route |
+| `GIANO_ENVIRONMENT` | required: `dev`, `stg`, `prd`, `reference`, `e2e`, `local-infra`, `local-dev`, `local-sepolia` or `test`. Selects the entry in `src/environments.ts`: the console host every platform admin sign-in message names (`siweDomain`/`siweUri`, changed only by a release, never stored; on `reference` set by `GIANO_CONSOLE_DOMAIN`), the init step's bootstrap platform admins, and whether this is a local stack. An environment with no console host registers no platform route |
+| `GIANO_CONSOLE_DOMAIN`, `GIANO_BOOTSTRAP_ADMINS` | `reference` only (refused elsewhere): a self-hosted install's console host (lowercase hostname) and its bootstrap platform admins (comma-separated `0x` addresses, written into an empty table). Without `GIANO_CONSOLE_DOMAIN`, `reference` runs no console; the admins need it |
+| `GIANO_KEY_CUSTODY` | `tee`, `reference` only: wallet-api runs in a measured TEE where the operator created the sponsorship key, so a production deployment accepts a `local` key. Unset elsewhere; setting it on an ordinary host protects nothing |
 | `RUN_MIGRATIONS` | `true` = apply `migrations/*.sql` before listening. `false` in every compose file and on AWS, where the init step runs them (also: `node dist/migrate.js` one-shot) |
 | `TENANT_FIXTURES` | **read only by the init step (`node dist/init.js`), only on a local-stack environment, never by the API**; init refuses to start if it is set anywhere else (which no longer reads the retired `TENANTS_SEED` either). JSON array of tenants, each created if its slug is missing and otherwise left untouched. Per tenant: `slug`, `id?` (pinned, for a tenant pre-registered on a devnet paymaster), `walletOrigin`, `rpId?` (defaults to and must equal the walletOrigin host — **irreversible per tenant**), `rpName`, `expectedOrigins?`, `allowedDappOrigins?`, `corsOrigins?`, `openRegistration?`, `adminKeys?` (plaintext in, stored sha256-hashed), `policy?` (partial `USEROP_*` overrides, bigints as decimal strings, plus `relayRateLimitPerMinute`), `branding?` |
 | `GIANO_CHAINS` + `BUNDLER_BASE_URL` | the chains served: the backend chain document (`packages/contracts/chains.ts`) giano-bundler reads too; each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another bundler |
@@ -263,5 +268,5 @@ Build from the **repo root** (bundles the workspace `giano-contracts` dep, no re
 docker build -f services/wallet-api/Dockerfile -t ghcr.io/appliedblockchain/giano-wallet-api .
 ```
 
-- `deploy/docker-compose.reference.yml` — what client projects copy (postgres + wallet-api).
+- `deploy/docker-compose.reference.yml` — what client projects copy (postgres, the init step, wallet-api and wallet-web; a console only with `GIANO_CONSOLE_DOMAIN`).
 - `deploy/docker-compose.dev.yml` — local stack incl. anvil + giano-bundler.

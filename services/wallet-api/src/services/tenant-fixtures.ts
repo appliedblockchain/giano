@@ -13,9 +13,9 @@ import {
 } from "./tenants.js";
 
 /**
- * Test tenants for LOCAL stacks only — the dev, e2e and loopback compose files. A live deployment
+ * Tenant fixtures, for Local Stacks only — the dev, e2e and loopback compose files. A live deployment
  * (dev, staging, prod) never runs this: it boots with no tenants, and Giano's platform admins create
- * them in the paymaster console's Platform area.
+ * them in paymaster-admin's Platform area.
  *
  * Loaded by the init step (src/init.ts) from TENANT_FIXTURES, and only for an environment marked
  * `localStack` (src/environments.ts), so no configuration of a live deployment can create a tenant.

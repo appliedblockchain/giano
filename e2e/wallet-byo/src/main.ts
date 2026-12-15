@@ -4,14 +4,13 @@ import {
 	type PendingRequest,
 	type SponsorshipPreflight,
 	type TransactionDescription,
-	type TransactionRequest,
 } from "@appliedblockchain/giano-wallet-kit";
 import { walletConfig } from "./config";
 import { renderManage } from "./manage";
 import { render } from "./views";
 
 /**
- * A tenant-built ("bring your own") wallet UI: framework-free reference implementation of
+ * A BYO Wallet, built by the tenant: framework-free reference implementation of
  * a wallet origin ON THE KIT'S CORE (WK-31) — the same consent semantics as the stock
  * wallet-web, a visibly different everything else. Everything below the pixels — config
  * validation, per-chain runtimes, the transport host, the consent queue, the management
@@ -31,13 +30,16 @@ let busy = false;
 let managing = false;
 /** null while the sponsorship pre-flight is still in the air; nothing is approvable until then. */
 let preflight: SponsorshipPreflight | null = { state: "not-applicable" };
-/** null while the kit is still describing the transaction; nothing is approvable until then either. */
-let description: TransactionDescription | null = null;
+/**
+ * One description per call of the request (one call for a transaction, several for a batch); null
+ * while the kit is still describing them. Nothing is approvable until then either.
+ */
+let descriptions: TransactionDescription[] | null = null;
 
 const rerender = () => {
 	if (managing) return; // the management view owns the root while it is open
 	const pending = host.requests.current;
-	render(root, pending && withBusy(pending), busy, preflight, description);
+	render(root, pending && withBusy(pending), busy, preflight, descriptions);
 };
 
 /** Marks the popup busy after approval, while the provider runs the ceremony. */
@@ -60,13 +62,12 @@ function withBusy(pending: PendingRequest): PendingRequest {
  * "this app is out of credit".
  */
 async function runSponsorshipPreflight(pending: PendingRequest): Promise<void> {
-	const tx = (
-		Array.isArray(pending.params) ? pending.params[0] : pending.params
-	) as TransactionRequest | undefined;
 	preflight = null;
 	rerender();
 
-	const result = await pending.runtime.checkSponsorship(tx ?? {});
+	// The request's calls, as the host normalised them: one for eth_sendTransaction, every call
+	// of a wallet_sendCalls batch. One question for them all, about the operation they make.
+	const result = await pending.runtime.checkSponsorship(pending.calls ?? []);
 	if (host.requests.current !== pending) return; // the request resolved while we were checking
 	preflight = result;
 	if (result.state === "refused") {
@@ -85,21 +86,22 @@ async function runSponsorshipPreflight(pending: PendingRequest): Promise<void> {
 	rerender();
 }
 
-/** Asks the kit what the transaction does; the BYO UI only renders the answer (WK-30). */
+/** Asks the kit what each call does; the BYO UI only renders the answers (WK-30). */
 async function runDescription(pending: PendingRequest): Promise<void> {
-	const tx = (
-		Array.isArray(pending.params) ? pending.params[0] : pending.params
-	) as TransactionRequest | undefined;
-	description = null;
+	descriptions = null;
 	rerender();
-	const result = await pending.runtime.describeTransaction(tx ?? {});
+	const results = await pending.runtime.describeCalls(pending.calls ?? []);
 	if (host.requests.current !== pending) return;
-	description = result;
-	if (result.kind === "unknown")
-		console.warn("[giano-byo] transaction not described", {
-			reason: result.reason,
-			selector: result.selector,
-		});
+	descriptions = results;
+	results.forEach((result, index) => {
+		if (result.kind === "unknown")
+			console.warn("[giano-byo] transaction not described", {
+				call: index + 1,
+				of: results.length,
+				reason: result.reason,
+				selector: result.selector,
+			});
+	});
 	rerender();
 }
 
@@ -129,7 +131,7 @@ host.requests.subscribe((pending) => {
 		return;
 	}
 	preflight = { state: "not-applicable" };
-	description = null;
+	descriptions = null;
 	if (pending?.kind === "transaction") {
 		void runSponsorshipPreflight(pending);
 		void runDescription(pending);

@@ -3,7 +3,7 @@
  * identity the image cannot know by itself. What an environment IS lives here, in code, so changing
  * it is a reviewed release rather than an edited variable (specs/PLATFORM-ADMIN-SPECS.md §4.1).
  *
- * - `siweDomain` / `siweUri`: what every platform admin sign-in message carries — the paymaster console's
+ * - `siweDomain` / `siweUri`: what every platform admin sign-in message carries — paymaster-admin's
  *   host, which DNS and Terraform decide. `null` means the environment runs no console, and no
  *   platform admin route is registered. Never stored in the database: a wrong value would sign every
  *   platform admin out, including whoever set it.

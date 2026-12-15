@@ -26,7 +26,7 @@ export function Connect({ request }: { request: PendingRequest }) {
 				</div>
 				<p data-testid="connect-explanation">
 					{primary === "session"
-						? "Continue with the passkey you are signed in with. This app only receives your wallet address."
+						? "Continue with the passkey you are signed in with. If this device also holds a passkey for another wallet, choose “Use another passkey” and pick it from your browser’s list. This app only receives your wallet address."
 						: primary === "held-passkey"
 							? "Sign in with a passkey this device holds — your browser lists them. The passkey never leaves your authenticator, and this app only receives your wallet address."
 							: "Continue with your passkey. If you don't have a wallet on this device yet, one is created for you — the passkey never leaves your authenticator, and this app only receives your wallet address."}
@@ -43,12 +43,16 @@ export function Connect({ request }: { request: PendingRequest }) {
 						data-testid={
 							primary === "held-passkey"
 								? "connect-new-wallet"
-								: "connect-existing-passkey"
+								: primary === "session"
+									? "connect-other-passkey"
+									: "connect-existing-passkey"
 						}
 					>
 						{primary === "held-passkey"
 							? "Create a new wallet"
-							: "Use a passkey I already have"}
+							: primary === "session"
+								? "Use another passkey"
+								: "Use a passkey I already have"}
 					</button>
 				) : null}
 				<button type="button" className="primary" onClick={request.approve}>

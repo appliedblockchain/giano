@@ -1,7 +1,7 @@
 # userop-relay-policy Specification
 
 ## Purpose
-TBD - created by archiving change userop-policy-defaults. Update Purpose after archive.
+Defines the policy wallet-api applies before it relays or sponsors a user operation: bounded fees and gas fields, explicit allowlists, a per-chain policy stored in the database and seeded with safe defaults, env-var overrides, and a fail-closed answer to any policy it cannot parse.
 
 ## Requirements
 

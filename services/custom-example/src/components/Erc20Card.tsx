@@ -26,7 +26,7 @@ const OPS: Array<{ value: Op; label: string }> = [
 	{ value: "permit", label: "Sign permit (EIP-2612)" },
 ];
 
-/** R13/R14: a token section with a per-chain default (Giano's test ERC-20, same CREATE2 address everywhere), anyone can mint it. */
+/** R13/R14: a token section with a per-chain default (Giano's test ERC-20, same Deterministic Address everywhere), anyone can mint it. */
 export function Erc20Card() {
 	const { registry, selected, account, run, isChainDisabled } = useDemo();
 	const entries = useSectionEntries("erc20");
@@ -319,7 +319,7 @@ export function Erc20Card() {
 		<SectionCard
 			id="erc20"
 			title="Test token"
-			description="Prefilled with this chain's default token — Giano's test ERC-20, at the same address on every chain. Anyone can mint it; every operation records the token balance before and after."
+			description="Prefilled with this chain's default token: Giano's test token, the PrivateERC20 contract, which names itself Private ERC20 (PE2). It is a standard ERC-20 at the same address on every chain, plus a privateBalanceOf that answers only the holder; on a chain without private reads its balances are as public as any ERC-20's. Anyone can mint it; every operation records the token balance before and after."
 			sdk={[
 				[
 					"eth_sendTransaction",

@@ -10,7 +10,7 @@ Only the local infrastructure and e2e stacks build and run this image. `.github/
 
 ## Where the package comes from
 
-The gateway comes from npmjs, not GitHub Packages. The root `.npmrc` routes the `@appliedblockchain` scope to `https://registry.npmjs.org/`. It takes priority over a developer's `~/.npmrc`, which may route the scope to GitHub Packages, as `services/custom-example/.npmrc` does for that separate workspace. Without the root line, such a `~/.npmrc` makes the root install fail: GitHub Packages has no gateway package. The published Giano packages still go to GitHub Packages, because each package's `publishConfig.registry` takes priority over the scope line.
+The gateway comes from npmjs, not GitHub Packages. The root workspace routes the `@appliedblockchain` scope to GitHub Packages, where the toolbox publishes its libraries. pnpm reads registry settings only from a workspace's root, so this package is its own pnpm workspace, outside the root one, like `services/custom-example`. It has its own `.npmrc`, which routes the scope to `https://registry.npmjs.org/`, its own `pnpm-workspace.yaml` and its own `pnpm-lock.yaml`. Its install needs no GitHub token.
 
 ## Build and run
 
@@ -29,14 +29,14 @@ docker run --rm -p 8548:8545 -e CUSTOM_RPC_PROXY_URL=http://host.docker.internal
 | `CUSTOM_RPC_PROXY_URL` | none, required | The node behind the gateway. The stacks set it, for example `http://anvil-sd:8545`. `start.mjs` refuses to start without it: the package default, `http://localhost:8545`, is the gateway's own port in this image, so every request would hang. |
 | `CUSTOM_RPC_LOGS_LIMIT_RANGE` | package default, 10,000 | The widest block range `eth_getLogs` accepts. |
 | `CUSTOM_RPC_PER_PAGE` | package default, 10 | The page size of `sd_getTransactionsByAddress`. |
-| `CUSTOM_RPC_BYPASS_METHOD_PREFIXES` | unset | Method prefixes the gateway forwards without its checks. Leave it unset, so the local chain behaves as iron-kestrel does. |
+| `CUSTOM_RPC_BYPASS_METHOD_PREFIXES` | unset | Method prefixes the gateway forwards without its checks. Leave it unset, so Devnet SD behaves as iron-kestrel does. |
 
 The gateway has no health endpoint. The image's healthcheck sends `eth_chainId`, so it passes only when the gateway and the node both answer.
 
 ## Upgrade the pin
 
 1. Check that the new version was published at least 7 days ago (ABIP-6).
-2. Set the exact version in `package.json` (ABIP-7) and run `pnpm install`.
-3. Run `pnpm audit`. The root `pnpm-workspace.yaml` has overrides for the gateway's express 4 dependencies (body-parser, path-to-regexp, http-proxy-middleware and qs). Remove each one that the new version no longer needs.
-4. Commit `package.json`, `pnpm-workspace.yaml` (if changed) and `pnpm-lock.yaml` alone.
+2. Set the exact version in `package.json` (ABIP-7) and run `pnpm install` in this directory.
+3. Run `pnpm audit` in this directory. This package's `pnpm-workspace.yaml` has overrides for the gateway's express 4 dependencies (body-parser, path-to-regexp, http-proxy-middleware and qs) and for ws and picomatch. Remove each one that the new version no longer needs.
+4. Commit this package's `package.json`, `pnpm-workspace.yaml` (if changed) and `pnpm-lock.yaml` alone.
 5. Build the image, run it in front of an anvil node, and check that it answers `eth_chainId` and still refuses `eth_getStorageAt` and `anvil_setBalance`.

@@ -23,16 +23,17 @@ Key properties visible in the flow:
   origin-partitioned and, in the SDK, additionally namespaced per wallet origin; ④ the
   relay cross-checks the request `Origin`'s tenant against the session's tenant and
   rejects a mismatch as a plain 401 while incrementing an alertable metric.
-- **Tx → UserOp.** `eth_sendTransaction` is repackaged into an EntryPoint v0.9
+- **Tx → User Operation.** `eth_sendTransaction` is repackaged into an EntryPoint v0.9
   UserOperation inside the wallet (`wallet-core` provider), gas-estimated and prepared
   through wallet-api's session-bound bundler relay (`/api/v1/bundler/:chainId`), signed by
   the passkey, then relayed.
-- **Policied relay, per tenant.** The signed op is not sent straight to the bundler by
+- **The Relay, per tenant.** The signed op is not sent straight to the bundler by
   the browser; it goes through **wallet-api**, which recomputes the hash against its
   *own* EntryPoint and chain id, applies the **tenant's** merged policy and per-tenant
   relay rate limit, writes a tenant-scoped audit row, and only then forwards to the
   shared bundler.
-- **Sponsorship.** Chosen by the tenant's `config.json` `sponsorship` mode:
+- **Sponsorship.** Chosen by the wallet-web container's `config.json` `sponsorship` mode
+  (`GIANO_SPONSORSHIP_MODE`):
   - `service` (production) — the wallet asks the **sponsorship service** whether this transaction
     will be sponsored *before* it offers an approve button, and then again, authoritatively, just
     before the passkey signature. The service checks the tenant's rules and available balance and
@@ -45,7 +46,7 @@ Key properties visible in the flow:
   `allowedPaymasters`, and additionally cross-checks that a Giano-sponsored operation names the
   session's own tenant.
 
-Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (thin SDK) ·
+Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (connector) ·
 `wallet-transport` client/host · `wallet-web/src/host.ts` + `wallet.ts` + `config.ts` ·
 `wallet-core/src/provider.ts` · `account/toGianoSmartAccount.ts` ·
 `create-wallet-api-injection.ts` · `wallet-api/src/plugins/tenant.ts` + `plugins/auth.ts` ·
@@ -59,7 +60,7 @@ sequenceDiagram
 
     box rgba(120,160,255,0.12) dApp origin (app.a.example) — tenant A's dApp
         participant UI as dApp UI<br/>(Erc20Panel)
-        participant Thin as Thin provider<br/>(giano-connector)
+        participant Thin as connector<br/>(giano-connector)
         participant Read as publicClient<br/>(read RPC)
     end
 
@@ -190,7 +191,7 @@ sequenceDiagram
     Host-->>TP: rpc:response userOpHash
     deactivate Host
     TP-->>Thin: userOpHash
-    Thin-->>UI: userOpHash  ← signed UserOp submitted to bundler ✅
+    Thin-->>UI: userOpHash  ← signed User Operation submitted to bundler ✅
     deactivate Thin
     Note over UI: notifyInfo("Transfer submitted — waiting for receipt…")
 
@@ -253,9 +254,10 @@ admitted value (MC-57).
 **Per tenant:** the wallet origin and its edge/proxy, the RP ID and therefore the passkey
 that signs, `allowedDappOrigins` (the transport allow-list), `corsOrigins` (which gates the
 dApp's receipt polling if it is cross-origin), the `config.json` values used to build the op
-(`chainId`, `rpcUrl`, `bundlerUrl`, `factoryAddress`, `paymasterAddress`, `branding`), the
+(`chainId`, `factoryAddress`, `sponsorship`, `testPaymasterAddress`, and `rpcUrl`/`bundlerUrl`, which
+default to wallet-api's relays when empty), the brand name and RP ID from wallet-api's `/v1/tenant-config`, the
 localStorage keys `giano:session-token` / `giano:external-user-id` (origin-partitioned by the
-browser), the merged UserOp policy and the relay rate-limit window, the `userop_log` rows,
+browser), the merged Relay Policy and the relay rate-limit window, the `userop_log` rows,
 and every metric label.
 
 **Shared:** the `wallet-api` process, Postgres, the bundler and its funded executor EOA, the
@@ -283,6 +285,45 @@ The paymaster is attached by the bundler client's `getPaymasterStubData` / `getP
 against the tenant's `allowedPaymasters` and cross-checks the tenant the operation bills, and the
 on-chain sponsorship decision (`validatePaymasterUserOp`) happens at bundler validation / EntryPoint
 execution time, not in the browser.
+
+## Batches (`wallet_sendCalls`)
+
+An application sends several calls as one atomic batch with EIP-5792 `wallet_sendCalls`. The flow
+is the one above, with these differences:
+
+1. **dApp → wallet origin.** The connector sends `wallet_sendCalls` to the popup, like
+   `eth_sendTransaction`, and closes the popup when the request settles.
+2. **Checks before consent.** The wallet-kit host requires the origin's connection grant and
+   restores a lost account without a prompt. It then checks the request with wallet-core's
+   `checkSendCallsRequest`: the version (`2.0.0`), the chain (`5710`), `from` (`4100`), at least one
+   call (`-32602`) and at most 10 (`5740`), no contract creation and no application-chosen `id`
+   (`-32602`), and no required
+   capability (`5700`). It refuses a batch in which any call targets the account itself with
+   calldata. None of these shows a consent screen.
+3. **One review.** The host raises one `transaction` consent that carries every call. The review
+   screen calls `runtime.describeCalls(calls)` (one description per call, the tenant's mappings
+   fetched once) and `runtime.checkSponsorship(calls)` (one answer for the batch). It offers the
+   approve control only when every description has settled and the pre-flight allows it.
+4. **One user operation.** After approval the host forwards the calls the screen showed, bound to
+   the account they were checked against. The provider checks the request again, then passes the
+   calls to the same `submitUserOperation` as `eth_sendTransaction`. The account encodes two or more
+   calls as `executeBatch`, so there is one prepare, one paymaster authorisation, one signature and
+   one passkey prompt. The pre-flight encoded the same calls with the same encoder, so it asked
+   about byte-identical callData.
+5. **The id.** `wallet_sendCalls` answers `{ id }`, where `id` is the user operation's hash.
+6. **The status.** `wallet_getCallsStatus([id])` is answered by the connector, with one read of
+   `GET /v1/userops/:hash/receipt`: no receipt is `100`, `success: true` is `200`, `success: false`
+   is `500`. The single receipt carries the bundle transaction's hash, block and gas used, the
+   operation's own logs, and a status of `0x1` or `0x0` taken from the operation's `success`. The
+   bundle transaction's own status is not used: a reverted operation sits inside a bundle
+   transaction that succeeded. The answer's `chainId` is the one the route returns next to the
+   receipt, read from the operation's `userop_log` row, so a batch polled through another chain's
+   provider keeps its own chain. A wallet-api that returns no `chainId` gets the provider's chain.
+
+The receipt route gained that `chainId` field. Otherwise nothing changes in wallet-api, the paymaster or the contracts. The relay policy and the sponsorship
+rules already decode every call of an `executeBatch`, and one call that no rule allows refuses the
+whole operation. The paymaster signs the hash of the whole `callData`, so a batch cannot be partly
+sponsored. `maxCostPerTxWei` caps the whole operation, not each call.
 
 ## Sponsorship (the `service` mode)
 
@@ -351,4 +392,7 @@ paymaster prefund and trips `AA31 paymaster deposit too low`.
 `tenant-isolation.spec.ts` exercises the cross-tenant rejection branch of step 6;
 `sponsorship.spec.ts` walks the sponsored path and every pre-approval refusal for **both** wallet
 interfaces, asserting the accounting from chain events rather than from the service's own books —
-because a sponsored transaction that lands is not evidence that the ledger is right.
+because a sponsored transaction that lands is not evidence that the ledger is right;
+`batch-calls.spec.ts` walks the batch path: a sponsored two-call batch through one review and one
+passkey prompt to status `200`, a batch refused because one call is not sponsored, a batch refused
+because it hides a self-call, and the same batch in the bring-your-own wallet.

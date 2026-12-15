@@ -70,7 +70,7 @@ What they lose:
 - wallet-api's ceremonies, sessions, relay and sponsorship for that tenant, from step 2. Fees are
   no longer sponsored.
 - **In practice, the passkey itself, once the wallet origin is gone.** A passkey is bound to its RP
-  ID, the tenant's wallet domain. Once nothing serves a wallet on that domain (step 7), the browser
+  ID, the host of the tenant's Wallet Origin. Once nothing serves a wallet on that domain (step 7), the browser
   will not use the passkey anywhere else, and no other Giano tenant can take that RP ID. The wallet
   still exists, but nothing can sign for it with that passkey.
 

@@ -28,8 +28,12 @@ export const MAX_ACCEPTANCE_DAYS = 180;
 export const CONTRACTS_SRC = "packages/contracts/src";
 export const SLITHER_CONFIG = "packages/contracts/slither.config.json";
 export const GITLEAKS_CONFIG = ".gitleaks.toml";
-// The two pnpm workspaces, as `--workspace` and `match.workspace` name them.
-export const WORKSPACES = [".", "services/custom-example"];
+// The pnpm workspaces, as `--workspace` and `match.workspace` name them.
+export const WORKSPACES = [
+	".",
+	"services/custom-example",
+	"services/silent-data-gateway",
+];
 
 // Files a tool reads by itself to hide findings. They cannot carry an owner or an expiry, so the
 // register replaces them.
@@ -799,7 +803,7 @@ export function checkRepository(root, today) {
 			? readFileSync(resolve(root, file), "utf8")
 			: null;
 	// Without its config, Slither falls back to its defaults or to another config file, so the
-	// config must exist while the contracts package does.
+	// config must exist while giano-contracts does.
 	const slitherConfig = read(SLITHER_CONFIG);
 	if (slitherConfig !== null) errs.push(...checkSlitherConfig(slitherConfig));
 	else if (existsSync(resolve(root, dirname(CONTRACTS_SRC))))
