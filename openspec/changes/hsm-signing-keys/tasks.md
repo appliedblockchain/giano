@@ -178,6 +178,8 @@ to 6 are PRs 2 to 5.
       every workspace.
 - [x] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
+      Also in `specs/INFRASTRUCTURE.md`: the `<service>-task` row of §10.2 names wallet-api's `kms:Sign`, §8.2 names
+      the sponsorship signer's pool, and the cost table counts the pool's keys. Giovanni raised these on #439.
 - [x] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
       the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the
       old key no earlier than the largest `SPONSORSHIP_VALIDITY_SECONDS` that an old replica used plus one minute after
@@ -202,6 +204,11 @@ to 6 are PRs 2 to 5.
   `kms:Sign`, or schedule the key's deletion.
 - Follow-up: move sponsorship signing into a task or service without sidecars. Today the Datadog Agent
   and FireLens sidecars share wallet-api's task role, so they can also call `kms:Sign`.
+- Follow-up: limit `kms:Sign` on the sponsorship signer keys by network. Neither the key policy's WalletApiSigns
+  statement nor the task-role policy has a network condition, so a process that takes the task role's credentials
+  can sign from outside AWS. Add a KMS interface VPC endpoint and an `aws:SourceVpce` condition, or an
+  `aws:SourceIp` condition on the two NAT EIPs. It is cheapest before a pool key is registered on a paymaster. Giovanni
+  raised it on #439.
 - Follow-up: rename the term "environment with no admin app" for `reference`, `local-dev` and `local-sepolia`,
   for example to "an environment that chooses its own signer". A `reference` install that sets
   `GIANO_CONSOLE_DOMAIN` does run paymaster-admin, so the term is wrong there. Places: the main specs after the
