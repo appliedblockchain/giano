@@ -481,7 +481,7 @@ infra/iac/
   alb.tf                alb.vars.tf                alb.outputs.tf
   acm.tf                acm.vars.tf                acm.outputs.tf
   dns.tf                dns.vars.tf                dns.outputs.tf
-  kms.tf                                           kms.outputs.tf
+  kms.tf                kms.vars.tf                kms.outputs.tf
   asm.tf                asm.vars.tf                asm.outputs.tf
   rds.tf                rds.vars.tf                rds.outputs.tf
   ecr.tf                ecr.vars.tf                ecr.outputs.tf
@@ -3009,8 +3009,8 @@ and `SPONSORSHIP_PAYMASTER_ADDRESS` as shorthand-only.
 | `GIANO_CHAINS` | the backend chain document, both chains, below | **ASM** `giano-dev-chains` (composed — embeds both RPC URLs, [§7.3](#73-the-secrets)) |
 | `BUNDLER_BASE_URL` | `http://bundler.giano-dev.local:4337` — each chain submits to `<BUNDLER_BASE_URL>/<chainId>` ([§9.4](#94-service-discovery)) | literal |
 | `SPONSORSHIP_ENABLED` | `true` | literal |
-| `SPONSORSHIP_SIGNER_KIND` | `local` | literal |
-| `SPONSORSHIP_SIGNER_KEY_REF` | 32-byte hex key | **ASM** `giano-dev-sponsorship-signer-key` |
+| `SPONSORSHIP_SIGNER_KIND` | `local` — the signer before the first switch: wallet-api signs with it until a platform admin stores a signer in paymaster-admin's *Sponsorship signer* tab, and the stored signer then comes first (openspec `hsm-signing-keys` D3) | literal |
+| `SPONSORSHIP_SIGNER_KEY_REF` | 32-byte hex key — with `SPONSORSHIP_SIGNER_KIND`, the signer before the first switch | **ASM** `giano-dev-sponsorship-signer-key` |
 | `PAYMASTER_WATCHER_ENABLED` | `true` | literal |
 | `METRICS_BEARER_TOKEN` | random | **ASM** `giano-dev-metrics-bearer-token` |
 | `LOG_LEVEL` | `info` | literal |
