@@ -522,6 +522,30 @@ describe("the stored sponsorship signer", () => {
 			expect(await replica.resolve()).toMatchObject({ ok: true, kind: "hsm" });
 		});
 
+		it("refuses a stored key_ref that is not a key ARN, never throws, and logs it once", async () => {
+			// A row edited by hand: the table only requires key_ref to be set.
+			await storeRow({
+				kind: "hsm",
+				keyRef: "not-a-key-arn",
+				address: address(KEY),
+			});
+			const { store: replica, lines } = store({ kind: "hsm" });
+			expect(await replica.resolve()).toEqual({
+				ok: false,
+				reason: "key-unavailable",
+			});
+			expect(await replica.health()).toBe("unavailable");
+			const alerts = lines.filter(
+				(line) =>
+					line.level === "error" && line.msg.includes("is not a KMS key ARN"),
+			);
+			expect(alerts).toEqual([
+				expect.objectContaining({
+					obj: expect.objectContaining({ keyRef: "not-a-key-arn" }),
+				}),
+			]);
+		});
+
 		it("reports a failed read of the stored signer as unavailable, and never throws", async () => {
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			// A database that does not answer: its pool is closed, so every query rejects.

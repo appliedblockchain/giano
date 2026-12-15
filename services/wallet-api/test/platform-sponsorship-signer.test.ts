@@ -436,6 +436,31 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 		);
 		expect(response.statusCode).toBe(400);
 	});
+
+	it("still gives the view, and takes the switch that fixes it, when the stored key_ref is not a key ARN", async () => {
+		// A row edited by hand: the table only requires key_ref to be set.
+		await ctx.db
+			.update(sponsorshipSigner)
+			.set({ kind: "hsm", keyRef: "not-a-key-arn", address: A });
+		const broken = await view(ctx.app, token);
+		expect(broken.statusCode).toBe(200);
+		expect(broken.json()).toMatchObject({
+			signer: { source: "stored", keyRef: "not-a-key-arn", address: A },
+			health: "unavailable",
+		});
+
+		const fixed = await put(
+			ctx.app,
+			token,
+			{ kind: "hsm", keyRef: KEY_ARN },
+			broken.json().version,
+		);
+		expect(fixed.statusCode).toBe(200);
+		expect((await view(ctx.app, token)).json()).toMatchObject({
+			signer: { source: "stored", keyRef: KEY_ARN, address: A },
+			health: "ok",
+		});
+	});
 });
 
 describe("a switch across two replicas over one database", () => {

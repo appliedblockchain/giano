@@ -203,7 +203,8 @@ export function createSponsorshipSignerStore({
 	 * Elsewhere: the stored signer, read once for each request, or with no row the environment's. Never
 	 * throws: a failed read of the row (a database failover, a pool timeout) makes the signer unavailable
 	 * for this request, so a request is refused with `temporarily-unavailable`, `/readyz` answers 503, and
-	 * the signer-set check keeps its values.
+	 * the signer-set check keeps its values. A stored `key_ref` that is not a key ARN does the same, and
+	 * logs an alert once for the row version.
 	 */
 	async function resolveStored(): Promise<SignerResolution> {
 		let row: StoredSigner | undefined;
@@ -241,7 +242,20 @@ export function createSponsorshipSignerStore({
 			}
 			return { ok: true, kind: "local", signer: local.signer, ...identity };
 		}
-		const { adapter, signer } = hsmFor(row.keyRef ?? "");
+		// The table only requires key_ref to be set: a row edited by hand may hold a value that is not a
+		// key ARN, and building its adapter throws. Refuse, and keep the view and the switch working.
+		let key: ReturnType<typeof hsmFor>;
+		try {
+			key = hsmFor(row.keyRef ?? "");
+		} catch (error) {
+			errorOnce(
+				`invalid-key-ref:${row.version}`,
+				{ keyRef: row.keyRef, error: messageOf(error) },
+				"ALERT: the stored sponsorship signer's key_ref is not a KMS key ARN: sponsorship is refused. Switch the signer in the console (Sponsorship signer)",
+			);
+			return { ok: false, reason: "key-unavailable" };
+		}
+		const { adapter, signer } = key;
 		let address: Address;
 		try {
 			address = await adapter.getAddress();
