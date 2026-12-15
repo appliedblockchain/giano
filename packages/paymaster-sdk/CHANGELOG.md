@@ -1,5 +1,12 @@
 # @appliedblockchain/giano-paymaster-sdk
 
+## 9.3.0
+
+### Patch Changes
+
+- Updated dependencies [f1ba72d]
+  - @appliedblockchain/giano-contracts@9.3.0
+
 ## 9.2.0
 
 ### Patch Changes
