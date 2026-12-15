@@ -633,12 +633,7 @@ describe("registration ceremony", () => {
 
 	it("refuses to register another user's public key, which would scope a session to their wallet", async () => {
 		const victimKey = createAuthenticator();
-		const victim = await register(
-			"key-victim",
-			victimKey,
-			TENANT_B,
-			TENANT_B.adminKey,
-		);
+		const victim = await register("key-victim", victimKey);
 		// The attacker knows only the victim's public key: a fresh credential id, the same x,y.
 		const forged: TestAuthenticator = {
 			...createAuthenticator(),

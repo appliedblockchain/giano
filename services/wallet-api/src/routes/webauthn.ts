@@ -478,9 +478,11 @@ export default async function webauthnRoutes(
 					if (refusal) throw refusal;
 				}
 				// Registration proves no possession of the key: with "none" attestation the client
-				// chooses the public key. A key whose wallet already belongs to another user (in any
-				// tenant) is that user's, and registering it would issue a session scoped to their
-				// wallet. The lock serialises registrations that derive the same wallet.
+				// chooses the public key. A key whose wallet already belongs to another user of this
+				// tenant is that user's, and registering it would issue a session scoped to their
+				// wallet. Across tenants the same wallet is legitimate (wallet addresses are
+				// tenant-agnostic), so only the registering tenant is checked. The lock serialises
+				// registrations that derive the same wallet.
 				await tx.execute(
 					sql`SELECT pg_advisory_xact_lock(hashtext(${`wallet-registration:${walletAddress.toLowerCase()}`}))`,
 				);
@@ -489,6 +491,7 @@ export default async function webauthnRoutes(
 					.from(credentials)
 					.where(
 						and(
+							eq(credentials.tenantId, tenant.id),
 							eq(credentials.walletAddress, walletAddress),
 							ne(credentials.userId, user.id),
 						),
