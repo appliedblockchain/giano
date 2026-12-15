@@ -823,6 +823,25 @@ describe("rule refusals", () => {
 		expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
 	});
 
+	// The cost cap alone does not bound what a self-bundling session holder collects as
+	// beneficiary: preVerificationGas is paid to whoever submits the operation.
+	it("refuses a preVerificationGas above the chain's relay cap, though the cost cap allows it", async () => {
+		const session = await newSession(`pvg-cap-${Math.random()}`);
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+				preVerificationGas: "0x989681", // 10_000_001, one over the default cap
+			}),
+		);
+		expect(body.result).toBeUndefined();
+		expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
+		expect(body.error?.data?.ruleResults).toEqual([
+			expect.objectContaining({ rule: "relay-gas-caps", passed: false }),
+		]);
+		expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+	});
+
 	it("names exhaustion rather than failing generically when the balance is empty", async () => {
 		const session = await newSession(`balance-${Math.random()}`);
 		await fund(tenantAId, 1n);

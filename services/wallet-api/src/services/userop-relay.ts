@@ -181,6 +181,8 @@ export function createUseropRelay({
 			// operation against the session that submitted it.
 			sponsorshipTenantId:
 				`0x${caller.session.tenantId.replace(/-/g, "")}` as Hex,
+			// The only factory `factory-binding` lets a deploying operation name on this chain.
+			walletFactory: chain.factory,
 		};
 	};
 
@@ -263,6 +265,7 @@ export function createUseropRelay({
 			const decision = evaluatePolicy(
 				{
 					sender: rpcOp.sender,
+					factory: rpcOp.factory,
 					callData: rpcOp.callData,
 					callGasLimit: userOp.callGasLimit,
 					verificationGasLimit: userOp.verificationGasLimit,
@@ -364,22 +367,38 @@ export function createUseropRelay({
 					)[0]?.id
 				: undefined;
 
-			const inserted = await db
+			const acceptedRow = {
+				useropHash,
+				chainId: chain.chainId,
+				sender: rpcOp.sender,
+				tenantId: session.tenantId,
+				userId: session.userId,
+				sessionId: session.sessionId,
+				status: "accepted" as const,
+				policyResults: decision.results,
+				rejectReason: decision.rejectReason,
+				sponsorshipDecisionId,
+			};
+			let inserted = await db
 				.insert(useropLog)
-				.values({
-					useropHash,
-					chainId: chain.chainId,
-					sender: rpcOp.sender,
-					tenantId: session.tenantId,
-					userId: session.userId,
-					sessionId: session.sessionId,
-					status: "accepted",
-					policyResults: decision.results,
-					rejectReason: decision.rejectReason,
-					sponsorshipDecisionId,
-				})
+				.values(acceptedRow)
 				.onConflictDoNothing({ target: useropLog.useropHash })
 				.returning({ id: useropLog.id });
+			if (inserted.length === 0) {
+				// A refused attempt only audits the hash; it never reserves it. Anyone with a session can
+				// get any op refused (the hash does not cover the signature), so an op that passes policy
+				// takes over a `rejected` row rather than being told it conflicts.
+				inserted = await db
+					.update(useropLog)
+					.set(acceptedRow)
+					.where(
+						and(
+							eq(useropLog.useropHash, useropHash),
+							eq(useropLog.status, "rejected"),
+						),
+					)
+					.returning({ id: useropLog.id });
+			}
 
 			if (inserted.length === 0) {
 				const existing = await db.query.useropLog.findFirst({

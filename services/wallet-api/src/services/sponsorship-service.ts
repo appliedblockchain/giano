@@ -117,10 +117,11 @@ export type SponsorshipServiceOptions = {
 	/**
 	 * The chain's relay policy as the relay applies it (chain-policy.ts), read for each decision. When
 	 * it has a problem, the relay refuses every sponsored operation on the chain under `chain-policy`,
-	 * so nothing is reserved or signed for one. Without it, the check is skipped.
+	 * so nothing is reserved or signed for one. Its gas and fee caps bound what the authorisation
+	 * signs, as they bound what the relay submits. Without it, both checks are skipped.
 	 */
 	chainPolicy?: () => Promise<
-		Pick<ResolvedChainPolicy, "problems" | "paymasterProblems">
+		Pick<ResolvedChainPolicy, "policy" | "problems" | "paymasterProblems">
 	>;
 	/**
 	 * Whether the request's signer is confirmed in this chain's paymaster signer set (`signer-set.ts`),
@@ -313,7 +314,8 @@ export function createSponsorshipService(
 			// server log, at error level at most once per interval, and the refusal carries a fixed
 			// detail, as the relay's does.
 			if (options.chainPolicy) {
-				const { problems, paymasterProblems } = await options.chainPolicy();
+				const { problems, paymasterProblems, policy } =
+					await options.chainPolicy();
 				const chainProblems = [...problems, ...paymasterProblems];
 				if (chainProblems.length > 0) {
 					const at = Date.now();
@@ -340,6 +342,28 @@ export function createSponsorshipService(
 								passed: false,
 								detail:
 									"this chain's relay policy is not usable, so its sponsored operations are refused. The operator has been told",
+							},
+						],
+					});
+				}
+				// The relay's gas and fee caps next. A sponsored operation need not pass through the relay:
+				// anyone may hand it to the EntryPoint and name themselves beneficiary, and the EntryPoint
+				// pays the beneficiary preVerificationGas and the unused-gas penalty at the signed fee. With
+				// only the cost cap as a bound, a session holder could sign those up to the whole cap and
+				// collect it, so the authorisation signs nothing the relay would refuse.
+				const overCaps = relayCapFailures(request, policy);
+				if (overCaps.length > 0) {
+					return refuse({
+						session,
+						method,
+						sender: candidate.sender,
+						reason: "cost-exceeds-cap",
+						message: `the operation exceeds this chain's relay caps: ${overCaps.join("; ")}`,
+						ruleResults: [
+							{
+								rule: "relay-gas-caps",
+								passed: false,
+								detail: overCaps.join("; "),
 							},
 						],
 					});
@@ -564,7 +588,9 @@ export function createSponsorshipService(
 				const cause =
 					reservation.cause === "duplicate-in-flight"
 						? "an authorisation for this operation is already in flight"
-						: "another operation reserved the remaining balance first";
+						: reservation.cause === "sender-limit"
+							? "this wallet has too many authorisations in flight"
+							: "another operation reserved the remaining balance first";
 				return refuse({
 					session,
 					method,
@@ -701,4 +727,44 @@ export function createSponsorshipService(
 /** Packs two 128-bit values the way the EntryPoint does, because the signature covers that form. */
 export function packUints(high: bigint, low: bigint): Hex {
 	return `0x${((high << 128n) | low).toString(16).padStart(64, "0")}`;
+}
+
+/**
+ * The relay's gas and fee caps (userop-policy.ts) that the operation's signed fields exceed. The
+ * priority fee is read back from `gasFees`, the packed form the authorisation signs.
+ */
+function relayCapFailures(
+	request: SponsorshipRequest,
+	policy: ResolvedChainPolicy["policy"],
+): string[] {
+	const { candidate } = request;
+	const maxPriorityFeePerGas = BigInt(request.gasFees) >> 128n;
+	const checks: [string, bigint, bigint][] = [
+		["callGasLimit", candidate.callGasLimit, policy.maxCallGas],
+		[
+			"verificationGasLimit",
+			candidate.verificationGasLimit,
+			policy.maxVerificationGas,
+		],
+		[
+			"preVerificationGas",
+			candidate.preVerificationGas,
+			policy.maxPreVerificationGas,
+		],
+		[
+			"paymasterVerificationGasLimit",
+			candidate.paymasterVerificationGasLimit,
+			policy.maxPaymasterVerificationGas,
+		],
+		[
+			"paymasterPostOpGasLimit",
+			candidate.paymasterPostOpGasLimit,
+			policy.maxPaymasterPostOpGas,
+		],
+		["maxFeePerGas", candidate.maxFeePerGas, policy.maxFeePerGas],
+		["maxPriorityFeePerGas", maxPriorityFeePerGas, policy.maxPriorityFeePerGas],
+	];
+	return checks
+		.filter(([, value, cap]) => value > cap)
+		.map(([field, value, cap]) => `${field} ${value} > cap ${cap}`);
 }

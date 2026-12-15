@@ -68,6 +68,7 @@ which decides whether a tenant pays.
 | `chain-policy` | A chain whose stored policy no longer parses, or (production) has a field nothing decides, would otherwise be relayed under fallbacks nobody chose. Fails closed: every operation on that chain is refused, and the relay logs an error, until a platform admin fixes it in the console (*Relay policy*). Other chains are unaffected |
 | `tenant-policy` | A stored tenant policy that no longer parses would otherwise fall back to the deployment defaults and open the tenant's allowlists. Fails closed: every operation of that tenant is refused, and the relay logs an error, until the row is fixed |
 | `sender-binding` | Operator liability: relaying, under a session, an operation for a wallet that is not the session's |
+| `factory-binding` | Tenant cost: initCode runs in validation, before any allowlist sees the operation, so a factory other than the chain's Giano factory (for example a wrapper that runs its own code and then forwards to the anyone-callable `createAccount`) would run arbitrary code on the tenant's sponsorship. Passes when the op has no factory |
 | `call-gas-cap` | Bundler griefing and tenant cost: an execution limit large enough to tie up an executor or be charged the unused-gas penalty |
 | `verification-gas-cap` | Bundler griefing: expensive validation, which the bundler simulates before it knows it will be paid |
 | `pre-verification-gas-cap` | Tenant and user cost: overpaying the bundler for calldata (on OP Stack chains it also carries the L1 data fee, hence the generous 10M default) |
@@ -79,14 +80,12 @@ which decides whether a tenant pays.
 | `paymaster-allowlist` | Tenant and operator: an operation paid by a paymaster the tenant did not choose |
 | `sponsored-tenant-match` | Tenant: an operation that bills another tenant's sponsorship balance (defence in depth; the Sponsorship Approval already binds the tenant) |
 
-**Not checked: `factory` / `factoryData`.** A mismatched factory can do nothing an attacker gains
-from. `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode` that
-does not deploy exactly `sender` (AA14) and ignores it for a sender that already has code, and
-the Giano wallet address is a CREATE2 address of the Giano factory, so no other factory produces it.
-The bundler simulates validation before it includes an operation, so the refusal costs a simulation
-and no gas, bounded by `verification-gas-cap`; `factoryData`'s size is bounded by
+**Not checked on its own: `factoryData`.** `factory-binding` pins the factory to the chain's Giano
+factory and `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode`
+that does not deploy exactly `sender` (AA14) and ignores it for a sender that already has code, so
+`factoryData` can only deploy the session's own wallet. Its size is bounded by
 `pre-verification-gas-cap` and the request body limit. EIP-7702 initCode (`0x7702…`) is refused by
-the request schema.
+the request schema. The sponsorship service (`/v1/paymaster`) refuses any other factory as well.
 
 **Each chain's policy is in the database.** The table `chain_relay_policy` holds one row per chain:
 its caps and allowlists, a version and who changed it last. Platform admins edit it in the console's

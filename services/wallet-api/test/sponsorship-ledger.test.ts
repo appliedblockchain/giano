@@ -15,6 +15,7 @@ import { runMigrations } from "../src/migrate.js";
 import {
 	createLedgerService,
 	type LedgerService,
+	MAX_LIVE_RESERVATIONS_PER_SENDER,
 } from "../src/services/sponsorship-ledger.js";
 import { stopPostgres } from "./postgres.js";
 
@@ -239,6 +240,30 @@ describe("reservation ledger", () => {
 		);
 		const second = await ledger.reserve(request(tenantA, 7n, 10n));
 		expect(second).toEqual({ reserved: false, cause: "duplicate-in-flight" });
+	});
+
+	it("bounds how much of a tenant's balance one sender can hold with fresh nonces", async () => {
+		await fund(tenantA, 1_000_000n);
+		for (let i = 0; i < MAX_LIVE_RESERVATIONS_PER_SENDER; i++) {
+			expect(
+				(await ledger.reserve(request(tenantA, BigInt(i), 10n))).reserved,
+			).toBe(true);
+		}
+
+		expect(
+			await ledger.reserve(
+				request(tenantA, BigInt(MAX_LIVE_RESERVATIONS_PER_SENDER), 10n),
+			),
+		).toEqual({ reserved: false, cause: "sender-limit" });
+		// Another user of the same tenant still gets the balance that remains.
+		expect(
+			(
+				await ledger.reserve({
+					...request(tenantA, 0n, 10n),
+					sender: OTHER_SENDER,
+				})
+			).reserved,
+		).toBe(true);
 	});
 
 	it("blocks every reservation while a deficit stands", async () => {

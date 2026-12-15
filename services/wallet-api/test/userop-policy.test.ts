@@ -70,12 +70,13 @@ describe("evaluatePolicy", () => {
 	it("accepts a compliant op and records every rule as an audit row", () => {
 		const decision = evaluatePolicy(baseOp, WALLET, baseConfig);
 		expect(decision.allowed).toBe(true);
-		// Thirteen: G6 added tenant-policy and the pre-verification and paymaster gas caps, and
-		// chain-relay-policy-console added chain-policy.
+		// Fourteen: G6 added tenant-policy and the pre-verification and paymaster gas caps,
+		// chain-relay-policy-console added chain-policy, and factory-binding pins the deploying factory.
 		expect(decision.results.map((r) => r.rule)).toEqual([
 			"chain-policy",
 			"tenant-policy",
 			"sender-binding",
+			"factory-binding",
 			"call-gas-cap",
 			"verification-gas-cap",
 			"pre-verification-gas-cap",
@@ -257,6 +258,25 @@ describe("evaluatePolicy", () => {
 		).toBe(false);
 		// op without paymaster passes even with allowlist configured
 		expect(evaluatePolicy(baseOp, WALLET, config).allowed).toBe(true);
+	});
+
+	it("refuses a factory other than the chain's wallet factory", () => {
+		const config = { ...baseConfig, walletFactory: TARGET as `0x${string}` };
+		expect(
+			evaluatePolicy({ ...baseOp, factory: TARGET }, WALLET, config).allowed,
+		).toBe(true);
+		const rejected = evaluatePolicy(
+			{ ...baseOp, factory: OTHER },
+			WALLET,
+			config,
+		);
+		expect(rejected.allowed).toBe(false);
+		expect(rejected.rejectReason).toContain("factory-binding");
+		// no chain factory configured: any factory is refused (fail closed)
+		expect(
+			evaluatePolicy({ ...baseOp, factory: TARGET }, WALLET, baseConfig)
+				.allowed,
+		).toBe(false);
 	});
 });
 

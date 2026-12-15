@@ -292,6 +292,18 @@ export default async function paymasterRoutes(
 				);
 			}
 
+			// The paymaster's authorisation does not cover initCode, and initCode runs in validation
+			// before any rule here sees the operation: only the chain's own wallet factory is sponsored.
+			if (
+				op.factory &&
+				op.factory.toLowerCase() !== chain.factory.toLowerCase()
+			) {
+				return rpcError(
+					JSON_RPC_INVALID_PARAMS,
+					`only operations deploying through this chain's wallet factory ${chain.factory} are sponsored`,
+				);
+			}
+
 			const quantity = (value: Hex | undefined, fallback: bigint) =>
 				value === undefined ? fallback : BigInt(value);
 
