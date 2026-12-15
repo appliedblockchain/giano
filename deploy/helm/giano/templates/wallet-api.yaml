@@ -15,6 +15,9 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         giano/component: wallet-api
     spec:
+      {{- with .Values.walletApi.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       containers:
         - name: wallet-api
           image: {{ include "giano.image" (dict "root" . "name" .Values.walletApi.image) }}
@@ -80,7 +83,12 @@ spec:
             - secretRef:
                 name: {{ include "giano.walletApiSecret" . }}
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            # /readyz?signer=skip checks the database and the chains, but not the sponsorship signer.
+            # Every pod shares the signer. A signer outage (a KMS outage, or hsm with no key) must not
+            # take every pod out of the Service and stop all of wallet-api, not only sponsorship.
+            # Plain /readyz still reports the signer, for monitoring. This check does not call KMS,
+            # so the default timeout fits.
+            httpGet: { path: "/readyz?signer=skip", port: 8080 }
             initialDelaySeconds: 5
           livenessProbe:
             httpGet: { path: /healthz, port: 8080 }

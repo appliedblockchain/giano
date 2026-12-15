@@ -67,7 +67,21 @@ walletApi:
   # open. It may also hold wallet-api's optional secrets. The migrations Job reads only its
   # DATABASE_URL. Never put BUNDLER_EXECUTOR_PRIVATE_KEYS or DEPLOYER_PRIVATE_KEY in it:
   # wallet-api faces the internet.
+  # Gas sponsorship is configured here too: SPONSORSHIP_ENABLED, SPONSORSHIP_SIGNER_KIND and
+  # SPONSORSHIP_SIGNER_KEY_REF.
+  #   - SPONSORSHIP_SIGNER_KIND=local (the default): SPONSORSHIP_SIGNER_KEY_REF is a 32-byte hex
+  #     private key. Refused when GIANO_DEPLOYMENT_CLASS=production.
+  #   - SPONSORSHIP_SIGNER_KIND=hsm: SPONSORSHIP_SIGNER_KEY_REF is the key ARN of an AWS KMS
+  #     ECC_SECG_P256K1 key, arn:aws:kms:<region>:<account>:key/<key id> (never an alias ARN), and
+  #     the Secret holds no private key. The pod needs AWS credentials from its runtime role with
+  #     kms:Sign and kms:GetPublicKey on that key, never static access keys. On EKS, with IRSA or
+  #     EKS Pod Identity, give the KMS role to a dedicated service account and name it in
+  #     serviceAccountName below. Never give it to the namespace's "default" service account:
+  #     every pod that runs as "default", the bundler included, could then sign with the key.
   existingSecret: ""
+  # The service account the wallet-api pods run as. Empty: the namespace's "default". This chart
+  # creates no service account; create it, with the KMS role, before you set its name here.
+  serviceAccountName: ""
   runMigrationsJob: true # run a pre-install/upgrade Job instead of RUN_MIGRATIONS on the pod
   # TRUST_PROXY: the peers allowed to set X-Forwarded-For (IPs, CIDRs, loopback, linklocal,
   # uniquelocal). The ingress controller and the wallet-web nginx must fall inside it, or

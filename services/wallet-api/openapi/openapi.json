@@ -62,6 +62,19 @@
         "tags": [
           "health"
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skip"
+              ]
+            },
+            "in": "query",
+            "name": "signer",
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",

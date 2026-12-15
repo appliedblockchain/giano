@@ -34,6 +34,12 @@ export default async function healthRoutes(
 		{
 			schema: {
 				tags: ["health"],
+				// `signer=skip` leaves out the sponsorship signer check: the database and the chains only.
+				// The Helm readinessProbe uses it. Every pod shares the signer, so a signer outage must not
+				// take every pod out of the Service (OpenSpec hsm-signing-keys, design D3).
+				querystring: z.object({
+					signer: z.literal("skip").optional(),
+				}),
 				response: {
 					200: z.object({
 						status: z.literal("ready"),
@@ -66,6 +72,10 @@ export default async function healthRoutes(
 					status: "unavailable" as const,
 					message: "no configured chain is currently available",
 				});
+			}
+
+			if (request.query.signer === "skip") {
+				return { status: "ready" as const };
 			}
 
 			// A deployment whose signer is down cannot sponsor, and sponsored tenants cannot transact

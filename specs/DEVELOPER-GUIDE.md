@@ -665,9 +665,9 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_ENABLED` | Master switch. Off means the sponsorship routes 404 and nothing is signed |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | The production paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. **Required, no default** — it is what gates the signer below. Not `NODE_ENV`: a testnet deployment runs as a production build, and testnet is where a local key is allowed |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee` |
+| `SPONSORSHIP_SIGNER_KIND` | `hsm` (an AWS KMS key) \| `local` (a private key in `SPONSORSHIP_SIGNER_KEY_REF`) — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee` |
 | `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept `SPONSORSHIP_SIGNER_KIND=local`. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or a 32-byte hex key for `local` (development and testnet, or production with `GIANO_KEY_CUSTODY=tee`) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | `hsm`: the key ARN of an AWS KMS `ECC_SECG_P256K1` signing key, `arn:aws:kms:<region>:<account>:key/<key id>`. A key ARN, never an alias ARN: wallet-api refuses to start with anything else. The region comes from the ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on this key), never from static keys. wallet-api checks the key's address against each paymaster's signer set, and refuses sponsorship on a chain until the address is confirmed there. `local`: a 32-byte hex key (development and testnet, or production with `GIANO_KEY_CUSTODY=tee`) |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
@@ -722,6 +722,7 @@ because it is relied upon.
 ```sh
 # 1. Add the new key on chain (SIGNER_ADMIN_ROLE, through the timelock).
 # 2. Point the service at the new key: SPONSORSHIP_SIGNER_KEY_REF=<new>, restart or roll.
+#    With hsm, <new> is the new key's ARN. Never move a KMS alias to the new key instead.
 # 3. Verify the new key is accepted, then revoke the old one.
 pnpm --filter @appliedblockchain/giano-wallet-api verify:authorisation   # with the new key
 # 4. removeSigner(<old>) — again through the timelock.
@@ -1018,9 +1019,10 @@ P-256 passkey).
       exactly how such a key reaches production.
 - [ ] **`METRICS_BEARER_TOKEN`** set (at least 16 characters) and given to your Prometheus scraper.
       wallet-api refuses to boot without it outside `development`.
-- [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KIND=hsm`, backed by an AWS HSM key through
-      [`evm-hsm-signer`](https://github.com/appliedblockchain/evm-hsm-signer) — a local key is refused
-      for a production deployment class, and this key authorises spending against customer funds.
+- [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KIND=hsm`, with `SPONSORSHIP_SIGNER_KEY_REF` set to
+      the key ARN of an AWS KMS `ECC_SECG_P256K1` key, and its address in each paymaster's signer set — a
+      local key is refused for a production deployment class, and this key authorises spending against
+      customer funds.
       The one exception is a self-hosted wallet-api inside a measured TEE, where the operator creates
       the key inside the TEE (`GIANO_KEY_CUSTODY=tee`, `GIANO_ENVIRONMENT=reference` only).
 - [ ] **`SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` calibrated for this chain.** Wallet management is

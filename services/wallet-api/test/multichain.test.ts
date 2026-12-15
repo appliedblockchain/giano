@@ -500,6 +500,7 @@ function fakeRegistry(chains: ChainServices[]): ChainRegistry {
 			if (!ready) throw new Error("no chain is currently available");
 			return ready;
 		},
+		checkSignerSet: async () => {},
 	};
 }
 

@@ -87,6 +87,11 @@ jobs:
       - name: paymaster-admin unit tests
         # Some import @appliedblockchain/giano-contracts, so after its build:ts step above.
         run: pnpm --filter @appliedblockchain/giano-paymaster-admin test
+      - name: Build evm-hsm
+        # wallet-api's typecheck below resolves this via its dist/ types
+        run: pnpm --filter @appliedblockchain/giano-evm-hsm build
+      - name: evm-hsm unit tests
+        run: pnpm --filter @appliedblockchain/giano-evm-hsm test
       - name: Typecheck every package and service (TypeScript 7)
         # After the builds: dependants resolve each other's dist/ types. GNU time prints wall time
         # and peak RSS ("Maximum resident set size") so regressions show up in the log.
@@ -245,6 +250,8 @@ jobs:
         run: pnpm --filter @appliedblockchain/giano-contracts build:ts
       - name: Build tx-describe (mapping validation)
         run: pnpm --filter @appliedblockchain/giano-tx-describe build
+      - name: Build evm-hsm (the KMS sponsorship signer)
+        run: pnpm --filter @appliedblockchain/giano-evm-hsm build
       - name: Typecheck
         run: pnpm --filter @appliedblockchain/giano-wallet-api typecheck
       - name: Vitest (unit + testcontainers integration)

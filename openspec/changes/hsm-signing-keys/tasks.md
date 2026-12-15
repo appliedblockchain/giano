@@ -5,56 +5,56 @@ to 6 are PRs 2 to 5.
 
 ## 1. Shared package: `packages/evm-hsm` (PR 1)
 
-- [ ] 1.1 Add `packages/evm-hsm` (`@appliedblockchain/giano-evm-hsm`, `"private": true`) with exact-version
+- [x] 1.1 Add `packages/evm-hsm` (`@appliedblockchain/giano-evm-hsm`, `"private": true`) with exact-version
       dependencies on `@aws-sdk/client-kms`, `@noble/curves` and `@noble/hashes` (each published at least 7 days ago),
       peer `viem`, and run `pnpm install`. Commit the manifest and the lockfile alone. Verify:
       `pnpm install --frozen-lockfile` passes and `node scripts/check-pinned-versions.mjs` passes.
-- [ ] 1.2 Copy the `core`, `aws`, `viem` and `mock` sources and tests from `appliedblockchain/toolbox`
+- [x] 1.2 Copy the `core`, `aws`, `viem` and `mock` sources and tests from `appliedblockchain/toolbox`
       `packages/evm-hsm` at a recorded commit into `src/core`, `src/aws`, `src/viem` and `src/mock`, leaving out the
       ethers adapters. Apply only format and import changes. Write a README with the upstream commit, version 2.0.2
       and the replacement plan. Verify: `pnpm -F @appliedblockchain/giano-evm-hsm test` and `typecheck` pass.
-- [ ] 1.3 Add the package's build (subpath exports `./core`, `./aws`, `./viem`, `./mock`), add it to the changeset
+- [x] 1.3 Add the package's build (subpath exports `./core`, `./aws`, `./viem`, `./mock`), add it to the changeset
       `ignore` list, and add a job for it in `scripts/ci-local.jobs.mjs` and CI if the workspace needs one. Verify:
       `pnpm -F @appliedblockchain/giano-evm-hsm build` writes `dist`, `pnpm changeset status` does not list it, and
       `node scripts/ci-local.mjs --list` shows the package's checks.
 
 ## 2. wallet-api: KMS sponsorship signer (PR 1)
 
-- [ ] 2.1 Add `src/services/kms-signer-adapter.ts` (design D2): address, 65-byte `r ‖ s ‖ v` signature, a `ping`
+- [x] 2.1 Add `src/services/kms-signer-adapter.ts` (design D2): address, 65-byte `r ‖ s ‖ v` signature, a `ping`
       that runs the signing probe (`Sign` on the fixed probe digest, recovered to the cached address) uncached with a
       5-second result cache, and a 5-second deadline on every KMS call. Unit tests with a fake KMS client that signs
       with a known key and returns DER, including a high-`s` signature. Verify: the tests show the signature recovers
       to the known address with a low `s`, that `ping` fails when the fake client fails, that `ping` fails when
       `GetPublicKey` succeeds but `Sign` is refused, and that `signDigest` and `ping` fail at the deadline when
       the fake client never answers.
-- [ ] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
+- [x] 2.2 Add a test that `createHsmSponsorshipSigner` over the KMS adapter gives the same signature as
       `createLocalSponsorshipSigner` for the same key and payload. Verify: `pnpm -F @appliedblockchain/giano-wallet-api
       test`.
-- [ ] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
+- [x] 2.3 `config.ts`: with `SPONSORSHIP_SIGNER_KIND=hsm`, require `SPONSORSHIP_SIGNER_KEY_REF` to be a KMS key ARN
       (design D2), and update the comments. Verify: config tests for a valid key ARN, and a refused alias ARN, hex key
       or plain string.
-- [ ] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
+- [x] 2.4 `src/index.ts`: build the KMS adapter when sponsorship is on and the kind is `hsm`, and pass it to
       `buildApp`. Update the error text in `app.ts` `createSigner`. Verify: a test or boot check that `hsm` with a
       key ARN builds the HSM signer, and `local` stays unchanged.
-- [ ] 2.5 Signer-set check (design D4): read the signer address, check `isSigner` on each ready sponsoring chain at
+- [x] 2.5 Signer-set check (design D4): read the signer address, check `isSigner` on each ready sponsoring chain at
       boot, and keep `signerRegistered` on the chain entry. Never exit because of the check. With `hsm`, refuse
       sponsorship with `temporarily-unavailable` (cause `signer`) on a chain whose value is not `true`, and log a
       `false` at error level. With `local`, only warn, and never block sponsorship. Verify: tests for each spec
       scenario of "The signer is in the paymaster's signer set before a chain is sponsored", and that existing tests
       whose chain entries have no `signerRegistered` still pass with `local`.
-- [ ] 2.6 Run the signer-set check in the background prober for each sponsoring chain, and log a change of value once.
+- [x] 2.6 Run the signer-set check in the background prober for each sponsoring chain, and log a change of value once.
       Verify: tests for a chain that recovers, a KMS that recovers, an address added after boot, and an address
       removed while running.
-- [ ] 2.7 Outage tests for "A key-service outage degrades sponsorship without a crash": `/readyz` 503 with the
+- [x] 2.7 Outage tests for "A key-service outage degrades sponsorship without a crash": `/readyz` 503 with the
       signer message while the fake KMS fails, sponsorship `temporarily-unavailable`, the same two results when the
       fake KMS never answers (the request does not wait past the deadline), and recovery without a restart. Verify:
       `pnpm -F @appliedblockchain/giano-wallet-api test`.
-- [ ] 2.8 Copy and build `packages/evm-hsm` in `services/wallet-api/Dockerfile`. Verify: the image builds and its
+- [x] 2.8 Copy and build `packages/evm-hsm` in `services/wallet-api/Dockerfile`. Verify: the image builds and its
       `/healthz` answers in the local CI image job.
-- [ ] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
+- [x] 2.9 Update the wallet-api environment documentation for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm` (the service
       README or `.env.example`, wherever the variable is documented today). Verify: `grep` finds the ARN format in
       that document.
-- [ ] 2.10 Deployment templates (the seed of design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
+- [x] 2.10 Deployment templates (the seed of design D3): in `deploy/docker-compose.infrastructure.aws.yml` and
       `deploy/infrastructure.aws.env.example`, make `SPONSORSHIP_SIGNER_KIND` selectable (default `local`) and
       document a KMS ARN for `SPONSORSHIP_SIGNER_KEY_REF` with `hsm`. Check that the Helm chart passes both
       variables to wallet-api, and document them in `deploy/helm/giano/values.yaml`. Point the chart's wallet-api
