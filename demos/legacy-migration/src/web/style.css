@@ -1,0 +1,254 @@
+/* Escrow Market: a fictional client app. Warm and plain, so it never looks like the Giano wallet. */
+:root {
+	--font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+	--mono: ui-monospace, "SF Mono", Menlo, monospace;
+	--bg: #f6f3ec;
+	--surface: #fffdf8;
+	--fg: #22261f;
+	--muted: #6c7066;
+	--line: #e3dccb;
+	--accent: #2d6a4f;
+	--accent-fg: #ffffff;
+	--accent-soft: #e4efe8;
+	--giano: #2f54d6;
+	--ok: #1f7a46;
+	--error: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #16180f;
+		--surface: #1f2219;
+		--fg: #ecebe4;
+		--muted: #a3a698;
+		--line: #34382b;
+		--accent: #52b788;
+		--accent-fg: #0f1a12;
+		--accent-soft: #1d2e24;
+		--giano: #8aa4ff;
+	}
+}
+body {
+	margin: 0;
+	font: 15px / 1.55 var(--font);
+	background: var(--bg);
+	color: var(--fg);
+}
+.topbar {
+	padding: 14px 20px;
+	background: var(--accent);
+	color: var(--accent-fg);
+}
+.brand {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	align-items: baseline;
+}
+.brand-name {
+	font-size: 1.35rem;
+	font-weight: 700;
+}
+.brand-sub {
+	opacity: 0.85;
+	font-size: 0.85rem;
+}
+.layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+	gap: 24px;
+	max-width: 1180px;
+	margin: 0 auto;
+	padding: 24px 16px;
+}
+@media (max-width: 860px) {
+	.layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+main,
+.side {
+	display: grid;
+	gap: 16px;
+	align-content: start;
+	min-width: 0;
+}
+.card {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	padding: 18px 20px;
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+.card h2,
+.card h3,
+.side h2 {
+	margin: 0;
+	line-height: 1.25;
+}
+.card h2 {
+	font-size: 1.1rem;
+}
+.card h3 {
+	font-size: 0.9rem;
+	color: var(--muted);
+}
+.card p {
+	margin: 0;
+}
+.card.move {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
+.card.giano {
+	border-color: var(--giano);
+}
+.facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 6px 16px;
+	margin: 0;
+}
+.facts dt {
+	color: var(--muted);
+}
+.facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.mono {
+	font-family: var(--mono);
+	font-size: 0.85em;
+	overflow-wrap: anywhere;
+}
+.muted {
+	color: var(--muted);
+}
+.pill {
+	display: inline-block;
+	padding: 1px 10px;
+	border-radius: 999px;
+	font-size: 0.82rem;
+	font-weight: 600;
+	border: 1px solid currentColor;
+}
+.pill-first-generation {
+	color: #9a6700;
+}
+.pill-next-gen {
+	color: var(--giano);
+}
+.owners,
+.activity {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: 6px;
+}
+.escrows {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.92rem;
+}
+.escrows th,
+.escrows td {
+	text-align: left;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--line);
+}
+.steps {
+	display: grid;
+	gap: 10px;
+	padding-left: 1.2em;
+	margin: 0;
+}
+label {
+	font-weight: 500;
+}
+label.check {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 10px;
+	font-weight: 400;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+input[type="text"] {
+	font: inherit;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--fg);
+}
+button {
+	font: inherit;
+	font-weight: 600;
+	padding: 9px 16px;
+	border-radius: 8px;
+	border: 1px solid var(--accent);
+	background: var(--accent);
+	color: var(--accent-fg);
+	cursor: pointer;
+}
+button.secondary {
+	background: transparent;
+	color: var(--accent);
+}
+button.small {
+	padding: 3px 10px;
+	font-size: 0.85rem;
+}
+button.link {
+	background: none;
+	border: none;
+	color: var(--accent);
+	padding: 0;
+	text-decoration: underline;
+}
+button:disabled {
+	opacity: 0.5;
+	cursor: progress;
+}
+button:focus-visible,
+input:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 2px;
+}
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+.signed-in {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+.log {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-left: 4px solid var(--muted);
+	border-radius: 6px;
+	padding: 8px 10px;
+	display: grid;
+	gap: 2px;
+	font-size: 0.86rem;
+	overflow-wrap: anywhere;
+}
+.log-ok {
+	border-left-color: var(--ok);
+}
+.log-error {
+	border-left-color: var(--error);
+}
+.log-time,
+.log-detail {
+	color: var(--muted);
+}
+.log-time {
+	font-family: var(--mono);
+	font-size: 0.75rem;
+}

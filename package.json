@@ -8,6 +8,7 @@
 		"format": "biome check --write .",
 		"demo:dev": "pnpm -C services/custom-example dev",
 		"demo:stock": "pnpm -C services/custom-example dev:stock",
+		"demo:legacy": "pnpm -F @appliedblockchain/giano-legacy-migration-example dev",
 		"demo:byo": "pnpm -C services/custom-example dev:byo",
 		"demo:admin": "pnpm -F @appliedblockchain/giano-paymaster-admin dev",
 		"paymaster": "pnpm --filter @appliedblockchain/giano-paymaster-sdk run cli --",

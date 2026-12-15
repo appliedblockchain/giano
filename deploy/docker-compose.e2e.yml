@@ -171,6 +171,45 @@ services:
     command: TCP-LISTEN:80,fork,reuseaddr TCP:host.docker.internal:1355
     restart: unless-stopped
 
+  # ── First-generation Giano, for the legacy-migration reference app (demos/legacy-migration) ──
+  # Only with `--profile legacy`: without it the stack is unchanged. Deploys the first-generation
+  # Giano wallet and factory (Giano's own wallet with an EntryPoint v0.7 override), EntryPoint v0.7 at
+  # its canonical address and the app's example contracts on chain A, then runs a v0.7 bundler,
+  # which first-generation wallets need and giano-bundler (v0.9 only) does not serve. See
+  # e2e/devnet/legacy/README.md.
+  legacy-deployer:
+    profiles: ["legacy"]
+    image: node:24-alpine
+    depends_on:
+      anvil:
+        condition: service_started
+    volumes:
+      - ../e2e/devnet/legacy:/legacy:ro
+    working_dir: /legacy
+    environment:
+      RPC_URL: http://anvil:8545
+    command: ["node", "deploy.mjs"]
+    restart: "no"
+
+  # Alto (Pimlico's open-source bundler) for EntryPoint v0.7 on chain A. Executors are anvil
+  # accounts 7 and 8 and the utility key account 9, which nothing else in this stack uses. Safe mode
+  # is off because anvil has no debug tracer.
+  alto-legacy:
+    profiles: ["legacy"]
+    image: ghcr.io/pimlicolabs/alto@sha256:f2661042aadefc6a4fc9c5826a14404f574c7ef2de76bdf83fe6a0829137b3c5 # v1.2.8
+    depends_on:
+      legacy-deployer:
+        condition: service_completed_successfully
+    command:
+      - --rpc-url=http://anvil:8545
+      - --port=4380
+      - --entrypoints=0x0000000071727De22E5E9d8BAf0edAc6f37da032
+      - --executor-private-keys=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356,0xdbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97
+      - --utility-private-key=0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6
+      - --safe-mode=false
+    ports:
+      - "4380:4380"
+
   # giano-bundler, serving every chain (POST /31337, /31338, /31339): one process, its own
   # lanes, estimator and lookup per chain. The executor is anvil account 0 — the same key on
   # every chain, funded on each by the baked state — which is why GIANO_DEV_MODE is set.
@@ -237,8 +276,8 @@ services:
             "walletOrigin": "http://wallet.localhost",
             "rpId": "wallet.localhost",
             "rpName": "Giano E2E",
-            "allowedDappOrigins": ["http://app.localhost", "http://demo.localhost"],
-            "corsOrigins": ["http://app.localhost", "http://demo.localhost"],
+            "allowedDappOrigins": ["http://app.localhost", "http://demo.localhost", "http://escrow.localhost"],
+            "corsOrigins": ["http://app.localhost", "http://demo.localhost", "http://escrow.localhost"],
             "openRegistration": true,
             "adminKeys": ["e2e-admin-key-stock"],
             "id": "11111111-1111-4111-8111-111111111111"

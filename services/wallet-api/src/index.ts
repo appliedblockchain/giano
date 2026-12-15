@@ -20,6 +20,7 @@ import {
 } from "./services/chain-verify.js";
 import { isOwnDrift } from "./services/drift.js";
 import {
+	expireWalletImports,
 	HOUSEKEEPING_INTERVAL_MS,
 	pruneExpiredChallenges,
 } from "./services/housekeeping.js";
@@ -195,6 +196,9 @@ const housekeeping = setInterval(() => {
 			{ error: error.message },
 			"sponsorship rule reconciliation failed",
 		),
+	);
+	expireWalletImports(db).catch((error: Error) =>
+		app.log.warn({ error: error.message }, "wallet import housekeeping failed"),
 	);
 }, HOUSEKEEPING_INTERVAL_MS);
 housekeeping.unref();

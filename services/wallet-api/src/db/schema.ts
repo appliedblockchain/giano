@@ -295,7 +295,12 @@ export const challenges = pgTable(
 		// stays globally unique: 32 random bytes — tenant binding is enforced on consume()
 		challenge: text("challenge").notNull().unique(),
 		kind: text("kind", {
-			enum: ["registration", "authentication", "pending-addition"],
+			enum: [
+				"registration",
+				"authentication",
+				"pending-addition",
+				"wallet-import",
+			],
 		}).notNull(),
 		tenantId: uuid("tenant_id")
 			.notNull()
@@ -411,6 +416,57 @@ export const pendingAdditions = pgTable(
 	(t) => [
 		index("pending_additions_user_id_idx").on(t.userId),
 		index("pending_additions_expires_at_idx").on(t.expiresAt),
+	],
+);
+
+/**
+ * A wallet import: the slot a tenant's backend opens to bring an existing, deployed account under
+ * management with a new wallet-origin passkey (migration 0019). Opened with the tenant admin key,
+ * claimed by the wallet origin with a single-use code, inert once filled, and bound only after the
+ * chain shows the account on the Next Gen implementation with the deposited key as an owner.
+ */
+export const walletImports = pgTable(
+	"wallet_imports",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		tenantId: uuid("tenant_id")
+			.notNull()
+			.references(() => tenants.id),
+		externalId: text("external_id").notNull(),
+		walletAddress: text("wallet_address").notNull(),
+		chainId: bigint("chain_id", { mode: "number" }).notNull(),
+		returnOrigin: text("return_origin").notNull(),
+		claimCode: text("claim_code").notNull().unique(),
+		status: text("status", {
+			enum: ["open", "filled", "consumed", "expired"],
+		})
+			.notNull()
+			.default("open"),
+		credentialId: text("credential_id"),
+		cosePublicKey: bytea("cose_public_key"),
+		publicKeyX: text("public_key_x"),
+		publicKeyY: text("public_key_y"),
+		transports: text("transports").array(),
+		/** Where the deposited passkey is stored (PS-1), copied to the credential at completion. */
+		...passkeyStorageColumns(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		filledAt: timestamp("filled_at", { withTimezone: true }),
+		completableUntil: timestamp("completable_until", { withTimezone: true }),
+		consumedAt: timestamp("consumed_at", { withTimezone: true }),
+		boundCredentialId: uuid("bound_credential_id").references(
+			() => credentials.id,
+			{ onDelete: "set null" },
+		),
+	},
+	(t) => [
+		index("wallet_imports_tenant_wallet_idx").on(
+			t.tenantId,
+			sql`lower(${t.walletAddress})`,
+		),
+		index("wallet_imports_expires_at_idx").on(t.expiresAt),
 	],
 );
 

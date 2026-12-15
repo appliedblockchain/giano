@@ -10,6 +10,7 @@ import { buildApp } from "../src/app.js";
 import { type AppConfig, loadConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db/index.js";
 import { runMigrations } from "../src/migrate.js";
+import { GIANO_PROXY_RUNTIME_CODE } from "../src/services/import-check.js";
 import { bootstrapAdmins } from "../src/services/platform-admins.js";
 import {
 	loadTenantFixtures,
@@ -63,6 +64,15 @@ export type MockChainState = {
 	gasPrice: bigint;
 	/** The OP Stack GasPriceOracle's L1 fee; undefined when the chain is not OP Stack. */
 	l1Fee?: bigint;
+	/**
+	 * Giano ERC-1967 proxies, by lowercased address: what a wallet import reads. Each answers
+	 * `eth_getCode` with the proxy runtime code, its implementation slot, and `entryPoint()`.
+	 */
+	proxies: Map<string, { implementation: string; entryPoint: string }>;
+	/** What the factory's `implementation()` answers. */
+	factoryImplementation: string;
+	/** When set, every RPC call fails, standing in for an unreachable node. */
+	unreachable?: boolean;
 };
 
 export function createMockChainState(): MockChainState {
@@ -72,8 +82,24 @@ export function createMockChainState(): MockChainState {
 		ownerAddresses: new Set(),
 		baseFeePerGas: 1_000_000_000n,
 		gasPrice: 1_000_000_000n,
+		proxies: new Map(),
+		factoryImplementation: MOCK_NEXT_GEN_IMPLEMENTATION,
 	};
 }
+
+/** The Next Gen implementation the mock factory clones. */
+export const MOCK_NEXT_GEN_IMPLEMENTATION =
+	"0x44EF48A4BEaD5571B3B13b81400EA7930e5810D6";
+/** A first-generation implementation, for an account not yet upgraded. */
+export const MOCK_LEGACY_IMPLEMENTATION =
+	"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512";
+export const MOCK_ENTRY_POINT_V09 =
+	"0x433709009B8330FDa32311DF1C2AFA402eD8D009";
+export const MOCK_ENTRY_POINT_V07 =
+	"0x0000000071727De22E5E9d8BAf0edAc6f37da032";
+
+const word = (address: string) =>
+	`0x${"0".repeat(24)}${address.slice(2).toLowerCase()}`;
 
 export const ownerKeyOf = (x: string, y: string) =>
 	`${x.toLowerCase()}:${y.toLowerCase()}`;
@@ -83,6 +109,8 @@ const BOOL_FALSE = `0x${"0".repeat(64)}`;
 // keccak-derived 4-byte selectors for the MultiOwnable views the backend reads
 const SEL_IS_OWNER_PUBLIC_KEY = "0x066a1eb7"; // isOwnerPublicKey(bytes32,bytes32)
 const SEL_IS_OWNER_ADDRESS = "0xa2e1a8d8"; // isOwnerAddress(address)
+const SEL_IMPLEMENTATION = "0x5c60da1b"; // implementation()
+const SEL_ENTRY_POINT = "0xb0d691fe"; // entryPoint()
 
 /**
  * Tiny JSON-RPC stub standing in for the chain RPC. factory.getAddress → an address
@@ -108,6 +136,24 @@ export function startMockRpc(
 				params?: [{ data?: string; to?: string }, ...unknown[]];
 			};
 			let result: unknown = "0x0";
+			if (chainState?.unreachable) {
+				res.setHeader("content-type", "application/json");
+				res.end(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id,
+						error: { code: -32603, message: "node unavailable" },
+					}),
+				);
+				return;
+			}
+			const proxy = chainState?.proxies.get(
+				String(
+					method === "eth_call"
+						? (params?.[0]?.to ?? "")
+						: ((params as unknown as [string])?.[0] ?? ""),
+				).toLowerCase(),
+			);
 			if (method === "eth_call") {
 				const data = params?.[0]?.data ?? "0x";
 				const selector = data.slice(0, 10).toLowerCase();
@@ -122,6 +168,10 @@ export function startMockRpc(
 					result = chainState.ownerKeys.has(ownerKeyOf(x, y))
 						? BOOL_TRUE
 						: BOOL_FALSE;
+				} else if (chainState && selector === SEL_IMPLEMENTATION) {
+					result = word(chainState.factoryImplementation);
+				} else if (proxy && selector === SEL_ENTRY_POINT) {
+					result = word(proxy.entryPoint);
 				} else if (chainState && selector === SEL_IS_OWNER_ADDRESS) {
 					const owner = `0x${data.slice(34, 74)}`.toLowerCase();
 					result = chainState.ownerAddresses.has(owner)
@@ -131,6 +181,10 @@ export function startMockRpc(
 					const digest = createHash("sha256").update(data).digest("hex");
 					result = `0x${"0".repeat(24)}${digest.slice(0, 40)}`; // abi-encoded address
 				}
+			} else if (method === "eth_getStorageAt") {
+				result = proxy ? word(proxy.implementation) : `0x${"0".repeat(64)}`;
+			} else if (method === "eth_getCode" && proxy) {
+				result = GIANO_PROXY_RUNTIME_CODE;
 			} else if (method === "eth_getCode") {
 				const address = String(
 					(params as unknown as [string])?.[0] ?? "",
@@ -271,6 +325,7 @@ const tenantFixtures = parseTenantFixtures(
 			openRegistration: TENANT_A.openRegistration,
 			adminKeys: [TENANT_A.adminKey],
 			corsOrigins: ["http://dapp-a.localhost:4000"],
+			allowedDappOrigins: ["http://dapp-a.localhost:4000"],
 		},
 		{
 			slug: TENANT_B.slug,
