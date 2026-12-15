@@ -65,8 +65,11 @@ to 6 are PRs 2 to 5.
       with the defaults, `hsm` with a KMS ARN renders without a private key, and the rendered readinessProbe path is
       `/readyz?signer=skip`; the wallet-api tests show `/readyz?signer=skip` answering 200 while the signer is
       unavailable and 503 when the database or every chain fails.
-- [ ] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
+- [x] 2.11 Run `pnpm lint`, the wallet-api and evm-hsm tests and typechecks, and `node scripts/ci-local.mjs`.
       Verify: all pass, then open PR 1 as a draft with "(G8)" in its title.
+      Status: PR 1 is #424. Local CI on its head: 13 of 14 jobs pass. `ci-local-manifest` fails on one test of the
+      local CI tool (`systemProbes reads each remote's fetch URL`), because the developer's global git config
+      rewrites GitHub HTTPS URLs to SSH. PR 1 does not change that tool. Ticked by the developer's decision.
 
 ## 3. wallet-api: the signer in the database (PR 2)
 
@@ -131,9 +134,9 @@ to 6 are PRs 2 to 5.
 
 ## 5. Terraform: the key pool and IAM (PR 4)
 
-- [ ] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
-      Status: done in PR 4, not ticked. `terraform` is not installed on the developer's machine, so `terraform
-      validate` runs in the Terraform CI check of PR 4 only.
+- [x] 5.1 Add the `task_role_name` output to `modules/aws/ecs-service`. Verify: `terraform validate`.
+      Status: `terraform validate` passed in the "fmt + validate" CI check of PR 4 (#439). `terraform` is not
+      installed on the developer's machine.
 - [ ] 5.2 Add `var.sponsorship_signer_keys` (default 2 for every workspace) and that many KMS keys and aliases for the
       sponsorship signer, with key policies limited to wallet-api's task role, and `prevent_destroy` (design D7). The
       account statement of each key policy lists administration actions only, with no `kms:Sign` or
@@ -144,47 +147,49 @@ to 6 are PRs 2 to 5.
       task role only, `aws kms get-public-key` works for DevOps after the apply on `dev` (if the developer can run
       it), and a second `terraform plan` after the apply
       on `dev` (if the developer can run it) refreshes the keys and aliases with no error and no change.
-      Status: done in PR 4, not ticked. Not run yet: `terraform validate` (the Terraform CI check of PR 4 runs it),
-      and the developer's steps: the apply on `dev`, `aws kms get-public-key` and the second plan.
+      Status: done in PR 4, not ticked. `terraform validate` passed in the "fmt + validate" CI check of PR 4 (#439).
+      Not run yet: the developer's steps: the apply on `dev`, `aws kms get-public-key` and the second plan.
 - [ ] 5.3 Add the task-role policy with `kms:Sign` and `kms:GetPublicKey` on the pool's keys only. Verify: `terraform
       plan` on `dev` (if the developer can run it) shows only new keys, aliases and policies, and no change to the
       wallet-api task definition.
       Status: done in PR 4, not ticked. Not run yet: the developer's plan on `dev`.
-- [ ] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
+- [x] 5.4 Update the comments in `ecs_services.tf` and `specs/INFRASTRUCTURE.md` where they describe the signer kind:
       wallet-api signs with the environment's signer until a platform admin stores one, and the stored signer then
       comes first. Verify: `grep` finds no claim that the environment
       chooses the active key. Open PR 4 as a draft, stacked on PR 3.
-      Status: done in PR 4, not ticked. The grep passed for `infra/iac`, and for the variable table of
-      `specs/INFRASTRUCTURE.md`. §10.4, D15 and R14 there still say the environment uses a `local` key: task 6.4
-      updates them. Not done yet: PR 4 opened as a draft.
+      Status: the grep passes for `infra/iac` and `specs/INFRASTRUCTURE.md`: task 6.4 updated §10.4, D15 and R14.
+      PR 4 was opened as a draft (#439).
 
 ## 6. Docs: runbook and stale names (PR 5)
 
-- [ ] 6.1 Write the rotation runbook for the sponsorship signer (spec "The KMS sponsorship signer has a rotation
+- [x] 6.1 Write the rotation runbook for the sponsorship signer (spec "The KMS sponsorship signer has a rotation
       runbook"), linked from `docs/key-ceremony.md`: check a pool key in the *Sponsorship signer* tab to get its
       address, register the address on each paymaster in the *Paymaster* tab (`SIGNER_ADMIN_ROLE`), switch, then
       remove the old address after the time the tab gives. A switch never moves an alias and never changes an
       environment variable. Add the rollback: switch back in the tab before rolling the code back to before PR 2.
       Verify: each step names who does it and the console action.
-- [ ] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
+- [x] 6.2 Update the ceremony runbook in `docs/key-ceremony.md` for keys generated inside KMS (spec "A key generated
       inside KMS is a ceremony form"): DevOps creates the key with the Terraform, reads its address with
       `aws kms get-public-key`, and records an ABIP-8 Notion page with the key ARN and the address. Verify: the runbook
       names this form, and the "Runbook lookup" scenario reads true.
-- [ ] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
+- [x] 6.3 Update the key inventory in `docs/key-ceremony.md` for the sponsorship signer: for each workspace, the
       store in use today (Secrets Manager while it signs with a local key), its pool of KMS keys, and the *Sponsorship
       signer* tab as the place that shows the active key. Verify: the "Inventory lookup" scenario reads true for
       every workspace.
-- [ ] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
+- [x] 6.4 Replace `KmsSignerAdapter` and `createKmsSponsorshipSigner` in `specs/PAYMASTER-SPECS.md` with the real
       names, and update `specs/INFRASTRUCTURE.md` D15, §10.4 and R14. Verify: `grep -rn "KmsSignerAdapter\|createKmsSponsorshipSigner" specs docs` finds nothing.
-- [ ] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
+      Also in `specs/INFRASTRUCTURE.md`: the `<service>-task` row of §10.2 names wallet-api's `kms:Sign`, §8.2 names
+      the sponsorship signer's pool, and the cost table counts the pool's keys. Giovanni raised these on #439.
+- [x] 6.5 Update "Rotate the signing key" in `specs/DEVELOPER-GUIDE.md` (design D3). For a Self-Hosted Deployment, keep
       the environment steps: register the new key on chain, set `SPONSORSHIP_SIGNER_KEY_REF` and roll, then remove the
       old key no earlier than the largest `SPONSORSHIP_VALIDITY_SECONDS` that an old replica used plus one minute after
       the last old replica stopped. Say that wallet-api stores no signer there and always uses the environment's signer.
       For a Hosted Deployment, link
       the runbook of task 6.1 and say that the environment variable does not switch the key. Verify: the section names
       both deployment kinds, and no step tells a Hosted Deployment to change `SPONSORSHIP_SIGNER_KEY_REF`.
-- [ ] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
+- [x] 6.6 Run `pnpm lint` and `node scripts/ci-local.mjs`. Verify: both pass, then open PR 5 as a draft, stacked on
       PR 4.
+      Status: both passed (local CI selected lint only, because PR 5 changes docs only). PR 5 is #441.
 
 ## Workflow follow-up
 
@@ -193,4 +198,38 @@ to 6 are PRs 2 to 5.
   workspace by switching it to a pool key in the admin app, with class `testnet`.
 - Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
 - Follow-up ticket: an alert on unexpected `kms:Sign` callers.
+- Follow-up: restrict KMS key administration on the sponsorship signer keys (`kms:PutKeyPolicy`,
+  `kms:ScheduleKeyDeletion`) to named administrator roles. Today the account statement of each key
+  policy lets any principal with those IAM permissions rewrite the policy, and so grant itself
+  `kms:Sign`, or schedule the key's deletion.
+- Follow-up: move sponsorship signing into a task or service without sidecars. Today the Datadog Agent
+  and FireLens sidecars share wallet-api's task role, so they can also call `kms:Sign`.
+- Follow-up: limit `kms:Sign` on the sponsorship signer keys by network. Neither the key policy's WalletApiSigns
+  statement nor the task-role policy has a network condition, so a process that takes the task role's credentials
+  can sign from outside AWS. Add a KMS interface VPC endpoint and an `aws:SourceVpce` condition, or an
+  `aws:SourceIp` condition on the two NAT EIPs. It is cheapest before a pool key is registered on a paymaster. Giovanni
+  raised it on #439.
+- Follow-up: rename the term "environment with no admin app" for `reference`, `local-dev` and `local-sepolia`,
+  for example to "an environment that chooses its own signer". A `reference` install that sets
+  `GIANO_CONSOLE_DOMAIN` does run paymaster-admin, so the term is wrong there. Places: the main specs after the
+  archive (`sponsorship-signer`, `platform-console-sponsorship-signer`), wallet-api's 409 switch message
+  (`routes/platform-sponsorship-signer.ts`) and config error (`config.ts`), the comments in `environments.ts`,
+  `config.ts` and `sponsorship-signer-store.ts`, paymaster-admin's tab text (`lib/sponsorship-signer.ts`,
+  `lib/platform-api.ts`), and their tests.
+- Follow-up: tasks 5.2 and 5.3 are still open. The developer runs `terraform plan` and `apply` on `dev`. The plan
+  shows only new keys, aliases and policies, and no change to wallet-api's task definition. Then the developer runs
+  `aws kms get-public-key` on one pool key, and a second plan that shows no change.
+- Follow-up: the signer view (the `GET` of wallet-api's platform sponsorship signer route) reads the active signer
+  and its health in two reads. A switch between the two reads can show the old signer with the new signer's
+  health. Take the health from the same signer that the view read. Copilot raised it on #436 (f8c57a77).
+- Follow-up: in paymaster-admin's *Sponsorship signer* tab, the History card offers no way to try again when its
+  first read fails. Add a "Try again" button. The history of the *Relay policy* tab has the same gap. Copilot
+  raised it on #437 (ff66116b).
+- Follow-up: check a minimum for `SPONSORSHIP_VALIDITY_SECONDS` at boot, so that wallet-api refuses to start with a
+  too-short validity. This changes the configuration contract, so it is outside G8.
+- Follow-up: remove the accepted finding for #437's test value (`sponsorship-signer.test.ts`) from
+  `security/accepted-findings.json` once #437 is merged. The entry expires on 2027-01-31.
+- Follow-up: the test "systemProbes reads each remote's fetch URL" in `scripts/ci-local.test.mjs` fails on a
+  machine whose global git config rewrites GitHub HTTPS URLs to SSH (`url.<ssh>.insteadOf`). Make the test
+  independent of the developer's git config.
 - The bundler executor keys: Notion ticket G60.

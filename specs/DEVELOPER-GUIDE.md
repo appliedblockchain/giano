@@ -717,15 +717,33 @@ because it is relied upon.
 
 #### Routine operations
 
-**Rotate the signing key** — no downtime, no redeployment. Both keys are valid in the middle:
+**Rotate the signing key** — no downtime. Both keys are signers in the middle. How you switch depends
+on the deployment kind.
+
+*Hosted Deployment* (the `infra/iac` workspaces, which run paymaster-admin): follow
+[`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). A signer admin adds the
+new address on each paymaster, a platform admin switches the key in paymaster-admin's *Sponsorship
+signer* tab, and the signer admin removes the old address after the time the tab gives. No redeploy.
+The environment variables do not switch the key: `SPONSORSHIP_SIGNER_KIND` and
+`SPONSORSHIP_SIGNER_KEY_REF` choose the signer before the first switch only. After it, a change to
+them does not switch the key, and wallet-api logs a warning at boot. One exception: while the stored
+signer is the local key, wallet-api still takes that key from the environment. A change to the local
+key, or its removal, then stops every sponsorship until a platform admin switches the signer.
+
+*Self-Hosted Deployment* (the Helm chart and `docker-compose.reference.yml`): wallet-api always signs
+with the environment's signer there, also when you run paymaster-admin with `GIANO_CONSOLE_DOMAIN`.
+So you switch with the environment:
 
 ```sh
-# 1. Add the new key on chain (SIGNER_ADMIN_ROLE, through the timelock).
-# 2. Point the service at the new key: SPONSORSHIP_SIGNER_KEY_REF=<new>, restart or roll.
+# 1. Add the new key on chain: addSigner(<new>), SIGNER_ADMIN_ROLE. An immediate role: the timelock
+#    does not delay it.
+# 2. Point the service at the new key: SPONSORSHIP_SIGNER_KEY_REF=<new>, then roll.
 #    With hsm, <new> is the new key's ARN. Never move a KMS alias to the new key instead.
-# 3. Verify the new key is accepted, then revoke the old one.
+#    During the roll, old and new replicas each sign with their own key, and both are signers.
+# 3. Verify the new key is accepted.
 pnpm --filter @appliedblockchain/giano-wallet-api verify:authorisation   # with the new key
-# 4. removeSigner(<old>) — again through the timelock.
+# 4. removeSigner(<old>), SIGNER_ADMIN_ROLE. Not before the largest SPONSORSHIP_VALIDITY_SECONDS
+#    that an old replica used, plus one minute, after the last old replica stopped.
 ```
 
 **Stop sponsorship immediately.** Two independent levers, and they stop different things:

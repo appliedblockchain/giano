@@ -20,7 +20,7 @@ scope. Whoever adds a key to a service or tool adds it here in the same PR.
 | Key | What it signs, or the role it holds | ABIP-8 scope | Where it lives | Consumed by |
 |-----|-------------------------------------|--------------|----------------|-------------|
 | **Canonical deployers**, one for **mainnet** and one for **testnet** (`DEPLOYER_PRIVATE_KEY` / `CANONICAL_DEPLOYER_PRIVATE_KEY` for the deploy tooling) | Own the canonical CREATE3 salts of their network class, so they decide *where* Giano's contracts land on a chain of that class. They pay the deployment gas and nothing else: no role, no funds and no authority on any deployed contract (`ROLE_ADMIN` is a separate key). | **Out of scope.** They are not hot keys: they are never deployed to a live environment and are used only from the deploying shell, for each chain adoption and for every upgrade target of their class (a mainnet upgrade target must come from the mainnet deployer). They hold only a gas float. A leak is still serious: see [Loss or leak](#canonical-deployers). | 1Password, provided by the development team. Two independent keys, never one key or two derived from a common seed. | the deploy tooling, run by the development team. Never a service, never a client deployment. The Helm deployer Job runs **without** them and only verifies. |
-| **Sponsorship signer** (`SPONSORSHIP_SIGNER_KEY_REF`) | Signs paymaster sponsorship data, i.e. authorises spending the operator's gas. Holds no funds. | Production: in scope. Testnet `dev`: out of scope. | Production: inside the HSM/KMS (`SPONSORSHIP_SIGNER_KIND=hsm`), generated there or imported there by DevOps from a ceremony, never exported. wallet-api refuses `local` in the `production` class, unless `GIANO_KEY_CUSTODY=tee` (self-hosted `reference` installs only): wallet-api runs inside a measured TEE, and the operator creates the key inside that VM and passes it to wallet-api there (it never leaves the VM unencrypted, and no person holds it). wallet-api does not create the key and cannot check the claim. `dev`: 1Password `secrets-dev` field `sponsorship-signer-key`, mirrored to Secrets Manager (`SPONSORSHIP_SIGNER_KIND=local`, class `testnet`). | wallet-api |
+| **Sponsorship signer** (the key stored in paymaster-admin's *Sponsorship signer* tab; before the first switch, `SPONSORSHIP_SIGNER_KEY_REF`) | Signs paymaster sponsorship data, i.e. authorises spending the operator's gas. Holds no funds. | Production: in scope. Testnet `dev` and `stg`: out of scope. | Hosted Deployment: a KMS key from the workspace's pool, generated inside KMS by the Terraform ([form 2](#form-2-a-key-generated-inside-kms)) and never exported. Before a workspace's first switch, it signs with a local key in Secrets Manager. Each workspace's store: [below](#sponsorship-signer-by-workspace). Self-hosted: inside an HSM/KMS (`SPONSORSHIP_SIGNER_KIND=hsm`), or a local key. wallet-api refuses `local` in the `production` class, unless `GIANO_KEY_CUSTODY=tee` (self-hosted `reference` installs only): wallet-api runs inside a measured TEE, and the operator creates the key inside that VM and passes it to wallet-api there (it never leaves the VM unencrypted, and no person holds it). wallet-api does not create the key and cannot check the claim. | wallet-api |
 | **Bundler executor** (`BUNDLER_EXECUTOR_PRIVATE_KEYS`) | Submits and **pays gas for** every `handleOps` transaction; funded on each chain. | Production: in scope. `dev` (Base Sepolia, Ethereum Sepolia): out of scope. | 1Password `secrets-<env>` field `alto-executor-key` (Alto-era name), mirrored to Secrets Manager; `prd` uses the `Giano prd` vault | giano-bundler |
 | **Paymaster `ROLE_ADMIN`**, and the TimelockController's **proposer/executor** keys | Grants every other paymaster role (`SIGNER_ADMIN`, `FEE_ADMIN`, `FEE_COLLECTOR`, `STAKE_ADMIN`, `TENANT_ADMIN`, `PARAM_ADMIN`, `PAUSER`, `UPGRADER`). In production it is a TimelockController, whose proposer and executor keys are the real signers. | Production: in scope (every key that can propose or execute). `dev`: a developer-held EOA on testnets, out of scope. | Production: DevOps secret store, one ceremony per key. Testnets: one EOA, 1Password item "Giano testnet admin" (`0x033178C012FAAB6977FE3b760e5Ca9BBAb4F3030`): the bootstrap `ROLE_ADMIN` (profile `roleAdmin`) and the timelock's proposer and canceller | the timelock; `provision:paymaster` and `upgrade --execute` (`UPGRADER_PRIVATE_KEY`) only on a devnet or a first-run testnet |
 | **Immediate paymaster role holders** (`ROLE_HOLDER_SIGNER_ADMIN`, `ROLE_HOLDER_PARAM_ADMIN`, `ROLE_HOLDER_PAUSER`, `ROLE_HOLDER_STAKE_ADMIN`, `ROLE_HOLDER_TENANT_ADMIN`, `ROLE_HOLDER_FEE_COLLECTOR` name their addresses for `contracts:provision`) | One role each, sent directly rather than through the timelock: signer admin, parameter admin, pauser, stake admin, tenant admin, fee collector ([runbook §1](PAYMASTER-TIMELOCK-RUNBOOK.md#1-the-topology)). A leak is bounded to its role (runbook §5). | Production: in scope, one key or Safe per role. Testnet `dev`: out of scope (developer-held, or `PAYMASTER_GRANT_ALL_TO` on a testnet). | Production: DevOps secret store, or a Safe. Testnets: all six on the testnet admin key (`PAYMASTER_GRANT_ALL_TO`, item "Giano testnet admin") | the paymaster-admin and the giano-paymaster CLI |
@@ -31,6 +31,25 @@ Giano has no production environment yet (`infra/versions.json` `prd` is empty), 
 canonical deployer is not configured yet (`DEPLOYERS.mainnet` is `null` in
 `packages/contracts/deploy/config.ts`; the testnet one is set). No in-scope key exists today. Every
 key in scope above is created by a ceremony when it is first needed.
+
+### Sponsorship signer by workspace
+
+Every `infra/iac` workspace signs with a local key today. The Terraform also creates a pool of KMS
+keys in each workspace, `var.sponsorship_signer_keys` (2 by default), which a platform admin can
+switch to. The *Sponsorship signer* tab of the workspace's paymaster-admin shows the active key: its
+kind, key ARN and address. Only that tab says which key signs, because a switch changes neither the
+environment nor an alias. To switch, follow the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md).
+
+| Workspace | Store in use today (the local key, until the first switch) | KMS keys it can switch to | Where to read the active key |
+|-----------|-------------------------------------------------------------|---------------------------|------------------------------|
+| `dev` | Secrets Manager `giano-dev-sponsorship-signer-key`, mirrored from 1Password vault `Giano dev/stg`, note `secrets-dev`, field `sponsorship-signer-key` (`SPONSORSHIP_SIGNER_KIND=local`, class `testnet`) | `alias/giano-dev-sponsorship-signer-1` and `-2`, once the Terraform is applied | the *Sponsorship signer* tab of `dev`'s paymaster-admin |
+| `stg` | Secrets Manager `giano-stg-sponsorship-signer-key`, mirrored from vault `Giano dev/stg`, note `secrets-stg`, field `sponsorship-signer-key` (`local`, class `testnet`) | `alias/giano-stg-sponsorship-signer-1` and `-2`, once the Terraform is applied | the *Sponsorship signer* tab of `stg`'s paymaster-admin |
+| `prd` | Secrets Manager `giano-prd-sponsorship-signer-key`, mirrored from vault `Giano prd`, note `secrets-prd`, field `sponsorship-signer-key` (`local`, class `testnet`) | `alias/giano-prd-sponsorship-signer-1` and `-2`, once the Terraform is applied | the *Sponsorship signer* tab of `prd`'s paymaster-admin |
+
+`stg` and `prd` are not deployed yet (`infra/versions.json`). Before `prd` declares the `production`
+class, it must switch to a pool key, and its environment must stop naming a local key: wallet-api
+refuses `local` in that class. The pool keys of `prd` are in scope, so each one needs a
+[form 2](#form-2-a-key-generated-inside-kms) ceremony record before its address is registered.
 
 ### Canonical deployers
 
@@ -73,32 +92,75 @@ stored in 1Password:
 
 ## Runbook
 
-For every in-scope key, DevOps:
+An in-scope key comes from one of two ceremony forms. Both are ABIP-8 ceremonies, and both end with
+the same record and the same publication (steps 3 to 5).
 
-1. **Run the ceremony** as ABIP-8 describes, on a clean VM, with `multichain-keygen generate --type evm
+### Form 1: a key from `multichain-keygen`
+
+For the bundler executor, the timelock proposer and executor keys, the immediate role holders and
+the paymaster operator. DevOps:
+
+1. **Runs the ceremony** as ABIP-8 describes, on a clean VM, with `multichain-keygen generate --type evm
    --rng openssl --quiet`. Do not use HD or mnemonic derivation, unless an approved exception is
    recorded.
-2. **Pipe the key straight into its store**, without displaying it or writing it to disk:
+2. **Pipes the key straight into its store**, without displaying it or writing it to disk:
 
    | Key | Store | Item / field |
    |-----|-------|--------------|
-   | Sponsorship signer | the production HSM/KMS key named by `SPONSORSHIP_SIGNER_KEY_REF` | — |
    | Bundler executor | `Giano prd` vault, note `secrets-prd` | `alto-executor-key` (bump its `version`; `infra/iac/asm.tf` mirrors it) |
    | Timelock proposer / executor, paymaster operator | `Giano prd` vault | one item per key |
 
+### Form 2: a key generated inside KMS
+
+For the sponsorship signer of a Hosted Deployment. KMS generates the private key, and the key never
+leaves KMS: no one sees it, so no clean VM is needed. DevOps:
+
+1. **Applies the `infra/iac` Terraform** in the workspace. `kms.tf` creates
+   `var.sponsorship_signer_keys` keys (2 by default), each an `ECC_SECG_P256K1` key with key usage
+   `SIGN_VERIFY` and the alias `alias/giano-<workspace>-sponsorship-signer-<n>`. The key policy lets
+   the account administer the key and read its public key. Only wallet-api's task role may call
+   `kms:Sign`, so the key policy gives DevOps no way to sign. A key administrator can still rewrite
+   the key policy (`kms:PutKeyPolicy`) and grant itself `kms:Sign`, so key administration is as
+   trusted as signing. CloudTrail logs each policy change. Restricting key administration to named
+   roles is a follow-up. ECS also gives the task role to every container in wallet-api's task. When
+   Datadog is on (`stg` and `prd` by default), the Datadog Agent and FireLens sidecars can therefore
+   call `kms:Sign` too. Signing in a task without sidecars is a follow-up (`kms.tf`).
+2. **Reads each new key's ARN and address.** The address is the last 20 bytes of the keccak256 hash
+   of the key's 64-byte public point. With the AWS CLI and Foundry's `cast`:
+
+   ```sh
+   KEY_ARN=$(aws kms describe-key --key-id alias/giano-<workspace>-sponsorship-signer-<n> \
+     --query KeyMetadata.Arn --output text)
+   PUB=$(aws kms get-public-key --key-id "$KEY_ARN" --query PublicKey --output text \
+     | base64 --decode | tail -c 64 | xxd -p -c 64)
+   HASH=$(cast keccak "0x$PUB")
+   cast to-check-sum-address "0x${HASH:26}"
+   ```
+
+   The *Sponsorship signer* tab gives the same address when a platform admin selects **Check** with the
+   key ARN. Use the tab as a second check, not instead of the command.
+
+### Then, for both forms
+
 3. **Record the ceremony** on a Notion page that uses the ABIP-8 template. Until Giano has its own
    teamspace, file it under the `Giano` coordination page ([`AGENTS.md`](../AGENTS.md) → Notion). The
-   record holds the **public address**, never the private key.
+   record holds the **public address**, never the private key. For form 2, it also holds the key ARN,
+   the alias and the workspace.
 4. **Publish the address** to the service owner, the tech lead in `AGENTS.md`, so the key in use can
    be checked against the ceremony record. Per key:
-   - **Sponsorship signer:** the signer admin authorises the address on the paymaster
-     (`addSigner`, `SIGNER_ADMIN_ROLE`). Signer admin is an immediate role, so the timelock
-     does not delay it.
+   - **Sponsorship signer:** the signer admin adds the address on each paymaster in the *Paymaster*
+     tab (`addSigner`, `SIGNER_ADMIN_ROLE`), and a platform admin switches to the key in the
+     *Sponsorship signer* tab. The [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md) gives each
+     step. Signer admin is an immediate role, so the timelock does not delay it. Where
+     paymaster-admin has the platform API, the wallet with `SIGNER_ADMIN_ROLE` must also be a
+     platform admin and sign in with it: the console reads nothing before that.
    - **Bundler executor and operator:** fund the address on each chain, and watch its balance
      (`giano.chain.balance`).
 5. **Rotate** a key that was generated outside a ceremony, or that the development team has seen. Do it
    with a new ceremony, then move every on-chain role to the new address, then destroy the old key
-   (ABIP-8 "Migration / Adoption").
+   (ABIP-8 "Migration / Adoption"). For the sponsorship signer, switch to another key of the pool with
+   the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md). A key beyond the pool is a Terraform change
+   and a new form 2 record.
 
 ## What the repository does to keep it this way
 
@@ -113,5 +175,11 @@ For every in-scope key, DevOps:
   `specs/CHAIN-ADOPTION.md`. On local chains, `--impersonate` (or `DEPLOYER_IMPERSONATE=true`) needs no
   key at all.
 - wallet-api refuses an in-process sponsorship signer in the `production` deployment class.
+- The key policy of each sponsorship signer key in `infra/iac/kms.tf` grants `kms:Sign` to
+  wallet-api's task role only, and `prevent_destroy` keeps a plan from deleting a key. This has two
+  limits. A key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself
+  `kms:Sign`. When Datadog is on, the Datadog Agent and FireLens sidecars share the task role. Both
+  are follow-ups
+  ([Form 2](#form-2-a-key-generated-inside-kms)).
 - The development team has no read access to the `Giano prd` 1Password vault. That is enforced in
   1Password, not here, and is confirmed by DevOps.
