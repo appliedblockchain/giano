@@ -34,12 +34,28 @@ Only what Giano's tooling needs:
 - `src/core/crypto.test.ts`: a guard replaces three non-null assertions (`point!`), which Giano's Biome forbids.
 - One build for the whole package (tsdown, ESM only), not one per upstream package.
 
-## Replacement plan
+## Why Giano keeps this copy
 
-The published `@appliedblockchain/evm-hsm-*` packages cannot be installed yet (HTTP 403 from GitHub Packages, an
-access problem that DevOps is fixing). When they install, a follow-up change replaces this package: add the published
-packages, at exact versions, to each service that uses this package, change the imports
+The copy was made because the published `@appliedblockchain/evm-hsm-*` packages could not be installed (HTTP 403
+from GitHub Packages). DevOps fixed that access problem on 2026-12-15 (DEVOPS-2531): the packages are now linked to
+`appliedblockchain/toolbox` and inherit its access, and version 2.0.2 installs with a `read:packages` token.
+
+Giano still keeps this copy, so that the root workspace installs without a token:
+
+- GitHub Packages has no anonymous read. If a root workspace package depended on `@appliedblockchain/evm-hsm-*`,
+  every `pnpm install --frozen-lockfile` of the root lockfile would need a `read:packages` token.
+- Today no root install needs one. In `ci.yml`, only the `custom-example` job reads `GITHUB_TOKEN`, and it installs
+  its own workspace. `services/custom-example` is its own workspace for this reason (see `pnpm-workspace.yaml`).
+- Switching would give the token, with `packages: read`, to every root install step in `ci.yml`, `e2e.yml`,
+  `determinism.yml` and `release.yml`. The wallet-api Dockerfile would also mount the `github_token` BuildKit secret,
+  which `docker.yml` already passes to every image build.
+
+To switch anyway, plan it as an OpenSpec change that covers that CI and image work. The code change itself is small:
+add the published packages, at exact versions, to each service that uses this package, change the imports
 (`@appliedblockchain/giano-evm-hsm/aws` becomes `@appliedblockchain/evm-hsm-aws`, and so on), and delete
 `packages/evm-hsm`. No service logic changes.
 
-Until then, do not change the code here except to take a newer upstream commit. Record that commit and version above.
+## Updating the copy
+
+Do not change the code here except to take a newer upstream commit. Record that commit and version above, and keep
+the changes listed in "Changes from upstream".

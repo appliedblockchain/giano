@@ -2,7 +2,7 @@
 	"name": "@appliedblockchain/giano-evm-hsm",
 	"version": "0.1.0",
 	"private": true,
-	"description": "A private copy of Applied Blockchain's evm-hsm (core, aws, viem, mock) from appliedblockchain/toolbox, until the published @appliedblockchain/evm-hsm-* packages install",
+	"description": "A private copy of Applied Blockchain's evm-hsm (core, aws, viem, mock) from appliedblockchain/toolbox, kept so the root workspace installs without a GitHub Packages token",
 	"license": "UNLICENSED",
 	"type": "module",
 	"sideEffects": false,

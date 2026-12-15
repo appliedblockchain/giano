@@ -196,7 +196,9 @@ to 6 are PRs 2 to 5.
 - Archive this change in PR 5, the last PR of the stack that touches it.
 - Later, not in this change: decide who applies the Terraform (proposal: DevOps), and prove R6 on the `dev`
   workspace by switching it to a pool key in the admin app, with class `testnet`.
-- Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
+- Decided: keep `packages/evm-hsm`. The published `@appliedblockchain/evm-hsm-*` packages install since
+  2026-12-15 (DEVOPS-2531), but depending on them would make every root install need a GitHub Packages token
+  (`packages/evm-hsm/README.md`, "Why Giano keeps this copy").
 - Follow-up ticket: an alert on unexpected `kms:Sign` callers.
 - Follow-up: restrict KMS key administration on the sponsorship signer keys (`kms:PutKeyPolicy`,
   `kms:ScheduleKeyDeletion`) to named administrator roles. Today the account statement of each key
