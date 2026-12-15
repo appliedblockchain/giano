@@ -422,7 +422,8 @@ test("the Paymaster tab adds and removes a signing key, sets each parameter, wit
 	};
 	try {
 		await setGas(gas + 1);
-		await setPenalty(penalty === 0 ? 1 : penalty - 1);
+		// up, not down: the contract refuses a penalty below MIN_PENALTY_BPS (1000) or above 5000
+		await setPenalty(penalty >= 5000 ? penalty - 1 : penalty + 1);
 	} finally {
 		await setGas(gas);
 		await setPenalty(penalty);
@@ -625,7 +626,7 @@ test("Health says once that no timelock is configured, and names the implementat
 	);
 	await expect(keys.getByTestId("check-timelock")).toContainText("warning");
 	await expect(keys.getByTestId("check-implementation")).toContainText(
-		"release v3",
+		"release v4",
 	);
 	// One warning for the deployment, not one per holder asking to verify it.
 	await expect(page.getByText(/verify this is the timelock/)).toHaveCount(0);

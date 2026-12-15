@@ -379,7 +379,7 @@ test("Health checks the timelock: who else holds its roles, a delay below the pu
 		"upgradeToAndCall waits 2s, below the published 1h",
 	);
 	await expect(page.getByTestId("check-implementation")).toContainText(
-		"release v3",
+		"release v4",
 	);
 	// The timelock is configured and read, so nothing says there is none, or asks to verify a holder.
 	await expect(page.getByTestId("pending-timelock")).toHaveCount(0);
