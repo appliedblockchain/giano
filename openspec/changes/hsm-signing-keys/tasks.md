@@ -202,4 +202,11 @@ to 6 are PRs 2 to 5.
   `kms:Sign`, or schedule the key's deletion.
 - Follow-up: move sponsorship signing into a task or service without sidecars. Today the Datadog Agent
   and FireLens sidecars share wallet-api's task role, so they can also call `kms:Sign`.
+- Follow-up: rename the term "environment with no admin app" for `reference`, `local-dev` and `local-sepolia`,
+  for example to "an environment that chooses its own signer". A `reference` install that sets
+  `GIANO_CONSOLE_DOMAIN` does run paymaster-admin, so the term is wrong there. Places: the main specs after the
+  archive (`sponsorship-signer`, `platform-console-sponsorship-signer`), wallet-api's 409 switch message
+  (`routes/platform-sponsorship-signer.ts`) and config error (`config.ts`), the comments in `environments.ts`,
+  `config.ts` and `sponsorship-signer-store.ts`, paymaster-admin's tab text (`lib/sponsorship-signer.ts`,
+  `lib/platform-api.ts`), and their tests.
 - The bundler executor keys: Notion ticket G60.
