@@ -234,6 +234,20 @@
 			"owner": "Giovanni Pinto",
 			"reason": "No fix in this image yet. The vulnerable package is part of the Ubuntu 22.04 layer of the Foundry v1.7.1 base image (ghcr.io/foundry-rs/foundry, pinned by digest), and Foundry has not rebuilt that image. A newer Foundry release would also change the Foundry that determinism.yml uses to build the contracts, so it needs its own change. giano-devnet is the ABIP-2 exception image (#165): its entrypoint is anvil, it has no RUN step, and it serves a local chain to local and CI clients only. It is never deployed.",
 			"followUp": "Upgrade Foundry, together with determinism.yml, to a release whose image has the fixed packages, or move giano-devnet to a hardened base (#165). Then remove AF-037 to AF-043, AF-050 and AF-051."
+		},
+		{
+			"id": "AF-052",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "4c24eb365b73fb2a54b834667f9aee8f1533c316:services/paymaster-admin/src/lib/sponsorship-signer.test.ts:generic-api-key:212"
+			},
+			"severity": "informational",
+			"location": "services/paymaster-admin/src/lib/sponsorship-signer.test.ts:212, commit 4c24eb36 (PR #437).",
+			"accepted": "2026-12-14",
+			"expires": "2027-01-31",
+			"owner": "Rui Sereno",
+			"reason": "False positive. The line is test data: the example KMS key id from the AWS KMS documentation, used to check that the Sponsorship signer form refuses a bare key id. Rule generic-api-key flags it because the field name contains key and the id is a UUID. It is not a key of ours and gives access to nothing. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
+			"followUp": "Only PR #437 scans this commit. Remove the entry once #437 is merged."
 		}
 	]
 }

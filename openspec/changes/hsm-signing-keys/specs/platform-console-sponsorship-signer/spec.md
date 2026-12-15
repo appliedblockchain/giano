@@ -164,6 +164,16 @@ names both addresses. Every switch SHALL report its outcome on the page and in t
 - **WHEN** a switch is refused (a check failed, a version conflict or the session ended)
 - **THEN** the tab shows wallet-api's message, and nothing is reported as switched
 
+#### Scenario: A switch whose outcome is unknown
+- **WHEN** a switch gets no answer, or an error status that does not prove a refusal (a 5xx other than 503
+  `environment-signer-unavailable`)
+- **THEN** the tab says on the page, until the next switch, that the signer may already be switched and to refresh
+  before switching again, and reports the switch neither as refused nor as done
+
 #### Scenario: Not configured
 - **WHEN** no signer is stored and the environment names none
 - **THEN** the tab says that sponsorship is not configured and offers the switch form
+
+#### Scenario: Environment's key unavailable
+- **WHEN** no signer is stored, the environment names a KMS key, and KMS does not give that key's address
+- **THEN** the tab says that the environment's KMS key is unavailable, not that sponsorship is not configured

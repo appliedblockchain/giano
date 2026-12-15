@@ -257,6 +257,22 @@ export function platformApi(token: string) {
 				"GET",
 				`/chain-policies/${encodeURIComponent(chainId)}/history${before ? `?before=${encodeURIComponent(before)}` : ""}`,
 			),
+		/** The active sponsorship signer, its health, registration and previous signer (openspec hsm-signing-keys). */
+		sponsorshipSigner: () =>
+			call<SponsorshipSignerView>("GET", "/sponsorship-signer"),
+		/** Runs a switch's checks on a key and stores nothing: its address, the probe and its registration. */
+		checkSponsorshipSigner: (input: SponsorshipSignerInput) =>
+			call<SponsorshipSignerCheck>("POST", "/sponsorship-signer/check", input),
+		/** Switches the signer; `version` is the one the view was read at (0 when none is stored). */
+		switchSponsorshipSigner: (version: number, input: SponsorshipSignerInput) =>
+			call<SponsorshipSignerSwitched>("PUT", "/sponsorship-signer", input, {
+				"if-match": `"${version}"`,
+			}),
+		sponsorshipSignerHistory: (before?: string) =>
+			call<{ entries: SponsorshipSignerHistoryEntry[]; next: string | null }>(
+				"GET",
+				`/sponsorship-signer/history${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+			),
 		drift: () =>
 			call<{ chains: (ChainDrift | ChainDriftError)[] }>("GET", "/drift"),
 		usage: (chainId: number) =>
@@ -496,5 +512,84 @@ export type PlatformAdminHistoryEntry = {
 	address: string;
 	action: "bootstrap" | "add" | "remove";
 	actor: string;
+	createdAt: string;
+};
+
+/** What a sponsorship signer switch or check sends: a KMS key by its key ARN, or wallet-api's local key. */
+export type SponsorshipSignerInput =
+	| { kind: "hsm"; keyRef: string }
+	| { kind: "local" };
+
+/** A signer as the history records it: `keyRef` is the KMS key ARN, null for `local`. */
+export type SponsorshipSignerSnapshot = {
+	kind: "local" | "hsm";
+	keyRef: string | null;
+	address: string;
+};
+
+/** Each sponsoring chain's paymaster, and whether an address is a signer there; null when unknown. */
+export type SponsorshipSignerChain = {
+	chainId: number;
+	name: string;
+	paymaster: string;
+	registered: boolean | null;
+};
+
+/**
+ * GET /v1/platform/sponsorship-signer (openspec hsm-signing-keys, design D5). The active signer is the
+ * stored one, or with none stored the environment's; null when there is neither, and `signerMissing`
+ * then says why.
+ */
+export type SponsorshipSignerView = {
+	/** An environment with no admin app (`reference`, `local-dev`, `local-sepolia`): a switch is refused. */
+	environmentChoosesSigner: boolean;
+	/** Send it back in If-Match; 0 when no signer is stored. */
+	version: number;
+	signer:
+		| (SponsorshipSignerSnapshot & {
+				source: "stored" | "environment";
+				updatedAt: string | null;
+				updatedBy: string | null;
+		  })
+		| null;
+	/**
+	 * Why `signer` is null: the environment names no signer, or KMS does not give the address of the key
+	 * it names. Null when a signer is active.
+	 */
+	signerMissing: "not-configured" | "environment-key-unavailable" | null;
+	health: "ok" | "unavailable";
+	chains: SponsorshipSignerChain[];
+	local: { available: boolean; address: string | null };
+	/** The signer the last switch replaced, and when its address can leave the paymasters. */
+	previous:
+		| (SponsorshipSignerSnapshot & {
+				switchedAt: string;
+				removableAfter: string;
+		  })
+		| null;
+};
+
+/** A switch's answer: the new view, with the chains that did not answer the signer-set check. */
+export type SponsorshipSignerSwitched = SponsorshipSignerView & {
+	unconfirmedChains: number[];
+};
+
+/** POST /v1/platform/sponsorship-signer/check: the key's address, the signing probe and each chain. */
+export type SponsorshipSignerCheck = {
+	kind: "local" | "hsm";
+	keyRef: string | null;
+	address: string | null;
+	probe: { passed: boolean; message: string | null };
+	chains: SponsorshipSignerChain[];
+};
+
+export type SponsorshipSignerHistoryEntry = {
+	id: string;
+	action: "update" | string;
+	actor: string;
+	platformAdminSessionId: string | null;
+	/** Null on a first switch when the environment named no signer. */
+	before: SponsorshipSignerSnapshot | null;
+	after: SponsorshipSignerSnapshot;
 	createdAt: string;
 };
