@@ -57,7 +57,7 @@ const CODE = Object.fromEntries(
  */
 function place(key: CoreKey, address: Address): Hex {
 	const fingerprint = RELEASE_FINGERPRINTS.find(
-		(f) => f.contract === CONTRACT_OF[key] && f.release === "v3",
+		(f) => f.contract === CONTRACT_OF[key] && f.release === "v4",
 	);
 	let code = CODE[key].toLowerCase();
 	for (const { name, start, length } of fingerprint?.immutables ?? [])
@@ -155,7 +155,7 @@ describe("planCore", () => {
 			network: "mainnet",
 			signer: OTHER_KEY,
 			deployer: MAINNET,
-			release: "v3",
+			release: "v4",
 		});
 		assert.deepEqual(plan.blockers, []);
 		assert.deepEqual(plan.deviations, []);
@@ -249,7 +249,7 @@ describe("planCore", () => {
 						walletImplementation: {
 							address: wallet,
 							label: LABELS.walletImplementation,
-							release: "v3",
+							release: "v4",
 							codehash: "0x00",
 						},
 					},
@@ -350,7 +350,7 @@ describe("planCore", () => {
 						walletImplementation: {
 							address: wallet,
 							label: LABELS.walletImplementation,
-							release: "v3",
+							release: "v4",
 							codehash: "0x00",
 						},
 					},
@@ -361,7 +361,7 @@ describe("planCore", () => {
 		assert.ok(
 			plan.blockers.some((b) =>
 				b.includes(
-					`walletImplementation at ${wallet} already holds release v3, not the selected v1`,
+					`walletImplementation at ${wallet} already holds release v4, not the selected v1`,
 				),
 			),
 			plan.blockers.join("\n"),
@@ -544,7 +544,7 @@ describe("deviations already in the record", () => {
 			walletImplementation: {
 				address: wallet,
 				label: LABELS.walletImplementation,
-				release: "v3",
+				release: "v4",
 				codehash: "0x00",
 			},
 		},
@@ -632,7 +632,7 @@ describe("deviations already in the record", () => {
 });
 
 describe("upgrade targets", () => {
-	const label = upgradeLabel(LABELS.paymasterImplementation, "v3");
+	const label = upgradeLabel(LABELS.paymasterImplementation, "v4");
 	const target = create3Address(MAINNET, label);
 	const record = (address: Address): DeploymentRecord => ({
 		chainId: 8453,
@@ -770,7 +770,7 @@ describe("a paymaster implementation read from Upgraded logs", () => {
 
 	it("reconciles an executed upgrade only when the run accepts it", async () => {
 		// The record names the first implementation; the logs name a recorded upgrade target.
-		const label = upgradeLabel(LABELS.paymasterImplementation, "v3");
+		const label = upgradeLabel(LABELS.paymasterImplementation, "v4");
 		const target = create3Address(MAINNET, label);
 		const code: Record<string, Hex> = {
 			[target]: place("paymasterImplementation", target),
@@ -789,13 +789,13 @@ describe("a paymaster implementation read from Upgraded logs", () => {
 				paymasterProxy: {
 					address: expected("paymasterProxy"),
 					label: LABELS.paymasterProxy,
-					release: "v3",
+					release: "v4",
 					codehash: "0x00",
 				},
 				paymasterImplementation: {
 					address: expected("paymasterImplementation"),
 					label: LABELS.paymasterImplementation,
-					release: "v3",
+					release: "v4",
 					codehash: "0x00",
 				},
 			},
@@ -803,7 +803,7 @@ describe("a paymaster implementation read from Upgraded logs", () => {
 				{
 					address: target,
 					label,
-					release: "v3",
+					release: "v4",
 					codehash: "0x00",
 					of: "paymasterImplementation",
 				},
@@ -953,7 +953,7 @@ describe("onlyDeploymentUpgrade", () => {
 });
 
 describe("upgradeDeviation", () => {
-	const label = upgradeLabel(LABELS.paymasterImplementation, "v3");
+	const label = upgradeLabel(LABELS.paymasterImplementation, "v4");
 
 	it("the canonical deployer deploys an upgrade target where every chain has it", () => {
 		assert.deepEqual(
@@ -1069,7 +1069,7 @@ describe("undeclaredDeviations (giano-doctor --profile)", () => {
 			{
 				address: upgraded,
 				label,
-				release: "v3",
+				release: "v4",
 				codehash: "0x00" as Hex,
 				of: "paymasterImplementation" as const,
 			},
