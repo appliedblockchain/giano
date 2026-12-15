@@ -935,6 +935,27 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 		);
 	});
 
+	it("refuses to deposit a key already deposited under another credential id, so it cannot shadow the genuine passkey", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("shadow-key-user", createAuthenticator());
+		const genuine = await openSlot(a.session.token);
+		expect((await fill(genuine.claimCode, deviceB)).statusCode).toBe(200);
+		// The same public key under a fabricated credential id, deposited into a newer slot.
+		const forged = {
+			...deviceB,
+			credentialId: createAuthenticator().credentialId,
+		};
+		const later = await openSlot(a.session.token);
+		const filled = await fill(later.claimCode, forged);
+		expect(filled.statusCode).toBe(409);
+		expect((filled.json() as { error: string }).error).toBe(
+			"credential-already-registered",
+		);
+		expect(await listUnsaved(a.session.token, [keyHex(deviceB)])).toEqual([
+			expect.objectContaining({ id: genuine.id }),
+		]);
+	});
+
 	it("refuses an unknown, expired or declined slot with distinct actionable reasons (WM-22, WM-23, WM-52)", async () => {
 		const { session, walletAddress } = await register(
 			"expiry-user",

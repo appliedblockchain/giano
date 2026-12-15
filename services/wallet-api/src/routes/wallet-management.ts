@@ -1157,6 +1157,32 @@ export default async function walletManagementRoutes(
 				);
 			}
 			const { x, y } = coseToXY(info.credential.publicKey);
+			// A passkey made in this ceremony has a fresh key pair, and the attestation may be unsigned:
+			// a key the tenant already holds, registered or deposited, under a new credential id is a
+			// claim nothing backs, and saving it would shadow the genuine passkey's row.
+			const keyKnown =
+				(await db.query.credentials.findFirst({
+					columns: { id: true },
+					where: and(
+						eq(credentials.tenantId, tenant.id),
+						sql`lower(${credentials.publicKeyX}) = ${x.toLowerCase()} AND lower(${credentials.publicKeyY}) = ${y.toLowerCase()}`,
+					),
+				})) ??
+				(await db.query.pendingAdditions.findFirst({
+					columns: { id: true },
+					where: and(
+						eq(pendingAdditions.tenantId, tenant.id),
+						isNotNull(pendingAdditions.credentialId),
+						sql`lower(${pendingAdditions.publicKeyX}) = ${x.toLowerCase()} AND lower(${pendingAdditions.publicKeyY}) = ${y.toLowerCase()}`,
+					),
+				}));
+			if (keyKnown) {
+				throw new ApiError(
+					409,
+					"credential-already-registered",
+					"this passkey is already registered — create a new passkey on this device and try again",
+				);
+			}
 			const updated = await db
 				.update(pendingAdditions)
 				.set({

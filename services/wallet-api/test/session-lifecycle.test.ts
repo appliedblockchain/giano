@@ -151,6 +151,46 @@ describe("issue", () => {
 			service.create(user.userId, user.credentialDbId),
 		).rejects.toThrow(/no longer an owner/);
 	});
+
+	it("refuses a session whose credential is removed while the sign-in waits on the user lock", async () => {
+		const user = await register("g5-removed-race");
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let locked!: () => void;
+		const userLocked = new Promise<void>((resolve) => {
+			locked = resolve;
+		});
+		const holder = ctx.db.transaction(async (tx) => {
+			await tx.execute(
+				sql`SELECT id FROM users WHERE id = ${user.userId} FOR UPDATE`,
+			);
+			locked();
+			await released;
+		});
+		await userLocked;
+		const signIn = service.create(user.userId, user.credentialDbId).then(
+			() => "issued",
+			(error: Error) => error.message,
+		);
+		// the sign-in is queued behind the user lock before the removal lands
+		for (;;) {
+			const { rows } = await ctx.db.execute<{ n: number }>(
+				sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+			);
+			if (rows[0].n > 0) break;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		await ctx.db.execute(
+			sql`UPDATE credentials SET removed_at = now() WHERE id = ${user.credentialDbId}`,
+		);
+		await service.revokeAllForCredential(user.credentialDbId);
+		release();
+		await holder;
+		expect(await signIn).toMatch(/no longer an owner/);
+		expect(await liveCount(user.userId)).toBe(0);
+	});
 });
 
 describe("absolute and idle expiry", () => {

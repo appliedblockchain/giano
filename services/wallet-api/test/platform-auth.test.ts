@@ -567,4 +567,27 @@ describe("sign-in rate limit", () => {
 			await limited.close();
 		}
 	});
+
+	it("does not let one client's attempts for an admin's address lock that admin out from another", async () => {
+		const limited = await buildApp({
+			config: { ...ctx.config, PLATFORM_RATE_LIMIT_PER_MINUTE: 2 },
+			db: ctx.db,
+		});
+		try {
+			const ask = (remoteAddress: string) =>
+				limited.inject({
+					method: "POST",
+					url: "/v1/platform/auth/challenge",
+					payload: { address: ADMIN.address, chainId: 1 },
+					remoteAddress,
+				});
+			const codes = [];
+			for (let i = 0; i < 3; i++)
+				codes.push((await ask("203.0.113.9")).statusCode);
+			expect(codes).toEqual([200, 200, 429]);
+			expect((await ask("198.51.100.7")).statusCode).toBe(200);
+		} finally {
+			await limited.close();
+		}
+	});
 });

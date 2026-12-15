@@ -9,10 +9,10 @@ import {
 import type { PlatformSessionService } from "../services/platform-sessions.js";
 
 /**
- * Sign-in is limited per address, so one platform admin's retries never lock another out, and never per
- * IP: unless TRUST_PROXY names the proxies, every request arrives from the proxy's address. A deployment-wide ceiling
- * of ten times that, across every address listed or not, bounds the ECDSA work an attacker spraying
- * unlisted addresses can cause while staying far above what real platform admins need.
+ * Sign-in is limited per client IP and address, so neither one platform admin's retries nor a stranger naming
+ * an admin's address from elsewhere locks that admin out (request.ip is the client only when TRUST_PROXY names
+ * the proxies). A per-client-IP ceiling of ten times that, across every address listed or not, bounds the ECDSA
+ * work one client spraying unlisted addresses can cause while staying far above what real platform admins need.
  */
 const SIGN_IN_CEILING_FACTOR = 10;
 
@@ -40,7 +40,7 @@ export default async function platformAuthRoutes(
 	const ceiling = app.createRateLimit({
 		max: opts.ratePerMinute * SIGN_IN_CEILING_FACTOR,
 		timeWindow: "1 minute",
-		keyGenerator: () => "platform-sign-in",
+		keyGenerator: (request: FastifyRequest) => `platform-sign-in:${request.ip}`,
 	});
 	const signInLimit = (
 		route: string,
@@ -53,7 +53,7 @@ export default async function platformAuthRoutes(
 				max: opts.ratePerMinute,
 				timeWindow: "1 minute",
 				keyGenerator: (request: FastifyRequest) =>
-					`admin-${route}:${addressOf(request)}`,
+					`admin-${route}:${request.ip}:${addressOf(request)}`,
 			},
 		},
 		preHandler: async (request: FastifyRequest, reply: FastifyReply) => {

@@ -11,7 +11,7 @@ import {
 	decodeClientDataJSON,
 	decodeCredentialPublicKey,
 } from "@simplewebauthn/server/helpers";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Hex } from "viem";
@@ -476,6 +476,55 @@ export default async function webauthnRoutes(
 						.limit(1);
 					const refusal = registrationRefusal(tenant, active.length > 0);
 					if (refusal) throw refusal;
+				}
+				// Registration proves no possession of the key: with "none" attestation the client
+				// chooses the public key. A key whose wallet already belongs to another user (in any
+				// tenant) is that user's, and registering it would issue a session scoped to their
+				// wallet. The lock serialises registrations that derive the same wallet.
+				await tx.execute(
+					sql`SELECT pg_advisory_xact_lock(hashtext(${`wallet-registration:${walletAddress.toLowerCase()}`}))`,
+				);
+				const claimed = await tx
+					.select({ id: credentials.id })
+					.from(credentials)
+					.where(
+						and(
+							eq(credentials.walletAddress, walletAddress),
+							ne(credentials.userId, user.id),
+						),
+					)
+					.limit(1);
+				if (claimed.length > 0) {
+					throw new ApiError(
+						409,
+						"key-already-registered",
+						"this passkey's wallet already belongs to another user",
+					);
+				}
+				// A key is registered once. Re-registering an existing owner key as a new user would
+				// derive the same wallet and issue a session for it, so a removed owner (WM-31) could
+				// sign back in through registration. Within the tenant any earlier row refuses; across
+				// tenants only a removed one does (the same key on two tenants is legitimate, V9).
+				const reused = await tx
+					.select({ id: credentials.id })
+					.from(credentials)
+					.where(
+						and(
+							eq(credentials.publicKeyX, x),
+							eq(credentials.publicKeyY, y),
+							or(
+								eq(credentials.tenantId, tenant.id),
+								isNotNull(credentials.removedAt),
+							),
+						),
+					)
+					.limit(1);
+				if (reused.length > 0) {
+					throw new ApiError(
+						409,
+						"key-already-registered",
+						"this passkey's key is already registered — sign in with it, or add a device through a pending addition",
+					);
 				}
 				const [credential] = await tx
 					.insert(credentials)
