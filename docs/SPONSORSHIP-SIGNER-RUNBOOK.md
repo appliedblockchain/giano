@@ -107,15 +107,24 @@ Use this when the new key fails after the switch, for example when **Health** sh
 ### Roll the code back to before the stored signer
 
 wallet-api before PR 2 of `hsm-signing-keys` (the signer in the database) does not read the stored
-signer. It signs with the environment's signer again: the local key in Secrets Manager.
+signer. It signs with the environment's signer again: the kind in `SPONSORSHIP_SIGNER_KIND` and the
+key in `SPONSORSHIP_SIGNER_KEY_REF`. Before the production cutover
+([`specs/INFRASTRUCTURE.md`](../specs/INFRASTRUCTURE.md#20-non-goals-and-the-path-to-staging) §20),
+that is the local key in Secrets Manager. After the cutover, it is the KMS key whose ARN the
+environment sets.
 
-1. **Platform admin** switches back to "Local key" in the *Sponsorship signer* tab, as in "Switch
-   back", before anyone rolls the code back.
-2. **Signer admin** keeps the local key's address registered on every paymaster.
-3. **DevOps** rolls the code back.
+1. **DevOps** confirms the environment's signer, and that the image to roll back to supports it. An
+   `hsm` environment needs an image from PR 1 of `hsm-signing-keys` or later, and a key ARN in
+   `SPONSORSHIP_SIGNER_KEY_REF`: with sponsorship on, wallet-api before PR 2 does not start without
+   one. If either is missing, stop. The rollback would stop sponsorship.
+2. **Platform admin** switches to the environment's signer in the *Sponsorship signer* tab, as in
+   "Switch back", before anyone rolls the code back. For the local key, set **Kind** to "Local key".
+   For a KMS key, set **Kind** to "KMS key" and paste the environment's key ARN.
+3. **Signer admin** keeps that signer's address registered on every paymaster.
+4. **DevOps** rolls the code back.
 
-If the code is rolled back first, wallet-api signs with the local key at once. If that address is no
-longer a signer, every sponsorship fails until the signer admin adds it again.
+If the code is rolled back first, wallet-api signs with the environment's signer at once. If that
+address is no longer a signer, every sponsorship fails until the signer admin adds it again.
 
 ### Roll the Terraform back
 
@@ -126,8 +135,15 @@ wallet-api sign with them.
   apply schedules the keys' deletion. A key pending deletion cannot sign, even within the 30-day
   window, and a deleted key loses its address.
 - **To stop wallet-api signing with the pool:**
-  1. **Platform admin** switches the workspace to a key outside the pool first, for example "Local
-     key" (see "Switch back").
+  1. **Platform admin** switches the workspace to a key outside the pool first (see "Switch
+     back"). Before the production cutover, "Local key" is such a key. A production-class
+     workspace has none: "Local key" is no longer available, and wallet-api may sign with the
+     pool's keys only. There, **DevOps** first adds a replacement KMS key outside the pool, with
+     its own key policy and task-role grant. This is a Terraform change and a new ceremony record
+     ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)). The **signer
+     admin** registers its address on every paymaster (step 3 of "Rotate"). The **platform
+     admin** then checks it and switches to it (steps 4 to 6 of "Rotate"). Without such a key,
+     removing the grants stops sponsorship.
   2. **DevOps** applies a change that keeps the keys and the aliases, and removes both grants: the
      `WalletApiSigns` statement of each key policy, and the task-role policy
      (`aws_iam_role_policy.wallet-api-sponsorship-signer`). Remove both. A key policy statement that
