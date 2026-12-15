@@ -209,4 +209,20 @@ to 6 are PRs 2 to 5.
   (`routes/platform-sponsorship-signer.ts`) and config error (`config.ts`), the comments in `environments.ts`,
   `config.ts` and `sponsorship-signer-store.ts`, paymaster-admin's tab text (`lib/sponsorship-signer.ts`,
   `lib/platform-api.ts`), and their tests.
+- Follow-up: tasks 5.2 and 5.3 are still open. The developer runs `terraform plan` and `apply` on `dev`. The plan
+  shows only new keys, aliases and policies, and no change to wallet-api's task definition. Then the developer runs
+  `aws kms get-public-key` on one pool key, and a second plan that shows no change.
+- Follow-up: the signer view (the `GET` of wallet-api's platform sponsorship signer route) reads the active signer
+  and its health in two reads. A switch between the two reads can show the old signer with the new signer's
+  health. Take the health from the same signer that the view read. Copilot raised it on #436 (f8c57a77).
+- Follow-up: in paymaster-admin's *Sponsorship signer* tab, the History card offers no way to try again when its
+  first read fails. Add a "Try again" button. The history of the *Relay policy* tab has the same gap. Copilot
+  raised it on #437 (ff66116b).
+- Follow-up: check a minimum for `SPONSORSHIP_VALIDITY_SECONDS` at boot, so that wallet-api refuses to start with a
+  too-short validity. This changes the configuration contract, so it is outside G8.
+- Follow-up: remove the accepted finding for #437's test value (`sponsorship-signer.test.ts`) from
+  `security/accepted-findings.json` once #437 is merged. The entry expires on 2027-01-31.
+- Follow-up: the test "systemProbes reads each remote's fetch URL" in `scripts/ci-local.test.mjs` fails on a
+  machine whose global git config rewrites GitHub HTTPS URLs to SSH (`url.<ssh>.insteadOf`). Make the test
+  independent of the developer's git config.
 - The bundler executor keys: Notion ticket G60.
