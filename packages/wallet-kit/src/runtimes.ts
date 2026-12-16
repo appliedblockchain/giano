@@ -352,9 +352,11 @@ function buildRuntime(
 				await publicClient.estimateFeesPerGas();
 			return { maxFeePerGas, maxPriorityFeePerGas };
 		} catch {
-			// non-EIP-1559 chain: fall back to legacy gas price
+			// Non-EIP-1559 chain: both fees at the legacy gas price. The bundler sends a legacy
+			// transaction at maxFeePerGas, which the EntryPoint reimburses in full only when the two
+			// are equal, so it refuses a priority fee below the max fee (as giano-wallet-core prices it).
 			const gasPrice = await publicClient.getGasPrice();
-			return { maxFeePerGas: gasPrice * 2n, maxPriorityFeePerGas: gasPrice };
+			return { maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice };
 		}
 	};
 
