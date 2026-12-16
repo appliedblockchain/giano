@@ -4,9 +4,10 @@ import { HIDDEN_CHARACTER } from "./personal-message";
 /** How a consent screen shows an eth_signTypedData_v4 payload. */
 export type TypedDataDisplay = {
 	/**
-	 * The signed fields only: primaryType, the domain fields and the message fields declared
-	 * in `types`, in declared order. Keys the hash does not cover are dropped. Hidden
-	 * characters are shown as `\u{...}` escapes.
+	 * What the hash covers only: primaryType, the declarations of the types the domain and the
+	 * message reach, the domain fields and the message fields declared in `types`, in declared
+	 * order. Unused types and keys the hash does not cover are dropped. Hidden characters are
+	 * shown as `\u{...}` escapes.
 	 */
 	body: string;
 	/** True when a signed name or value held a hidden or reordering character. */
@@ -19,6 +20,29 @@ type Field = { name: string; type: string };
 type Types = Record<string, Field[] | undefined>;
 
 const HIDDEN_CHARACTERS = new RegExp(HIDDEN_CHARACTER.source, "gu");
+
+/** A field's struct type without its array suffixes: `Mail[][]` → `Mail`. */
+const baseType = (type: string): string => type.replace(/(\[\d*\])+$/, "");
+
+/**
+ * The declarations of the struct types `roots` reach, roots first, each once. EIP-712 hashes
+ * these type strings into every struct hash, so the same value under another field type (a hex
+ * string in a `string` field or in a `bytes32` one) is another signature and must look different.
+ */
+function reachableTypes(
+	types: Types,
+	roots: string[],
+): Record<string, Field[]> {
+	const reached: Record<string, Field[]> = {};
+	const pending = [...roots];
+	for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+		const fields = types[next];
+		if (!Array.isArray(fields) || next in reached) continue;
+		reached[next] = fields.map(({ name, type }) => ({ name, type }));
+		for (const field of fields) pending.push(baseType(field.type));
+	}
+	return reached;
+}
 
 /**
  * The value as `type` encodes it: struct values keep only their declared fields. Throws on a
@@ -96,6 +120,12 @@ export function describeTypedData(typedData: unknown): TypedDataDisplay {
 	};
 	const shown: Record<string, unknown> = {
 		primaryType,
+		types: reachableTypes(
+			types,
+			primaryType === "EIP712Domain"
+				? ["EIP712Domain"]
+				: ["EIP712Domain", primaryType],
+		),
 		domain: signedValue(types, "EIP712Domain", domain),
 	};
 	if (primaryType !== "EIP712Domain")

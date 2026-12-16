@@ -335,6 +335,10 @@ function checkComponents(
 			const offset = BigInt(base) + rel;
 			if (offset < BigInt(args.length / 2))
 				problem = checkValue(t, args, Number(offset), budget);
+			// An offset past the calldata is left to the engine to reject, but it still costs a
+			// visit: otherwise an outer array of such offsets could be walked again and again for
+			// free through an aliased middle array.
+			else problem = spend(budget);
 			cursor += 32;
 		} else {
 			problem = checkValue(t, args, cursor, budget);
@@ -345,15 +349,22 @@ function checkComponents(
 	return null;
 }
 
+/** Takes one visit from the budget; the refusal once it is spent, null otherwise. */
+function spend(budget: Budget): string | null {
+	budget.visits -= 1;
+	return budget.visits < 0
+		? "the calldata's offsets point at the same data more often than a canonical ABI encoding does"
+		: null;
+}
+
 function checkValue(
 	t: AbiType,
 	args: string,
 	offset: number,
 	budget: Budget,
 ): string | null {
-	budget.visits -= 1;
-	if (budget.visits < 0)
-		return "the calldata's offsets point at the same data more often than a canonical ABI encoding does";
+	const exhausted = spend(budget);
+	if (exhausted) return exhausted;
 	if (t.dims.length) {
 		const size = t.dims[t.dims.length - 1];
 		const count = size === null ? wordAt(args, offset) : BigInt(size);

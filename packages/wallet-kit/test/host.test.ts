@@ -1,5 +1,8 @@
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
-import { GianoAccountOwnerError } from "@appliedblockchain/giano-wallet-core";
+import {
+	GianoAccountOwnerError,
+	MAX_BATCH_CALLS,
+} from "@appliedblockchain/giano-wallet-core";
 import {
 	isNotConnectedError,
 	NOT_AN_OWNER_REASON,
@@ -670,6 +673,30 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			await expect(call).rejects.toMatchObject({
 				code: RPC_ERRORS.USER_REJECTED,
 			});
+			expect(calls.map((entry) => entry.method)).not.toContain(
+				"eth_signUserOperation",
+			);
+		});
+
+		it("refuses a user operation to sign with more calls than a batch takes, before consent", async () => {
+			const { handler, requests, calls, context } = harness();
+			const callData = executeBatch(
+				Array.from({ length: MAX_BATCH_CALLS + 1 }, () => ({
+					target: DAPP_CONTRACT,
+					data: "0x" as Hex,
+				})),
+			);
+			await expect(
+				handler(
+					"eth_signUserOperation",
+					[{ sender: ACCOUNT, callData }],
+					context,
+				),
+			).rejects.toMatchObject({
+				code: RPC_ERRORS.INVALID_PARAMS,
+				message: expect.stringContaining(`at most ${MAX_BATCH_CALLS} calls`),
+			});
+			expect(requests.current).toBeNull();
 			expect(calls.map((entry) => entry.method)).not.toContain(
 				"eth_signUserOperation",
 			);

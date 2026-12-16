@@ -414,6 +414,51 @@ describe("built-in generic mappings", () => {
 		});
 	});
 
+	it("charges offsets past the calldata, so an aliased middle array cannot make them free", async () => {
+		const deepMapping = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "deep",
+							stateMutability: "nonpayable",
+							inputs: [{ name: "lists", type: "uint256[][][]" }],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"deep(uint256[][][] lists)": { intent: "Deep", fields: [] },
+				},
+			},
+		});
+		const outer = 300;
+		const middle = 300;
+		// every outer element points at one middle array whose elements all point past the end
+		const data = [
+			functionSelector("deep(uint256[][][])"),
+			uintWord(0x20n),
+			uintWord(BigInt(outer)),
+			...Array<string>(outer).fill(uintWord(BigInt(outer * 32))),
+			uintWord(BigInt(middle)),
+			...Array<string>(middle).fill(uintWord(1n << 64n)),
+		].join("");
+		const r = unknown(
+			await describeTransaction(
+				{ chainId: CHAIN, to: USDC, data },
+				{ mappings: [deepMapping], builtins: false },
+			),
+		);
+		expect(r.reason).toBe("decode-failed");
+		expect(r.warnings.map((w) => w.message)).toEqual([
+			expect.stringMatching(/offsets point at the same data/),
+		]);
+	});
+
 	it("shows an ERC-721 approve unscaled when the contract has no decimals", async () => {
 		const r = described(
 			await describeTransaction(

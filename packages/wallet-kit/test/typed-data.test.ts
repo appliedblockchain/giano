@@ -121,3 +121,59 @@ describe("describeTypedData", () => {
 		});
 	});
 });
+
+describe("describeTypedData type declarations", () => {
+	const tagged = (type: string) => ({
+		types: { Tag: [{ name: "value", type }] },
+		primaryType: "Tag",
+		domain: { name: "Example" },
+		message: {
+			value:
+				"0x0000000000000000000000000000000000000000000000000000000000000001",
+		},
+	});
+
+	it("shows the field types, so one value under two types signs and looks different", () => {
+		const asString = describeTypedData(tagged("string"));
+		const asBytes = describeTypedData(tagged("bytes32"));
+		expect(asString.body).not.toEqual(asBytes.body);
+		expect(JSON.parse(asBytes.body).types.Tag).toEqual([
+			{ name: "value", type: "bytes32" },
+		]);
+	});
+
+	it("shows the struct types the message reaches, and not the unused ones", () => {
+		const display = describeTypedData({
+			types: {
+				Mail: [{ name: "to", type: "Person[]" }],
+				Person: [{ name: "wallet", type: "address" }],
+				Unused: [{ name: "decoy", type: "string" }],
+			},
+			primaryType: "Mail",
+			domain: { name: "Example" },
+			message: {
+				to: [{ wallet: "0x0000000000000000000000000000000000000002" }],
+			},
+		});
+		const { types } = JSON.parse(display.body);
+		expect(Object.keys(types)).toEqual(["EIP712Domain", "Mail", "Person"]);
+		expect(types.EIP712Domain).toEqual([{ name: "name", type: "string" }]);
+		expect(display.body).not.toContain("decoy");
+	});
+
+	it("flags a hidden character in a nested struct's name", () => {
+		const display = describeTypedData({
+			types: {
+				Mail: [{ name: "from", type: "Pe‮rson" }],
+				"Pe‮rson": [{ name: "wallet", type: "address" }],
+			},
+			primaryType: "Mail",
+			domain: { name: "Example" },
+			message: {
+				from: { wallet: "0x0000000000000000000000000000000000000002" },
+			},
+		});
+		expect(display.hiddenCharacters).toBe(true);
+		expect(display.body).toContain("Pe\\u{202e}rson");
+	});
+});

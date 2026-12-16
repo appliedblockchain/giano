@@ -2,6 +2,7 @@ import {
 	type ConnectChoice,
 	checkSendCallsRequest,
 	createWalletManagementApi,
+	MAX_BATCH_CALLS,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
@@ -406,7 +407,7 @@ export function createHostRequestHandler({
 			(method === "eth_sendTransaction"
 				? transactionCalls(params)
 				: method === "eth_signUserOperation"
-					? userOperationCalls(params)
+					? signedOperationCalls(params)
 					: undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const connect =
@@ -655,6 +656,23 @@ function transactionCalls(params: unknown): RequestCall[] {
 					: "0x",
 		},
 	];
+}
+
+/**
+ * The calls of a user operation to sign, for its consent screen. Refused (-32602) before consent
+ * when it makes more calls than a wallet_sendCalls batch may: the screen describes and shows
+ * every call, so an unbounded batch would cost a metadata read and a card per call before the
+ * user could even reject it.
+ */
+function signedOperationCalls(params: unknown): RequestCall[] {
+	const calls = userOperationCalls(params);
+	if (calls.length > MAX_BATCH_CALLS) {
+		throw new TransportRpcError(
+			RPC_ERRORS.INVALID_PARAMS,
+			`eth_signUserOperation: a user operation takes at most ${MAX_BATCH_CALLS} calls, got ${calls.length}`,
+		);
+	}
+	return calls;
 }
 
 /**
