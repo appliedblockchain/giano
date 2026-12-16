@@ -13,6 +13,7 @@ import type { PrivateKeyAccount } from "viem/accounts";
 import type { ChainType } from "./config.js";
 import {
 	decodeEntryPointRevert,
+	type EntryPointRevert,
 	ERROR_CODES,
 	nodeErrorText,
 	RpcError,
@@ -68,10 +69,16 @@ export type SubmitterOptions = {
 
 /** How long a finished operation stays answerable from memory, before lookups go to the chain. */
 const RETAIN_MS = 60 * 60 * 1000;
-/** How long a sender whose handleOps reverted on chain is refused: each such revert is the executor's loss. */
+/** How long an entity whose handleOps reverted on chain is refused: each such revert is the executor's loss. */
 const REVERT_BAN_MS = 24 * 60 * 60 * 1000;
 /** A replacement must outbid the transaction it replaces; nodes require at least 10%. */
 const REPLACEMENT_BUMP_PERCENT = 115n;
+/**
+ * The share of the L1 data fee, measured at submission, that preVerificationGas must cover. The
+ * estimator adds 25% to the same figure (estimator.ts), so an estimated operation still passes
+ * after the L1 fee rises, or the L2 price falls, by up to 1.25 / 0.8 = 1.56×.
+ */
+const L1_FEE_REQUIRED_PERCENT = 80n;
 const SEND_ATTEMPTS = 3;
 /** A cancellation is re-priced this many times at most; past that the lane waits, and says so. */
 const MAX_CANCEL_BUMPS = 3;
@@ -123,6 +130,35 @@ export function cancellationFees(bumped: Fees, market: Fees): Fees {
 	};
 }
 
+type Entity = "sender" | "factory" | "paymaster";
+
+/**
+ * Who a handleOps that passed simulation and reverted on chain is held against, from the FailedOp
+ * reason the EntryPoint gives when the transaction is replayed (`undefined`: the replay passed).
+ * The ERC-4337 reason codes name the entity: AA1x the factory, AA2x/AA4x the account, AA3x the
+ * paymaster. Nobody is blamed for a nonce race (AA25: the same operation landed through another
+ * bundler or instance) or for the bundler's own faults (AA9x other than a malformed operation).
+ * A revert that names no entity stays with the sender, whose operation got past the simulation.
+ */
+export function entityAtFault(
+	op: Pick<UserOp, "sender" | "factory" | "paymaster">,
+	revert: EntryPointRevert | undefined,
+): { entity: Entity; address: Address } | undefined {
+	const sender = { entity: "sender" as const, address: op.sender };
+	if (revert?.kind !== "failed-op") return sender;
+	const code = revert.reason.slice(0, 4);
+	if (code === "AA25") return undefined;
+	if (code.startsWith("AA1"))
+		return op.factory ? { entity: "factory", address: op.factory } : sender;
+	if (code.startsWith("AA3") || code.startsWith("AA5"))
+		return op.paymaster
+			? { entity: "paymaster", address: op.paymaster }
+			: sender;
+	if (code.startsWith("AA9") && code !== "AA93" && code !== "AA94")
+		return undefined;
+	return sender;
+}
+
 export type Submitter = ReturnType<typeof createSubmitter>;
 
 /** One executor lane, as `giano_executors` reports it. */
@@ -144,10 +180,13 @@ export function createSubmitter(options: SubmitterOptions) {
 	const tracked = new Map<Hex, Tracked>();
 	/** Operations waiting for an earlier nonce of the same sender and key: predecessor → waiting. */
 	const successors = new Map<Hex, Hex>();
-	/** Senders (lower-case) whose handleOps was mined and reverted, and until when they are refused. */
+	/**
+	 * Entities (lower-case address) blamed for a handleOps that was mined and reverted, and until
+	 * when operations that use them are refused.
+	 */
 	const bannedUntil = new Map<string, number>();
-	const banned = (sender: Address) =>
-		(bannedUntil.get(sender.toLowerCase()) ?? 0) > Date.now();
+	const banned = (address: Address) =>
+		(bannedUntil.get(address.toLowerCase()) ?? 0) > Date.now();
 
 	// ── executor lanes ──────────────────────────────────────────────────────────────────────
 	const idle: PrivateKeyAccount[] = [...executors];
@@ -263,14 +302,13 @@ export function createSubmitter(options: SubmitterOptions) {
 			);
 		let required = staticPreVerificationGas(op, "exact");
 		// The executor pays the L1 data fee of its handleOps transaction too, and is reimbursed for
-		// it only through preVerificationGas.
+		// it only through preVerificationGas. The fee is measured now, and the estimate measured it
+		// earlier with 25% on top: the L1 fee and the L2 price both move in between (a passkey
+		// prompt, say), so a share of today's figure is enough, as in Alto.
 		if (options.chainType === "op-stack")
-			required += await l1FeeGas(
-				client,
-				op,
-				entryPoint,
-				executors[0].address,
-				chainId,
+			required += scale(
+				await l1FeeGas(client, op, entryPoint, executors[0].address, chainId),
+				L1_FEE_REQUIRED_PERCENT,
 			);
 		if (op.preVerificationGas < required) {
 			throw new RpcError(
@@ -280,6 +318,17 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 		// Sent at the operation's own fees, so an operation priced below the base fee cannot be included.
 		const block = await client.getBlock({ blockTag: "latest" });
+		// A legacy transaction pays maxFeePerGas per gas, while the EntryPoint reimburses at most
+		// maxPriorityFeePerGas + basefee: anything lower leaves the executor paying the difference.
+		if (
+			block.baseFeePerGas == null &&
+			op.maxPriorityFeePerGas < op.maxFeePerGas
+		) {
+			throw new RpcError(
+				ERROR_CODES.invalidParams,
+				`maxPriorityFeePerGas must equal maxFeePerGas on a chain without a base fee (current maxFeePerGas: ${op.maxFeePerGas}, maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
+			);
+		}
 		if (block.baseFeePerGas != null && op.maxFeePerGas < block.baseFeePerGas) {
 			throw new RpcError(
 				ERROR_CODES.invalidParams,
@@ -334,12 +383,20 @@ export function createSubmitter(options: SubmitterOptions) {
 
 	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
 	const submit = async (entry: Tracked) => {
-		// A sender that already cost an executor a reverted handleOps is not simulated again: the
+		// An entity that already cost an executor a reverted handleOps is not simulated again: the
 		// simulation is what it got past.
-		if (banned(entry.op.sender))
+		const { sender, factory, paymaster } = entry.op;
+		const refused = (
+			[
+				["sender", sender],
+				["factory", factory],
+				["paymaster", paymaster],
+			] as const
+		).find(([, address]) => address !== undefined && banned(address));
+		if (refused)
 			throw new RpcError(
 				ERROR_CODES.banned,
-				`sender ${entry.op.sender} is banned: an earlier operation of its passed simulation and reverted on chain`,
+				`${refused[0]} ${refused[1]} is banned: an earlier operation that used it passed simulation and reverted on chain`,
 			);
 		const executor = await acquire();
 		let handedOff = false;
@@ -381,15 +438,8 @@ export function createSubmitter(options: SubmitterOptions) {
 	): Promise<Sent> => {
 		const { op } = entry;
 		const block = await client.getBlock({ blockTag: "latest" });
+		// precheck refused a legacy-priced operation whose priority fee is below its max fee
 		const legacy = block.baseFeePerGas == null;
-		// A legacy transaction pays maxFeePerGas per gas, while the EntryPoint reimburses at most
-		// maxPriorityFeePerGas + basefee: anything lower leaves the executor paying the difference.
-		if (legacy && op.maxPriorityFeePerGas < op.maxFeePerGas) {
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				`maxPriorityFeePerGas must equal maxFeePerGas on a chain without a base fee (current maxFeePerGas: ${op.maxFeePerGas}, maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
-			);
-		}
 		// EntryPoint v0.9 aborts the whole transaction (AA95) unless 63/64 of the gas left at the
 		// inner call covers the execution limits, so the estimate is floored at what that needs.
 		const floor =
@@ -465,7 +515,12 @@ export function createSubmitter(options: SubmitterOptions) {
 				const message = String(
 					(error as Error)?.message ?? error,
 				).toLowerCase();
-				if (!message.includes("already known")) {
+				// The node holds this very transaction already (geth: "already known", anvil: "already
+				// imported"): a re-sent transaction, which is what was wanted.
+				if (
+					!message.includes("already known") &&
+					!message.includes("already imported")
+				) {
 					// Another process using the same key (a rolling deploy) took this nonce: take the next.
 					const nonceTaken =
 						message.includes("nonce too low") ||
@@ -513,8 +568,9 @@ export function createSubmitter(options: SubmitterOptions) {
 	};
 
 	/**
-	 * Holds the lane until the nonce is used: by our transaction (included, or reverted), by one of
-	 * its re-priced replacements, or by the cancellation sent once those are exhausted.
+	 * Holds the lane until the nonce is used: by our transaction (included, or reverted), sent again
+	 * or re-priced within the operation's fees at each timeout, or by the cancellation sent once
+	 * maxReplacements timeouts have passed.
 	 */
 	const watch = async (
 		entry: Tracked,
@@ -533,7 +589,7 @@ export function createSubmitter(options: SubmitterOptions) {
 				for (const hash of [...sentHashes].reverse()) {
 					const receipt = await receiptOf(hash).catch(() => null);
 					if (!receipt) continue;
-					settle(entry, receipt, hash);
+					await settle(entry, receipt, hash, first.gas);
 					return;
 				}
 				const mined = await client
@@ -547,7 +603,7 @@ export function createSubmitter(options: SubmitterOptions) {
 					await sleep(options.pollIntervalMs);
 					for (const hash of sentHashes) {
 						const receipt = await receiptOf(hash).catch(() => null);
-						if (receipt) return settle(entry, receipt, hash);
+						if (receipt) return await settle(entry, receipt, hash, first.gas);
 					}
 					if (entry.status !== "failed") {
 						metrics.userOperations.inc({ chain, outcome: "dropped" });
@@ -574,12 +630,13 @@ export function createSubmitter(options: SubmitterOptions) {
 						scale(latest.maxPriorityFeePerGas, REPLACEMENT_BUMP_PERCENT) + 1n,
 				};
 				// The EntryPoint reimburses at the operation's own fees, so a replacement priced above
-				// them would leave the executor out of pocket: cancel instead of re-pricing past them.
-				let stillValid =
-					!cancelled &&
-					replacements < options.maxReplacements &&
+				// them would leave the executor out of pocket. Past them, the same transaction is sent
+				// again instead: the node may have dropped it, and a fairly priced operation can need a
+				// few blocks. It is cancelled only once maxReplacements timeouts have passed.
+				const repriced =
 					bumped.maxFeePerGas <= entry.op.maxFeePerGas &&
 					bumped.maxPriorityFeePerGas <= entry.op.maxPriorityFeePerGas;
+				let stillValid = !cancelled && replacements < options.maxReplacements;
 				if (stillValid) {
 					stillValid = await simulate(entry.op, executor.address).then(
 						() => true,
@@ -593,6 +650,8 @@ export function createSubmitter(options: SubmitterOptions) {
 					);
 				}
 				const onHash = (hash: Hex) => {
+					// re-sending the same transaction gives the same hash again
+					if (sentHashes.includes(hash)) return;
 					sentHashes.push(hash);
 					if (!cancelled) entry.transactions.push(hash);
 				};
@@ -606,7 +665,12 @@ export function createSubmitter(options: SubmitterOptions) {
 							legacy: latest.legacy,
 							nonce: latest.nonce,
 							onHash,
-							...bumped,
+							...(repriced
+								? bumped
+								: {
+										maxFeePerGas: latest.maxFeePerGas,
+										maxPriorityFeePerGas: latest.maxPriorityFeePerGas,
+									}),
 						});
 						log.warn(
 							{
@@ -614,7 +678,9 @@ export function createSubmitter(options: SubmitterOptions) {
 								transactionHash: latest.hash,
 								replacements,
 							},
-							"user operation transaction re-priced",
+							repriced
+								? "user operation transaction re-priced"
+								: "user operation transaction sent again at the operation's own fees",
 						);
 					} else if (cancelBumps >= MAX_CANCEL_BUMPS) {
 						log.error(
@@ -681,10 +747,34 @@ export function createSubmitter(options: SubmitterOptions) {
 	const USER_OPERATION_EVENT =
 		"0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f";
 
-	const settle = (
+	/**
+	 * Replays a reverted handleOps, with its gas, on the state its block left, for the FailedOp
+	 * reason the receipt does not carry. `undefined` when the replay passes.
+	 */
+	const replayRevert = async (
+		entry: Tracked,
+		receipt: RpcTransactionReceipt,
+		gas: bigint,
+	): Promise<EntryPointRevert | undefined> => {
+		try {
+			await client.call({
+				account: receipt.from,
+				to: entryPoint,
+				data: handleOpsData(entry.op, receipt.from),
+				gas,
+				blockNumber: BigInt(receipt.blockNumber),
+			});
+			return undefined;
+		} catch (error) {
+			return decodeEntryPointRevert(error);
+		}
+	};
+
+	const settle = async (
 		entry: Tracked,
 		receipt: RpcTransactionReceipt,
 		hash: Hex,
+		gas: bigint,
 	) => {
 		const event = receipt.logs.find(
 			(eventLog) =>
@@ -705,14 +795,27 @@ export function createSubmitter(options: SubmitterOptions) {
 			finish(entry, "included", { transactionHash: hash });
 		} else if (entry.transactions.includes(hash)) {
 			// Our handleOps was mined and reverted: the executor paid for it and nobody reimbursed it.
-			// The sender's validation passed simulation and failed on chain; refuse it from now on.
-			bannedUntil.set(
-				entry.op.sender.toLowerCase(),
-				Date.now() + REVERT_BAN_MS,
-			);
+			// It passed simulation and failed on chain; the entity at fault is refused from now on.
+			const revert = await replayRevert(entry, receipt, gas);
+			const fault = entityAtFault(entry.op, revert);
+			if (fault)
+				bannedUntil.set(
+					fault.address.toLowerCase(),
+					Date.now() + REVERT_BAN_MS,
+				);
 			metrics.userOperations.inc({ chain, outcome: "reverted" });
 			log.error(
-				{ userOpHash: entry.hash, transactionHash: hash },
+				{
+					userOpHash: entry.hash,
+					transactionHash: hash,
+					reason:
+						revert === undefined
+							? "not reproduced"
+							: revert.kind === "failed-op"
+								? revert.reason
+								: revert.message,
+					banned: fault ?? null,
+				},
 				"handleOps transaction reverted on chain",
 			);
 			finish(entry, "failed", {

@@ -4,9 +4,13 @@ import {
 	createPublicClient,
 	custom,
 	encodeAbiParameters,
+	encodeErrorResult,
+	type Hex,
 	numberToHex,
 	type PublicClient,
+	parseTransaction,
 } from "viem";
+import { entryPoint09Abi } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 import type { ChainType } from "../src/config.js";
@@ -16,8 +20,10 @@ import { staticPreVerificationGas } from "../src/pvg.js";
 import {
 	cancellationFees,
 	createSubmitter,
+	entityAtFault,
 	laneAcrossRead,
 	laneStuckAfterMs,
+	type SubmitterOptions,
 } from "../src/submitter.js";
 import type { UserOp } from "../src/userop.js";
 
@@ -32,6 +38,7 @@ const executors = keys.map((key) => privateKeyToAccount(key));
 function submitter(
 	client: Partial<PublicClient>,
 	chainType: ChainType = "default",
+	overrides: Partial<SubmitterOptions> = {},
 ) {
 	return createSubmitter({
 		client: client as PublicClient,
@@ -44,6 +51,7 @@ function submitter(
 		pollIntervalMs: 1_000,
 		log: pino({ level: "silent" }),
 		metrics: createMetrics(),
+		...overrides,
 	});
 }
 
@@ -188,19 +196,27 @@ describe("submission on an OP Stack chain", () => {
 		// refused before the executor simulates, let alone sends, anything
 		expect(methods).not.toContain("eth_estimateGas");
 
-		// with the L1 fee in L2 gas at the operation's price on top, the floor is met
+		// The floor is 80% of the L1 fee in L2 gas at the operation's price, measured now: the
+		// estimator adds 25% to the same figure, and the fee moves between estimate and submission.
 		const price = baseFeePerGas + op.maxPriorityFeePerGas;
 		const l1Gas = (L1_FEE + price - 1n) / price;
-		const outcome = await subject
-			.send({
-				...staticOnly,
-				preVerificationGas: staticOnly.preVerificationGas + l1Gas,
-			})
-			.then(
+		const floor = staticOnly.preVerificationGas + (l1Gas * 80n) / 100n;
+		const outcome = (preVerificationGas: bigint) =>
+			subject.send({ ...staticOnly, preVerificationGas }).then(
 				() => "",
 				(caught: unknown) => (caught as Error).message,
 			);
-		expect(outcome).not.toMatch(/preVerificationGas is not enough/);
+		expect(await outcome(floor)).not.toMatch(
+			/preVerificationGas is not enough/,
+		);
+		expect(await outcome(floor - 1n)).toMatch(
+			/preVerificationGas is not enough/,
+		);
+		// an estimate made at this L1 fee still passes after it rises by half
+		const estimatedL1 = (l1Gas * 2n * 125n) / (3n * 100n);
+		expect(
+			await outcome(staticOnly.preVerificationGas + estimatedL1),
+		).not.toMatch(/preVerificationGas is not enough/);
 		subject.stop();
 	});
 });
@@ -208,9 +224,10 @@ describe("submission on an OP Stack chain", () => {
 describe("legacy-priced chains", () => {
 	it("refuses an operation whose priority fee is below its max fee, which a legacy transaction would pay in full", async () => {
 		const request = vi.fn(async () => undefined);
+		const estimateGas = vi.fn(async () => 100_000n);
 		const subject = submitter({
 			getBlock: (async () => ({ baseFeePerGas: null })) as never,
-			estimateGas: async () => 100_000n,
+			estimateGas,
 			getTransactionCount: async () => 5,
 			request: request as never,
 		});
@@ -229,6 +246,8 @@ describe("legacy-priced chains", () => {
 		await expect(subject.send(op)).rejects.toThrow(
 			/maxPriorityFeePerGas must equal maxFeePerGas/,
 		);
+		// refused at precheck, before a lane is taken and the operation simulated
+		expect(estimateGas).not.toHaveBeenCalled();
 		expect(request).not.toHaveBeenCalled();
 		subject.stop();
 	});
@@ -270,6 +289,204 @@ describe("revert ban", () => {
 			code: ERROR_CODES.banned,
 		});
 		expect(simulations).toBe(1);
+		subject.stop();
+	});
+});
+
+describe("ban for an on-chain revert", () => {
+	const failedOp = (reason: string): Hex =>
+		encodeErrorResult({
+			abi: entryPoint09Abi,
+			errorName: "FailedOp",
+			args: [0n, reason],
+		});
+	const sponsor = "0x00000000000000000000000000000000000beef1" as const;
+	const op = (
+		sender: `0x${string}`,
+		nonce: bigint,
+		paymaster?: `0x${string}`,
+	): UserOp => ({
+		sender,
+		nonce,
+		callData: "0x",
+		callGasLimit: 100_000n,
+		verificationGasLimit: 100_000n,
+		preVerificationGas: 200_000n,
+		maxFeePerGas: 2n,
+		maxPriorityFeePerGas: 1n,
+		signature: "0x",
+		...(paymaster
+			? {
+					paymaster,
+					paymasterData: "0x",
+					paymasterVerificationGasLimit: 50_000n,
+					paymasterPostOpGasLimit: 50_000n,
+				}
+			: {}),
+	});
+	/** Every handleOps is mined without a UserOperationEvent; replaying it reverts with `reason`. */
+	const revertingNode = (reason: string, counts: { simulations: number }) => ({
+		getBlock: (async () => ({ baseFeePerGas: 1n })) as never,
+		estimateGas: async () => {
+			counts.simulations++;
+			return 100_000n;
+		},
+		getTransactionCount: async () => 0,
+		getBalance: async () => 10n ** 18n,
+		call: (async () => {
+			throw Object.assign(new Error("execution reverted"), {
+				data: failedOp(reason),
+			});
+		}) as never,
+		request: (async ({ method }: { method: string }) =>
+			method === "eth_getTransactionReceipt"
+				? {
+						logs: [],
+						blockNumber: "0x1",
+						from: executors[0].address,
+					}
+				: null) as never,
+	});
+
+	it("blames the paymaster, not the sender, for a paymaster's validation failing on chain", async () => {
+		const counts = { simulations: 0 };
+		const subject = submitter(
+			revertingNode("AA33 reverted", counts),
+			"default",
+			{
+				pollIntervalMs: 20,
+			},
+		);
+		const alice = "0x000000000000000000000000000000000000a11c" as const;
+		const bob = "0x0000000000000000000000000000000000000b0b" as const;
+		const first = await subject.send(op(alice, 0n, sponsor));
+		await expect
+			.poll(() => subject.get(first)?.status, { timeout: 4_000 })
+			.toBe("failed");
+		await expect(subject.send(op(bob, 0n, sponsor))).rejects.toMatchObject({
+			code: ERROR_CODES.banned,
+			message: expect.stringContaining(`paymaster ${sponsor}`),
+		});
+		expect(counts.simulations).toBe(1);
+		// the sender itself is not refused
+		await expect(subject.send(op(alice, 1n))).resolves.toMatch(/^0x/);
+		expect(counts.simulations).toBe(2);
+		subject.stop();
+	});
+
+	it("blames nobody for a nonce race, where the same operation landed elsewhere first", async () => {
+		const counts = { simulations: 0 };
+		const subject = submitter(
+			revertingNode("AA25 invalid account nonce", counts),
+			"default",
+			{ pollIntervalMs: 20 },
+		);
+		const sender = "0x000000000000000000000000000000000000dEaD" as const;
+		const first = await subject.send(op(sender, 0n));
+		await expect
+			.poll(() => subject.get(first)?.status, { timeout: 4_000 })
+			.toBe("failed");
+		await expect(subject.send(op(sender, 1n))).resolves.toMatch(/^0x/);
+		expect(counts.simulations).toBe(2);
+		subject.stop();
+	});
+
+	it("maps the EntryPoint's reason codes to the entity they name", () => {
+		const factory = "0x00000000000000000000000000000000000fac70" as const;
+		const sender = "0x000000000000000000000000000000000000dEaD" as const;
+		const full = { sender, factory, paymaster: sponsor };
+		const failed = (reason: string) => ({ kind: "failed-op" as const, reason });
+		expect(entityAtFault(full, failed("AA13 initCode failed or OOG"))).toEqual({
+			entity: "factory",
+			address: factory,
+		});
+		expect(
+			entityAtFault(full, failed("AA31 paymaster deposit too low")),
+		).toEqual({ entity: "paymaster", address: sponsor });
+		expect(entityAtFault(full, failed("AA24 signature error"))).toEqual({
+			entity: "sender",
+			address: sender,
+		});
+		expect(entityAtFault(full, failed("AA25 invalid account nonce"))).toBe(
+			undefined,
+		);
+		expect(entityAtFault(full, failed("AA95 out of gas"))).toBe(undefined);
+		expect(
+			entityAtFault(full, failed("AA93 invalid paymasterAndData")),
+		).toEqual({ entity: "sender", address: sender });
+		// without a paymaster or factory to blame, and when the replay names nobody, the sender
+		expect(entityAtFault({ sender }, failed("AA33 reverted"))).toEqual({
+			entity: "sender",
+			address: sender,
+		});
+		expect(entityAtFault({ sender }, undefined)).toEqual({
+			entity: "sender",
+			address: sender,
+		});
+	});
+});
+
+describe("an operation not mined in time", () => {
+	it("is sent again at its own fees at each timeout, and cancelled only after maxReplacements of them", async () => {
+		const sent: Hex[] = [];
+		const statusAtSend: Array<string | undefined> = [];
+		let opHash: Hex | undefined;
+		const market = { maxFeePerGas: 50n, maxPriorityFeePerGas: 10n };
+		const subject = submitter(
+			{
+				getBlock: (async () => ({ baseFeePerGas: 1n })) as never,
+				estimateGas: async () => 100_000n,
+				estimateFeesPerGas: (async () => market) as never,
+				getTransactionCount: async () => 0,
+				getBalance: async () => 10n ** 18n,
+				request: (async ({
+					method,
+					params,
+				}: {
+					method: string;
+					params: [Hex];
+				}) => {
+					if (method === "eth_sendRawTransaction") {
+						statusAtSend.push(opHash && subject.get(opHash)?.status);
+						if (sent.includes(params[0])) throw new Error("already known");
+						sent.push(params[0]);
+					}
+					return null;
+				}) as never,
+			},
+			"default",
+			{ resubmitTimeoutMs: 60, pollIntervalMs: 10, maxReplacements: 2 },
+		);
+		const op: UserOp = {
+			sender: "0x000000000000000000000000000000000000dEaD",
+			nonce: 0n,
+			callData: "0x",
+			callGasLimit: 100_000n,
+			verificationGasLimit: 100_000n,
+			preVerificationGas: 200_000n,
+			maxFeePerGas: 2n,
+			maxPriorityFeePerGas: 1n,
+			signature: "0x",
+		};
+		opHash = await subject.send(op);
+		await expect
+			.poll(() => subject.get(opHash as Hex)?.status, { timeout: 4_000 })
+			.toBe("failed");
+		// the first send, the same transaction twice more (never above the operation's fees),
+		// then the cancellation at the market
+		expect(statusAtSend).toEqual([
+			undefined,
+			"submitted",
+			"submitted",
+			"failed",
+		]);
+		expect(sent).toHaveLength(2);
+		const [handleOps, cancellation] = sent.map((raw) => parseTransaction(raw));
+		expect(handleOps.maxFeePerGas).toBe(op.maxFeePerGas);
+		expect(handleOps.maxPriorityFeePerGas).toBe(op.maxPriorityFeePerGas);
+		expect(cancellation.to).toBe(executors[0].address.toLowerCase());
+		expect(cancellation.maxFeePerGas).toBe(market.maxFeePerGas);
+		expect(subject.get(opHash)?.transactions).toHaveLength(1);
 		subject.stop();
 	});
 });

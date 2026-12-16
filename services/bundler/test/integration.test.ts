@@ -373,7 +373,7 @@ describe.skipIf(!anvilAvailable)("bundler against anvil", () => {
 			await slow.stop();
 		});
 
-		it("is not re-priced above the operation's own fees, which the EntryPoint reimburses", async () => {
+		it("is sent again at the operation's own fees, never re-priced above them, before it is cancelled", async () => {
 			const { op, hash } = await prepare(1n, executeCall(recipient, 5n));
 			expect(
 				(await rpc(slow.url, "eth_sendUserOperation", [op, devnet.entryPoint]))
