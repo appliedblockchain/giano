@@ -244,7 +244,16 @@ function nonCanonicalArgument(
 			const types = splitTopLevel(
 				signature.slice(signature.indexOf("(") + 1, -1),
 			).map(parseType);
-			const problem = checkComponents(types, data.slice(10).toLowerCase(), 0);
+			const args = data.slice(10).toLowerCase();
+			// Offsets may point at the same data again, so a few kilobytes could make the walk
+			// visit the same words millions of times. A canonical encoding visits each word once
+			// per nesting level, so anything past that is refused instead of walked.
+			const budget = {
+				visits:
+					(Math.floor(args.length / 64) + 1) *
+					(Math.max(0, ...types.map(depthOf)) + 2),
+			};
+			const problem = checkComponents(types, args, 0, budget);
 			if (problem) return problem;
 		} catch {
 			// a key that cannot be parsed is left to the engine, which reports it
@@ -300,10 +309,22 @@ function wordAt(args: string, offset: number): bigint | undefined {
 	return BigInt(`0x${args.slice(offset * 2, offset * 2 + 64)}`);
 }
 
+/** How deeply a type nests arrays and tuples: 0 for an elementary type. */
+function depthOf(t: AbiType): number {
+	return (
+		t.dims.length +
+		(t.components ? 1 + Math.max(0, ...t.components.map(depthOf)) : 0)
+	);
+}
+
+/** What is left of the walk's visits; once spent, the calldata is refused as not canonical. */
+type Budget = { visits: number };
+
 function checkComponents(
 	types: AbiType[],
 	args: string,
 	base: number,
+	budget: Budget,
 ): string | null {
 	let cursor = base;
 	for (const t of types) {
@@ -313,10 +334,10 @@ function checkComponents(
 			if (rel === undefined) return null;
 			const offset = BigInt(base) + rel;
 			if (offset < BigInt(args.length / 2))
-				problem = checkValue(t, args, Number(offset));
+				problem = checkValue(t, args, Number(offset), budget);
 			cursor += 32;
 		} else {
-			problem = checkValue(t, args, cursor);
+			problem = checkValue(t, args, cursor, budget);
 			cursor += headSize(t);
 		}
 		if (problem) return problem;
@@ -324,7 +345,15 @@ function checkComponents(
 	return null;
 }
 
-function checkValue(t: AbiType, args: string, offset: number): string | null {
+function checkValue(
+	t: AbiType,
+	args: string,
+	offset: number,
+	budget: Budget,
+): string | null {
+	budget.visits -= 1;
+	if (budget.visits < 0)
+		return "the calldata's offsets point at the same data more often than a canonical ABI encoding does";
 	if (t.dims.length) {
 		const size = t.dims[t.dims.length - 1];
 		const count = size === null ? wordAt(args, offset) : BigInt(size);
@@ -336,9 +365,10 @@ function checkValue(t: AbiType, args: string, offset: number): string | null {
 			Array<AbiType>(Number(count)).fill(elementOf(t)),
 			args,
 			start,
+			budget,
 		);
 	}
-	if (t.components) return checkComponents(t.components, args, offset);
+	if (t.components) return checkComponents(t.components, args, offset, budget);
 	if (t.base === "bytes" || t.base === "string") return null;
 	const word = wordAt(args, offset);
 	if (word === undefined || isCanonicalWord(t.base, word)) return null;

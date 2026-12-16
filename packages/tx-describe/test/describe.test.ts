@@ -4,6 +4,7 @@ import {
 	describeTransaction,
 	type UnknownTransaction,
 } from "../src/index";
+import { functionSelector } from "../src/signature";
 import {
 	addressWord,
 	approveData,
@@ -339,6 +340,78 @@ describe("built-in generic mappings", () => {
 		);
 		expect(r.reason).toBe("decode-failed");
 		expect(r.selector).toBe(SEL.setApprovalForAll);
+	});
+
+	describe("nested dynamic arrays", () => {
+		const batchMapping = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "batch",
+							stateMutability: "nonpayable",
+							inputs: [{ name: "lists", type: "uint256[][]" }],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"batch(uint256[][] lists)": {
+						intent: "Batch",
+						fields: [],
+					},
+				},
+			},
+		});
+		const batch = functionSelector("batch(uint256[][])");
+
+		it("describes a canonically encoded nested array", async () => {
+			// batch([[1, 2], [3]])
+			const data = [
+				batch,
+				uintWord(0x20n), // lists
+				uintWord(2n), // two inner arrays
+				uintWord(0x40n), // [1, 2], relative to the elements
+				uintWord(0xa0n), // [3]
+				uintWord(2n),
+				uintWord(1n),
+				uintWord(2n),
+				uintWord(1n),
+				uintWord(3n),
+			].join("");
+			const r = await describeTransaction(
+				{ chainId: CHAIN, to: USDC, data },
+				{ mappings: [batchMapping], builtins: false },
+			);
+			expect(r.kind).toBe("described");
+		});
+
+		it("refuses offsets that all point at one inner array instead of walking it again for each", async () => {
+			const outer = 300;
+			const inner = 300;
+			const data = [
+				batch,
+				uintWord(0x20n),
+				uintWord(BigInt(outer)),
+				...Array<string>(outer).fill(uintWord(BigInt(outer * 32))),
+				uintWord(BigInt(inner)),
+				...Array<string>(inner).fill(uintWord(0n)),
+			].join("");
+			const r = unknown(
+				await describeTransaction(
+					{ chainId: CHAIN, to: USDC, data },
+					{ mappings: [batchMapping], builtins: false },
+				),
+			);
+			expect(r.reason).toBe("decode-failed");
+			expect(r.warnings.map((w) => w.message)).toEqual([
+				expect.stringMatching(/offsets point at the same data/),
+			]);
+		});
 	});
 
 	it("shows an ERC-721 approve unscaled when the contract has no decimals", async () => {
