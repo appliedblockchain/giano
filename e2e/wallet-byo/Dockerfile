@@ -25,7 +25,7 @@
 # (e2e/package.json), because the JS API refuses a binary whose --version differs. `go install` fetches the
 # module through the Go module proxy and checks it against the Go checksum database, so a tampered
 # source fails the build. CGO is off, so the binary is static and runs on the musl runtime.
-FROM dhi.io/golang:1.27.4-alpine3.23-dev@sha256:2b2a66be9b985f883ea4b660062897ca8d59aa0412c3f4cf8338caa846de6ac6 AS esbuild
+FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:8b95a5e0101b0561f92ebfeada8f19e3e699d778a70891a3927b4f3e0f329c37 AS esbuild
 ENV CGO_ENABLED=0
 RUN go install -trimpath github.com/evanw/esbuild/cmd/esbuild@v0.28.2 \
  && /go/bin/esbuild --version
