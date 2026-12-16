@@ -15,6 +15,7 @@ import {
 	type AuthorisationPayload,
 	authorisationDomain,
 	createLocalSponsorshipSigner,
+	paymasterReleaseVerifiesAuthorisation,
 	toTypedDataMessage,
 } from "../src/services/sponsorship-signer.js";
 
@@ -170,6 +171,16 @@ describe("the local signer", () => {
 
 	it("reports itself healthy", async () => {
 		expect(await signer.health()).toBe("ok");
+	});
+});
+
+describe("paymasterReleaseVerifiesAuthorisation", () => {
+	// v4 added initCodeHash to SponsorshipAuthorisation: earlier paymasters recover another signer.
+	it("accepts v4 and later, refuses earlier releases and names that are not v<N>", () => {
+		for (const release of ["v4", "v5", "v12"])
+			expect(paymasterReleaseVerifiesAuthorisation(release)).toBe(true);
+		for (const release of ["v1", "v2", "v3", "4", "v4-rc", ""])
+			expect(paymasterReleaseVerifiesAuthorisation(release)).toBe(false);
 	});
 });
 

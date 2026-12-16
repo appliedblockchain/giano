@@ -47,7 +47,22 @@ export type SponsorshipSigner = {
 	health: () => Promise<"ok" | "unavailable">;
 };
 
-/** Matches `GianoPaymaster.SPONSORSHIP_AUTHORISATION_TYPEHASH`. */
+/**
+ * The first contracts release whose `GianoPaymaster` verifies the struct {@link AUTHORISATION_TYPES}
+ * describes (with `initCodeHash`). An earlier release recovers another signer from every signature
+ * this service makes, so a chain whose paymaster runs one is refused (chain-verify.ts).
+ */
+export const MIN_PAYMASTER_RELEASE = 4;
+
+/** Whether paymaster release `release` (`v<N>`) verifies the authorisations this service signs. */
+export function paymasterReleaseVerifiesAuthorisation(
+	release: string,
+): boolean {
+	const match = /^v(\d+)$/.exec(release);
+	return match !== null && Number(match[1]) >= MIN_PAYMASTER_RELEASE;
+}
+
+/** Matches `GianoPaymaster.SPONSORSHIP_AUTHORISATION_TYPEHASH` from release v4 on. */
 export const AUTHORISATION_TYPES = {
 	SponsorshipAuthorisation: [
 		{ name: "sender", type: "address" },
