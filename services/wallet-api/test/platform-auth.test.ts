@@ -590,4 +590,36 @@ describe("sign-in rate limit", () => {
 			await limited.close();
 		}
 	});
+
+	it("bounds sign-in across every client with a deployment-wide ceiling that no single client reaches alone", async () => {
+		// 1 per (client, address), 10 per client, 100 across the deployment
+		const limited = await buildApp({
+			config: { ...ctx.config, PLATFORM_RATE_LIMIT_PER_MINUTE: 1 },
+			db: ctx.db,
+		});
+		try {
+			const ask = (client: number, n: number) =>
+				limited.inject({
+					method: "POST",
+					url: "/v1/platform/auth/challenge",
+					// unlisted addresses, each named once, so only the ceilings apply
+					payload: {
+						address: `0x${(client * 100 + n + 1).toString(16).padStart(40, "0")}`,
+						chainId: 1,
+					},
+					remoteAddress: `203.0.113.${client + 1}`,
+				});
+			// one client stops at its own ceiling, without spending the deployment's budget
+			const single = [];
+			for (let n = 0; n < 11; n++) single.push((await ask(0, n)).statusCode);
+			expect(single).toEqual([...Array(10).fill(200), 429]);
+			// nine more clients fill the deployment-wide ceiling, after which a fresh client is refused
+			for (let client = 1; client < 10; client++)
+				for (let n = 0; n < 10; n++)
+					expect((await ask(client, n)).statusCode).toBe(200);
+			expect((await ask(10, 0)).statusCode).toBe(429);
+		} finally {
+			await limited.close();
+		}
+	});
 });

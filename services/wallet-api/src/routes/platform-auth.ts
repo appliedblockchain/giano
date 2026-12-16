@@ -13,8 +13,12 @@ import type { PlatformSessionService } from "../services/platform-sessions.js";
  * an admin's address from elsewhere locks that admin out (request.ip is the client only when TRUST_PROXY names
  * the proxies). A per-client-IP ceiling of ten times that, across every address listed or not, bounds the ECDSA
  * work one client spraying unlisted addresses can cause while staying far above what real platform admins need.
+ * A deployment-wide ceiling of ten times the per-client one bounds the total across every client, so many source
+ * addresses (a botnet, an IPv6 range) cannot multiply that work without limit, while no single client can reach it
+ * alone and lock the admins out.
  */
 const SIGN_IN_CEILING_FACTOR = 10;
+const SIGN_IN_DEPLOYMENT_CEILING_FACTOR = SIGN_IN_CEILING_FACTOR * 10;
 
 const unauthorizedSchema = z.object({
 	error: z.literal("unauthorized"),
@@ -42,6 +46,11 @@ export default async function platformAuthRoutes(
 		timeWindow: "1 minute",
 		keyGenerator: (request: FastifyRequest) => `platform-sign-in:${request.ip}`,
 	});
+	const deploymentCeiling = app.createRateLimit({
+		max: opts.ratePerMinute * SIGN_IN_DEPLOYMENT_CEILING_FACTOR,
+		timeWindow: "1 minute",
+		keyGenerator: () => "platform-sign-in",
+	});
 	const signInLimit = (
 		route: string,
 		addressOf: (request: FastifyRequest) => string,
@@ -57,13 +66,17 @@ export default async function platformAuthRoutes(
 			},
 		},
 		preHandler: async (request: FastifyRequest, reply: FastifyReply) => {
-			const limit = await ceiling(request);
-			if (!limit.isAllowed && limit.isExceeded) {
-				return reply.code(429).send({
-					error: "rate-limited",
-					message:
-						"too many platform admin sign-in attempts; try again shortly",
-				});
+			// The client's own ceiling first: a client already over it is refused without
+			// spending the deployment-wide budget.
+			for (const check of [ceiling, deploymentCeiling]) {
+				const limit = await check(request);
+				if (!limit.isAllowed && limit.isExceeded) {
+					return reply.code(429).send({
+						error: "rate-limited",
+						message:
+							"too many platform admin sign-in attempts; try again shortly",
+					});
+				}
 			}
 		},
 	});
