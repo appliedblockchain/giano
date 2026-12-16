@@ -1,5 +1,13 @@
+import { getTypesForEIP712Domain } from "viem";
 import { describe, expect, it } from "vitest";
 import { describeTypedData } from "../src/typed-data";
+
+const mail = (contents: unknown, type = "string") => ({
+	types: { Mail: [{ name: "contents", type }] },
+	primaryType: "Mail",
+	domain: { name: "Example" },
+	message: { contents },
+});
 
 describe("describeTypedData", () => {
 	it("shows only signed fields, escapes hidden characters and flags a Permit", () => {
@@ -43,5 +51,73 @@ describe("describeTypedData", () => {
 		);
 		expect(display.hiddenCharacters).toBe(true);
 		expect(display.permitLike).toBe(true);
+	});
+
+	it("shows the domain fields the signer hashes when types has no EIP712Domain", () => {
+		const domain = {
+			name: "USD Coin",
+			version: "",
+			chainId: "1",
+			salt: undefined,
+			purpose: "decoy",
+		};
+		const display = describeTypedData({
+			types: { Mail: [{ name: "contents", type: "string" }] },
+			primaryType: "Mail",
+			domain,
+			message: { contents: "hello" },
+		});
+		const shown = JSON.parse(display.body).domain;
+		expect(Object.keys(shown)).toEqual(
+			getTypesForEIP712Domain({ domain: domain as never }).map((f) => f.name),
+		);
+		expect(display.body).not.toContain("decoy");
+	});
+
+	it.each([
+		["an object in a string field", mail({ note: "Harmless login" })],
+		["an array in a string field", mail(["Harmless login"])],
+		["a number in a string field", mail(5)],
+		["an object in a uint256 field", mail({ note: "1" }, "uint256")],
+		["a string in an array field", mail("Harmless login", "string[]")],
+		[
+			"a string in a struct field",
+			{
+				types: {
+					Mail: [{ name: "from", type: "Person" }],
+					Person: [{ name: "length", type: "uint256" }],
+				},
+				primaryType: "Mail",
+				domain: { name: "Example" },
+				message: { from: "Harmless login" },
+			},
+		],
+	])(
+		"refuses %s, whose signed value is not what would be shown",
+		(_, typedData) => {
+			expect(() => describeTypedData(typedData)).toThrow();
+		},
+	);
+
+	it("shows numbers, booleans and strings in atomic fields", () => {
+		const display = describeTypedData({
+			types: {
+				Order: [
+					{ name: "amount", type: "uint256" },
+					{ name: "open", type: "bool" },
+					{ name: "memo", type: "string" },
+					{ name: "tags", type: "string[]" },
+				],
+			},
+			primaryType: "Order",
+			domain: { name: "Example" },
+			message: { amount: 5, open: true, memo: "hi", tags: ["a", "b"] },
+		});
+		expect(JSON.parse(display.body).message).toEqual({
+			amount: 5,
+			open: true,
+			memo: "hi",
+			tags: ["a", "b"],
+		});
 	});
 });
