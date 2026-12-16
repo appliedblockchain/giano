@@ -20,6 +20,8 @@ export const USAGE_DEFAULT_DAYS = 7;
  * Who a refusal is about. A tenant's own sponsorship rules and its own balance are the tenant's to
  * fix; the platform's outages and its emergency stop (both recorded as `temporarily-unavailable`)
  * are the platform's. Split, so the Overview does not blame the platform for a tenant's rules.
+ * `sender-limit` is one wallet holding too many live authorisations: neither the tenant's settings,
+ * its balance nor an outage, so it counts under `other`.
  *
  * `sponsorship-disabled` is two things. From the rules engine it is the tenant's own switch
  * (`enabled: false`, which the tenant sets, and which a tenant with no configuration gets). With a
@@ -39,6 +41,7 @@ const CATEGORY: Record<string, RefusalCategory> = {
 	"tenant-in-deficit": "funds",
 	"sponsorship-disabled": "rules",
 	"temporarily-unavailable": "platform",
+	"sender-limit": "other",
 };
 
 export const refusalCategory = (

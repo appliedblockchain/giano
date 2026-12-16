@@ -34,6 +34,7 @@ import type {
 	SignerResolution,
 	SignerSource,
 } from "./sponsorship-signer.js";
+import { mergePolicy } from "./tenants.js";
 
 /**
  * The sponsorship decision, end to end.
@@ -60,6 +61,17 @@ export type SponsorshipRequest = {
 	/** Packed as the EntryPoint packs them, because the authorisation signs them in that form. */
 	accountGasLimits: Hex;
 	gasFees: Hex;
+	/**
+	 * The tenant's stored relay policy. Its caps apply over the chain's, as the relay merges them
+	 * (`mergePolicy`), so the authorisation is held to the same caps the relay applies to this tenant.
+	 */
+	tenantPolicy?: unknown;
+	/**
+	 * The gas and fee fields the client left out, which the route filled with estimation placeholders.
+	 * A stub does not hold those to the relay caps: they are not the values the wallet will submit,
+	 * and `data` checks the ones it does. `data` checks every field, because it signs them all.
+	 */
+	estimatedFields?: ReadonlySet<RelayCapField>;
 };
 
 export type SponsorshipSuccess = {
@@ -80,13 +92,24 @@ export type SponsorshipSuccess = {
 
 export type SponsorshipRefusal = {
 	outcome: "refused";
-	reason: SponsorshipRefusalReason | "temporarily-unavailable";
+	reason: ServiceRefusalReason;
 	message: string;
 	ruleResults: SponsorshipRuleResult[];
 	decisionId?: string;
 };
 
 export type SponsorshipOutcome = SponsorshipSuccess | SponsorshipRefusal;
+
+/**
+ * The rules engine's reasons, plus the two the service decides itself: `temporarily-unavailable`
+ * (an outage) and `sender-limit` (the wallet holds too many live authorisations; see
+ * `MAX_LIVE_RESERVATIONS_PER_SENDER`). The latter is neither the tenant's balance nor an outage, so
+ * it is named for what it is, and the wallet can say to wait for its pending transactions.
+ */
+export type ServiceRefusalReason =
+	| SponsorshipRefusalReason
+	| "temporarily-unavailable"
+	| "sender-limit";
 
 export type SponsorshipServiceOptions = {
 	db: Db;
@@ -258,7 +281,7 @@ export function createSponsorshipService(
 		session: SessionContext;
 		method: SponsorshipMethod;
 		sender: string;
-		reason: SponsorshipRefusalReason | "temporarily-unavailable";
+		reason: ServiceRefusalReason;
 		message: string;
 		ruleResults: SponsorshipRuleResult[];
 		feeWei?: bigint;
@@ -350,8 +373,16 @@ export function createSponsorshipService(
 				// anyone may hand it to the EntryPoint and name themselves beneficiary, and the EntryPoint
 				// pays the beneficiary preVerificationGas and the unused-gas penalty at the signed fee. With
 				// only the cost cap as a bound, a session holder could sign those up to the whole cap and
-				// collect it, so the authorisation signs nothing the relay would refuse.
-				const overCaps = relayCapFailures(request, policy);
+				// collect it, so the authorisation signs nothing the relay would refuse. The caps are the
+				// ones the relay applies to this tenant: the chain's, with the tenant's own over them. A
+				// stored tenant policy that does not parse leaves the chain's caps (the relay refuses that
+				// tenant's operations under `tenant-policy` anyway).
+				const caps = mergePolicy(policy, request.tenantPolicy, chainId);
+				const overCaps = relayCapFailures(
+					request,
+					caps,
+					method === "stub" ? request.estimatedFields : undefined,
+				);
 				if (overCaps.length > 0) {
 					return refuse({
 						session,
@@ -595,7 +626,10 @@ export function createSponsorshipService(
 					session,
 					method,
 					sender: candidate.sender,
-					reason: "insufficient-balance",
+					reason:
+						reservation.cause === "sender-limit"
+							? "sender-limit"
+							: "insufficient-balance",
 					message: cause,
 					ruleResults: [
 						...decision.results,
@@ -729,17 +763,38 @@ export function packUints(high: bigint, low: bigint): Hex {
 	return `0x${((high << 128n) | low).toString(16).padStart(64, "0")}`;
 }
 
+/** The operation's fields the relay caps (userop-policy.ts). */
+export type RelayCapField =
+	| "callGasLimit"
+	| "verificationGasLimit"
+	| "preVerificationGas"
+	| "paymasterVerificationGasLimit"
+	| "paymasterPostOpGasLimit"
+	| "maxFeePerGas"
+	| "maxPriorityFeePerGas";
+
 /**
- * The relay's gas and fee caps (userop-policy.ts) that the operation's signed fields exceed. The
- * priority fee is read back from `gasFees`, the packed form the authorisation signs.
+ * The relay's gas and fee caps (userop-policy.ts) that the operation's signed fields exceed, leaving
+ * out the fields in `skip`. The priority fee is read back from `gasFees`, the packed form the
+ * authorisation signs.
  */
 function relayCapFailures(
 	request: SponsorshipRequest,
-	policy: ResolvedChainPolicy["policy"],
+	policy: Pick<
+		ResolvedChainPolicy["policy"],
+		| "maxCallGas"
+		| "maxVerificationGas"
+		| "maxPreVerificationGas"
+		| "maxPaymasterVerificationGas"
+		| "maxPaymasterPostOpGas"
+		| "maxFeePerGas"
+		| "maxPriorityFeePerGas"
+	>,
+	skip: ReadonlySet<RelayCapField> = new Set(),
 ): string[] {
 	const { candidate } = request;
 	const maxPriorityFeePerGas = BigInt(request.gasFees) >> 128n;
-	const checks: [string, bigint, bigint][] = [
+	const checks: [RelayCapField, bigint, bigint][] = [
 		["callGasLimit", candidate.callGasLimit, policy.maxCallGas],
 		[
 			"verificationGasLimit",
@@ -765,6 +820,6 @@ function relayCapFailures(
 		["maxPriorityFeePerGas", maxPriorityFeePerGas, policy.maxPriorityFeePerGas],
 	];
 	return checks
-		.filter(([, value, cap]) => value > cap)
+		.filter(([field, value, cap]) => !skip.has(field) && value > cap)
 		.map(([field, value, cap]) => `${field} ${value} > cap ${cap}`);
 }

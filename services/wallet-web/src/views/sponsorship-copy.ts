@@ -88,6 +88,13 @@ const COPY: Record<SponsorshipRefusalReason, Copy> = {
 			"This is a mismatch in the application’s configuration; its developers need to correct it.",
 		retryable: false,
 	},
+	"sender-limit": {
+		title: "Too many transactions are waiting",
+		body: "This wallet already has as many fee-covered transactions in progress as can be covered at once.",
+		action:
+			"Wait for your pending transactions to finish, then try again. This is not a problem with the application’s balance.",
+		retryable: true,
+	},
 	"temporarily-unavailable": {
 		title: "Fee sponsorship is temporarily unavailable",
 		body: "The service that covers transaction fees could not be reached.",

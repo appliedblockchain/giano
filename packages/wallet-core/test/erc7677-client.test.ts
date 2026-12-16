@@ -179,6 +179,7 @@ describe("ERC-7677 paymaster client", () => {
 			[-32006, "cost-exceeds-cap", false],
 			[-32007, "insufficient-balance", true],
 			[-32011, "temporarily-unavailable", true],
+			[-32012, "sender-limit", true],
 		])("maps code %i to %s", async (code, reason, retryable) => {
 			const fetchImpl = vi.fn(async () =>
 				jsonResponse({ error: { code, message: "nope" } }),

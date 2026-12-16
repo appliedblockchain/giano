@@ -9,12 +9,11 @@ import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import type { ChainRegistry } from "../services/chains.js";
-import type {
-	SponsorshipRefusalReason,
-	SponsorshipRuleResult,
-} from "../services/sponsorship-rules.js";
+import type { SponsorshipRuleResult } from "../services/sponsorship-rules.js";
 import {
 	packUints,
+	type RelayCapField,
+	type ServiceRefusalReason,
 	type SponsorshipMethod,
 } from "../services/sponsorship-service.js";
 
@@ -75,15 +74,19 @@ const contextSchema = z
 /**
  * §5.4 of the specification. The wallet keys its behaviour off these, never off the message.
  *
- * Two of them are not rule outcomes and so are not in the engine's own reason union:
- * `chain-or-entrypoint-mismatch` is settled before the rules run, and `temporarily-unavailable`
+ * Three of them are not rule outcomes and so are not in the engine's own reason union:
+ * `chain-or-entrypoint-mismatch` is settled before the rules run, `temporarily-unavailable`
  * is deliberately separate from every rule refusal so that an outage cannot be mistaken for a
- * misconfiguration.
+ * misconfiguration, and `sender-limit` is the reservation ledger's bound on one wallet's live
+ * authorisations.
  */
-type RefusalReason =
-	| SponsorshipRefusalReason
-	| "temporarily-unavailable"
-	| "chain-or-entrypoint-mismatch";
+type RefusalReason = ServiceRefusalReason | "chain-or-entrypoint-mismatch";
+
+/** The reasons worth retrying as they are: an outage, and a wallet waiting for its own operations. */
+const RETRYABLE_REASONS: ReadonlySet<RefusalReason> = new Set([
+	"temporarily-unavailable",
+	"sender-limit",
+]);
 
 const REASON_CODES: Record<RefusalReason, number> = {
 	"sponsorship-disabled": -32001,
@@ -97,6 +100,7 @@ const REASON_CODES: Record<RefusalReason, number> = {
 	"not-your-wallet": -32009,
 	"chain-or-entrypoint-mismatch": -32010,
 	"temporarily-unavailable": -32011,
+	"sender-limit": -32012,
 };
 
 const JSON_RPC_INVALID_PARAMS = -32602;
@@ -221,7 +225,7 @@ export default async function paymasterRoutes(
 						? {
 								data: {
 									reason,
-									retryable: reason === "temporarily-unavailable",
+									retryable: RETRYABLE_REASONS.has(reason),
 									ruleResults,
 								},
 							}
@@ -292,8 +296,10 @@ export default async function paymasterRoutes(
 				);
 			}
 
-			// The paymaster's authorisation does not cover initCode, and initCode runs in validation
-			// before any rule here sees the operation: only the chain's own wallet factory is sponsored.
+			// The authorisation binds initCode (its hash is signed), so a signed operation cannot swap in
+			// another factory. The pin still matters: initCode runs during validation, before the relay's
+			// target allowlist or any sponsorship rule sees the operation, so only the chain's own wallet
+			// factory is sponsored, as the relay's `factory-binding` rule requires.
 			if (
 				op.factory &&
 				op.factory.toLowerCase() !== chain.factory.toLowerCase()
@@ -304,32 +310,38 @@ export default async function paymasterRoutes(
 				);
 			}
 
-			const quantity = (value: Hex | undefined, fallback: bigint) =>
-				value === undefined ? fallback : BigInt(value);
+			// The fields filled in here, so a stub does not hold the placeholders to the relay's caps.
+			const estimatedFields = new Set<RelayCapField>();
+			const quantity = (field: RelayCapField, fallback: bigint) => {
+				const value = op[field];
+				if (value !== undefined) return BigInt(value);
+				estimatedFields.add(field);
+				return fallback;
+			};
 
 			const callGasLimit = quantity(
-				op.callGasLimit,
+				"callGasLimit",
 				ESTIMATION_DEFAULTS.callGasLimit,
 			);
 			const verificationGasLimit = quantity(
-				op.verificationGasLimit,
+				"verificationGasLimit",
 				ESTIMATION_DEFAULTS.verificationGasLimit,
 			);
 			const preVerificationGas = quantity(
-				op.preVerificationGas,
+				"preVerificationGas",
 				ESTIMATION_DEFAULTS.preVerificationGas,
 			);
-			const maxFeePerGas = quantity(op.maxFeePerGas, 0n);
+			const maxFeePerGas = quantity("maxFeePerGas", 0n);
 			const maxPriorityFeePerGas = quantity(
-				op.maxPriorityFeePerGas,
+				"maxPriorityFeePerGas",
 				maxFeePerGas,
 			);
 			const paymasterVerificationGasLimit = quantity(
-				op.paymasterVerificationGasLimit,
+				"paymasterVerificationGasLimit",
 				ESTIMATION_DEFAULTS.paymasterVerificationGasLimit,
 			);
 			const paymasterPostOpGasLimit = quantity(
-				op.paymasterPostOpGasLimit,
+				"paymasterPostOpGasLimit",
 				ESTIMATION_DEFAULTS.paymasterPostOpGasLimit,
 			);
 
@@ -383,6 +395,9 @@ export default async function paymasterRoutes(
 				nonce: BigInt(op.nonce),
 				accountGasLimits: packUints(verificationGasLimit, callGasLimit),
 				gasFees: packUints(maxPriorityFeePerGas, maxFeePerGas),
+				// requireSession has set the request's tenant: from its origin, or from the session.
+				tenantPolicy: request.tenant?.policy,
+				estimatedFields,
 				candidate: {
 					sender: op.sender,
 					callData: op.callData,
