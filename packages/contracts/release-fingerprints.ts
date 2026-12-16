@@ -256,12 +256,12 @@ export const RELEASE_FINGERPRINTS: readonly ReleaseFingerprint[] = [
   {
     contract: 'GianoPaymaster',
     release: 'v4',
-    size: 19616,
+    size: 19625,
     immutables: [
-      { name: 'UUPSUpgradeable.__self', start: 10226, length: 32 },
-      { name: 'UUPSUpgradeable.__self', start: 10532, length: 32 },
+      { name: 'UUPSUpgradeable.__self', start: 10119, length: 32 },
+      { name: 'UUPSUpgradeable.__self', start: 10425, length: 32 },
     ],
-    fingerprint: '0x7e6d0384b0d3ab8bf990072b90336a19cf9cec2e24d8f6db969face3ee799bd2',
+    fingerprint: '0x3be0d8156e2e1a4e0ffb33b6ae1b457b21664221bdcad8e6517e370ad06ef83e',
   },
   {
     contract: 'GianoTimelock',

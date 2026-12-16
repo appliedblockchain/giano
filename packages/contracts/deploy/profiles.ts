@@ -38,6 +38,39 @@ const nonzeroAddress = z.string().refine((value) => {
 	}
 });
 const seconds = z.number().int().min(0);
+
+/**
+ * The values `GianoPaymaster` accepts for its overhead parameters, from release v4 on: `initialize`,
+ * `setPostOpGasAllowance` and `setPenaltyBps` refuse anything outside them (MIN_/MAX_POST_OP_GAS_ALLOWANCE,
+ * MIN_/MAX_PENALTY_BPS in src/paymaster/GianoPaymaster.sol). Keep the two in step.
+ */
+export const PAYMASTER_PARAM_BOUNDS = {
+	postOpGasAllowance: { min: 20_000, max: 200_000 },
+	penaltyBps: { min: 1000, max: 5000 },
+} as const;
+
+/**
+ * One line per overhead parameter outside {@link PAYMASTER_PARAM_BOUNDS}, naming the setter that brings
+ * it back in range; empty when both are in range.
+ */
+export function paymasterParamsOutOfBounds(params: {
+	postOpGasAllowance: number | bigint;
+	penaltyBps: number | bigint;
+}): string[] {
+	const problems: string[] = [];
+	for (const [name, setter] of [
+		["postOpGasAllowance", "setPostOpGasAllowance"],
+		["penaltyBps", "setPenaltyBps"],
+	] as const) {
+		const { min, max } = PAYMASTER_PARAM_BOUNDS[name];
+		const value = BigInt(params[name]);
+		if (value < BigInt(min) || value > BigInt(max))
+			problems.push(
+				`paymaster ${name} is ${value}, outside [${min}, ${max}], which the paymaster refuses from release v4 on; PARAM_ADMIN_ROLE should ${setter} to a value in range`,
+			);
+	}
+	return problems;
+}
 /**
  * The paymaster timelock this chain publishes (G9 R2): its address once deployed, its proposers (a
  * Safe in production), its executors (empty: anyone may execute a ready operation) and one delay
@@ -129,9 +162,13 @@ export const profileSchema = z
 				postOpGasAllowance: z
 					.number()
 					.int()
-					.min(0)
-					.max(2 ** 32 - 1),
-				penaltyBps: z.number().int().min(0).max(5000),
+					.min(PAYMASTER_PARAM_BOUNDS.postOpGasAllowance.min)
+					.max(PAYMASTER_PARAM_BOUNDS.postOpGasAllowance.max),
+				penaltyBps: z
+					.number()
+					.int()
+					.min(PAYMASTER_PARAM_BOUNDS.penaltyBps.min)
+					.max(PAYMASTER_PARAM_BOUNDS.penaltyBps.max),
 			})
 			.strict(),
 		timelock: timelockSchema.optional(),

@@ -101,8 +101,9 @@ async function check(
 			entryPoint: ENTRY_POINT_V09,
 			roleAdmin: deployer,
 			defaultFeeWei: 0n,
-			postOpGasAllowance: 0,
-			penaltyBps: 0,
+			// The lowest values the paymaster accepts: the parameters enter neither address nor code.
+			postOpGasAllowance: 20_000,
+			penaltyBps: 1000,
 		});
 		for (const key of CORE_KEYS) {
 			const deployed = ctx.record.contracts[key];

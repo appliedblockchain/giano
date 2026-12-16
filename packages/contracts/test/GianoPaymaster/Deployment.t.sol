@@ -54,7 +54,7 @@ contract DeploymentTest is PaymasterTestBase {
             canonicalDeployer,
             'giano.paymaster.proxy.config-test',
             address(new GianoPaymaster()),
-            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), outsider, 1, 2, 3))
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), outsider, 1, 50_000, 2000))
         );
         assertEq(second, first, 'a different implementation or role admin must not move the address');
     }
@@ -70,7 +70,7 @@ contract DeploymentTest is PaymasterTestBase {
         address squatted = CREATEX.deployCreate3AndInit(
             _create3Salt(canonicalDeployer, label),
             abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), '')),
-            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), outsider, 0, 0, 0)),
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), outsider, 0, POST_OP_GAS_ALLOWANCE, PENALTY_BPS)),
             ICreateX.Values(0, 0)
         );
         assertTrue(squatted != canonical, 'an outsider landed on the Deterministic Address');
@@ -83,7 +83,7 @@ contract DeploymentTest is PaymasterTestBase {
             canonicalDeployer,
             'giano.paymaster.proxy.fail-1',
             address(implementation),
-            abi.encodeCall(GianoPaymaster.initialize, (address(0), roleAdmin, 0, 0, 0))
+            abi.encodeCall(GianoPaymaster.initialize, (address(0), roleAdmin, 0, POST_OP_GAS_ALLOWANCE, PENALTY_BPS))
         );
     }
 
@@ -93,7 +93,7 @@ contract DeploymentTest is PaymasterTestBase {
             canonicalDeployer,
             'giano.paymaster.proxy.fail-2',
             address(implementation),
-            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), address(0), 0, 0, 0))
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), address(0), 0, POST_OP_GAS_ALLOWANCE, PENALTY_BPS))
         );
     }
 
@@ -103,8 +103,56 @@ contract DeploymentTest is PaymasterTestBase {
             canonicalDeployer,
             'giano.paymaster.proxy.fail-3',
             address(implementation),
-            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, 0, 9999))
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, POST_OP_GAS_ALLOWANCE, 9999))
         );
+    }
+
+    /// @dev `initialize` enforces the same bounds as the setters, so a deploy profile cannot start a
+    ///      paymaster on a value the parameter admin could never set.
+    function test_initialiseRejectsAPenaltyBelowTheEntryPointsOwn() public {
+        vm.expectRevert();
+        _deployPaymasterProxy(
+            canonicalDeployer,
+            'giano.paymaster.proxy.fail-4',
+            address(implementation),
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, POST_OP_GAS_ALLOWANCE, 999))
+        );
+    }
+
+    function test_initialiseRejectsAnOverheadOutsideItsBounds() public {
+        vm.expectRevert();
+        _deployPaymasterProxy(
+            canonicalDeployer,
+            'giano.paymaster.proxy.fail-5',
+            address(implementation),
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, 19_999, PENALTY_BPS))
+        );
+        vm.expectRevert();
+        _deployPaymasterProxy(
+            canonicalDeployer,
+            'giano.paymaster.proxy.fail-6',
+            address(implementation),
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, 200_001, PENALTY_BPS))
+        );
+    }
+
+    /// @dev The bounds themselves are accepted, by `initialize` and by the setters.
+    function test_theOverheadBoundsAreInclusive() public {
+        address low = _deployPaymasterProxy(
+            canonicalDeployer,
+            'giano.paymaster.proxy.bounds-low',
+            address(implementation),
+            abi.encodeCall(GianoPaymaster.initialize, (address(ENTRY_POINT), roleAdmin, 0, 20_000, 1000))
+        );
+        assertEq(GianoPaymaster(payable(low)).postOpGasAllowance(), 20_000);
+        assertEq(GianoPaymaster(payable(low)).penaltyBps(), 1000);
+
+        vm.startPrank(paramAdmin);
+        paymaster.setPostOpGasAllowance(200_000);
+        paymaster.setPenaltyBps(5000);
+        vm.stopPrank();
+        assertEq(paymaster.postOpGasAllowance(), 200_000);
+        assertEq(paymaster.penaltyBps(), 5000);
     }
 
     function test_setPenaltyBpsRejectsAnAbsurdRate() public {

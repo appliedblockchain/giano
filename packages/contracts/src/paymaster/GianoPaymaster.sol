@@ -124,8 +124,12 @@ contract GianoPaymaster is
     ///      penalty it levies lets the ledger fall slower than the deposit, breaking the invariant.
     uint16 internal constant MIN_PENALTY_BPS = 1000;
 
-    /// @dev Bounds accepted for `postOpGasAllowance`. The floor keeps settlement's own gas charged;
-    ///      the ceiling stops a mis-set or hostile value from burning tenant balances into slack.
+    /// @dev Bounds accepted for `postOpGasAllowance`. They are sanity bounds, not a calibration:
+    ///      settlement costs ~10k gas with the treasury slot warm and ~50k cold (`Gas.t.sol`), and
+    ///      the value that keeps the ledger falling at least as fast as the deposit is set per chain
+    ///      from that measurement and the slack trend (40,000 by default). The floor sits above the
+    ///      warm cost, so a typo such as 0 or 2 is refused; the ceiling stops a mis-set or hostile
+    ///      value from burning tenant balances into slack.
     uint32 internal constant MIN_POST_OP_GAS_ALLOWANCE = 20_000;
     uint32 internal constant MAX_POST_OP_GAS_ALLOWANCE = 200_000;
 
@@ -319,7 +323,8 @@ contract GianoPaymaster is
         uint16 penaltyBps_
     ) external initializer {
         if (entryPoint_ == address(0) || roleAdmin == address(0)) revert ZeroAddress();
-        if (penaltyBps_ > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(penaltyBps_);
+        _checkPenaltyBps(penaltyBps_);
+        _checkPostOpGasAllowance(postOpGasAllowance_);
 
         __AccessControlEnumerable_init();
         __Pausable_init();
@@ -604,7 +609,7 @@ contract GianoPaymaster is
     }
 
     function setPostOpGasAllowance(uint32 gasUnits) external onlyRole(PARAM_ADMIN_ROLE) {
-        if (gasUnits < MIN_POST_OP_GAS_ALLOWANCE || gasUnits > MAX_POST_OP_GAS_ALLOWANCE) revert PostOpGasAllowanceOutOfRange(gasUnits);
+        _checkPostOpGasAllowance(gasUnits);
         PaymasterStorage storage $ = _s();
         uint32 old = $.postOpGasAllowance;
         $.postOpGasAllowance = gasUnits;
@@ -612,8 +617,7 @@ contract GianoPaymaster is
     }
 
     function setPenaltyBps(uint16 bps) external onlyRole(PARAM_ADMIN_ROLE) {
-        if (bps > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(bps);
-        if (bps < MIN_PENALTY_BPS) revert PenaltyBpsTooLow(bps);
+        _checkPenaltyBps(bps);
         PaymasterStorage storage $ = _s();
         uint16 old = $.penaltyBps;
         $.penaltyBps = bps;
@@ -773,6 +777,17 @@ contract GianoPaymaster is
     function _overheadWei(uint256 feePerGas, uint256 executionGasLimit) internal view returns (uint256) {
         PaymasterStorage storage $ = _s();
         return feePerGas * (uint256($.postOpGasAllowance) + (executionGasLimit * $.penaltyBps) / 10_000);
+    }
+
+    /// @dev The bounds `initialize` and `setPenaltyBps` both enforce.
+    function _checkPenaltyBps(uint16 bps) internal pure {
+        if (bps > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(bps);
+        if (bps < MIN_PENALTY_BPS) revert PenaltyBpsTooLow(bps);
+    }
+
+    /// @dev The bounds `initialize` and `setPostOpGasAllowance` both enforce.
+    function _checkPostOpGasAllowance(uint32 gasUnits) internal pure {
+        if (gasUnits < MIN_POST_OP_GAS_ALLOWANCE || gasUnits > MAX_POST_OP_GAS_ALLOWANCE) revert PostOpGasAllowanceOutOfRange(gasUnits);
     }
 
     /// @dev Parses the authorisation header the sponsorship service placed in `paymasterData`.
