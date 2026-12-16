@@ -11,7 +11,7 @@ import { formatUnits } from "viem";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
 import { refusalCopy } from "./sponsorship-copy";
 
-type NativeCurrency = { symbol: string; decimals: number };
+export type NativeCurrency = { symbol: string; decimals: number };
 
 /**
  * The calls of a transaction request. The host puts them on the request (one for
@@ -27,7 +27,7 @@ function callsOf(request: PendingRequest): readonly RequestCall[] {
 }
 
 /** What the screen shows for a call whose description failed: unknown, with the raw request. */
-function undescribed(
+export function undescribed(
 	call: RequestCall,
 	error: unknown,
 ): TransactionDescription {
@@ -448,7 +448,7 @@ function BatchCall({
 	);
 }
 
-function Described({
+export function Described({
 	description,
 }: {
 	description: Extract<TransactionDescription, { kind: "described" }>;
@@ -595,7 +595,7 @@ function Unknown({
 }
 
 /** The raw request of a call the wallet cannot explain: its target, selector, value and data. */
-function UnknownFacts({
+export function UnknownFacts({
 	description,
 	nativeCurrency,
 }: {
@@ -634,7 +634,7 @@ function UnknownFacts({
 	);
 }
 
-function unknownCopy(reason: UnknownReason): string {
+export function unknownCopy(reason: UnknownReason): string {
 	switch (reason) {
 		case "no-mapping":
 			return "The application has not published a description for this contract and function, so the wallet cannot tell you what it does.";

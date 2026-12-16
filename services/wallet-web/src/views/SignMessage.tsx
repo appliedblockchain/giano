@@ -3,8 +3,16 @@ import {
 	describeTypedData,
 	type PendingRequest,
 	type RequestCall,
+	type TransactionDescription,
 } from "@appliedblockchain/giano-wallet-kit";
-import { formatUnits } from "viem";
+import { useEffect, useState } from "react";
+import {
+	Described,
+	type NativeCurrency,
+	UnknownFacts,
+	undescribed,
+	unknownCopy,
+} from "./ReviewTransaction";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
 
 function toChainId(value: unknown): number | undefined {
@@ -73,18 +81,22 @@ function renderPayload(request: PendingRequest): {
 }
 
 /**
- * The calls a user operation makes, as the host decoded them from its callData. The signature goes
- * back to the application, which can submit it, so the user sees where the wallet's assets would
- * go before the passkey prompt, not only the raw operation.
+ * The calls a user operation makes, as the host decoded them from its callData, each described
+ * as the transaction screen describes it (an unlimited approve reads as one), with the raw
+ * request when the wallet cannot explain a call. The signature goes back to the application,
+ * which can submit it, so the user sees what the wallet would do before the passkey prompt,
+ * not only the raw operation. `descriptions` is null until every call has been described.
  */
 function UserOperationCalls({
 	request,
 	calls,
+	descriptions,
 }: {
 	request: PendingRequest;
 	calls: readonly RequestCall[];
+	descriptions: readonly TransactionDescription[] | null;
 }) {
-	const currency = request.runtime.nativeCurrency ?? {
+	const currency: NativeCurrency = request.runtime.nativeCurrency ?? {
 		symbol: "ETH",
 		decimals: 18,
 	};
@@ -97,31 +109,82 @@ function UserOperationCalls({
 				you expected exactly these calls.
 			</div>
 			{calls.length === 0 ? <p>This user operation makes no calls.</p> : null}
-			{calls.map((call, index) => (
+			{calls.length > 0 && descriptions === null ? (
+				<div className="status" data-testid="tx-describing">
+					<span className="spinner" /> Preparing the summary of these calls…
+				</div>
+			) : null}
+			{(descriptions ?? []).map((description, index) => (
 				<div
 					// biome-ignore lint/suspicious/noArrayIndexKey: the calls of one operation are never reordered, and two calls can be identical
 					key={index}
 					data-testid="userop-call"
+					data-kind={description.kind}
 				>
-					<div className="kv">
-						<span className="k">Call {index + 1} to</span>
-						<span className="v">{call.to}</span>
-					</div>
-					<div className="kv">
-						<span className="k">Value</span>
-						<span className="v">
-							{formatUnits(BigInt(call.value), currency.decimals)}{" "}
-							{currency.symbol}
-						</span>
-					</div>
-					<div className="data-box">{call.data}</div>
+					<h3>Call {index + 1}</h3>
+					{description.kind === "described" ? (
+						<Described description={description} />
+					) : (
+						<div data-testid="tx-unknown" data-reason={description.reason}>
+							<p>{unknownCopy(description.reason)}</p>
+							<UnknownFacts
+								description={description}
+								nativeCurrency={currency}
+							/>
+						</div>
+					)}
 				</div>
 			))}
 		</div>
 	);
 }
 
+/**
+ * The descriptions of a user operation's calls, from the runtime's describer, as the transaction
+ * screen gets them. Null while they are pending, and for any other request.
+ */
+function useCallDescriptions(
+	request: PendingRequest,
+): TransactionDescription[] | null {
+	// a blocked self-call is never shown, so there is nothing to describe
+	const calls =
+		request.method === "eth_signUserOperation" && !isSelfCallBlocked(request)
+			? request.calls
+			: undefined;
+	const [descriptions, setDescriptions] = useState<
+		TransactionDescription[] | null
+	>(null);
+	useEffect(() => {
+		let cancelled = false;
+		setDescriptions(null);
+		if (!calls || calls.length === 0) return;
+		// The runtime never rejects here, but the screen must not wait forever if it did.
+		void request.runtime
+			.describeCalls(calls)
+			.catch((error: unknown) => calls.map((call) => undescribed(call, error)))
+			.then((results) => {
+				if (cancelled) return;
+				setDescriptions(results);
+				results.forEach((result, index) => {
+					if (result.kind === "unknown")
+						console.warn("[giano] user operation call could not be described", {
+							call: index + 1,
+							of: results.length,
+							reason: result.reason,
+							selector: result.selector,
+							to: result.contract,
+						});
+				});
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [request.runtime, calls]);
+	return descriptions;
+}
+
 export function SignMessage({ request }: { request: PendingRequest }) {
+	const descriptions = useCallDescriptions(request);
 	// A user operation that makes the account call itself is never signable here. The host
 	// refuses it before consent; this blocks it as a second layer.
 	if (isSelfCallBlocked(request)) {
@@ -144,6 +207,12 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 	// deliberately and an alarming thing to do unknowingly.
 	const chainMismatch =
 		domainChainId !== undefined && domainChainId !== request.chainId;
+	// As on the transaction screen, no passkey prompt before the user has seen what the
+	// user operation's calls do.
+	const describing =
+		request.method === "eth_signUserOperation" &&
+		(request.calls?.length ?? 0) > 0 &&
+		descriptions === null;
 	return (
 		<>
 			<div className="origin-banner">
@@ -171,7 +240,11 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 					</div>
 				) : null}
 				{request.method === "eth_signUserOperation" && request.calls ? (
-					<UserOperationCalls request={request} calls={request.calls} />
+					<UserOperationCalls
+						request={request}
+						calls={request.calls}
+						descriptions={descriptions}
+					/>
 				) : null}
 				<div className="data-box" data-testid="sign-payload">
 					{body}
@@ -210,7 +283,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 					type="button"
 					className="primary"
 					onClick={request.approve}
-					disabled={unrenderable}
+					disabled={unrenderable || describing}
 				>
 					Sign
 				</button>
