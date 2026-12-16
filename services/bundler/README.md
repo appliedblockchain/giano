@@ -115,8 +115,16 @@ to L2 gas at the operation's price, plus 25%.
 
 **Submission** runs these checks before anything is sent:
 
-- `preVerificationGas` covers the exact recomputation for the real signature.
-- `maxFeePerGas` is at least the current base fee.
+- `preVerificationGas` covers the exact recomputation for the real signature. On an OP-stack chain
+  it must also cover 80% of the L1 data fee measured now: the estimate added 25% to the same
+  figure, and the fee moves in between.
+- `maxFeePerGas` is at least the current base fee. On a chain without a base fee,
+  `maxPriorityFeePerGas` equals `maxFeePerGas`: the legacy transaction pays `maxFeePerGas`, and the
+  EntryPoint reimburses that in full only when the two are equal.
+- `maxPriorityFeePerGas` is at least `BUNDLER_MIN_PRIORITY_FEE_PERCENT` of the chain's current tip
+  (`eth_maxPriorityFeePerGas`; the gas price on a legacy chain). An operation tipped far below the
+  market would sit unmined until the executor pays to cancel it.
+- No entity of the operation (sender, factory, paymaster) is banned (`-32504`, below).
 - `eth_estimateGas` of `handleOps` from the executor passes against `latest`. That is the real
   EntryPoint and the real state, so a transaction that would revert is never sent. Failures map to
   Alto's codes: `-32500` validation, `-32501` paymaster, `-32503` time range, `-32507` signature,
@@ -129,10 +137,18 @@ of pocket.
 
 **Executor lanes.** Each executor key holds at most one transaction in flight, so its nonce never
 has a gap. Several keys (comma-separated) give several parallel lanes, and operations wait for a
-free lane. A transaction unmined after `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` is re-simulated and
-re-priced (+15%), up to `BUNDLER_MAX_REPLACEMENTS` times. After that, or as soon as it stops
-validating, the nonce is cancelled with a zero-value self-transfer, and the operation is reported
-dropped. If the original is mined first instead, its receipt is still found.
+free lane. A transaction unmined after `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` is re-simulated and sent
+again, up to `BUNDLER_MAX_REPLACEMENTS` times. It is re-priced (+15%) only while that stays within
+the operation's own fees, which is all the EntryPoint reimburses; otherwise the same transaction is
+re-sent, which also recovers one the node dropped. After that, or as soon as it stops validating,
+the nonce is cancelled with a zero-value self-transfer priced at the market, and the operation is
+reported dropped. If the original is mined first instead, its receipt is still found.
+
+**Revert ban.** A `handleOps` that passed simulation and was mined reverted cost the executor its
+gas. The bundler replays it on the state its block left, and bans the entity its FailedOp reason
+names for 24 hours: AA1x the factory, AA3x the paymaster, otherwise the sender. A nonce race (AA25)
+and the bundler's own faults ban nobody, and neither does a paymaster listed as trusted (the chain's
+`sponsorshipPaymaster` and `bundler.trustedPaymasters`). Bans live in the process's memory.
 
 **Ordering.** The next nonce of an operation still in flight (same sender and key) is accepted and
 held until its predecessor lands. A second operation with the same sender and nonce is refused, as
@@ -146,7 +162,8 @@ Alto did. A resubmission of an operation it already has returns the same hash.
   `eth_call` state overrides (unless the chain sets `stateOverride: false`) but never `debug_traceCall`. One consequence: nothing in Giano's own
   stack checks that account and paymaster validation stays ERC-7562-compliant, which is what a
   public bundler would require.
-- **No stake or reputation checks**, and no bundling of several operations into one transaction.
+- **No stake checks or ERC-7562 reputation scoring** beyond the revert ban above, and no bundling
+  of several operations into one transaction.
 - **No utility key.** Nothing is deployed at boot and executors are not refilled automatically:
   fund them, and watch `giano_bundler_executor_balance_wei`.
 - **One replica per executor key.** Lanes, one per key per chain, are tracked in memory. ECS (no ALB, 0%/100%) and the Helm
@@ -178,7 +195,8 @@ service checks the chain through its own RPC (wallet-api through `rpcUrl`, the b
       "rpcUrl": "https://…",               // optional override for submission and simulation
       "chainType": "auto",                 // auto | default | op-stack
       "maxBlockRange": 2000,               // receipt lookback
-      "stateOverride": true                // false: the RPC refuses eth_call state overrides; fixed limits
+      "stateOverride": true,               // false: the RPC refuses eth_call state overrides; fixed limits
+      "trustedPaymasters": []              // the deployment's other paymasters, never banned (sponsorshipPaymaster always is trusted)
     },
     "paymasterAdmin": { "walletRpcUrl": "…", "refreshSeconds": 15 }
   }
@@ -195,6 +213,7 @@ hold the keys that fund submission.
 | `BUNDLER_PORT` / `BUNDLER_HOST` | `4337` / `0.0.0.0` | |
 | `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` | `30` | |
 | `BUNDLER_MAX_REPLACEMENTS` | `3` | |
+| `BUNDLER_MIN_PRIORITY_FEE_PERCENT` | `50` | The least `maxPriorityFeePerGas` accepted, in percent (0 to 100) of the chain's current tip, or of its gas price on a legacy chain. `0` turns the check off. |
 | `BUNDLER_POLL_INTERVAL_MS` | `1000` | |
 | `BUNDLER_LOG_LEVEL` | `info` | |
 | `GIANO_DEV_MODE` | `false` | Must be `true` to start with a well-known Anvil key (any of Hardhat's 20 default accounts of the public test mnemonic, which include Anvil's 10). |

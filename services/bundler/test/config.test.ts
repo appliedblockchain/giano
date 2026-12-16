@@ -1,3 +1,5 @@
+import { gianoAddresses } from "@appliedblockchain/giano-contracts";
+import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import {
 	ANVIL_KEY,
@@ -106,6 +108,7 @@ describe("loadConfig", () => {
 			port: 4337,
 			resubmitTimeoutMs: 30_000,
 			maxReplacements: 3,
+			minPriorityFeePercent: 50,
 			warnings: [],
 		});
 		expect(config.chains).toEqual([
@@ -118,8 +121,46 @@ describe("loadConfig", () => {
 				maxBlockRange: 2000n,
 				stateOverride: true,
 				lookupRpcUrl: undefined,
+				// no sponsorship paymaster configured, and none in the registry for a devnet
+				trustedPaymasters: [],
 			},
 		]);
+	});
+
+	it("trusts the chain's sponsorship paymaster and any listed in bundler.trustedPaymasters", () => {
+		const own = "0x00000000000000000000000000000000000beef1";
+		const other = "0x00000000000000000000000000000000000beef2";
+		const config = loadConfig(
+			env([
+				chain({
+					sponsorshipPaymaster: own,
+					bundler: { trustedPaymasters: [other, own] },
+				}),
+				// the registry's sponsorship paymaster, when the entry names none
+				chain({ chainId: 84532, name: "Base Sepolia" }),
+			]),
+		);
+		expect(config.chains.map((entry) => entry.trustedPaymasters)).toEqual([
+			[getAddress(own), getAddress(other)],
+			[gianoAddresses[84532]?.sponsorshipPaymaster],
+		]);
+		expect(() =>
+			loadConfig(env([chain({ bundler: { trustedPaymasters: ["0x12"] } })])),
+		).toThrow(/trustedPaymasters/);
+	});
+
+	it("reads the least priority fee as a percent of the market's, from 0 to 100", () => {
+		expect(
+			loadConfig(env([chain()], { BUNDLER_MIN_PRIORITY_FEE_PERCENT: "25" }))
+				.minPriorityFeePercent,
+		).toBe(25);
+		expect(
+			loadConfig(env([chain()], { BUNDLER_MIN_PRIORITY_FEE_PERCENT: "0" }))
+				.minPriorityFeePercent,
+		).toBe(0);
+		expect(() =>
+			loadConfig(env([chain()], { BUNDLER_MIN_PRIORITY_FEE_PERCENT: "150" })),
+		).toThrow(/BUNDLER_MIN_PRIORITY_FEE_PERCENT/);
 	});
 
 	it("serves every chain in the document, with one lane per key on each", () => {

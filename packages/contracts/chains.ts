@@ -172,6 +172,7 @@ type BundlerChainSectionShape = {
 	>;
 	maxBlockRange: z.ZodDefault<z.ZodNumber>;
 	stateOverride: z.ZodDefault<z.ZodBoolean>;
+	trustedPaymasters: z.ZodDefault<z.ZodArray<z.ZodType<`0x${string}`>>>;
 };
 
 export const bundlerChainSectionSchema: z.ZodObject<
@@ -211,6 +212,14 @@ export const bundlerChainSectionSchema: z.ZodObject<
 		 * bundler never falls back to fixed limits by itself, so a simulation fault stays an error.
 		 */
 		stateOverride: z.boolean().default(true),
+		/**
+		 * The deployment's own paymasters on this chain. The bundler bans a paymaster for 24 hours
+		 * when an operation it sponsored passes simulation and then reverts on chain because of it
+		 * (AA3x), except these: an operator funds and runs them, and banning one would stop all
+		 * sponsorship. The entry's `sponsorshipPaymaster` (or its registry default) is always one of
+		 * them; list any other paymaster the deployment runs.
+		 */
+		trustedPaymasters: z.array(chainAddressSchema).default([]),
 	})
 	.strict();
 

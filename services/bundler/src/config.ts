@@ -54,6 +54,11 @@ export type ChainConfig = {
 	maxBlockRange: bigint;
 	/** False when the RPC refuses eth_call state overrides: estimation returns fixed limits. Absent means true. */
 	stateOverride?: boolean;
+	/**
+	 * The deployment's own paymasters, never banned for an on-chain revert: the entry's
+	 * `sponsorshipPaymaster` (or its registry default) and `bundler.trustedPaymasters`. Absent means none.
+	 */
+	trustedPaymasters?: Address[];
 };
 
 export type BundlerConfig = {
@@ -66,6 +71,12 @@ export type BundlerConfig = {
 	resubmitTimeoutMs: number;
 	/** Re-pricings before the nonce is cancelled and the operation given up. */
 	maxReplacements: number;
+	/**
+	 * The least maxPriorityFeePerGas accepted, in percent of the chain's current tip
+	 * (`eth_maxPriorityFeePerGas`; the gas price on a legacy chain). Below it, the operation would
+	 * likely sit unmined until the executor pays to cancel it.
+	 */
+	minPriorityFeePercent: number;
 	pollIntervalMs: number;
 	logLevel: string;
 	warnings: string[];
@@ -113,6 +124,15 @@ const schema = z.object({
 		"BUNDLER_RESUBMIT_TIMEOUT_SECONDS",
 	).default(30),
 	BUNDLER_MAX_REPLACEMENTS: z.coerce.number().int().min(0).default(3),
+	BUNDLER_MIN_PRIORITY_FEE_PERCENT: z.coerce
+		.number({ error: "BUNDLER_MIN_PRIORITY_FEE_PERCENT must be a number" })
+		.int("BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100")
+		.min(0, "BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100")
+		.max(
+			100,
+			"BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100",
+		)
+		.default(50),
 	BUNDLER_POLL_INTERVAL_MS: positiveInt("BUNDLER_POLL_INTERVAL_MS").default(
 		1000,
 	),
@@ -184,6 +204,7 @@ export function loadConfig(
 		host: values.BUNDLER_HOST,
 		resubmitTimeoutMs: values.BUNDLER_RESUBMIT_TIMEOUT_SECONDS * 1000,
 		maxReplacements: values.BUNDLER_MAX_REPLACEMENTS,
+		minPriorityFeePercent: values.BUNDLER_MIN_PRIORITY_FEE_PERCENT,
 		pollIntervalMs: values.BUNDLER_POLL_INTERVAL_MS,
 		logLevel: values.BUNDLER_LOG_LEVEL,
 		warnings,
@@ -226,6 +247,17 @@ function parseChains(raw: string): ChainConfig[] {
 			chainType: entry.bundler.chainType,
 			maxBlockRange: BigInt(entry.bundler.maxBlockRange),
 			stateOverride: entry.bundler.stateOverride,
+			trustedPaymasters: [
+				...new Set(
+					[
+						entry.sponsorshipPaymaster ??
+							gianoAddresses[entry.chainId]?.sponsorshipPaymaster,
+						...entry.bundler.trustedPaymasters,
+					]
+						.filter((address) => address !== undefined)
+						.map((address) => getAddress(address)),
+				),
+			],
 		}));
 	if (chains.length === 0)
 		throw new ConfigError(

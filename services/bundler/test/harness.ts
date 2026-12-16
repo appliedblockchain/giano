@@ -188,6 +188,7 @@ export async function startBundler(
 		executors: [privateKeyToAccount(KEYS.executor)],
 		resubmitTimeoutMs: options.resubmitTimeoutMs ?? 60_000,
 		maxReplacements: options.maxReplacements ?? 3,
+		minPriorityFeePercent: 50,
 		pollIntervalMs: 50,
 		retryMs: 100,
 		log,

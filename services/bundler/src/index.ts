@@ -28,6 +28,7 @@ const registry = createChainRegistry({
 	executors: config.executors,
 	resubmitTimeoutMs: config.resubmitTimeoutMs,
 	maxReplacements: config.maxReplacements,
+	minPriorityFeePercent: config.minPriorityFeePercent,
 	pollIntervalMs: config.pollIntervalMs,
 	log,
 	metrics,

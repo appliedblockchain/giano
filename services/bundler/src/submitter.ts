@@ -62,6 +62,14 @@ export type SubmitterOptions = {
 	executors: PrivateKeyAccount[];
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
+	/**
+	 * The least maxPriorityFeePerGas accepted, in percent of the chain's current tip (the gas price
+	 * on a legacy chain). An operation tipped far below the market sits unmined until the executor
+	 * pays to cancel its transaction. 0 turns the check off.
+	 */
+	minPriorityFeePercent: number;
+	/** The deployment's own paymasters, never banned for an on-chain revert. */
+	trustedPaymasters: Address[];
 	pollIntervalMs: number;
 	log: Logger;
 	metrics: Metrics;
@@ -187,6 +195,9 @@ export function createSubmitter(options: SubmitterOptions) {
 	const bannedUntil = new Map<string, number>();
 	const banned = (address: Address) =>
 		(bannedUntil.get(address.toLowerCase()) ?? 0) > Date.now();
+	const trustedPaymasters = new Set(
+		options.trustedPaymasters.map((address) => address.toLowerCase()),
+	);
 
 	// ── executor lanes ──────────────────────────────────────────────────────────────────────
 	const idle: PrivateKeyAccount[] = [...executors];
@@ -348,6 +359,21 @@ export function createSubmitter(options: SubmitterOptions) {
 				ERROR_CODES.invalidParams,
 				"maxFeePerGas must be larger than 0 on a chain that charges for gas",
 			);
+		}
+		// A tip far below the market leaves the transaction unmined, and its cancellation is the
+		// executor's cost. A fee of 0 got here only on a chain that charges nothing.
+		if (op.maxFeePerGas > 0n && options.minPriorityFeePercent > 0) {
+			const market =
+				block.baseFeePerGas == null
+					? await client.getGasPrice()
+					: await client.estimateMaxPriorityFeePerGas();
+			const least = scale(market, BigInt(options.minPriorityFeePercent));
+			if (op.maxPriorityFeePerGas < least) {
+				throw new RpcError(
+					ERROR_CODES.invalidParams,
+					`maxPriorityFeePerGas must be at least ${least}, ${options.minPriorityFeePercent}% of the chain's current ${block.baseFeePerGas == null ? "gas price" : "priority fee"} ${market} (current maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
+				);
+			}
 		}
 	};
 
@@ -797,7 +823,14 @@ export function createSubmitter(options: SubmitterOptions) {
 			// Our handleOps was mined and reverted: the executor paid for it and nobody reimbursed it.
 			// It passed simulation and failed on chain; the entity at fault is refused from now on.
 			const revert = await replayRevert(entry, receipt, gas);
-			const fault = entityAtFault(entry.op, revert);
+			const found = entityAtFault(entry.op, revert);
+			// The deployment's own paymaster is funded and run by its operator: banning it would stop
+			// every sponsored operation, so its reverts are only logged.
+			const fault =
+				found?.entity === "paymaster" &&
+				trustedPaymasters.has(found.address.toLowerCase())
+					? undefined
+					: found;
 			if (fault)
 				bannedUntil.set(
 					fault.address.toLowerCase(),
@@ -814,7 +847,8 @@ export function createSubmitter(options: SubmitterOptions) {
 							: revert.kind === "failed-op"
 								? revert.reason
 								: revert.message,
-					banned: fault ?? null,
+					blamed: found ?? null,
+					banned: fault !== undefined,
 				},
 				"handleOps transaction reverted on chain",
 			);

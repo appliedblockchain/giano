@@ -48,6 +48,8 @@ function submitter(
 		executors,
 		resubmitTimeoutMs: 30_000,
 		maxReplacements: 3,
+		minPriorityFeePercent: 50,
+		trustedPaymasters: [],
 		pollIntervalMs: 1_000,
 		log: pino({ level: "silent" }),
 		metrics: createMetrics(),
@@ -258,6 +260,7 @@ describe("revert ban", () => {
 		let simulations = 0;
 		const subject = submitter({
 			getBlock: (async () => ({ baseFeePerGas: 1n })) as never,
+			estimateMaxPriorityFeePerGas: async () => 1n,
 			estimateGas: async () => {
 				simulations++;
 				return 100_000n;
@@ -327,6 +330,7 @@ describe("ban for an on-chain revert", () => {
 	/** Every handleOps is mined without a UserOperationEvent; replaying it reverts with `reason`. */
 	const revertingNode = (reason: string, counts: { simulations: number }) => ({
 		getBlock: (async () => ({ baseFeePerGas: 1n })) as never,
+		estimateMaxPriorityFeePerGas: async () => 1n,
 		estimateGas: async () => {
 			counts.simulations++;
 			return 100_000n;
@@ -371,6 +375,30 @@ describe("ban for an on-chain revert", () => {
 		// the sender itself is not refused
 		await expect(subject.send(op(alice, 1n))).resolves.toMatch(/^0x/);
 		expect(counts.simulations).toBe(2);
+		subject.stop();
+	});
+
+	it("never bans the deployment's own paymaster, whose reverts are only logged", async () => {
+		const counts = { simulations: 0 };
+		const subject = submitter(
+			revertingNode("AA31 paymaster deposit too low", counts),
+			"default",
+			{
+				pollIntervalMs: 20,
+				// configured checksummed, used lower-case: the same paymaster
+				trustedPaymasters: ["0x00000000000000000000000000000000000bEEf1"],
+			},
+		);
+		const alice = "0x000000000000000000000000000000000000a11c" as const;
+		const bob = "0x0000000000000000000000000000000000000b0b" as const;
+		const first = await subject.send(op(alice, 0n, sponsor));
+		await expect
+			.poll(() => subject.get(first)?.status, { timeout: 4_000 })
+			.toBe("failed");
+		// neither the trusted paymaster nor the sender, which the revert did not name, is refused
+		await expect(subject.send(op(bob, 0n, sponsor))).resolves.toMatch(/^0x/);
+		await expect(subject.send(op(alice, 1n, sponsor))).resolves.toMatch(/^0x/);
+		expect(counts.simulations).toBe(3);
 		subject.stop();
 	});
 
@@ -435,6 +463,7 @@ describe("an operation not mined in time", () => {
 		const subject = submitter(
 			{
 				getBlock: (async () => ({ baseFeePerGas: 1n })) as never,
+				estimateMaxPriorityFeePerGas: async () => 1n,
 				estimateGas: async () => 100_000n,
 				estimateFeesPerGas: (async () => market) as never,
 				getTransactionCount: async () => 0,
@@ -488,5 +517,93 @@ describe("an operation not mined in time", () => {
 		expect(cancellation.maxFeePerGas).toBe(market.maxFeePerGas);
 		expect(subject.get(opHash)?.transactions).toHaveLength(1);
 		subject.stop();
+	});
+});
+
+describe("least priority fee", () => {
+	const op = (fees: {
+		maxFeePerGas: bigint;
+		maxPriorityFeePerGas: bigint;
+	}): UserOp => {
+		const unsized: UserOp = {
+			sender: "0xd6120f4D7a2b48735EFFc7eA0731cB18B3a25A98",
+			nonce: 0n,
+			callData: "0xb61d27f6",
+			callGasLimit: 100_000n,
+			verificationGasLimit: 100_000n,
+			preVerificationGas: 0n,
+			signature: `0x${"ab".repeat(65)}`,
+			...fees,
+		};
+		return {
+			...unsized,
+			preVerificationGas: staticPreVerificationGas(unsized, "exact"),
+		};
+	};
+	/** A node whose tip (or legacy gas price) is 1 gwei; the simulation is counted and refused. */
+	const node = (
+		baseFeePerGas: bigint | null,
+		counts: { simulations: number },
+	) => ({
+		getBlock: (async () => ({ baseFeePerGas })) as never,
+		estimateMaxPriorityFeePerGas: async () => 1_000_000_000n,
+		getGasPrice: async () => 1_000_000_000n,
+		estimateGas: async () => {
+			counts.simulations++;
+			throw new Error("simulation reached");
+		},
+	});
+	const outcome = (promise: Promise<unknown>) =>
+		promise.then(
+			() => "",
+			(caught: unknown) => (caught as Error).message,
+		);
+
+	it("refuses a tip below the configured share of the market's, before simulating it", async () => {
+		const counts = { simulations: 0 };
+		const subject = submitter(node(1_000_000_000n, counts));
+		expect(
+			await outcome(
+				subject.send(
+					op({ maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 1n }),
+				),
+			),
+		).toMatch(
+			/maxPriorityFeePerGas must be at least 500000000, 50% of the chain's current priority fee 1000000000/,
+		);
+		expect(counts.simulations).toBe(0);
+		// exactly half the market's tip is enough
+		expect(
+			await outcome(
+				subject.send(
+					op({
+						maxFeePerGas: 3_000_000_000n,
+						maxPriorityFeePerGas: 500_000_000n,
+					}),
+				),
+			),
+		).not.toMatch(/maxPriorityFeePerGas must be at least/);
+		expect(counts.simulations).toBe(1);
+		subject.stop();
+	});
+
+	it("compares a legacy chain's fee with its gas price, and is off at 0%", async () => {
+		const counts = { simulations: 0 };
+		const legacy = submitter(node(null, counts));
+		const cheap = {
+			maxFeePerGas: 400_000_000n,
+			maxPriorityFeePerGas: 400_000_000n,
+		};
+		expect(await outcome(legacy.send(op(cheap)))).toMatch(
+			/at least 500000000, 50% of the chain's current gas price/,
+		);
+		legacy.stop();
+		const off = submitter(node(null, counts), "default", {
+			minPriorityFeePercent: 0,
+		});
+		expect(await outcome(off.send(op(cheap)))).not.toMatch(
+			/maxPriorityFeePerGas must be at least/,
+		);
+		off.stop();
 	});
 });
