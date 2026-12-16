@@ -123,8 +123,12 @@ to L2 gas at the operation's price, plus 25%.
   EntryPoint reimburses that in full only when the two are equal.
 - `maxPriorityFeePerGas` is at least `BUNDLER_MIN_PRIORITY_FEE_PERCENT` of the chain's current tip
   (`eth_maxPriorityFeePerGas`; the gas price on a legacy chain). An operation tipped far below the
-  market would sit unmined until the executor pays to cancel it.
-- No entity of the operation (sender, factory, paymaster) is banned (`-32504`, below).
+  market would sit unmined until the executor pays to cancel it. Where blocks carry a base fee,
+  `maxFeePerGas` must also leave that much tip above the current base fee, since the tip is capped
+  at `maxFeePerGas - baseFee`.
+- No entity of the operation (sender, factory, paymaster) is banned (`-32504`, below). This is
+  checked again once the operation has a lane and again after its simulation, since another
+  operation that shares its factory or paymaster can be banned while it waits.
 - `eth_estimateGas` of `handleOps` from the executor passes against `latest`. That is the real
   EntryPoint and the real state, so a transaction that would revert is never sent. Failures map to
   Alto's codes: `-32500` validation, `-32501` paymaster, `-32503` time range, `-32507` signature,

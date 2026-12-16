@@ -439,6 +439,39 @@ describe("ban for an on-chain revert", () => {
 		}
 	});
 
+	it("refuses an operation whose paymaster was banned while it waited for a lane", async () => {
+		const counts = { simulations: 0 };
+		let mined = false;
+		const subject = submitter(
+			{
+				...revertingNode("AA33 reverted", counts),
+				// the first handleOps stays unmined, holding the only lane, until the second operation waits
+				request: (async ({ method }: { method: string }) =>
+					method === "eth_getTransactionReceipt" && mined
+						? { logs: [], blockNumber: "0x1", from: executors[0].address }
+						: null) as never,
+			},
+			"default",
+			{ pollIntervalMs: 20, executors: [executors[0]] },
+		);
+		const alice = "0x000000000000000000000000000000000000a11c" as const;
+		const bob = "0x0000000000000000000000000000000000000b0b" as const;
+		const first = await subject.send(op(alice, 0n, sponsor));
+		const second = subject.send(op(bob, 0n, sponsor));
+		// bob is past the first ban check and queued for the lane alice holds
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(counts.simulations).toBe(1);
+		mined = true;
+		await expect(second).rejects.toMatchObject({
+			code: ERROR_CODES.banned,
+			message: expect.stringContaining(`paymaster ${sponsor}`),
+		});
+		expect(subject.get(first)?.status).toBe("failed");
+		// not simulated, let alone broadcast
+		expect(counts.simulations).toBe(1);
+		subject.stop();
+	});
+
 	it("bans nobody when the node cannot replay the revert", async () => {
 		const counts = { simulations: 0 };
 		let replays = 0;
@@ -649,6 +682,38 @@ describe("least priority fee", () => {
 				),
 			),
 		).not.toMatch(/maxPriorityFeePerGas must be at least/);
+		expect(counts.simulations).toBe(1);
+		subject.stop();
+	});
+
+	it("refuses a max fee that leaves less than the least tip above the base fee", async () => {
+		const counts = { simulations: 0 };
+		const subject = submitter(node(1_000_000_000n, counts));
+		// a full tip on paper, but only 0.1 gwei of it fits under the max fee
+		expect(
+			await outcome(
+				subject.send(
+					op({
+						maxFeePerGas: 1_100_000_000n,
+						maxPriorityFeePerGas: 1_000_000_000n,
+					}),
+				),
+			),
+		).toMatch(
+			/maxFeePerGas must be at least 1500000000, the current base fee 1000000000 plus the least priority fee 500000000/,
+		);
+		expect(counts.simulations).toBe(0);
+		// the base fee plus exactly the least tip is enough
+		expect(
+			await outcome(
+				subject.send(
+					op({
+						maxFeePerGas: 1_500_000_000n,
+						maxPriorityFeePerGas: 1_000_000_000n,
+					}),
+				),
+			),
+		).toMatch(/simulation reached/);
 		expect(counts.simulations).toBe(1);
 		subject.stop();
 	});

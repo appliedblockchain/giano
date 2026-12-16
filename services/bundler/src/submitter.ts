@@ -388,6 +388,17 @@ export function createSubmitter(options: SubmitterOptions) {
 					`maxPriorityFeePerGas must be at least ${least}, ${options.minPriorityFeePercent}% of the chain's current ${block.baseFeePerGas == null ? "gas price" : "priority fee"} ${market} (current maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
 				);
 			}
+			// The tip a block producer gets is capped by what the max fee leaves above the base fee: a
+			// max fee just over the base fee is a near-zero tip, whatever maxPriorityFeePerGas says.
+			if (
+				block.baseFeePerGas != null &&
+				op.maxFeePerGas - block.baseFeePerGas < least
+			) {
+				throw new RpcError(
+					ERROR_CODES.invalidParams,
+					`maxFeePerGas must be at least ${block.baseFeePerGas + least}, the current base fee ${block.baseFeePerGas} plus the least priority fee ${least} (current maxFeePerGas: ${op.maxFeePerGas})`,
+				);
+			}
 		}
 	};
 
@@ -421,16 +432,16 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 	};
 
-	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
-	const submit = async (entry: Tracked) => {
-		// An entity that already cost an executor a reverted handleOps is not simulated again: the
-		// simulation is what it got past.
-		const { sender, factory, paymaster } = entry.op;
+	/**
+	 * An entity that already cost an executor a reverted handleOps is not simulated again: the
+	 * simulation is what it got past.
+	 */
+	const refuseBanned = (op: UserOp) => {
 		const refused = (
 			[
-				["sender", sender],
-				["factory", factory],
-				["paymaster", paymaster],
+				["sender", op.sender],
+				["factory", op.factory],
+				["paymaster", op.paymaster],
 			] as const
 		).find(([, address]) => address !== undefined && banned(address));
 		if (refused)
@@ -438,10 +449,19 @@ export function createSubmitter(options: SubmitterOptions) {
 				ERROR_CODES.banned,
 				`${refused[0]} ${refused[1]} is banned: an earlier operation that used it passed simulation and reverted on chain`,
 			);
+	};
+
+	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
+	const submit = async (entry: Tracked) => {
+		refuseBanned(entry.op);
 		const executor = await acquire();
 		let handedOff = false;
 		try {
+			// The ban may have come while this operation waited for a lane, or while it was simulated:
+			// operations of other senders that share a factory or paymaster queue up behind its revert.
+			refuseBanned(entry.op);
 			const gasEstimate = await simulate(entry.op, executor.address);
+			refuseBanned(entry.op);
 			const sent = await broadcast(entry, executor, gasEstimate);
 			entry.status = "submitted";
 			entry.updatedAt = Date.now();
