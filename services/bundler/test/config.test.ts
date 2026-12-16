@@ -123,7 +123,29 @@ describe("loadConfig", () => {
 				lookupRpcUrl: undefined,
 				// no sponsorship paymaster configured, and none in the registry for a devnet
 				trustedPaymasters: [],
+				trustedFactories: [],
 			},
+		]);
+	});
+
+	it("trusts the deployment's own factory: wallet-api's, else the registry's", () => {
+		const own = "0x00000000000000000000000000000000000fac70";
+		const config = loadConfig(
+			env([
+				chain({ walletApi: { factory: own } }),
+				chain({ chainId: 84532, name: "Base Sepolia" }),
+				// wallet-api's section is not this service's to refuse
+				chain({
+					chainId: 11155111,
+					name: "Sepolia",
+					walletApi: { factory: "0x12" },
+				}),
+			]),
+		);
+		expect(config.chains.map((entry) => entry.trustedFactories)).toEqual([
+			[getAddress(own)],
+			[gianoAddresses[84532]?.factory],
+			[gianoAddresses[11155111]?.factory].filter(Boolean),
 		]);
 	});
 

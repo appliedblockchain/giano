@@ -187,6 +187,7 @@ export function createChainRegistry(options: {
 			maxReplacements: options.maxReplacements,
 			minPriorityFeePercent: options.minPriorityFeePercent,
 			trustedPaymasters: config.trustedPaymasters ?? [],
+			trustedFactories: config.trustedFactories ?? [],
 			pollIntervalMs: options.pollIntervalMs,
 			log: chainLog,
 			metrics,

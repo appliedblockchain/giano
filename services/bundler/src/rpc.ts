@@ -105,7 +105,7 @@ export function createMethods(context: RpcContext) {
 			const laneStuckAfter = submitter.laneStuckAfterMs;
 			return {
 				gasPriceWei: hex(status.gasPrice),
-				// A lane held longer than this is stuck (the submitter has given up re-pricing).
+				// A lane held longer than this is stuck (the submitter has given up on it).
 				laneStuckAfterSeconds: hex(BigInt(Math.ceil(laneStuckAfter / 1000))),
 				executors: status.executors.map((executor) => ({
 					address: executor.address,

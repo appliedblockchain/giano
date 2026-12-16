@@ -81,7 +81,7 @@ which decides whether a tenant pays.
 
 **Not checked: `factory` / `factoryData`.** A mismatched factory can do nothing an attacker gains
 from. `sender-binding` pins `sender` to the session's wallet; the EntryPoint refuses `initCode` that
-does not deploy exactly `sender` (AA14) or that targets a sender that already has code (AA10), and
+does not deploy exactly `sender` (AA14) and ignores it for a sender that already has code, and
 the Giano wallet address is a CREATE2 address of the Giano factory, so no other factory produces it.
 The bundler simulates validation before it includes an operation, so the refusal costs a simulation
 and no gas, bounded by `verification-gas-cap`; `factoryData`'s size is bounded by

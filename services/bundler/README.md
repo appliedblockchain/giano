@@ -138,9 +138,9 @@ of pocket.
 **Executor lanes.** Each executor key holds at most one transaction in flight, so its nonce never
 has a gap. Several keys (comma-separated) give several parallel lanes, and operations wait for a
 free lane. A transaction unmined after `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` is re-simulated and sent
-again, up to `BUNDLER_MAX_REPLACEMENTS` times. It is re-priced (+15%) only while that stays within
-the operation's own fees, which is all the EntryPoint reimburses; otherwise the same transaction is
-re-sent, which also recovers one the node dropped. After that, or as soon as it stops validating,
+again at the same fees, up to `BUNDLER_MAX_REPLACEMENTS` times, which also recovers one the node
+dropped. It is never re-priced: the operation's own fees are all the EntryPoint reimburses, and a
+node accepts a replacement only at a higher price. After that, or as soon as it stops validating,
 the nonce is cancelled with a zero-value self-transfer priced at the market, and the operation is
 reported dropped. If the original is mined first instead, its receipt is still found.
 
@@ -148,7 +148,12 @@ reported dropped. If the original is mined first instead, its receipt is still f
 gas. The bundler replays it on the state its block left, and bans the entity its FailedOp reason
 names for 24 hours: AA1x the factory, AA3x the paymaster, otherwise the sender. A nonce race (AA25)
 and the bundler's own faults ban nobody, and neither does a paymaster listed as trusted (the chain's
-`sponsorshipPaymaster` and `bundler.trustedPaymasters`). Bans live in the process's memory.
+`sponsorshipPaymaster` and `bundler.trustedPaymasters`) or the deployment's own factory
+(`walletApi.factory`, else the registry's for the chain). EntryPoint v0.9 ignores the `initCode` of
+a sender that already has code, so an account someone else created first reverts nothing. When the
+node cannot run the replay (it has not seen the block, or no longer holds its state), it is tried
+three times and then nobody is banned: a node error says nothing about the operation. Bans live in
+the process's memory.
 
 **Ordering.** The next nonce of an operation still in flight (same sender and key) is accepted and
 held until its predecessor lands. A second operation with the same sender and nonce is refused, as
@@ -211,8 +216,8 @@ hold the keys that fund submission.
 | `GIANO_CHAINS` | — | Required. Every RPC must support `eth_call` state overrides, unless its chain sets `bundler.stateOverride: false`. |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | — | Required. Comma-separated; one lane per key on every chain (nonces are per chain). Fund each key on each chain. |
 | `BUNDLER_PORT` / `BUNDLER_HOST` | `4337` / `0.0.0.0` | |
-| `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` | `30` | |
-| `BUNDLER_MAX_REPLACEMENTS` | `3` | |
+| `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` | `30` | How long a transaction may sit unmined before it is sent again or cancelled. |
+| `BUNDLER_MAX_REPLACEMENTS` | `3` | How many times an unmined transaction is sent again, at the same fees, before its nonce is cancelled. |
 | `BUNDLER_MIN_PRIORITY_FEE_PERCENT` | `50` | The least `maxPriorityFeePerGas` accepted, in percent (0 to 100) of the chain's current tip, or of its gas price on a legacy chain. `0` turns the check off. |
 | `BUNDLER_POLL_INTERVAL_MS` | `1000` | |
 | `BUNDLER_LOG_LEVEL` | `info` | |
@@ -235,7 +240,7 @@ docker build -f services/bundler/Dockerfile -t ghcr.io/appliedblockchain/giano-b
 The integration suite starts its own anvil. It installs the EntryPoint the way the e2e devnet
 does, deploys a SimpleAccount factory and a VerifyingPaymaster, and drives the JSON-RPC surface as
 wallet-api does. It covers deployment by the first operation, sponsorship, rejections,
-idempotency, lookups after a restart, and re-pricing and cancellation with automine off. The e2e
+idempotency, lookups after a restart, and re-sending and cancellation with automine off. The e2e
 suite exercises the real path: GianoSmartWallet, WebAuthn and the production paymaster.
 
 See [v0.9 upgrade and chain support](../../docs/ENTRYPOINT-V09-UPGRADE.md) for compatibility and migration requirements.

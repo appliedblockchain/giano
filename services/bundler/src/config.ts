@@ -5,7 +5,7 @@ import {
 	gianoAddresses,
 	validateChainList,
 } from "@appliedblockchain/giano-contracts";
-import { type Address, getAddress, type Hex, isHex } from "viem";
+import { type Address, getAddress, type Hex, isAddress, isHex } from "viem";
 import {
 	mnemonicToAccount,
 	type PrivateKeyAccount,
@@ -59,6 +59,11 @@ export type ChainConfig = {
 	 * `sponsorshipPaymaster` (or its registry default) and `bundler.trustedPaymasters`. Absent means none.
 	 */
 	trustedPaymasters?: Address[];
+	/**
+	 * The deployment's own account factory, never banned for an on-chain revert: the entry's
+	 * `walletApi.factory`, else the registry's for the chain. Absent means none.
+	 */
+	trustedFactories?: Address[];
 };
 
 export type BundlerConfig = {
@@ -67,9 +72,9 @@ export type BundlerConfig = {
 	executors: PrivateKeyAccount[];
 	port: number;
 	host: string;
-	/** How long a submission may sit unmined before it is re-priced. */
+	/** How long a submission may sit unmined before it is sent again. */
 	resubmitTimeoutMs: number;
-	/** Re-pricings before the nonce is cancelled and the operation given up. */
+	/** Re-sends before the nonce is cancelled and the operation given up. */
 	maxReplacements: number;
 	/**
 	 * The least maxPriorityFeePerGas accepted, in percent of the chain's current tip
@@ -211,6 +216,22 @@ export function loadConfig(
 	};
 }
 
+/**
+ * The factory the deployment's wallets come from. `walletApi` is wallet-api's section, which this
+ * service does not validate, so a value that is not an address is passed over, not refused.
+ */
+function ownFactory(entry: {
+	chainId: number;
+	walletApi?: Record<string, unknown>;
+}): Address | undefined {
+	const configured = entry.walletApi?.factory;
+	const factory =
+		typeof configured === "string" && isAddress(configured)
+			? configured
+			: gianoAddresses[entry.chainId]?.factory;
+	return factory === undefined ? undefined : getAddress(factory);
+}
+
 /** The chains to serve: every GIANO_CHAINS entry whose `bundler.enabled` is not false. */
 function parseChains(raw: string): ChainConfig[] {
 	let json: unknown;
@@ -258,6 +279,9 @@ function parseChains(raw: string): ChainConfig[] {
 						.map((address) => getAddress(address)),
 				),
 			],
+			trustedFactories: [ownFactory(entry)].filter(
+				(address) => address !== undefined,
+			),
 		}));
 	if (chains.length === 0)
 		throw new ConfigError(

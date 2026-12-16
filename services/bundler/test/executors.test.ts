@@ -50,6 +50,7 @@ function submitter(
 		maxReplacements: 3,
 		minPriorityFeePercent: 50,
 		trustedPaymasters: [],
+		trustedFactories: [],
 		pollIntervalMs: 1_000,
 		log: pino({ level: "silent" }),
 		metrics: createMetrics(),
@@ -267,10 +268,12 @@ describe("revert ban", () => {
 			},
 			getTransactionCount: async () => 0,
 			getBalance: async () => 10n ** 18n,
+			// the replay passes: the operation behaves differently on chain, which is the sender's doing
+			call: (async () => ({ data: "0x" })) as never,
 			// every transaction is accepted and mined without a UserOperationEvent: a revert
 			request: (async ({ method }: { method: string }) =>
 				method === "eth_getTransactionReceipt"
-					? { logs: [], blockNumber: "0x1" }
+					? { logs: [], blockNumber: "0x1", from: executors[0].address }
 					: null) as never,
 		});
 		const op = (nonce: bigint): UserOp => ({
@@ -402,6 +405,65 @@ describe("ban for an on-chain revert", () => {
 		subject.stop();
 	});
 
+	it("never bans the deployment's own factory, which every account creation uses", async () => {
+		const factory = "0x00000000000000000000000000000000000fac70" as const;
+		const creating = (sender: `0x${string}`): UserOp => ({
+			...op(sender, 0n),
+			factory,
+			factoryData: "0x",
+		});
+		const alice = "0x000000000000000000000000000000000000a11c" as const;
+		const bob = "0x0000000000000000000000000000000000000b0b" as const;
+		for (const [trustedFactories, refused] of [
+			[[], true],
+			[["0x00000000000000000000000000000000000FAc70"], false],
+		] as const) {
+			const counts = { simulations: 0 };
+			const subject = submitter(
+				revertingNode("AA13 initCode failed or OOG", counts),
+				"default",
+				{ pollIntervalMs: 20, trustedFactories: [...trustedFactories] },
+			);
+			const first = await subject.send(creating(alice));
+			await expect
+				.poll(() => subject.get(first)?.status, { timeout: 4_000 })
+				.toBe("failed");
+			const next = subject.send(creating(bob));
+			if (refused)
+				await expect(next).rejects.toMatchObject({
+					code: ERROR_CODES.banned,
+					message: expect.stringContaining(`factory ${factory}`),
+				});
+			else await expect(next).resolves.toMatch(/^0x/);
+			subject.stop();
+		}
+	});
+
+	it("bans nobody when the node cannot replay the revert", async () => {
+		const counts = { simulations: 0 };
+		let replays = 0;
+		const subject = submitter(
+			{
+				...revertingNode("unused", counts),
+				call: (async () => {
+					replays++;
+					throw new Error("header not found");
+				}) as never,
+			},
+			"default",
+			{ pollIntervalMs: 20 },
+		);
+		const sender = "0x000000000000000000000000000000000000dEaD" as const;
+		const first = await subject.send(op(sender, 0n));
+		await expect
+			.poll(() => subject.get(first)?.status, { timeout: 4_000 })
+			.toBe("failed");
+		// asked more than once before giving up on a verdict
+		expect(replays).toBe(3);
+		await expect(subject.send(op(sender, 1n))).resolves.toMatch(/^0x/);
+		subject.stop();
+	});
+
 	it("blames nobody for a nonce race, where the same operation landed elsewhere first", async () => {
 		const counts = { simulations: 0 };
 		const subject = submitter(
@@ -438,6 +500,10 @@ describe("ban for an on-chain revert", () => {
 		expect(entityAtFault(full, failed("AA25 invalid account nonce"))).toBe(
 			undefined,
 		);
+		// a revert with no FailedOp reason (a replay that passes is `undefined`) stays with the sender
+		expect(
+			entityAtFault(full, { kind: "other", message: "reverted with 0x" }),
+		).toEqual({ entity: "sender", address: sender });
 		expect(entityAtFault(full, failed("AA95 out of gas"))).toBe(undefined);
 		expect(
 			entityAtFault(full, failed("AA93 invalid paymasterAndData")),

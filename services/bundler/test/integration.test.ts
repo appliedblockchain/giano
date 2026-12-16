@@ -387,7 +387,7 @@ describe.skipIf(!anvilAvailable)("bundler against anvil", () => {
 			).toBeNull();
 		});
 
-		it("is cancelled once re-pricing is exhausted, which frees the executor nonce", async () => {
+		it("is cancelled once the re-sends are exhausted, which frees the executor nonce", async () => {
 			const { op, hash } = await prepare(1n, executeCall(recipient, 6n));
 			await rpc(slow.url, "eth_sendUserOperation", [op, devnet.entryPoint]);
 			await until(() => slow.submitter.get(hash)?.status === "failed");
