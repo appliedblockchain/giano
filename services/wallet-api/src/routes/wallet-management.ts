@@ -33,7 +33,12 @@ import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionContext } from "../services/sessions.js";
 import { memberInvitesOf } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
-import { coseToXY } from "./webauthn.js";
+import {
+	coseToXY,
+	lockTenantKey,
+	tenantDepositedKey,
+	tenantRegisteredKey,
+} from "./webauthn.js";
 
 /** A P-256 public key coordinate, as 32 bytes of hex. */
 const hex32Schema = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
@@ -909,9 +914,37 @@ export default async function walletManagementRoutes(
 				);
 			}
 
-			const [credential] = await db.transaction(async (tx) => {
-				// The slot first, guarded: a decline or a second bind that landed since the status
-				// check above wins, and this bind is refused with no credential written.
+			const bound = await db.transaction(async (tx) => {
+				await lockTenantKey(
+					tx,
+					session.tenantId,
+					deposited.publicKeyX,
+					deposited.publicKeyY,
+				);
+				// The slot first, locked and guarded: a decline or a second bind that landed since the
+				// status check above wins, and this bind is refused with no credential written.
+				const live = await tx
+					.select({ id: pendingAdditions.id })
+					.from(pendingAdditions)
+					.where(
+						and(
+							eq(pendingAdditions.id, slot.id),
+							inArray(pendingAdditions.status, ["filled", "expired"]),
+						),
+					)
+					.for("update");
+				if (live.length === 0) refuseDead(await reread(slot));
+				// Then the key, again, under the key lock: a registration of the same key since the
+				// deposit already wrote its row, and binding would write a second one for it.
+				if (
+					await tenantRegisteredKey(
+						tx,
+						session.tenantId,
+						deposited.publicKeyX,
+						deposited.publicKeyY,
+					)
+				)
+					return null;
 				const consumed = await tx
 					.update(pendingAdditions)
 					.set({ status: "consumed", consumedAt: sql`now()` })
@@ -948,6 +981,21 @@ export default async function walletManagementRoutes(
 					})
 					.returning();
 			});
+			if (!bound) {
+				await audit(
+					session,
+					session.walletAddress,
+					"binding-refused",
+					"refused",
+					{ pendingAdditionId: slot.id, reason: "key-already-registered" },
+				);
+				throw new ApiError(
+					409,
+					"credential-already-registered",
+					"the deposited passkey's key is already registered in this tenant, so it cannot be bound a second time",
+				);
+			}
+			const [credential] = bound;
 
 			await audit(session, session.walletAddress, "pending-consumed", "ok", {
 				pendingAdditionId: slot.id,
@@ -1159,65 +1207,61 @@ export default async function walletManagementRoutes(
 			const { x, y } = coseToXY(info.credential.publicKey);
 			// A passkey made in this ceremony has a fresh key pair, and the attestation may be unsigned:
 			// a key the tenant already holds, registered or deposited, under a new credential id is a
-			// claim nothing backs, and saving it would shadow the genuine passkey's row.
-			const keyKnown =
-				(await db.query.credentials.findFirst({
-					columns: { id: true },
-					where: and(
-						eq(credentials.tenantId, tenant.id),
-						sql`lower(${credentials.publicKeyX}) = ${x.toLowerCase()} AND lower(${credentials.publicKeyY}) = ${y.toLowerCase()}`,
-					),
-				})) ??
-				(await db.query.pendingAdditions.findFirst({
-					columns: { id: true },
-					where: and(
-						eq(pendingAdditions.tenantId, tenant.id),
-						isNotNull(pendingAdditions.credentialId),
-						sql`lower(${pendingAdditions.publicKeyX}) = ${x.toLowerCase()} AND lower(${pendingAdditions.publicKeyY}) = ${y.toLowerCase()}`,
-					),
-				}));
-			if (keyKnown) {
-				throw new ApiError(
-					409,
-					"credential-already-registered",
-					"this passkey is already registered — create a new passkey on this device and try again",
+			// claim nothing backs, and saving it would shadow the genuine passkey's row. The check and
+			// the deposit run in one transaction under the key lock that registration and bind take
+			// too, so two fills (or a fill and a registration) of one key cannot both pass.
+			const updated = await db.transaction(async (tx) => {
+				await lockTenantKey(tx, tenant.id, x, y);
+				if (
+					(await tenantRegisteredKey(tx, tenant.id, x, y)) ||
+					(await tenantDepositedKey(tx, tenant.id, x, y))
+				) {
+					throw new ApiError(
+						409,
+						"credential-already-registered",
+						"this passkey is already registered — create a new passkey on this device and try again",
+					);
+				}
+				return (
+					tx
+						.update(pendingAdditions)
+						.set({
+							status: "filled",
+							filledAt: sql`now()`,
+							credentialId: info.credential.id,
+							cosePublicKey: Buffer.from(info.credential.publicKey),
+							publicKeyX: x,
+							publicKeyY: y,
+							transports:
+								info.credential.transports ??
+								response.response.transports ??
+								[],
+							aaguid: info.aaguid,
+							deviceType: info.credentialDeviceType,
+							backedUp: info.credentialBackedUp,
+							// The NEW device's request: what device A shows it as, and the default name.
+							...addedFromColumns(request.headers["user-agent"]),
+							// An invite's admin may be away for days: the deadline restarts when the member's
+							// passkey arrives, so the admin has a full period to approve (member-invites D3).
+							...(slot.kind === "invite"
+								? {
+										expiresAt: new Date(
+											Date.now() +
+												memberInvitesOf(tenant.memberInvites).ttlSeconds * 1000,
+										),
+									}
+								: {}),
+						})
+						// Guarded re-check of status: two concurrent fills of one slot must not both win.
+						.where(
+							and(
+								eq(pendingAdditions.id, slot.id),
+								eq(pendingAdditions.status, "open"),
+							),
+						)
+						.returning({ id: pendingAdditions.id })
 				);
-			}
-			const updated = await db
-				.update(pendingAdditions)
-				.set({
-					status: "filled",
-					filledAt: sql`now()`,
-					credentialId: info.credential.id,
-					cosePublicKey: Buffer.from(info.credential.publicKey),
-					publicKeyX: x,
-					publicKeyY: y,
-					transports:
-						info.credential.transports ?? response.response.transports ?? [],
-					aaguid: info.aaguid,
-					deviceType: info.credentialDeviceType,
-					backedUp: info.credentialBackedUp,
-					// The NEW device's request: what device A shows it as, and the default name.
-					...addedFromColumns(request.headers["user-agent"]),
-					// An invite's admin may be away for days: the deadline restarts when the member's
-					// passkey arrives, so the admin has a full period to approve (member-invites D3).
-					...(slot.kind === "invite"
-						? {
-								expiresAt: new Date(
-									Date.now() +
-										memberInvitesOf(tenant.memberInvites).ttlSeconds * 1000,
-								),
-							}
-						: {}),
-				})
-				// Guarded re-check of status: two concurrent fills of one slot must not both win.
-				.where(
-					and(
-						eq(pendingAdditions.id, slot.id),
-						eq(pendingAdditions.status, "open"),
-					),
-				)
-				.returning({ id: pendingAdditions.id });
+			});
 			if (updated.length === 0) {
 				throw new ApiError(
 					409,

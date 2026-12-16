@@ -832,6 +832,39 @@ describe("registration ceremony", () => {
 		expect((await getOptions("removed-key-new-id")).userExists).toBe(false);
 	});
 
+	it("refuses a key removed on another tenant with the generic verification failure, which says nothing about that tenant", async () => {
+		const auth = createAuthenticator();
+		await register("removed-elsewhere-owner", auth);
+		await removeCredentials("removed-elsewhere-owner");
+		const options = await getOptions(
+			"removed-elsewhere-new-id",
+			"registration",
+			TENANT_B,
+			TENANT_B.adminKey,
+		);
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_B.walletOrigin },
+			payload: {
+				externalUserId: "removed-elsewhere-new-id",
+				response: makeRegistrationResponse(
+					{ ...auth, credentialId: Buffer.alloc(32, 0x2a) },
+					{
+						challenge: options.challenge,
+						origin: TENANT_B.walletOrigin,
+						rpId: TENANT_B.rpId,
+					},
+				),
+			},
+		});
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toMatchObject({
+			error: "verification-failed",
+			message: "registration response could not be verified",
+		});
+	});
+
 	it("requires the tenant's own admin key for options when open_registration is false", async () => {
 		// tenant B runs with closed registration on the shared stack — no second app needed
 		const anonymous = await ctx.app.inject({
