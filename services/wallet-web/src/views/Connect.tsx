@@ -1,14 +1,74 @@
-import type { PendingRequest } from "@appliedblockchain/giano-wallet-kit";
+import type {
+	ConnectOffer,
+	PendingRequest,
+} from "@appliedblockchain/giano-wallet-kit";
+
+type Choice = { label: string; detail: string; testId: string };
+
+/**
+ * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). The primary is
+ * what `approve` does and the alternative what `approveAlternative` does; only the words changed.
+ * - session: continue with the session's passkey, or sign in with another one.
+ * - held-passkey: this device is known to hold a passkey, so signing in comes first.
+ * - default: the device never signed in here, so creating a wallet comes first. A stored user that
+ *   has passkeys but no "passkey on this device" mark gets a sign-in from the browser, as before.
+ */
+const CHOICES: Record<
+	ConnectOffer["primary"],
+	{ explanation: string; primary: Choice; alternative: Choice }
+> = {
+	session: {
+		explanation:
+			"You are signed in on this device. This app only receives your wallet address.",
+		primary: {
+			label: "Continue with this wallet",
+			detail: "Uses the passkey you are signed in with",
+			testId: "connect-primary",
+		},
+		alternative: {
+			label: "Use another passkey",
+			detail: "Pick a passkey of another wallet from your browser’s list",
+			testId: "connect-other-passkey",
+		},
+	},
+	"held-passkey": {
+		explanation:
+			"Sign in with a passkey this device holds — your browser lists them. The passkey never leaves your authenticator, and this app only receives your wallet address.",
+		primary: {
+			label: "Sign in with my passkey",
+			detail: "On this device, in a password manager or on your phone",
+			testId: "connect-primary",
+		},
+		alternative: {
+			label: "Create a new wallet",
+			detail: "Only if you want a second, separate wallet",
+			testId: "connect-new-wallet",
+		},
+	},
+	default: {
+		explanation:
+			"New here? Create a wallet protected by a passkey. Already have one? Sign in with it. The passkey never leaves your authenticator, and this app only receives your wallet address.",
+		primary: {
+			label: "Create a new wallet",
+			detail: "A passkey is saved on this device or in your password manager",
+			testId: "connect-primary",
+		},
+		alternative: {
+			label: "Sign in with my passkey",
+			detail: "A passkey you already have, synced here or on your phone",
+			testId: "connect-existing-passkey",
+		},
+	},
+};
 
 /**
  * The connect consent. With a session it continues with that session's passkey. Without one, it
- * says what "Continue with passkey" does on this device and offers the other choice: a device known
- * to hold a passkey signs in with whichever one the browser offers, and can still create a new
- * wallet; a device that never signed in here creates one, and can still use a passkey it holds (one
- * added from another device, or synced from a password manager).
+ * offers signing in with a passkey and creating a new wallet, the likelier one first, and says
+ * what to expect when the passkey is on a phone.
  */
 export function Connect({ request }: { request: PendingRequest }) {
-	const primary = request.connect?.primary ?? "default";
+	const state = request.connect?.primary ?? "default";
+	const { explanation, primary, alternative } = CHOICES[state];
 	return (
 		<>
 			<div className="origin-banner">
@@ -16,7 +76,8 @@ export function Connect({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card">
-				<h2>Connect your Giano wallet</h2>
+				<h2>Connect your wallet</h2>
+				<p data-testid="connect-explanation">{explanation}</p>
 				{/* The chain the dApp asked for and was granted — named on every consent screen (MC-80). */}
 				<div className="kv">
 					<span className="k">Network</span>
@@ -24,39 +85,44 @@ export function Connect({ request }: { request: PendingRequest }) {
 						{request.chainName}
 					</span>
 				</div>
-				<p data-testid="connect-explanation">
-					{primary === "session"
-						? "Continue with the passkey you are signed in with. If this device also holds a passkey for another wallet, choose “Use another passkey” and pick it from your browser’s list. This app only receives your wallet address."
-						: primary === "held-passkey"
-							? "Sign in with a passkey this device holds — your browser lists them. The passkey never leaves your authenticator, and this app only receives your wallet address."
-							: "Continue with your passkey. If you don't have a wallet on this device yet, one is created for you — the passkey never leaves your authenticator, and this app only receives your wallet address."}
-				</p>
 			</div>
-			<div className="actions">
-				<button type="button" className="danger" onClick={request.reject}>
-					Cancel
+			<div className="choices">
+				<button
+					type="button"
+					className="primary choice"
+					onClick={request.approve}
+					data-testid={primary.testId}
+				>
+					{primary.label}
+					<small>{primary.detail}</small>
 				</button>
 				{request.approveAlternative ? (
 					<button
 						type="button"
+						className="choice"
 						onClick={request.approveAlternative}
-						data-testid={
-							primary === "held-passkey"
-								? "connect-new-wallet"
-								: primary === "session"
-									? "connect-other-passkey"
-									: "connect-existing-passkey"
-						}
+						data-testid={alternative.testId}
 					>
-						{primary === "held-passkey"
-							? "Create a new wallet"
-							: primary === "session"
-								? "Use another passkey"
-								: "Use a passkey I already have"}
+						{alternative.label}
+						<small>{alternative.detail}</small>
 					</button>
 				) : null}
-				<button type="button" className="primary" onClick={request.approve}>
-					Continue with passkey
+			</div>
+			{state === "session" ? null : (
+				<p className="note phone-note" data-testid="connect-phone-note">
+					<b>Passkey on your phone?</b> Choose the phone option in the next
+					window and scan the QR code. A new wallet created from your phone
+					takes two scans: one to create it, one to sign in.
+				</p>
+			)}
+			<div className="actions">
+				<button
+					type="button"
+					className="link-plain"
+					onClick={request.reject}
+					data-testid="connect-cancel"
+				>
+					Cancel
 				</button>
 			</div>
 		</>

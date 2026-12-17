@@ -19,7 +19,7 @@ import { InviteFlow } from "./manage/InviteFlow";
 import { JoinFlow } from "./manage/JoinFlow";
 import { RemoveFlow } from "./manage/RemoveFlow";
 import { BlockedNote, presenceLabel, RepairFlow } from "./manage/RepairFlow";
-import { addedFromLabel, RefusalNotice } from "./manage/shared";
+import { addedFromLabel, RefusalNotice, storageLabel } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
 
 /**
@@ -818,39 +818,6 @@ function OwnerRowView({
 			)}
 		</div>
 	);
-}
-
-/** Transports that mean a separate, roaming authenticator, such as a USB or NFC security key. */
-const ROAMING_TRANSPORTS = new Set(["usb", "nfc", "ble"]);
-
-/**
- * Where a passkey is stored, in a few words (PS-1): "Apple Passwords · synced", "Security key · this
- * device only", "This device only". The provider when its authenticator named one, a security key when
- * it is a roaming single-device key, and whether it is synced. Null for a row with no registry entry.
- * Display only: never an input to any decision.
- */
-function storageLabel(row: OwnerRow): string | null {
-	if (!row.storage) return null;
-	const { provider, synced, deviceType } = row.storage;
-	if (provider === null && synced === null && deviceType === null) {
-		return "Where it is stored was not recorded";
-	}
-	const securityKey =
-		provider === null &&
-		deviceType === "singleDevice" &&
-		!!row.transports?.some((transport) => ROAMING_TRANSPORTS.has(transport));
-	const where = provider ?? (securityKey ? "Security key" : null);
-	const sync = synced
-		? "synced"
-		: deviceType === "singleDevice"
-			? "this device only"
-			: deviceType === "multiDevice"
-				? "not synced"
-				: null;
-	const label = [where, sync]
-		.filter((part): part is string => part !== null)
-		.join(" · ");
-	return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 /** One network's line in the wallet card: whether the wallet exists there, and its owners. */
