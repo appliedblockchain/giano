@@ -8,6 +8,7 @@ import {
 import { ORIGINS } from "../../origins.mjs";
 import {
 	addVirtualAuthenticator,
+	connectButton,
 	openActionPopup,
 	openWalletPopup,
 	seedCredentials,
@@ -127,7 +128,7 @@ async function connect(
 	const popup = await openWalletPopup(page, "[data-testid=connect]");
 	const { cdp } = await addVirtualAuthenticator(popup);
 	const credentials = trackResidentCredentials(cdp);
-	const approve = popup.getByRole("button", { name: tenant.ui.connect });
+	const approve = connectButton(popup, tenant);
 	await expect(approve).toBeVisible();
 	await expect(popup.getByTestId(GUIDANCE)).toHaveCount(expectGuidance ? 1 : 0);
 	// The guidance is text, not a control: the approve button stays reachable and operable from the keyboard.

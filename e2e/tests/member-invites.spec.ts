@@ -8,6 +8,7 @@ import {
 import { CHAINS, ORIGINS } from "../origins.mjs";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -238,7 +239,7 @@ test.describe("member invites (PS-3)", () => {
 		const connect = await openWalletPopup(dapp, "#connect");
 		const { cdp, authenticatorId } = await addVirtualAuthenticator(connect);
 		await seedCredentials(cdp, authenticatorId, m.credentials);
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		await expectOutContains(dapp, `accounts: ["${admin.address}"`);
 		const send = await openActionPopup(dapp, "#send", m.credentials);
 		await send.getByRole("button", { name: tenant.ui.approveTx }).click();

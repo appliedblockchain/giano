@@ -9,6 +9,7 @@ import {
 } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -303,7 +304,7 @@ test.describe("one wallet, two devices", () => {
 		const connect = await openWalletPopup(dapp, "#connect");
 		const { cdp, authenticatorId } = await addVirtualAuthenticator(connect);
 		await seedCredentials(cdp, authenticatorId, b.credentials);
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		// Wait for the connect to end either way, so a failure reports its reason at once.
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
@@ -562,7 +563,7 @@ test.describe("one wallet, two devices", () => {
 		const { cdp, authenticatorId } = await addVirtualAuthenticator(connect);
 		await seedCredentials(cdp, authenticatorId, b.credentials);
 		const created = trackResidentCredentials(cdp);
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
 			timeout: 90_000,
@@ -677,7 +678,7 @@ test.describe("one wallet, two devices", () => {
 		const auth = await addVirtualAuthenticator(connect);
 		await seedCredentials(auth.cdp, auth.authenticatorId, joined);
 		await expect(connect.getByTestId("connect-new-wallet")).toBeVisible();
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
 			timeout: 90_000,

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -33,7 +34,7 @@ test("connect through the BYO UI: distinct branding, pinned dApp origin, working
 		new URL(page.url()).origin,
 	);
 
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expectOutContains(page, 'accounts: ["0x');
 });
 
