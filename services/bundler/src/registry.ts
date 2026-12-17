@@ -78,6 +78,7 @@ export function createChainRegistry(options: {
 	executors: PrivateKeyAccount[];
 	resubmitTimeoutMs: number;
 	maxReplacements: number;
+	minPriorityFeePercent: number;
 	pollIntervalMs: number;
 	/** Delay between connection attempts for a chain that is not ready. */
 	retryMs?: number;
@@ -184,6 +185,9 @@ export function createChainRegistry(options: {
 			executors,
 			resubmitTimeoutMs: options.resubmitTimeoutMs,
 			maxReplacements: options.maxReplacements,
+			minPriorityFeePercent: options.minPriorityFeePercent,
+			trustedPaymasters: config.trustedPaymasters ?? [],
+			trustedFactories: config.trustedFactories ?? [],
 			pollIntervalMs: options.pollIntervalMs,
 			log: chainLog,
 			metrics,

@@ -5,7 +5,7 @@ import {
 	gianoAddresses,
 	validateChainList,
 } from "@appliedblockchain/giano-contracts";
-import { type Address, getAddress, type Hex, isHex } from "viem";
+import { type Address, getAddress, type Hex, isAddress, isHex } from "viem";
 import {
 	mnemonicToAccount,
 	type PrivateKeyAccount,
@@ -54,6 +54,16 @@ export type ChainConfig = {
 	maxBlockRange: bigint;
 	/** False when the RPC refuses eth_call state overrides: estimation returns fixed limits. Absent means true. */
 	stateOverride?: boolean;
+	/**
+	 * The deployment's own paymasters, never banned for an on-chain revert: the entry's
+	 * `sponsorshipPaymaster` (or its registry default) and `bundler.trustedPaymasters`. Absent means none.
+	 */
+	trustedPaymasters?: Address[];
+	/**
+	 * The deployment's own account factory, never banned for an on-chain revert: the entry's
+	 * `walletApi.factory`, else the registry's for the chain. Absent means none.
+	 */
+	trustedFactories?: Address[];
 };
 
 export type BundlerConfig = {
@@ -62,10 +72,16 @@ export type BundlerConfig = {
 	executors: PrivateKeyAccount[];
 	port: number;
 	host: string;
-	/** How long a submission may sit unmined before it is re-priced. */
+	/** How long a submission may sit unmined before it is sent again. */
 	resubmitTimeoutMs: number;
-	/** Re-pricings before the nonce is cancelled and the operation given up. */
+	/** Re-sends before the nonce is cancelled and the operation given up. */
 	maxReplacements: number;
+	/**
+	 * The least maxPriorityFeePerGas accepted, in percent of the chain's current tip
+	 * (`eth_maxPriorityFeePerGas`; the gas price on a legacy chain). Below it, the operation would
+	 * likely sit unmined until the executor pays to cancel it.
+	 */
+	minPriorityFeePercent: number;
 	pollIntervalMs: number;
 	logLevel: string;
 	warnings: string[];
@@ -113,6 +129,15 @@ const schema = z.object({
 		"BUNDLER_RESUBMIT_TIMEOUT_SECONDS",
 	).default(30),
 	BUNDLER_MAX_REPLACEMENTS: z.coerce.number().int().min(0).default(3),
+	BUNDLER_MIN_PRIORITY_FEE_PERCENT: z.coerce
+		.number({ error: "BUNDLER_MIN_PRIORITY_FEE_PERCENT must be a number" })
+		.int("BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100")
+		.min(0, "BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100")
+		.max(
+			100,
+			"BUNDLER_MIN_PRIORITY_FEE_PERCENT must be an integer from 0 to 100",
+		)
+		.default(50),
 	BUNDLER_POLL_INTERVAL_MS: positiveInt("BUNDLER_POLL_INTERVAL_MS").default(
 		1000,
 	),
@@ -184,10 +209,27 @@ export function loadConfig(
 		host: values.BUNDLER_HOST,
 		resubmitTimeoutMs: values.BUNDLER_RESUBMIT_TIMEOUT_SECONDS * 1000,
 		maxReplacements: values.BUNDLER_MAX_REPLACEMENTS,
+		minPriorityFeePercent: values.BUNDLER_MIN_PRIORITY_FEE_PERCENT,
 		pollIntervalMs: values.BUNDLER_POLL_INTERVAL_MS,
 		logLevel: values.BUNDLER_LOG_LEVEL,
 		warnings,
 	};
+}
+
+/**
+ * The factory the deployment's wallets come from. `walletApi` is wallet-api's section, which this
+ * service does not validate, so a value that is not an address is passed over, not refused.
+ */
+function ownFactory(entry: {
+	chainId: number;
+	walletApi?: Record<string, unknown>;
+}): Address | undefined {
+	const configured = entry.walletApi?.factory;
+	const factory =
+		typeof configured === "string" && isAddress(configured)
+			? configured
+			: gianoAddresses[entry.chainId]?.factory;
+	return factory === undefined ? undefined : getAddress(factory);
 }
 
 /** The chains to serve: every GIANO_CHAINS entry whose `bundler.enabled` is not false. */
@@ -226,6 +268,20 @@ function parseChains(raw: string): ChainConfig[] {
 			chainType: entry.bundler.chainType,
 			maxBlockRange: BigInt(entry.bundler.maxBlockRange),
 			stateOverride: entry.bundler.stateOverride,
+			trustedPaymasters: [
+				...new Set(
+					[
+						entry.sponsorshipPaymaster ??
+							gianoAddresses[entry.chainId]?.sponsorshipPaymaster,
+						...entry.bundler.trustedPaymasters,
+					]
+						.filter((address) => address !== undefined)
+						.map((address) => getAddress(address)),
+				),
+			],
+			trustedFactories: [ownFactory(entry)].filter(
+				(address) => address !== undefined,
+			),
 		}));
 	if (chains.length === 0)
 		throw new ConfigError(

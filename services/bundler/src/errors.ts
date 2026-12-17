@@ -23,6 +23,8 @@ export const ERROR_CODES = {
 	paymasterRejected: -32501,
 	/** Valid only outside the current time window. */
 	outOfTimeRange: -32503,
+	/** Refused for an entity's reputation: a sender, factory or paymaster blamed for an on-chain revert. */
+	banned: -32504,
 	invalidSignature: -32507,
 	/** The operation's execution reverted during estimation. */
 	executionReverted: -32521,
