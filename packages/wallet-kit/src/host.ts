@@ -2,6 +2,7 @@ import {
 	type ConnectChoice,
 	checkSendCallsRequest,
 	createWalletManagementApi,
+	MAX_BATCH_CALLS,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
@@ -28,7 +29,11 @@ import {
 	toRpcError,
 } from "./requests";
 import type { WalletRuntime, WalletRuntimes } from "./runtimes";
-import { checkSelfCall, OPERATION_METHODS } from "./self-calls";
+import {
+	checkSelfCall,
+	OPERATION_METHODS,
+	userOperationCalls,
+} from "./self-calls";
 
 const CONSENT_METHODS = new Set([
 	"eth_sendTransaction",
@@ -394,10 +399,16 @@ export function createHostRequestHandler({
 			method === "wallet_sendCalls" ? checkBatch(runtime, params) : undefined;
 		const checked = assertNoSelfCall(runtime, method, params);
 		if (checked) pinSender(method, params, checked);
-		// What a 'transaction' consent shows: one call for eth_sendTransaction, every call of a batch.
+		// What a consent shows: one call for eth_sendTransaction, every call of a batch, and the
+		// calls a user operation to sign makes, decoded from its callData. The signature goes back
+		// to the application, which can submit it, so the user must see those calls, not raw JSON.
 		const calls: readonly RequestCall[] | undefined =
 			batch ??
-			(method === "eth_sendTransaction" ? transactionCalls(params) : undefined);
+			(method === "eth_sendTransaction"
+				? transactionCalls(params)
+				: method === "eth_signUserOperation"
+					? signedOperationCalls(params)
+					: undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const connect =
 			method === "eth_requestAccounts" ? connectOfferFor(runtime) : undefined;
@@ -645,6 +656,23 @@ function transactionCalls(params: unknown): RequestCall[] {
 					: "0x",
 		},
 	];
+}
+
+/**
+ * The calls of a user operation to sign, for its consent screen. Refused (-32602) before consent
+ * when it makes more calls than a wallet_sendCalls batch may: the screen describes and shows
+ * every call, so an unbounded batch would cost a metadata read and a card per call before the
+ * user could even reject it.
+ */
+function signedOperationCalls(params: unknown): RequestCall[] {
+	const calls = userOperationCalls(params);
+	if (calls.length > MAX_BATCH_CALLS) {
+		throw new TransportRpcError(
+			RPC_ERRORS.INVALID_PARAMS,
+			`eth_signUserOperation: a user operation takes at most ${MAX_BATCH_CALLS} calls, got ${calls.length}`,
+		);
+	}
+	return calls;
 }
 
 /**

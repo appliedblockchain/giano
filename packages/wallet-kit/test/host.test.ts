@@ -1,5 +1,8 @@
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
-import { GianoAccountOwnerError } from "@appliedblockchain/giano-wallet-core";
+import {
+	GianoAccountOwnerError,
+	MAX_BATCH_CALLS,
+} from "@appliedblockchain/giano-wallet-core";
 import {
 	isNotConnectedError,
 	NOT_AN_OWNER_REASON,
@@ -640,6 +643,63 @@ describe("the host request handler (WK-08…WK-12)", () => {
 				(entry) => entry.method === "eth_signUserOperation",
 			);
 			expect(forwarded?.params).toEqual([{ ...operation, sender: ACCOUNT }]);
+		});
+
+		it("shows the calls a user operation to sign makes, decoded from its callData", async () => {
+			const OTHER: Address = "0x4444444444444444444444444444444444444444";
+			const { handler, requests, calls, context } = harness();
+			const callData = encodeFunctionData({
+				abi: gianoSmartWalletAbi,
+				functionName: "executeBatch",
+				args: [
+					[
+						{ target: DAPP_CONTRACT, value: 0n, data: "0x1234" },
+						{ target: OTHER, value: 5n, data: "0x" },
+					],
+				],
+			});
+			const call = handler(
+				"eth_signUserOperation",
+				[{ sender: ACCOUNT, callData }],
+				context,
+			);
+			await vi.waitFor(() => expect(requests.current).not.toBeNull());
+			expect(requests.current).toMatchObject({ kind: "sign" });
+			expect(requests.current?.calls).toEqual([
+				{ to: DAPP_CONTRACT, value: "0x0", data: "0x1234" },
+				{ to: OTHER, value: "0x5", data: "0x" },
+			]);
+			pendingOf(requests).reject();
+			await expect(call).rejects.toMatchObject({
+				code: RPC_ERRORS.USER_REJECTED,
+			});
+			expect(calls.map((entry) => entry.method)).not.toContain(
+				"eth_signUserOperation",
+			);
+		});
+
+		it("refuses a user operation to sign with more calls than a batch takes, before consent", async () => {
+			const { handler, requests, calls, context } = harness();
+			const callData = executeBatch(
+				Array.from({ length: MAX_BATCH_CALLS + 1 }, () => ({
+					target: DAPP_CONTRACT,
+					data: "0x" as Hex,
+				})),
+			);
+			await expect(
+				handler(
+					"eth_signUserOperation",
+					[{ sender: ACCOUNT, callData }],
+					context,
+				),
+			).rejects.toMatchObject({
+				code: RPC_ERRORS.INVALID_PARAMS,
+				message: expect.stringContaining(`at most ${MAX_BATCH_CALLS} calls`),
+			});
+			expect(requests.current).toBeNull();
+			expect(calls.map((entry) => entry.method)).not.toContain(
+				"eth_signUserOperation",
+			);
 		});
 
 		it.each([

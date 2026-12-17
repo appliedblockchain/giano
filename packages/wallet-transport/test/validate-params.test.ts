@@ -12,6 +12,7 @@ describe("invalidParamsReason (QA-1 bugs 1 and 2)", () => {
 		["signed_eth_call", [{ to: TO }]],
 		["signed_eth_call", [{ data: "0x12" }]],
 		["signed_eth_call", [{ to: TO, data: "0x" }]],
+		["personal_sign", [["pay‮you"], TO]],
 	])("refuses %s %j", (method, params) => {
 		expect(invalidParamsReason(method, params)).toEqual(expect.any(String));
 	});

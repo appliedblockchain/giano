@@ -1,5 +1,6 @@
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
 import { decodeFunctionData, type Hex } from "viem";
+import type { RequestCall } from "./requests";
 
 /**
  * The transport methods through which a dApp gets an operation of the user's account built,
@@ -138,6 +139,33 @@ function decodeAccountCallData(callData: unknown): OperationCall[] {
 			to: call.target,
 			carriesCalldata: hasData(call.data),
 		}));
+	}
+	throw new Unreadable();
+}
+
+/**
+ * The calls a user operation's callData makes, for the consent screen: the target of its execute,
+ * or every call of its executeBatch, each with its value and data. checkSelfCall has already read
+ * the callData; "0x" (a deploy-only user operation) makes no calls.
+ */
+export function userOperationCalls(params: unknown): RequestCall[] {
+	const [operation] = params as [Record<string, unknown>];
+	const { callData } = operation;
+	if (typeof callData !== "string") throw new Unreadable();
+	if (callData === "0x") return [];
+	const decoded = decodeWalletCall(callData as Hex);
+	if (decoded.functionName === "execute") {
+		const [to, value, data] = decoded.args;
+		return [{ to, value: `0x${value.toString(16)}`, data }];
+	}
+	if (decoded.functionName === "executeBatch") {
+		return decoded.args[0].map(
+			(call): RequestCall => ({
+				to: call.target,
+				value: `0x${call.value.toString(16)}`,
+				data: call.data,
+			}),
+		);
 	}
 	throw new Unreadable();
 }

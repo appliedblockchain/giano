@@ -4,7 +4,9 @@ import {
 	describeTransaction,
 	type UnknownTransaction,
 } from "../src/index";
+import { functionSelector } from "../src/signature";
 import {
+	addressWord,
 	approveData,
 	CHAIN,
 	type ContractContext,
@@ -18,6 +20,7 @@ import {
 	transferData,
 	transferFromData,
 	USDC,
+	uintWord,
 	usdcMapping,
 } from "./fixtures";
 
@@ -188,6 +191,49 @@ describe("caller-supplied mappings", () => {
 		});
 	});
 
+	it("adds the value field when the mapping's @.value field does not render it as an amount", async () => {
+		const payable = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "deposit",
+							stateMutability: "payable",
+							inputs: [],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"deposit()": {
+						intent: "Deposit",
+						fields: [{ path: "@.value", label: "Fee", format: "raw" }],
+					},
+				},
+			},
+		});
+		const r = described(
+			await describeTransaction(
+				{
+					chainId: CHAIN,
+					to: USDC,
+					data: SEL.deposit,
+					value: 2_000_000_000_000_000_000n,
+				},
+				{ mappings: [payable] },
+			),
+		);
+		expect(r.fields.at(-1)).toEqual({
+			label: "Value",
+			value: "2 ETH",
+			kind: "amount",
+		});
+	});
+
 	it("prefers the caller mapping over a built-in for the same selector", async () => {
 		const r = described(
 			await describeTransaction(
@@ -284,6 +330,133 @@ describe("built-in generic mappings", () => {
         "Set 0x3333…3333 as operator for all your collectibles: true",
       ]
     `);
+	});
+
+	it("refuses a setApprovalForAll whose bool is not canonically encoded", async () => {
+		// 0x…0100: the engine reads the last byte (false); a lax contract reads non-zero (true)
+		const data = `${SEL.setApprovalForAll}${addressWord(SPENDER)}${uintWord(0x100n)}`;
+		const r = unknown(
+			await describeTransaction({ chainId: CHAIN, to: OTHER, data }),
+		);
+		expect(r.reason).toBe("decode-failed");
+		expect(r.selector).toBe(SEL.setApprovalForAll);
+	});
+
+	describe("nested dynamic arrays", () => {
+		const batchMapping = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "batch",
+							stateMutability: "nonpayable",
+							inputs: [{ name: "lists", type: "uint256[][]" }],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"batch(uint256[][] lists)": {
+						intent: "Batch",
+						fields: [],
+					},
+				},
+			},
+		});
+		const batch = functionSelector("batch(uint256[][])");
+
+		it("describes a canonically encoded nested array", async () => {
+			// batch([[1, 2], [3]])
+			const data = [
+				batch,
+				uintWord(0x20n), // lists
+				uintWord(2n), // two inner arrays
+				uintWord(0x40n), // [1, 2], relative to the elements
+				uintWord(0xa0n), // [3]
+				uintWord(2n),
+				uintWord(1n),
+				uintWord(2n),
+				uintWord(1n),
+				uintWord(3n),
+			].join("");
+			const r = await describeTransaction(
+				{ chainId: CHAIN, to: USDC, data },
+				{ mappings: [batchMapping], builtins: false },
+			);
+			expect(r.kind).toBe("described");
+		});
+
+		it("refuses offsets that all point at one inner array instead of walking it again for each", async () => {
+			const outer = 300;
+			const inner = 300;
+			const data = [
+				batch,
+				uintWord(0x20n),
+				uintWord(BigInt(outer)),
+				...Array<string>(outer).fill(uintWord(BigInt(outer * 32))),
+				uintWord(BigInt(inner)),
+				...Array<string>(inner).fill(uintWord(0n)),
+			].join("");
+			const r = unknown(
+				await describeTransaction(
+					{ chainId: CHAIN, to: USDC, data },
+					{ mappings: [batchMapping], builtins: false },
+				),
+			);
+			expect(r.reason).toBe("decode-failed");
+			expect(r.warnings.map((w) => w.message)).toEqual([
+				expect.stringMatching(/offsets point at the same data/),
+			]);
+		});
+	});
+
+	it("charges offsets past the calldata, so an aliased middle array cannot make them free", async () => {
+		const deepMapping = usdcMapping({
+			context: {
+				contract: {
+					deployments: [{ chainId: CHAIN, address: USDC }],
+					abi: [
+						{
+							type: "function",
+							name: "deep",
+							stateMutability: "nonpayable",
+							inputs: [{ name: "lists", type: "uint256[][][]" }],
+							outputs: [],
+						},
+					],
+				} as ContractContext,
+			},
+			display: {
+				formats: {
+					"deep(uint256[][][] lists)": { intent: "Deep", fields: [] },
+				},
+			},
+		});
+		const outer = 300;
+		const middle = 300;
+		// every outer element points at one middle array whose elements all point past the end
+		const data = [
+			functionSelector("deep(uint256[][][])"),
+			uintWord(0x20n),
+			uintWord(BigInt(outer)),
+			...Array<string>(outer).fill(uintWord(BigInt(outer * 32))),
+			uintWord(BigInt(middle)),
+			...Array<string>(middle).fill(uintWord(1n << 64n)),
+		].join("");
+		const r = unknown(
+			await describeTransaction(
+				{ chainId: CHAIN, to: USDC, data },
+				{ mappings: [deepMapping], builtins: false },
+			),
+		);
+		expect(r.reason).toBe("decode-failed");
+		expect(r.warnings.map((w) => w.message)).toEqual([
+			expect.stringMatching(/offsets point at the same data/),
+		]);
 	});
 
 	it("shows an ERC-721 approve unscaled when the contract has no decimals", async () => {

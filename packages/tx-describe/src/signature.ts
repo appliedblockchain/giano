@@ -59,7 +59,7 @@ function canonicalParam(param: string): string {
 	return type === "uint" ? "uint256" : type === "int" ? "int256" : type;
 }
 
-function splitTopLevel(input: string): string[] {
+export function splitTopLevel(input: string): string[] {
 	if (input.trim() === "") return [];
 	const out: string[] = [];
 	let depth = 0;

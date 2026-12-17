@@ -5,6 +5,7 @@ import {
 	expectOutContains,
 	openActionPopup,
 	openWalletPopup,
+	seedCredentials,
 	TENANTS,
 } from "./helpers";
 
@@ -90,6 +91,50 @@ test("personal_sign and typed data through consent", async ({ page }) => {
 	);
 	await typedPopup.getByRole("button", { name: tenant.ui.sign }).click();
 	await expectOutContains(page, "typedSignature: len=");
+});
+
+test("typed data sent as an object with BigInts is shown in full, never '[object Object]'", async ({
+	page,
+}) => {
+	const { credentials } = await connectWallet(page, tenant);
+
+	// A dApp may send typedData as a structured-cloned object rather than a JSON string; a BigInt
+	// in it must not knock the consent screen back to "[object Object]" with Sign still live.
+	const [popup] = await Promise.all([
+		page.waitForEvent("popup"),
+		page.evaluate(() => {
+			void window.giano.provider
+				.request({ method: "eth_accounts" })
+				.then((accounts) =>
+					window.giano.provider.request({
+						method: "eth_signTypedData_v4",
+						params: [
+							(accounts as string[])[0],
+							{
+								domain: { name: "E2E", version: "1", chainId: 1n },
+								types: { Permit: [{ name: "value", type: "uint256" }] },
+								primaryType: "Permit",
+								message: { value: 123456789012345678901234567890n },
+							},
+						],
+					}),
+				)
+				.catch(() => {});
+		}),
+	]);
+	await popup.waitForLoadState("domcontentloaded");
+	const { cdp, authenticatorId } = await addVirtualAuthenticator(popup);
+	await seedCredentials(cdp, authenticatorId, credentials);
+
+	const payload = popup.getByTestId("sign-payload");
+	await expect(payload).toContainText('"123456789012345678901234567890"');
+	await expect(payload).not.toContainText("[object Object]");
+	// The domain's BigInt chain (1) differs from the session's, so the mismatch is still shown.
+	await expect(popup.getByTestId("chain-mismatch-warning")).toBeVisible();
+	await expect(
+		popup.getByRole("button", { name: tenant.ui.sign }),
+	).toBeEnabled();
+	await popup.getByRole("button", { name: tenant.ui.rejectTx }).click();
 });
 
 test("hostile-origin message injection is ignored by the popup", async ({

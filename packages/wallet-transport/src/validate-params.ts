@@ -17,6 +17,14 @@ export function invalidParamsReason(
 	method: string,
 	params: unknown,
 ): string | null {
+	if (method === "personal_sign" || method === "eth_sign") {
+		const message = Array.isArray(params)
+			? params[method === "personal_sign" ? 0 : 1]
+			: undefined;
+		return typeof message === "string"
+			? null
+			: `${method}: the message must be a string`;
+	}
 	if (method !== "eth_sendTransaction" && method !== "signed_eth_call") {
 		return null;
 	}

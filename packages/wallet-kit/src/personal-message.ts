@@ -10,7 +10,8 @@ export type PersonalMessageDisplay = {
 };
 
 /** Invisible or reordering characters (Unicode category C and default-ignorables), except tab and line breaks. */
-const HIDDEN_CHARACTER = /(?![\t\n\r])[\p{C}\p{Default_Ignorable_Code_Point}]/u;
+export const HIDDEN_CHARACTER: RegExp =
+	/(?![\t\n\r])[\p{C}\p{Default_Ignorable_Code_Point}]/u;
 
 /**
  * The bytes a personal_sign / eth_sign request signs, ready to show. Text only when the bytes

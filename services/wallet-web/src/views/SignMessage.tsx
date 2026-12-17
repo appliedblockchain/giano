@@ -1,14 +1,36 @@
 import {
 	describePersonalMessage,
+	describeTypedData,
 	type PendingRequest,
+	type RequestCall,
+	type TransactionDescription,
 } from "@appliedblockchain/giano-wallet-kit";
+import { useEffect, useState } from "react";
+import {
+	Described,
+	type NativeCurrency,
+	UnknownFacts,
+	undescribed,
+	unknownCopy,
+} from "./ReviewTransaction";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
+
+function toChainId(value: unknown): number | undefined {
+	if (typeof value === "number") return value;
+	if (typeof value === "bigint") return Number(value);
+	if (typeof value === "string" && /^(0x[0-9a-fA-F]+|[0-9]+)$/.test(value))
+		return Number(value);
+	return undefined;
+}
 
 function renderPayload(request: PendingRequest): {
 	title: string;
 	body: string;
 	domainChainId?: number;
 	rawHexWarning?: boolean;
+	hiddenCharacterWarning?: boolean;
+	permitWarning?: boolean;
+	unrenderable?: boolean;
 } {
 	const params = (request.params as unknown[]) ?? [];
 	if (
@@ -32,17 +54,22 @@ function renderPayload(request: PendingRequest): {
 		try {
 			const parsed =
 				typeof typedData === "string" ? JSON.parse(typedData) : typedData;
-			const domainChainId =
-				typeof parsed?.domain?.chainId === "number"
-					? parsed.domain.chainId
-					: undefined;
+			const domainChainId = toChainId(parsed?.domain?.chainId);
+			// Only what the signature covers is shown; keys outside `types` are dropped.
+			const { body, hiddenCharacters, permitLike } = describeTypedData(parsed);
 			return {
 				title: "Sign typed data",
-				body: JSON.stringify(parsed, null, 2),
+				body,
 				domainChainId,
+				hiddenCharacterWarning: hiddenCharacters,
+				permitWarning: permitLike,
 			};
 		} catch {
-			return { title: "Sign typed data", body: String(typedData) };
+			return {
+				title: "Sign typed data",
+				body: "This typed data is malformed and cannot be shown.",
+				unrenderable: true,
+			};
 		}
 	}
 	// personal_sign: [message, address]; eth_sign: [address, message]
@@ -53,7 +80,111 @@ function renderPayload(request: PendingRequest): {
 	return { title: "Sign message", body, rawHexWarning: rawHex };
 }
 
+/**
+ * The calls a user operation makes, as the host decoded them from its callData, each described
+ * as the transaction screen describes it (an unlimited approve reads as one), with the raw
+ * request when the wallet cannot explain a call. The signature goes back to the application,
+ * which can submit it, so the user sees what the wallet would do before the passkey prompt,
+ * not only the raw operation. `descriptions` is null until every call has been described.
+ */
+function UserOperationCalls({
+	request,
+	calls,
+	descriptions,
+}: {
+	request: PendingRequest;
+	calls: readonly RequestCall[];
+	descriptions: readonly TransactionDescription[] | null;
+}) {
+	const currency: NativeCurrency = request.runtime.nativeCurrency ?? {
+		symbol: "ETH",
+		decimals: 18,
+	};
+	return (
+		<div data-testid="userop-calls">
+			<div className="error" data-testid="userop-warning">
+				Signing this user operation authorises your wallet to make{" "}
+				{calls.length === 1 ? "the call" : `the ${calls.length} calls`} below.
+				The application receives the signature and can submit it. Only sign if
+				you expected exactly these calls.
+			</div>
+			{calls.length === 0 ? <p>This user operation makes no calls.</p> : null}
+			{calls.length > 0 && descriptions === null ? (
+				<div className="status" data-testid="tx-describing">
+					<span className="spinner" /> Preparing the summary of these calls…
+				</div>
+			) : null}
+			{(descriptions ?? []).map((description, index) => (
+				<div
+					// biome-ignore lint/suspicious/noArrayIndexKey: the calls of one operation are never reordered, and two calls can be identical
+					key={index}
+					data-testid="userop-call"
+					data-kind={description.kind}
+				>
+					<h3>Call {index + 1}</h3>
+					{description.kind === "described" ? (
+						<Described description={description} />
+					) : (
+						<div data-testid="tx-unknown" data-reason={description.reason}>
+							<p>{unknownCopy(description.reason)}</p>
+							<UnknownFacts
+								description={description}
+								nativeCurrency={currency}
+							/>
+						</div>
+					)}
+				</div>
+			))}
+		</div>
+	);
+}
+
+/**
+ * The descriptions of a user operation's calls, from the runtime's describer, as the transaction
+ * screen gets them. Null while they are pending, and for any other request.
+ */
+function useCallDescriptions(
+	request: PendingRequest,
+): TransactionDescription[] | null {
+	// a blocked self-call is never shown, so there is nothing to describe
+	const calls =
+		request.method === "eth_signUserOperation" && !isSelfCallBlocked(request)
+			? request.calls
+			: undefined;
+	const [descriptions, setDescriptions] = useState<
+		TransactionDescription[] | null
+	>(null);
+	useEffect(() => {
+		let cancelled = false;
+		setDescriptions(null);
+		if (!calls || calls.length === 0) return;
+		// The runtime never rejects here, but the screen must not wait forever if it did.
+		void request.runtime
+			.describeCalls(calls)
+			.catch((error: unknown) => calls.map((call) => undescribed(call, error)))
+			.then((results) => {
+				if (cancelled) return;
+				setDescriptions(results);
+				results.forEach((result, index) => {
+					if (result.kind === "unknown")
+						console.warn("[giano] user operation call could not be described", {
+							call: index + 1,
+							of: results.length,
+							reason: result.reason,
+							selector: result.selector,
+							to: result.contract,
+						});
+				});
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [request.runtime, calls]);
+	return descriptions;
+}
+
 export function SignMessage({ request }: { request: PendingRequest }) {
+	const descriptions = useCallDescriptions(request);
 	// A user operation that makes the account call itself is never signable here. The host
 	// refuses it before consent; this blocks it as a second layer.
 	if (isSelfCallBlocked(request)) {
@@ -61,13 +192,27 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 			<SelfCallBlocked request={request} bannerLabel="Signature request from" />
 		);
 	}
-	const { title, body, domainChainId, rawHexWarning } = renderPayload(request);
+	const {
+		title,
+		body,
+		domainChainId,
+		rawHexWarning,
+		hiddenCharacterWarning,
+		permitWarning,
+		unrenderable,
+	} = renderPayload(request);
 	// MC-82: where the typed-data domain carries its own chain and it differs from the
 	// session's, the mismatch is SHOWN rather than silently accepted. A warning, not a
 	// refusal: signing a message scoped to another chain is a legitimate thing to do
 	// deliberately and an alarming thing to do unknowingly.
 	const chainMismatch =
 		domainChainId !== undefined && domainChainId !== request.chainId;
+	// As on the transaction screen, no passkey prompt before the user has seen what the
+	// user operation's calls do.
+	const describing =
+		request.method === "eth_signUserOperation" &&
+		(request.calls?.length ?? 0) > 0 &&
+		descriptions === null;
 	return (
 		<>
 			<div className="origin-banner">
@@ -82,6 +227,25 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						{request.chainName}
 					</span>
 				</div>
+				{permitWarning ? (
+					<div className="error" data-testid="permit-warning">
+						This signature lets the spender below move your tokens without a
+						further transaction. Check the spender, amount and deadline.
+					</div>
+				) : null}
+				{hiddenCharacterWarning ? (
+					<div className="error" data-testid="hidden-character-warning">
+						This data contains hidden or reordering characters, shown as \u
+						escapes. Only sign if you know why they are there.
+					</div>
+				) : null}
+				{request.method === "eth_signUserOperation" && request.calls ? (
+					<UserOperationCalls
+						request={request}
+						calls={request.calls}
+						descriptions={descriptions}
+					/>
+				) : null}
 				<div className="data-box" data-testid="sign-payload">
 					{body}
 				</div>
@@ -92,6 +256,11 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						mean.
 					</div>
 				) : null}
+				{unrenderable ? (
+					<div className="error" data-testid="unrenderable-warning">
+						This request cannot be shown in full, so it cannot be signed.
+					</div>
+				) : null}
 				{chainMismatch ? (
 					<div className="error" data-testid="chain-mismatch-warning">
 						This message declares chain {domainChainId}, but this session is
@@ -99,16 +268,23 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						sign if you meant to sign for that other chain.
 					</div>
 				) : null}
-				<p>
-					Only sign if you trust this application. Signatures are replay-safe:
-					they bind to your wallet and chain.
-				</p>
+				{request.method === "eth_signUserOperation" ? null : (
+					<p>
+						Only sign if you trust this application. Signatures are replay-safe:
+						they bind to your wallet and chain.
+					</p>
+				)}
 			</div>
 			<div className="actions">
 				<button type="button" className="danger" onClick={request.reject}>
 					Reject
 				</button>
-				<button type="button" className="primary" onClick={request.approve}>
+				<button
+					type="button"
+					className="primary"
+					onClick={request.approve}
+					disabled={unrenderable || describing}
+				>
 					Sign
 				</button>
 			</div>
