@@ -935,6 +935,126 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 		);
 	});
 
+	it("refuses to deposit a key already deposited under another credential id, so it cannot shadow the genuine passkey", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("shadow-key-user", createAuthenticator());
+		const genuine = await openSlot(a.session.token);
+		expect((await fill(genuine.claimCode, deviceB)).statusCode).toBe(200);
+		// The same public key under a fabricated credential id, deposited into a newer slot.
+		const forged = {
+			...deviceB,
+			credentialId: createAuthenticator().credentialId,
+		};
+		const later = await openSlot(a.session.token);
+		const filled = await fill(later.claimCode, forged);
+		expect(filled.statusCode).toBe(409);
+		expect((filled.json() as { error: string }).error).toBe(
+			"credential-already-registered",
+		);
+		expect(await listUnsaved(a.session.token, [keyHex(deviceB)])).toEqual([
+			expect.objectContaining({ id: genuine.id }),
+		]);
+	});
+
+	it("deposits a key into one slot only when two fills carry it at once", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("racing-fill-user", createAuthenticator());
+		const first = await openSlot(a.session.token);
+		const second = await openSlot(a.session.token);
+		const forged = {
+			...deviceB,
+			credentialId: createAuthenticator().credentialId,
+		};
+		const results = await Promise.all([
+			fill(first.claimCode, deviceB),
+			fill(second.claimCode, forged),
+		]);
+		expect(results.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+		const { x } = keyHex(deviceB);
+		const deposits = await ctx.db.execute(sql`
+			SELECT 1 FROM pending_additions WHERE lower(public_key_x) = ${x} AND credential_id IS NOT NULL`);
+		expect(deposits.rows).toHaveLength(1);
+	});
+
+	it("refuses to register a key already deposited into a pending addition, so its bind cannot write a second row", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("deposit-then-register", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		expect(filled.statusCode).toBe(200);
+		// The deposited key under a new credential id and a new user, as a hand-built 'none' attestation allows.
+		const options = await getOptions("deposit-thief", "registration");
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: ORIGIN },
+			payload: {
+				externalUserId: "deposit-thief",
+				response: makeRegistrationResponse(
+					{ ...deviceB, credentialId: createAuthenticator().credentialId },
+					{ challenge: options.challenge, origin: ORIGIN, rpId: TENANT_A.rpId },
+				),
+			},
+		});
+		expect(res.statusCode).toBe(409);
+		expect((res.json() as { error: string }).error).toBe(
+			"key-already-registered",
+		);
+		// the genuine deposit still binds, as the only row for its key
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(200);
+		const rows = await ctx.db.execute(sql`
+			SELECT 1 FROM credentials WHERE lower(public_key_x) = ${keyHex(deviceB).x}`);
+		expect(rows.rows).toHaveLength(1);
+	});
+
+	it("refuses to bind a deposited key that the tenant registered since the deposit", async () => {
+		const deviceB = createAuthenticator();
+		const a = await register("bind-recheck-user", createAuthenticator());
+		const slot = await openSlot(a.session.token);
+		const filled = await fill(slot.claimCode, deviceB);
+		expect(filled.statusCode).toBe(200);
+		// A row for the deposited key written after the deposit, by another user of the tenant.
+		const other = await register("bind-recheck-other", createAuthenticator());
+		const { x, y } = keyHex(deviceB);
+		await ctx.db.execute(sql`
+			UPDATE credentials SET public_key_x = ${x}, public_key_y = ${y}
+			 WHERE credential_id = ${other.credentialId}`);
+		const { publicKey } = filled.json() as {
+			publicKey: { x: string; y: string };
+		};
+		ctx.chainState.contracts.add(a.walletAddress.toLowerCase());
+		ctx.chainState.ownerKeys.add(ownerKeyOf(publicKey.x, publicKey.y));
+		const completed = await ctx.app.inject({
+			method: "POST",
+			url: `/v1/wallet/pending-additions/${slot.id}/complete`,
+			headers: authed(a.session.token),
+			payload: { chainIds: [31337] },
+		});
+		expect(completed.statusCode).toBe(409);
+		expect((completed.json() as { error: string }).error).toBe(
+			"credential-already-registered",
+		);
+		const rows = await ctx.db.execute(sql`
+			SELECT 1 FROM credentials WHERE lower(public_key_x) = ${x}`);
+		expect(rows.rows).toHaveLength(1);
+		const [row] = (
+			await ctx.db.execute(sql`
+				SELECT status FROM pending_additions WHERE id = ${slot.id}`)
+		).rows as { status: string }[];
+		expect(row.status).toBe("filled");
+	});
+
 	it("refuses an unknown, expired or declined slot with distinct actionable reasons (WM-22, WM-23, WM-52)", async () => {
 		const { session, walletAddress } = await register(
 			"expiry-user",

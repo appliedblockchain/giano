@@ -172,17 +172,6 @@ export function createSessionService(db: Db, options: SessionServiceOptions) {
 			userId: string,
 			credentialId: string,
 		): Promise<{ token: string; expiresAt: Date }> {
-			const credential = await db.query.credentials.findFirst({
-				where: eq(credentials.id, credentialId),
-			});
-			if (!credential)
-				throw new Error(
-					`session refused: credential ${credentialId} is not registered`,
-				);
-			if (credential.removedAt)
-				throw new Error(
-					"session refused: credential is no longer an owner of the wallet",
-				);
 			const token = randomBytes(32).toString("base64url");
 			const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 			await db.transaction(async (tx) => {
@@ -191,6 +180,24 @@ export function createSessionService(db: Db, options: SessionServiceOptions) {
 					.from(users)
 					.where(eq(users.id, userId))
 					.for("update");
+				// Read under a row lock, inside the transaction: a concurrent removal (WM-31) either
+				// commits first and is seen here, or waits for this session to commit and revokes it.
+				const [credential] = await tx
+					.select({
+						walletAddress: credentials.walletAddress,
+						removedAt: credentials.removedAt,
+					})
+					.from(credentials)
+					.where(eq(credentials.id, credentialId))
+					.for("update");
+				if (!credential)
+					throw new Error(
+						`session refused: credential ${credentialId} is not registered`,
+					);
+				if (credential.removedAt)
+					throw new Error(
+						"session refused: credential is no longer an owner of the wallet",
+					);
 				const [created] = await tx
 					.insert(sessions)
 					.values({

@@ -631,6 +631,38 @@ describe("registration ceremony", () => {
 		expect(auto.credentialIds).toEqual([victim.credentialId]);
 	});
 
+	it("refuses to register another user's public key, which would scope a session to their wallet", async () => {
+		const victimKey = createAuthenticator();
+		const victim = await register("key-victim", victimKey);
+		// The attacker knows only the victim's public key: a fresh credential id, the same x,y.
+		const forged: TestAuthenticator = {
+			...createAuthenticator(),
+			publicKeyX: victimKey.publicKeyX,
+			publicKeyY: victimKey.publicKeyY,
+		};
+		const options = await getOptions("key-attacker", "registration");
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				externalUserId: "key-attacker",
+				response: makeRegistrationResponse(forged, {
+					challenge: options.challenge,
+					origin: TEST_ORIGIN,
+					rpId: TEST_RP_ID,
+				}),
+			},
+		});
+		expect(res.statusCode).toBe(409);
+		expect((res.json() as { error: string }).error).toBe(
+			"key-already-registered",
+		);
+		const rows = await ctx.db.execute(sql`
+			SELECT 1 FROM credentials WHERE wallet_address = ${victim.walletAddress}`);
+		expect(rows.rows).toHaveLength(1);
+	});
+
 	it("on a closed tenant, refuses to add a passkey to a user who holds an active one, and lets a user with none register", async () => {
 		const options = () =>
 			getOptions(
@@ -768,6 +800,69 @@ describe("registration ceremony", () => {
 		const active = await ctx.db.execute(sql`
 			SELECT 1 FROM credentials WHERE user_id = ${user.id} AND removed_at IS NULL`);
 		expect(active.rows).toHaveLength(0);
+	});
+
+	it("refuses to register a removed owner's key again under a new externalUserId", async () => {
+		const auth = createAuthenticator();
+		await register("removed-key-owner", auth);
+		await removeCredentials("removed-key-owner");
+		// Tenant A has open registration: a fresh id gets a challenge with only the Origin.
+		const options = await getOptions("removed-key-new-id", "registration");
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				externalUserId: "removed-key-new-id",
+				// the removed owner's key under a new credential id, as a hand-built 'none' attestation allows
+				response: makeRegistrationResponse(
+					{ ...auth, credentialId: Buffer.alloc(32, 0x29) },
+					{
+						challenge: options.challenge,
+						origin: TEST_ORIGIN,
+						rpId: TEST_RP_ID,
+					},
+				),
+			},
+		});
+		expect(res.statusCode).toBe(409);
+		expect((res.json() as { error: string }).error).toBe(
+			"key-already-registered",
+		);
+		expect((await getOptions("removed-key-new-id")).userExists).toBe(false);
+	});
+
+	it("refuses a key removed on another tenant with the generic verification failure, which says nothing about that tenant", async () => {
+		const auth = createAuthenticator();
+		await register("removed-elsewhere-owner", auth);
+		await removeCredentials("removed-elsewhere-owner");
+		const options = await getOptions(
+			"removed-elsewhere-new-id",
+			"registration",
+			TENANT_B,
+			TENANT_B.adminKey,
+		);
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_B.walletOrigin },
+			payload: {
+				externalUserId: "removed-elsewhere-new-id",
+				response: makeRegistrationResponse(
+					{ ...auth, credentialId: Buffer.alloc(32, 0x2a) },
+					{
+						challenge: options.challenge,
+						origin: TENANT_B.walletOrigin,
+						rpId: TENANT_B.rpId,
+					},
+				),
+			},
+		});
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toMatchObject({
+			error: "verification-failed",
+			message: "registration response could not be verified",
+		});
 	});
 
 	it("requires the tenant's own admin key for options when open_registration is false", async () => {

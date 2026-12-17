@@ -9,12 +9,16 @@ import {
 import type { PlatformSessionService } from "../services/platform-sessions.js";
 
 /**
- * Sign-in is limited per address, so one platform admin's retries never lock another out, and never per
- * IP: unless TRUST_PROXY names the proxies, every request arrives from the proxy's address. A deployment-wide ceiling
- * of ten times that, across every address listed or not, bounds the ECDSA work an attacker spraying
- * unlisted addresses can cause while staying far above what real platform admins need.
+ * Sign-in is limited per client IP and address, so neither one platform admin's retries nor a stranger naming
+ * an admin's address from elsewhere locks that admin out (request.ip is the client only when TRUST_PROXY names
+ * the proxies). A per-client-IP ceiling of ten times that, across every address listed or not, bounds the ECDSA
+ * work one client spraying unlisted addresses can cause while staying far above what real platform admins need.
+ * A deployment-wide ceiling of ten times the per-client one bounds the total across every client, so many source
+ * addresses (a botnet, an IPv6 range) cannot multiply that work without limit, while no single client can reach it
+ * alone and lock the admins out.
  */
 const SIGN_IN_CEILING_FACTOR = 10;
+const SIGN_IN_DEPLOYMENT_CEILING_FACTOR = SIGN_IN_CEILING_FACTOR * 10;
 
 const unauthorizedSchema = z.object({
 	error: z.literal("unauthorized"),
@@ -40,6 +44,11 @@ export default async function platformAuthRoutes(
 	const ceiling = app.createRateLimit({
 		max: opts.ratePerMinute * SIGN_IN_CEILING_FACTOR,
 		timeWindow: "1 minute",
+		keyGenerator: (request: FastifyRequest) => `platform-sign-in:${request.ip}`,
+	});
+	const deploymentCeiling = app.createRateLimit({
+		max: opts.ratePerMinute * SIGN_IN_DEPLOYMENT_CEILING_FACTOR,
+		timeWindow: "1 minute",
 		keyGenerator: () => "platform-sign-in",
 	});
 	const signInLimit = (
@@ -53,17 +62,21 @@ export default async function platformAuthRoutes(
 				max: opts.ratePerMinute,
 				timeWindow: "1 minute",
 				keyGenerator: (request: FastifyRequest) =>
-					`admin-${route}:${addressOf(request)}`,
+					`admin-${route}:${request.ip}:${addressOf(request)}`,
 			},
 		},
 		preHandler: async (request: FastifyRequest, reply: FastifyReply) => {
-			const limit = await ceiling(request);
-			if (!limit.isAllowed && limit.isExceeded) {
-				return reply.code(429).send({
-					error: "rate-limited",
-					message:
-						"too many platform admin sign-in attempts; try again shortly",
-				});
+			// The client's own ceiling first: a client already over it is refused without
+			// spending the deployment-wide budget.
+			for (const check of [ceiling, deploymentCeiling]) {
+				const limit = await check(request);
+				if (!limit.isAllowed && limit.isExceeded) {
+					return reply.code(429).send({
+						error: "rate-limited",
+						message:
+							"too many platform admin sign-in attempts; try again shortly",
+					});
+				}
 			}
 		},
 	});

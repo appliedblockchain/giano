@@ -11,19 +11,20 @@ import {
 	decodeClientDataJSON,
 	decodeCredentialPublicKey,
 } from "@simplewebauthn/server/helpers";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
-import { credentials, users } from "../db/schema.js";
+import { credentials, pendingAdditions, users } from "../db/schema.js";
 import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
 import type { SessionService } from "../services/sessions.js";
+import type { Tx } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { computeWalletAddress } from "../services/wallet-address.js";
 
@@ -108,6 +109,63 @@ export function coseToXY(cosePublicKey: Uint8Array<ArrayBuffer>): {
 	const hex = (bytes: Uint8Array): Hex =>
 		`0x${Buffer.from(bytes).toString("hex")}` as Hex;
 	return { x: hex(x), y: hex(y) };
+}
+
+/**
+ * Serialises, per tenant and public key, every write that gives a passkey key a row: a registration, a
+ * pending-addition deposit and the bind of that deposit. Each one checks, under this lock and in the same
+ * transaction as its write, that the tenant does not already hold the key, so two of them cannot both pass.
+ */
+export async function lockTenantKey(
+	tx: Tx,
+	tenantId: string,
+	x: string,
+	y: string,
+): Promise<void> {
+	await tx.execute(
+		sql`SELECT pg_advisory_xact_lock(hashtext(${`passkey-key:${tenantId}:${x.toLowerCase()}:${y.toLowerCase()}`}))`,
+	);
+}
+
+/** Whether a credential of the tenant, active or removed, has this public key. */
+export async function tenantRegisteredKey(
+	executor: Db | Tx,
+	tenantId: string,
+	x: string,
+	y: string,
+): Promise<boolean> {
+	const rows = await executor
+		.select({ id: credentials.id })
+		.from(credentials)
+		.where(
+			and(
+				eq(credentials.tenantId, tenantId),
+				sql`lower(${credentials.publicKeyX}) = ${x.toLowerCase()} AND lower(${credentials.publicKeyY}) = ${y.toLowerCase()}`,
+			),
+		)
+		.limit(1);
+	return rows.length > 0;
+}
+
+/** Whether a pending addition of the tenant holds this public key as a deposited passkey. */
+export async function tenantDepositedKey(
+	executor: Db | Tx,
+	tenantId: string,
+	x: string,
+	y: string,
+): Promise<boolean> {
+	const rows = await executor
+		.select({ id: pendingAdditions.id })
+		.from(pendingAdditions)
+		.where(
+			and(
+				eq(pendingAdditions.tenantId, tenantId),
+				isNotNull(pendingAdditions.credentialId),
+				sql`lower(${pendingAdditions.publicKeyX}) = ${x.toLowerCase()} AND lower(${pendingAdditions.publicKeyY}) = ${y.toLowerCase()}`,
+			),
+		)
+		.limit(1);
+	return rows.length > 0;
 }
 
 /**
@@ -476,6 +534,75 @@ export default async function webauthnRoutes(
 						.limit(1);
 					const refusal = registrationRefusal(tenant, active.length > 0);
 					if (refusal) throw refusal;
+				}
+				// Registration proves no possession of the key: with "none" attestation the client
+				// chooses the public key. A key whose wallet already belongs to another user of this
+				// tenant is that user's, and registering it would issue a session scoped to their
+				// wallet. Across tenants the same wallet is legitimate (wallet addresses are
+				// tenant-agnostic), so only the registering tenant is checked. The lock serialises
+				// registrations that derive the same wallet.
+				await tx.execute(
+					sql`SELECT pg_advisory_xact_lock(hashtext(${`wallet-registration:${walletAddress.toLowerCase()}`}))`,
+				);
+				const claimed = await tx
+					.select({ id: credentials.id })
+					.from(credentials)
+					.where(
+						and(
+							eq(credentials.tenantId, tenant.id),
+							eq(credentials.walletAddress, walletAddress),
+							ne(credentials.userId, user.id),
+						),
+					)
+					.limit(1);
+				if (claimed.length > 0) {
+					throw new ApiError(
+						409,
+						"key-already-registered",
+						"this passkey's wallet already belongs to another user",
+					);
+				}
+				// A key is registered once. Re-registering an existing owner key as a new user would
+				// derive the same wallet and issue a session for it, so a removed owner (WM-31) could
+				// sign back in through registration. Within the tenant any earlier row refuses, and so
+				// does a key deposited into a pending addition (its bind would write a second row for
+				// it); across tenants only a removed one does (the same key on two tenants is
+				// legitimate, V9). The key lock serialises this check with deposits and binds.
+				await lockTenantKey(tx, tenant.id, x, y);
+				if (
+					(await tenantRegisteredKey(tx, tenant.id, x, y)) ||
+					(await tenantDepositedKey(tx, tenant.id, x, y))
+				) {
+					throw new ApiError(
+						409,
+						"key-already-registered",
+						"this passkey's key is already registered — sign in with it, or add a device through a pending addition",
+					);
+				}
+				const removedElsewhere = await tx
+					.select({ id: credentials.id })
+					.from(credentials)
+					.where(
+						and(
+							eq(credentials.publicKeyX, x),
+							eq(credentials.publicKeyY, y),
+							ne(credentials.tenantId, tenant.id),
+							isNotNull(credentials.removedAt),
+						),
+					)
+					.limit(1);
+				if (removedElsewhere.length > 0) {
+					// Another tenant's state: refused with the generic verification failure, so the
+					// response says nothing about that tenant (no oracle, as for challenges above).
+					request.log.warn(
+						{ alert: "cross-tenant-removed-key" },
+						"registration refused: the key is a removed owner on another tenant",
+					);
+					throw new ApiError(
+						400,
+						"verification-failed",
+						"registration response could not be verified",
+					);
 				}
 				const [credential] = await tx
 					.insert(credentials)
