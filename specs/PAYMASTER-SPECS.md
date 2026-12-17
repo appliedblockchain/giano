@@ -724,6 +724,7 @@ its copy off `reason`, never off the message.
 | `not-your-wallet` | -32009 | Sender is not the session's wallet | no |
 | `chain-or-entrypoint-mismatch` | -32010 | Request disagreed with server config | no |
 | `temporarily-unavailable` | -32011 | Signer, HSM or database unavailable (R-21) | yes |
+| `sender-limit` | -32012 | The wallet already holds the most live authorisations one sender may hold against the tenant's balance on this chain (16) | yes, once its pending operations land or their reservations expire |
 
 `temporarily-unavailable` is separated from every rule refusal on purpose: R-21 requires the wallet
 to be able to tell an outage from a misconfiguration, and the sponsorship service is now on the

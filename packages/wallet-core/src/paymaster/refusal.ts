@@ -9,6 +9,9 @@ import { GianoError } from "../giano-error";
  * The distinction that matters most is between the rule refusals and
  * `sponsorship-temporarily-unavailable`: the sponsorship service is on the critical path for
  * transacting, so an outage must be legible as an outage rather than as a misconfiguration (R-21).
+ *
+ * `sender-limit` is the wallet's own: it already holds as many live authorisations as the service
+ * allows one wallet, so it clears as those land or expire. Not the application's balance.
  */
 export const SPONSORSHIP_REFUSAL_REASONS = [
 	"sponsorship-disabled",
@@ -22,6 +25,7 @@ export const SPONSORSHIP_REFUSAL_REASONS = [
 	"not-your-wallet",
 	"chain-or-entrypoint-mismatch",
 	"temporarily-unavailable",
+	"sender-limit",
 ] as const;
 
 export type SponsorshipRefusalReason =
@@ -41,6 +45,7 @@ export const REFUSAL_CODE_TO_REASON: Record<number, SponsorshipRefusalReason> =
 		[-32009]: "not-your-wallet",
 		[-32010]: "chain-or-entrypoint-mismatch",
 		[-32011]: "temporarily-unavailable",
+		[-32012]: "sender-limit",
 	};
 
 /** Reasons worth trying again — the rest are settled facts about this transaction. */
@@ -49,6 +54,7 @@ const RETRYABLE: ReadonlySet<SponsorshipRefusalReason> =
 		"insufficient-balance",
 		"tenant-in-deficit",
 		"temporarily-unavailable",
+		"sender-limit",
 	]);
 
 export function isRetryableRefusal(reason: SponsorshipRefusalReason): boolean {

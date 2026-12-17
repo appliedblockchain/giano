@@ -649,6 +649,7 @@ type SponsorshipRefusalReason =
   | 'sponsorship-disabled' | 'no-sponsorship-config' | 'contract-not-allowed'
   | 'function-not-allowed' | 'wallet-management-not-sponsored' | 'cost-exceeds-cap'
   | 'insufficient-balance' | 'tenant-in-deficit' | 'not-your-wallet'
+  | 'sender-limit'
 ```
 
 **Usage — gate the approve button on the answer (no approve, no passkey prompt, when refused):**

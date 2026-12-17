@@ -270,6 +270,8 @@ describe("refusalCategory", () => {
 		expect(refusalCategory("tenant-in-deficit")).toBe("funds");
 		expect(refusalCategory("temporarily-unavailable")).toBe("platform");
 		expect(refusalCategory("not-your-wallet")).toBe("other");
+		// one wallet's own burst: not the tenant's rules or funds, and not an outage
+		expect(refusalCategory("sender-limit")).toBe("other");
 		expect(refusalCategory(null)).toBe("other");
 	});
 });

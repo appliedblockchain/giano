@@ -327,6 +327,7 @@ should key off (never the message, which may be reworded):
 | `not-your-wallet` | The sender is not this session's wallet | no |
 | `chain-or-entrypoint-mismatch` | Wrong chain or EntryPoint | no |
 | `temporarily-unavailable` | The service could not be reached | **yes** |
+| `sender-limit` | This wallet has too many sponsored operations in flight | after its pending operations land |
 
 `temporarily-unavailable` is separate from every rule refusal on purpose: the sponsorship service is
 on the critical path for transacting, and an outage must not be mistaken for a misconfiguration.

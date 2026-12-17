@@ -72,6 +72,11 @@ export type PolicyConfig = {
 	 * the operation: a broken policy must never loosen the relay to the deployment defaults.
 	 */
 	tenantPolicyError?: string;
+	/**
+	 * The chain's Giano wallet factory. A deploying operation must name exactly this one; when it is
+	 * unset, the `factory-binding` rule refuses every operation that names a factory.
+	 */
+	walletFactory?: Address;
 };
 
 export type PolicyUserOp = {
@@ -86,8 +91,8 @@ export type PolicyUserOp = {
 	paymasterVerificationGasLimit?: bigint;
 	paymasterPostOpGasLimit?: bigint;
 	paymasterData?: Hex;
-	// `factory`/`factoryData` are deliberately absent: sender binding and the EntryPoint's own
-	// checks leave a mismatched factory nothing to do (README, "Relay policy").
+	/** initCode's factory, checked by `factory-binding`. `factoryData` needs no check of its own. */
+	factory?: Address;
 };
 
 /** Decodes execute/executeBatch calldata into target addresses. Unknown selectors → null. */
@@ -154,6 +159,22 @@ export function evaluatePolicy(
 		);
 	} else {
 		pass("sender-binding");
+	}
+
+	// 1b. factory binding: initCode runs during validation, before the allowlists or the sponsorship
+	//    rules see anything, so a deploying op may name only the chain's own Giano factory.
+	if (!userOp.factory) {
+		pass("factory-binding", "no factory in op");
+	} else if (
+		!config.walletFactory ||
+		userOp.factory.toLowerCase() !== config.walletFactory.toLowerCase()
+	) {
+		fail(
+			"factory-binding",
+			`factory ${userOp.factory} is not this chain's wallet factory`,
+		);
+	} else {
+		pass("factory-binding");
 	}
 
 	// 2. gas caps

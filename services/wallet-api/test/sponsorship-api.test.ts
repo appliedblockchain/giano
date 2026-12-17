@@ -26,6 +26,7 @@ import {
 	tenantSponsorshipRules,
 	tenants,
 } from "../src/db/schema.js";
+import { MAX_LIVE_RESERVATIONS_PER_SENDER } from "../src/services/sponsorship-ledger.js";
 import { reconcileAllLegacyRules } from "../src/services/sponsorship-rule-store.js";
 import {
 	ADMIN_KEY,
@@ -821,6 +822,159 @@ describe("rule refusals", () => {
 			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
 		);
 		expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
+	});
+
+	// The cost cap alone does not bound what a self-bundling session holder collects as
+	// beneficiary: preVerificationGas is paid to whoever submits the operation.
+	it("refuses a preVerificationGas above the chain's relay cap, though the cost cap allows it", async () => {
+		const session = await newSession(`pvg-cap-${Math.random()}`);
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+				preVerificationGas: "0x989681", // 10_000_001, one over the default cap
+			}),
+		);
+		expect(body.result).toBeUndefined();
+		expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
+		expect(body.error?.data?.ruleResults).toEqual([
+			expect.objectContaining({ rule: "relay-gas-caps", passed: false }),
+		]);
+		expect(await ctx.db.select().from(sponsorshipReservations)).toEqual([]);
+	});
+
+	// The relay merges the tenant's caps over the chain's, upward too, so the authorisation does.
+	it("holds the operation to the tenant's own relay caps when they raise the chain's", async () => {
+		const session = await newSession(`tenant-cap-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		const [row] = await ctx.db
+			.select({ policy: tenants.policy })
+			.from(tenants)
+			.where(eq(tenants.id, tenantAId));
+		assert(row, "expected tenant A to exist");
+		await ctx.db
+			.update(tenants)
+			.set({ policy: { maxPreVerificationGas: "20000000" } })
+			.where(eq(tenants.id, tenantAId));
+		try {
+			const allowed = await rpc(
+				session.token,
+				"pm_getPaymasterData",
+				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+					preVerificationGas: "0x989681", // 10_000_001, over the chain's cap, under the tenant's
+				}),
+			);
+			expect(allowed.error).toBeUndefined();
+			expect(allowed.result?.paymasterData).toMatch(/^0x/);
+
+			const refused = await rpc(
+				session.token,
+				"pm_getPaymasterData",
+				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+					nonce: "0x1",
+					preVerificationGas: "0x1312d01", // 20_000_001, over the tenant's cap
+				}),
+			);
+			expect(refused.error?.data?.reason).toBe("cost-exceeds-cap");
+			expect(refused.error?.data?.ruleResults).toEqual([
+				expect.objectContaining({ rule: "relay-gas-caps", passed: false }),
+			]);
+		} finally {
+			await ctx.db
+				.update(tenants)
+				.set({ policy: row.policy })
+				.where(eq(tenants.id, tenantAId));
+		}
+	});
+
+	// Estimation runs the stub before the wallet knows its gas limits, so the route fills in generous
+	// placeholders; those are not what the wallet submits, and `data` checks the real ones.
+	it("does not hold a stub's estimation placeholders to the relay caps, but holds what data signs", async () => {
+		const session = await newSession(`stub-caps-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		const [stored] = await ctx.db
+			.select()
+			.from(chainRelayPolicy)
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		assert(stored, "the test chain's policy was seeded at boot");
+		// below the 1,000,000 the route assumes for an absent verificationGasLimit
+		await ctx.db
+			.update(chainRelayPolicy)
+			.set({
+				policy: {
+					...(stored.policy as Record<string, unknown>),
+					maxVerificationGas: "800000",
+				},
+			})
+			.where(eq(chainRelayPolicy.chainId, 31337));
+		try {
+			const stub = await rpc(session.token, "pm_getPaymasterStubData", {
+				sender: session.walletAddress,
+				nonce: "0x0",
+				callData: execute(TOKEN, TRANSFER),
+				maxFeePerGas: "0x77359400",
+				maxPriorityFeePerGas: "0x3b9aca00",
+			});
+			expect(stub.error).toBeUndefined();
+			expect(stub.result?.paymaster).toMatch(/^0x/);
+
+			// a value the client sent is still held to the cap, in the stub as in data
+			for (const method of [
+				"pm_getPaymasterStubData",
+				"pm_getPaymasterData",
+			] as const) {
+				const body = await rpc(
+					session.token,
+					method,
+					candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+						verificationGasLimit: "0xdbba0", // 900_000
+					}),
+				);
+				expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
+				expect(body.error?.data?.ruleResults).toEqual([
+					expect.objectContaining({ rule: "relay-gas-caps", passed: false }),
+				]);
+			}
+		} finally {
+			await ctx.db
+				.update(chainRelayPolicy)
+				.set({ policy: stored.policy })
+				.where(eq(chainRelayPolicy.chainId, 31337));
+		}
+	});
+
+	it("names a wallet's own in-flight limit as its own reason, not the tenant's balance", async () => {
+		const session = await newSession(`sender-limit-${Math.random()}`);
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+		for (let nonce = 0; nonce < MAX_LIVE_RESERVATIONS_PER_SENDER; nonce++) {
+			const body = await rpc(
+				session.token,
+				"pm_getPaymasterData",
+				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+					nonce: `0x${nonce.toString(16)}`,
+				}),
+			);
+			expect(body.error).toBeUndefined();
+		}
+
+		const body = await rpc(
+			session.token,
+			"pm_getPaymasterData",
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+				nonce: `0x${MAX_LIVE_RESERVATIONS_PER_SENDER.toString(16)}`,
+			}),
+		);
+		expect(body.error?.code).toBe(-32012);
+		expect(body.error?.data?.reason).toBe("sender-limit");
+		expect(body.error?.data?.retryable).toBe(true);
+		const [decision] = await ctx.db
+			.select({ reason: sponsorshipDecisions.reason })
+			.from(sponsorshipDecisions)
+			.where(eq(sponsorshipDecisions.outcome, "refused"));
+		expect(decision?.reason).toBe("sender-limit");
 	});
 
 	it("names exhaustion rather than failing generically when the balance is empty", async () => {

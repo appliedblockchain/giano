@@ -241,6 +241,8 @@ const NEXT_STEP: Record<SponsorshipRefusalReason, string> = {
 	"chain-or-entrypoint-mismatch":
 		"The app is pointed at a different network; its developers need to correct that.",
 	"temporarily-unavailable": "This is usually brief — try again in a moment.",
+	"sender-limit":
+		"Your wallet has too many transactions waiting — let them finish, then try again.",
 };
 
 /**

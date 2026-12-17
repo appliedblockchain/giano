@@ -988,6 +988,27 @@ describe("userop relay", () => {
 		expect(body.policy.length).toBeGreaterThan(1);
 	});
 
+	it("a policy-rejected submission by another user does not block the owner's identical op", async () => {
+		const squatter = await register("userop-squatter", createAuthenticator());
+		const op = makeOp(43);
+		const squat = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/userops",
+			headers: { authorization: `Bearer ${squatter.session.token}` },
+			payload: { userOperation: { ...op, signature: "0x" } },
+		});
+		expect(squat.statusCode).toBe(403);
+
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/userops",
+			headers: { authorization: `Bearer ${sessionToken}` },
+			payload: { userOperation: op },
+		});
+		expect(res.statusCode).toBe(200);
+		expect((res.json() as { duplicate?: boolean }).duplicate).toBeUndefined();
+	});
+
 	it("rejects over-cap gas", async () => {
 		const res = await ctx.app.inject({
 			method: "POST",

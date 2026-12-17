@@ -33,8 +33,21 @@ export type ReservationResult =
 	| { reserved: true; id: string; totalWei: bigint }
 	| {
 			reserved: false;
-			cause: "insufficient-available-balance" | "duplicate-in-flight";
+			cause:
+				| "insufficient-available-balance"
+				| "duplicate-in-flight"
+				| "sender-limit";
 	  };
+
+/**
+ * The most live reservations one sender may hold against one tenant's balance on one chain.
+ *
+ * The nonce is the caller's to choose, so without this bound one wallet could collect
+ * authorisations it never submits until the tenant's whole balance is reserved, refusing every
+ * other user of the tenant until the TTL ran out. A wallet's operations land one after another,
+ * so a handful in flight is all honest use needs.
+ */
+export const MAX_LIVE_RESERVATIONS_PER_SENDER = 16;
 
 export type LedgerService = {
 	getBalanceView: (tenantId: string, chainId: number) => Promise<BalanceView>;
@@ -150,6 +163,26 @@ export function createLedgerService(db: Db): LedgerService {
 						return {
 							reserved: false as const,
 							cause: "insufficient-available-balance" as const,
+						};
+
+					// Counted under the tenant row lock, so concurrent requests from one sender cannot
+					// each see room for themselves.
+					const live = await tx.execute(sql`
+            SELECT COUNT(*)::text AS live
+            FROM sponsorship_reservations
+            WHERE tenant_id = ${request.tenantId}
+              AND chain_id = ${request.chainId}
+              AND sender = ${request.sender.toLowerCase()}
+              AND state = 'reserved'
+              AND expires_at > now()
+          `);
+					if (
+						Number((live.rows[0] as { live: string }).live) >=
+						MAX_LIVE_RESERVATIONS_PER_SENDER
+					)
+						return {
+							reserved: false as const,
+							cause: "sender-limit" as const,
 						};
 
 					const sums = await tx.execute(sql`
