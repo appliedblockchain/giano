@@ -33,10 +33,10 @@ const CHOICES: Record<
 	},
 	"held-passkey": {
 		explanation:
-			"Sign in with a passkey this device holds — your browser lists them. The passkey never leaves your authenticator, and this app only receives your wallet address.",
+			"Welcome back. Your browser lets you sign in with your passkey from any device or app that stores it: this device, a password manager or your phone. This app only receives your wallet address, never your passkey.",
 		primary: {
 			label: "Sign in with my passkey",
-			detail: "On this device, in a password manager or on your phone",
+			detail: "Choose where your passkey is in the next window",
 			testId: "connect-primary",
 		},
 		alternative: {
@@ -47,7 +47,7 @@ const CHOICES: Record<
 	},
 	default: {
 		explanation:
-			"New here? Create a wallet protected by a passkey. Already have one? Sign in with it. The passkey never leaves your authenticator, and this app only receives your wallet address.",
+			"New here? Create a wallet protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone. This app only receives your wallet address, never your passkey.",
 		primary: {
 			label: "Create a new wallet",
 			detail: "A passkey is saved on this device or in your password manager",
@@ -55,7 +55,7 @@ const CHOICES: Record<
 		},
 		alternative: {
 			label: "Sign in with my passkey",
-			detail: "A passkey you already have, synced here or on your phone",
+			detail: "Choose where your passkey is in the next window",
 			testId: "connect-existing-passkey",
 		},
 	},
