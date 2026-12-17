@@ -25,14 +25,14 @@
       "deterministic": true
     },
     "paymasterImplementation": {
-      "address": "0x3C99Acb0e2AE5C446E5eeab23D6cd7F40e9C5540",
-      "label": "giano.paymaster.impl",
-      "release": "v3",
-      "codehash": "0xaf926942e548aa22eab5841773da955d66cc5b163dcc9f68431a534cd812376a",
-      "fingerprint": "0x107ad31232efd056c0b5715be897c21ede86a2db06013a4ec54836ce7c2e0fba",
-      "transactionHash": "0x46f1b9775958a7407ff53383075368e06e1a007361694ab8112b8d57ec8ecf7a",
-      "blockNumber": 557333,
-      "expected": "0x3C99Acb0e2AE5C446E5eeab23D6cd7F40e9C5540",
+      "address": "0x577B71bA7e635290b86D46806b055Aac2d53CC36",
+      "label": "giano.paymaster.impl@v4",
+      "release": "v4",
+      "codehash": "0xcc34a0f9be9bfc3d5912ce928fac3cc6317b1926b9531c855f2c3f46b728525b",
+      "fingerprint": "0x3be0d8156e2e1a4e0ffb33b6ae1b457b21664221bdcad8e6517e370ad06ef83e",
+      "transactionHash": "0x4dcba25f2fb73775b62c774d49e9f6011bcf755de0ba22b8424412d99d12cb1c",
+      "blockNumber": 1761589,
+      "expected": "0x577B71bA7e635290b86D46806b055Aac2d53CC36",
       "deterministic": true
     },
     "paymasterProxy": {
@@ -58,7 +58,18 @@
       "deterministic": true
     }
   },
-  "upgrades": [],
+  "upgrades": [
+    {
+      "address": "0x577B71bA7e635290b86D46806b055Aac2d53CC36",
+      "label": "giano.paymaster.impl@v4",
+      "release": "v4",
+      "codehash": "0xcc34a0f9be9bfc3d5912ce928fac3cc6317b1926b9531c855f2c3f46b728525b",
+      "fingerprint": "0x3be0d8156e2e1a4e0ffb33b6ae1b457b21664221bdcad8e6517e370ad06ef83e",
+      "transactionHash": "0x4dcba25f2fb73775b62c774d49e9f6011bcf755de0ba22b8424412d99d12cb1c",
+      "blockNumber": 1761589,
+      "of": "paymasterImplementation"
+    }
+  ],
   "network": "testnet",
   "timelock": {
     "address": "0xc9B6F06Fdee5990718fdB4876C2a6Bdb90548B8e",

@@ -562,6 +562,19 @@ test("CLI --plan is read-only and plans a testnet at its canonical deployer's ad
 		assert.equal(code, 1);
 		assert.doesNotMatch(stdout, /not configured/);
 		assert.match(stdout, new RegExp(`canonical deployer: ${testnet}`));
+		// After a paymaster upgrade the chain's record names the implementation by its versioned
+		// label (`giano.paymaster.impl@v4`), so the plan expects that label's CREATE3 address.
+		const recorded = JSON.parse(
+			readFileSync(
+				resolve(__dirname, "..", "deployments", `${chainId}.json`),
+				"utf8",
+			),
+		).contracts.paymasterImplementation.label;
+		assert.ok(
+			recorded === LABELS.paymasterImplementation ||
+				recorded.startsWith(`${LABELS.paymasterImplementation}@`),
+			`the recorded paymaster implementation label is ${recorded}`,
+		);
 		for (const label of [
 			"walletImplementation",
 			"factory",
@@ -571,7 +584,7 @@ test("CLI --plan is read-only and plans a testnet at its canonical deployer's ad
 			assert.match(
 				stdout,
 				new RegExp(
-					`${label} +expected ${create3Address(testnet, LABELS[label])}`,
+					`${label} +expected ${create3Address(testnet, label === "paymasterImplementation" ? recorded : LABELS[label])}`,
 				),
 			);
 		assert.match(stdout, new RegExp(`Fund ${testnet} on `));
