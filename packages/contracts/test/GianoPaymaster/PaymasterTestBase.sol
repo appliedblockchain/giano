@@ -29,7 +29,7 @@ contract PaymasterTestBase is CreateXFixture {
     ///      the constant from the contract under test cannot catch the constant being wrong.
     bytes32 internal constant AUTHORISATION_TYPEHASH =
         keccak256(
-            'SponsorshipAuthorisation(address sender,uint256 nonce,bytes32 callDataHash,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,uint256 paymasterVerificationGasLimit,uint256 paymasterPostOpGasLimit,bytes16 tenantId,uint48 validUntil,uint48 validAfter,uint128 feeWei)'
+            'SponsorshipAuthorisation(address sender,uint256 nonce,bytes32 initCodeHash,bytes32 callDataHash,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,uint256 paymasterVerificationGasLimit,uint256 paymasterPostOpGasLimit,bytes16 tenantId,uint48 validUntil,uint48 validAfter,uint128 feeWei)'
         );
 
     GianoPaymaster internal paymaster;
@@ -205,6 +205,7 @@ contract PaymasterTestBase is CreateXFixture {
                 AUTHORISATION_TYPEHASH,
                 op.sender,
                 op.nonce,
+                keccak256(op.initCode),
                 keccak256(op.callData),
                 op.accountGasLimits,
                 op.preVerificationGas,

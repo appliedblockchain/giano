@@ -180,6 +180,7 @@ import {
 	type ChainProfile,
 	loadProfile,
 	paymasterParams,
+	paymasterParamsOutOfBounds,
 	profileForChain,
 } from "./profiles";
 import {
@@ -893,6 +894,25 @@ async function main(): Promise<void> {
 				ctx.record,
 				ctx.target,
 			);
+			// The upgrade keeps the proxy's storage, and from release v4 on the paymaster refuses
+			// overhead parameters outside its bounds only when they are set: a value set earlier stays.
+			const [allowance, penalty] = await Promise.all([
+				ctx.publicClient.readContract({
+					address: proxy,
+					abi: gianoPaymasterAbi,
+					functionName: "postOpGasAllowance",
+				}),
+				ctx.publicClient.readContract({
+					address: proxy,
+					abi: gianoPaymasterAbi,
+					functionName: "penaltyBps",
+				}),
+			]);
+			for (const problem of paymasterParamsOutOfBounds({
+				postOpGasAllowance: allowance,
+				penaltyBps: penalty,
+			}))
+				log(`  ⚠ ${problem}`);
 			const calldata = paymasterUpgradeCalldata(target.address);
 			if (values.timelock) {
 				const proposal = await paymasterUpgradeProposal(

@@ -1519,6 +1519,8 @@ export const gianoPaymasterAbi = [
   },
   { type: 'error', inputs: [], name: 'PaymasterPaused' },
   { type: 'error', inputs: [{ name: 'penaltyBps', internalType: 'uint16', type: 'uint16' }], name: 'PenaltyBpsTooHigh' },
+  { type: 'error', inputs: [{ name: 'penaltyBps', internalType: 'uint16', type: 'uint16' }], name: 'PenaltyBpsTooLow' },
+  { type: 'error', inputs: [{ name: 'gasUnits', internalType: 'uint32', type: 'uint32' }], name: 'PostOpGasAllowanceOutOfRange' },
   {
     type: 'error',
     inputs: [

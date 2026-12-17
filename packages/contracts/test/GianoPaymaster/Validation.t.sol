@@ -249,6 +249,59 @@ contract ValidationTest is PaymasterTestBase {
         assertEq(vd, SIG_FAILED);
     }
 
+    /// @dev A deployment operation: `initCode` is the factory address followed by its call data.
+    function _sponsoredDeploymentOp(
+        address factory,
+        bytes memory factoryData
+    ) internal view returns (PackedUserOperation memory op) {
+        OpParams memory p = _defaultOpParams(wallet);
+        uint48 validUntil = uint48(block.timestamp + 120);
+        op = _bareOp(p);
+        op.initCode = abi.encodePacked(factory, factoryData);
+        bytes32 digest = _authorisationDigest(op, p, TENANT_A, validUntil, 0, DEFAULT_FEE_WEI);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(sponsorKey, digest);
+        op.paymasterAndData = abi.encodePacked(
+            _paymasterPrefix(p),
+            _authorisationHeader(TENANT_A, validUntil, 0, DEFAULT_FEE_WEI, sponsor),
+            r,
+            s,
+            v
+        );
+    }
+
+    function test_validate_acceptsAnAuthorisationThatSignsTheInitCode() public {
+        PackedUserOperation memory op = _sponsoredDeploymentOp(makeAddr('factory'), hex'5fbfb9cf0102');
+
+        (, uint256 vd) = _validate(op, 0.001 ether);
+        assertTrue(vd != SIG_FAILED);
+    }
+
+    function test_validate_rejectsAnAuthorisationWhoseInitCodeFactoryWasSwapped() public {
+        bytes memory factoryData = hex'5fbfb9cf0102';
+        PackedUserOperation memory op = _sponsoredDeploymentOp(makeAddr('factory'), factoryData);
+        op.initCode = abi.encodePacked(makeAddr('otherFactory'), factoryData);
+
+        (, uint256 vd) = _validate(op, 0.001 ether);
+        assertEq(vd, SIG_FAILED);
+    }
+
+    function test_validate_rejectsAnAuthorisationWhoseInitCodeDataWasAltered() public {
+        address factory = makeAddr('factory');
+        PackedUserOperation memory op = _sponsoredDeploymentOp(factory, hex'5fbfb9cf0102');
+        op.initCode = abi.encodePacked(factory, hex'5fbfb9cf0103');
+
+        (, uint256 vd) = _validate(op, 0.001 ether);
+        assertEq(vd, SIG_FAILED);
+    }
+
+    function test_validate_rejectsAnAuthorisationWhoseInitCodeWasDropped() public {
+        PackedUserOperation memory op = _sponsoredDeploymentOp(makeAddr('factory'), hex'5fbfb9cf0102');
+        op.initCode = '';
+
+        (, uint256 vd) = _validate(op, 0.001 ether);
+        assertEq(vd, SIG_FAILED);
+    }
+
     function test_validate_rejectsAnAuthorisationReplayedOnADifferentChain() public {
         PackedUserOperation memory op = _validOp();
         vm.chainId(block.chainid + 1);

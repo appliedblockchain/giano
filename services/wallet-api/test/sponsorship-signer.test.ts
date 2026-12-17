@@ -15,6 +15,7 @@ import {
 	type AuthorisationPayload,
 	authorisationDomain,
 	createLocalSponsorshipSigner,
+	paymasterReleaseVerifiesAuthorisation,
 	toTypedDataMessage,
 } from "../src/services/sponsorship-signer.js";
 
@@ -29,6 +30,7 @@ const payload: AuthorisationPayload = {
 	paymaster: PAYMASTER,
 	sender: SENDER,
 	nonce: 7n,
+	initCode: "0x",
 	callData: "0xdeadbeef",
 	accountGasLimits: packUints(500_000n, 200_000n),
 	preVerificationGas: 50_000n,
@@ -116,7 +118,11 @@ describe("the local signer", () => {
 			domain: authorisationDomain(payload.chainId, payload.paymaster),
 			types: AUTHORISATION_TYPES,
 			primaryType: "SponsorshipAuthorisation",
-			message: toTypedDataMessage(payload, keccak256(payload.callData)),
+			message: toTypedDataMessage(
+				payload,
+				keccak256(payload.callData),
+				keccak256(payload.initCode),
+			),
 			signature,
 		});
 		expect(recovered).toBe(await signer.address());
@@ -140,6 +146,10 @@ describe("the local signer", () => {
 				{ sender: "0x3333333333333333333333333333333333333333" as Address },
 			],
 			["the nonce", { nonce: 8n }],
+			[
+				"the initCode (factory and factoryData)",
+				{ initCode: "0x2222222222222222222222222222222222222222deadbeef" },
+			],
 			["the calldata", { callData: "0xbeefdead" }],
 			["the gas limits", { accountGasLimits: packUints(500_001n, 200_000n) }],
 			["the fees", { gasFees: packUints(1_000_000_000n, 3_000_000_000n) }],
@@ -161,6 +171,16 @@ describe("the local signer", () => {
 
 	it("reports itself healthy", async () => {
 		expect(await signer.health()).toBe("ok");
+	});
+});
+
+describe("paymasterReleaseVerifiesAuthorisation", () => {
+	// v4 added initCodeHash to SponsorshipAuthorisation: earlier paymasters recover another signer.
+	it("accepts v4 and later, refuses earlier releases and names that are not v<N>", () => {
+		for (const release of ["v4", "v5", "v12"])
+			expect(paymasterReleaseVerifiesAuthorisation(release)).toBe(true);
+		for (const release of ["v1", "v2", "v3", "4", "v4-rc", ""])
+			expect(paymasterReleaseVerifiesAuthorisation(release)).toBe(false);
 	});
 });
 

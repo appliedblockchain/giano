@@ -23,6 +23,8 @@ export type AuthorisationPayload = {
 	paymaster: Address;
 	sender: Address;
 	nonce: bigint;
+	/** `factory ++ factoryData`, or `0x`. Signed, so the operation submitted deploys what was evaluated. */
+	initCode: Hex;
 	callData: Hex;
 	accountGasLimits: Hex;
 	preVerificationGas: bigint;
@@ -45,11 +47,27 @@ export type SponsorshipSigner = {
 	health: () => Promise<"ok" | "unavailable">;
 };
 
-/** Matches `GianoPaymaster.SPONSORSHIP_AUTHORISATION_TYPEHASH`. */
+/**
+ * The first contracts release whose `GianoPaymaster` verifies the struct {@link AUTHORISATION_TYPES}
+ * describes (with `initCodeHash`). An earlier release recovers another signer from every signature
+ * this service makes, so a chain whose paymaster runs one is refused (chain-verify.ts).
+ */
+export const MIN_PAYMASTER_RELEASE = 4;
+
+/** Whether paymaster release `release` (`v<N>`) verifies the authorisations this service signs. */
+export function paymasterReleaseVerifiesAuthorisation(
+	release: string,
+): boolean {
+	const match = /^v(\d+)$/.exec(release);
+	return match !== null && Number(match[1]) >= MIN_PAYMASTER_RELEASE;
+}
+
+/** Matches `GianoPaymaster.SPONSORSHIP_AUTHORISATION_TYPEHASH` from release v4 on. */
 export const AUTHORISATION_TYPES = {
 	SponsorshipAuthorisation: [
 		{ name: "sender", type: "address" },
 		{ name: "nonce", type: "uint256" },
+		{ name: "initCodeHash", type: "bytes32" },
 		{ name: "callDataHash", type: "bytes32" },
 		{ name: "accountGasLimits", type: "bytes32" },
 		{ name: "preVerificationGas", type: "uint256" },
@@ -79,10 +97,12 @@ export function authorisationDomain(chainId: number, paymaster: Address) {
 export function toTypedDataMessage(
 	payload: AuthorisationPayload,
 	callDataHash: Hex,
+	initCodeHash: Hex,
 ) {
 	return {
 		sender: payload.sender,
 		nonce: payload.nonce,
+		initCodeHash,
 		callDataHash,
 		accountGasLimits: payload.accountGasLimits,
 		preVerificationGas: payload.preVerificationGas,
@@ -119,7 +139,11 @@ export function createLocalSponsorshipSigner(
 				domain: authorisationDomain(payload.chainId, payload.paymaster),
 				types: AUTHORISATION_TYPES,
 				primaryType: "SponsorshipAuthorisation",
-				message: toTypedDataMessage(payload, keccak256(payload.callData)),
+				message: toTypedDataMessage(
+					payload,
+					keccak256(payload.callData),
+					keccak256(payload.initCode),
+				),
 			});
 		},
 		health: async () => "ok",
@@ -158,7 +182,11 @@ export function createHsmSponsorshipSigner(
 				domain: authorisationDomain(payload.chainId, payload.paymaster),
 				types: AUTHORISATION_TYPES,
 				primaryType: "SponsorshipAuthorisation",
-				message: toTypedDataMessage(payload, keccak256(payload.callData)),
+				message: toTypedDataMessage(
+					payload,
+					keccak256(payload.callData),
+					keccak256(payload.initCode),
+				),
 			});
 			return adapter.signDigest(digest);
 		},

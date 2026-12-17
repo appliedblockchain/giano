@@ -14,6 +14,7 @@ import connectorPackage from "../../../packages/connector/package.json" with {
 import { loadConfig } from "../src/config.js";
 import chainPlugin from "../src/plugins/chain.js";
 import {
+	describeFailure,
 	isFatalFailure,
 	PAYMASTER_LOG_REQUESTS_AT_BOOT,
 	PAYMASTER_LOG_REQUESTS_PER_CHECK,
@@ -659,13 +660,13 @@ const descriptor = {
 
 /** The fake client's default code (`0xabcd`) stands in for every release contract's code. */
 const fakeRelease = (_contract: ReleaseContractName, code: string) =>
-	code === "0xabcd" ? { release: "v2" } : undefined;
+	code === "0xabcd" ? { release: "v4" } : undefined;
 
 describe("verifyChain", () => {
 	it("passes a healthy chain", async () => {
 		const result = await verifyChain(descriptor, fakeClient({}), fakeRelease);
 		expect(result.failures).toEqual([]);
-		expect(result.factoryRelease).toBe("v2");
+		expect(result.factoryRelease).toBe("v4");
 		expect(result.implementationAddress).toBe(IMPLEMENTATION);
 		expect(result.probeAddress).toBeTruthy();
 	});
@@ -952,6 +953,31 @@ describe("verifyChain", () => {
 			},
 		]);
 		expect(result.failures.every(isFatalFailure)).toBe(true);
+	});
+
+	it("a paymaster on a release that verifies an older authorisation struct is FATAL", async () => {
+		const paymaster = "0x4Bf0c2F63C4fA20D88B8126298fFFC64710Ece96";
+		const beforeInitCode = (contract: ReleaseContractName, code: string) =>
+			code === "0xabcd"
+				? { release: contract === "GianoPaymaster" ? "v3" : "v4" }
+				: undefined;
+		const result = await verifyChain(
+			{ ...descriptor, sponsorshipPaymaster: paymaster },
+			fakeClient({}),
+			beforeInitCode,
+		);
+		expect(result.failures).toEqual([
+			{
+				kind: "paymaster-release-unsupported",
+				paymaster,
+				implementation: PAYMASTER_IMPLEMENTATION,
+				release: "v3",
+			},
+		]);
+		expect(result.failures.every(isFatalFailure)).toBe(true);
+		expect(describeFailure(31337, result.failures[0])).toMatch(
+			/runs release v3 .* upgrade the paymaster to release v4 or later/,
+		);
 	});
 
 	it("two chains with different paymaster addresses are both admitted", async () => {

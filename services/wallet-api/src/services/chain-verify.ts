@@ -12,6 +12,10 @@ import {
 } from "@appliedblockchain/giano-contracts";
 import { type Hex, keccak256, type PublicClient, zeroAddress } from "viem";
 import type { ResolvedChain } from "../config.js";
+import {
+	MIN_PAYMASTER_RELEASE,
+	paymasterReleaseVerifiesAuthorisation,
+} from "./sponsorship-signer.js";
 
 /**
  * Boot-time (and on-demand) verification of one configured chain, per
@@ -83,6 +87,17 @@ export type ChainVerificationFailure =
 			paymaster: `0x${string}`;
 			expected: `0x${string}`;
 			found: `0x${string}`;
+	  }
+	| {
+			/**
+			 * The paymaster implementation is release code, but of a release older than
+			 * MIN_PAYMASTER_RELEASE: it verifies a different SponsorshipAuthorisation struct, so it
+			 * would refuse every authorisation this deployment signs (AA34).
+			 */
+			kind: "paymaster-release-unsupported";
+			paymaster: `0x${string}`;
+			implementation: `0x${string}`;
+			release: string;
 	  };
 
 /** The contracts verifyChain checks the code of, and the release contract each must be. */
@@ -352,15 +367,24 @@ export async function verifyChain(
 				if (read.source === "logs")
 					result.paymasterImplementationUnverified = true;
 				const implementation = read.implementation ?? zeroAddress;
+				const paymasterRelease = releaseAt(
+					"paymaster-implementation",
+					implementation,
+					implementation === zeroAddress
+						? undefined
+						: await client.getCode({ address: implementation }),
+				);
 				if (
-					releaseAt(
-						"paymaster-implementation",
+					paymasterRelease &&
+					!paymasterReleaseVerifiesAuthorisation(paymasterRelease)
+				)
+					result.failures.push({
+						kind: "paymaster-release-unsupported",
+						paymaster,
 						implementation,
-						implementation === zeroAddress
-							? undefined
-							: await client.getCode({ address: implementation }),
-					)
-				) {
+						release: paymasterRelease,
+					});
+				if (paymasterRelease) {
 					// `initialize` stores the EntryPoint: a proxy initialised with another one passes the
 					// fingerprints, and every UserOperation it sponsors is rejected on chain.
 					const paymasterEntryPoint = (await client.readContract({
@@ -430,6 +454,8 @@ export function describeFailure(
 			return `chain ${chainId}: sponsorship is configured but there is no paymaster at ${failure.address}`;
 		case "paymaster-entrypoint-mismatch":
 			return `chain ${chainId}: paymaster ${failure.paymaster} was initialised with EntryPoint ${failure.found}, not ${failure.expected} — every operation it sponsors would be rejected; fix the chain's sponsorshipPaymaster or entryPoint`;
+		case "paymaster-release-unsupported":
+			return `chain ${chainId}: paymaster ${failure.paymaster} runs release ${failure.release} (implementation ${failure.implementation}), which verifies an older sponsorship authorisation than this wallet-api signs — every operation it sponsors would be rejected (AA34); upgrade the paymaster to release v${MIN_PAYMASTER_RELEASE} or later before serving`;
 	}
 }
 

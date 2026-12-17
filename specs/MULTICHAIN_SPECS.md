@@ -386,7 +386,8 @@ type ChainVerificationFailure =
       address: Address; codehash: Hex }
   | { kind: 'implementation-entrypoint-mismatch'; implementation: Address; expected: Address; found: Address }
   | { kind: 'paymaster-missing'; address: Address }
-  | { kind: 'paymaster-entrypoint-mismatch'; paymaster: Address; expected: Address; found: Address };
+  | { kind: 'paymaster-entrypoint-mismatch'; paymaster: Address; expected: Address; found: Address }
+  | { kind: 'paymaster-release-unsupported'; paymaster: Address; implementation: Address; release: string };
 ```
 
 **Fatal at start-up:** every failure kind except `unreachable`. These are misconfigurations — the
@@ -465,7 +466,10 @@ chain's own addresses.
 4. With sponsorship, the paymaster proxy is release proxy code and its ERC-1967 implementation slot
    holds paymaster release code (`code-not-release`, `contract: 'paymaster'` /
    `'paymaster-implementation'`), and the proxy's `entryPoint()`, which `initialize` stores and the
-   fingerprints cannot see, is the chain's EntryPoint (`paymaster-entrypoint-mismatch`).
+   fingerprints cannot see, is the chain's EntryPoint (`paymaster-entrypoint-mismatch`). The
+   paymaster release must also verify the `SponsorshipAuthorisation` struct this wallet-api signs
+   (release v4 on, with `initCodeHash`); an older release refuses every authorisation
+   (`paymaster-release-unsupported`).
 5. Once, at boot, a **live cross-check**: `factory.getAddress([probeOwner], 0)` on every served chain
    returns the same address (MC-22, `probeDivergence`). The probe owner is a fixed, well-known
    64-byte value that is never a real credential. This, not an address constant, is the identity

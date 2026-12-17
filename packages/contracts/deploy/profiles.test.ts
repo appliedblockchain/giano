@@ -13,6 +13,7 @@ import {
 	listProfiles,
 	loadProfile,
 	paymasterParams,
+	paymasterParamsOutOfBounds,
 	profileSchema,
 	savePublicChoices,
 } from "./profiles";
@@ -50,14 +51,14 @@ test("new EVM networks and paymaster settings are data, not code changes", () =>
 				paymaster: {
 					defaultFeeWei: "0",
 					postOpGasAllowance: 50000,
-					penaltyBps: 500,
+					penaltyBps: 1500,
 				},
 			}),
 		);
 		const loaded = loadProfile({ config: file });
 		assert.equal(loaded.profile.chainId, 54321);
 		assert.equal(paymasterParams(loaded.profile).defaultFeeWei, 0n);
-		assert.equal(paymasterParams(loaded.profile).penaltyBps, 500);
+		assert.equal(paymasterParams(loaded.profile).penaltyBps, 1500);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -92,6 +93,35 @@ test("profiles refuse ambiguous selection, path traversal, unknown secret fields
 			paymaster: {
 				defaultFeeWei: "-1",
 				postOpGasAllowance: 40000,
+				penaltyBps: 1000,
+			},
+		},
+		// The paymaster refuses these from release v4 on (PAYMASTER_PARAM_BOUNDS).
+		{
+			paymaster: {
+				defaultFeeWei: "0",
+				postOpGasAllowance: 40000,
+				penaltyBps: 999,
+			},
+		},
+		{
+			paymaster: {
+				defaultFeeWei: "0",
+				postOpGasAllowance: 40000,
+				penaltyBps: 5001,
+			},
+		},
+		{
+			paymaster: {
+				defaultFeeWei: "0",
+				postOpGasAllowance: 19999,
+				penaltyBps: 1000,
+			},
+		},
+		{
+			paymaster: {
+				defaultFeeWei: "0",
+				postOpGasAllowance: 200001,
 				penaltyBps: 1000,
 			},
 		},
@@ -252,4 +282,31 @@ test("a testnet profile may opt in to the private test token; a production chain
 			/cannot enable privateTestErc20 \(R-29\)/,
 		);
 	}
+});
+
+test("paymasterParamsOutOfBounds names each overhead parameter the paymaster would refuse", () => {
+	assert.deepEqual(
+		paymasterParamsOutOfBounds({ postOpGasAllowance: 40000, penaltyBps: 1000 }),
+		[],
+	);
+	assert.deepEqual(
+		paymasterParamsOutOfBounds({
+			postOpGasAllowance: 20000n,
+			penaltyBps: 5000n,
+		}),
+		[],
+	);
+	const problems = paymasterParamsOutOfBounds({
+		postOpGasAllowance: 0n,
+		penaltyBps: 500n,
+	});
+	assert.equal(problems.length, 2);
+	assert.match(
+		problems[0],
+		/postOpGasAllowance is 0, outside \[20000, 200000\].*setPostOpGasAllowance/,
+	);
+	assert.match(
+		problems[1],
+		/penaltyBps is 500, outside \[1000, 5000\].*setPenaltyBps/,
+	);
 });

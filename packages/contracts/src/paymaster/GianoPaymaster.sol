@@ -112,13 +112,26 @@ contract GianoPaymaster is
     /// @dev EIP-712 type hash for the authorisation the Giano backend signs.
     bytes32 internal constant SPONSORSHIP_AUTHORISATION_TYPEHASH =
         keccak256(
-            'SponsorshipAuthorisation(address sender,uint256 nonce,bytes32 callDataHash,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,uint256 paymasterVerificationGasLimit,uint256 paymasterPostOpGasLimit,bytes16 tenantId,uint48 validUntil,uint48 validAfter,uint128 feeWei)'
+            'SponsorshipAuthorisation(address sender,uint256 nonce,bytes32 initCodeHash,bytes32 callDataHash,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,uint256 paymasterVerificationGasLimit,uint256 paymasterPostOpGasLimit,bytes16 tenantId,uint48 validUntil,uint48 validAfter,uint128 feeWei)'
         );
 
     /// @dev Upper bound accepted for `penaltyBps`. The EntryPoint's own penalty is 10% (1000 bps);
     ///      the cap leaves room for a chain whose EntryPoint charges more without permitting a
     ///      value that would let a mis-set parameter drain a tenant.
     uint16 internal constant MAX_PENALTY_BPS = 5000;
+
+    /// @dev Lower bound accepted for `penaltyBps`: the EntryPoint's own 10%. Charging less than the
+    ///      penalty it levies lets the ledger fall slower than the deposit, breaking the invariant.
+    uint16 internal constant MIN_PENALTY_BPS = 1000;
+
+    /// @dev Bounds accepted for `postOpGasAllowance`. They are sanity bounds, not a calibration:
+    ///      settlement costs ~10k gas with the treasury slot warm and ~50k cold (`Gas.t.sol`), and
+    ///      the value that keeps the ledger falling at least as fast as the deposit is set per chain
+    ///      from that measurement and the slack trend (40,000 by default). The floor sits above the
+    ///      warm cost, so a typo such as 0 or 2 is refused; the ceiling stops a mis-set or hostile
+    ///      value from burning tenant balances into slack.
+    uint32 internal constant MIN_POST_OP_GAS_ALLOWANCE = 20_000;
+    uint32 internal constant MAX_POST_OP_GAS_ALLOWANCE = 200_000;
 
     /// @notice The smallest `paymasterPostOpGasLimit` validation accepts.
     ///
@@ -279,6 +292,8 @@ contract GianoPaymaster is
     error ZeroAmount();
     error DirectTransferNotAllowed();
     error PenaltyBpsTooHigh(uint16 penaltyBps);
+    error PenaltyBpsTooLow(uint16 penaltyBps);
+    error PostOpGasAllowanceOutOfRange(uint32 gasUnits);
     error AlreadySigner(address signer);
     error NotASigner(address signer);
 
@@ -308,7 +323,8 @@ contract GianoPaymaster is
         uint16 penaltyBps_
     ) external initializer {
         if (entryPoint_ == address(0) || roleAdmin == address(0)) revert ZeroAddress();
-        if (penaltyBps_ > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(penaltyBps_);
+        _checkPenaltyBps(penaltyBps_);
+        _checkPostOpGasAllowance(postOpGasAllowance_);
 
         __AccessControlEnumerable_init();
         __Pausable_init();
@@ -593,6 +609,7 @@ contract GianoPaymaster is
     }
 
     function setPostOpGasAllowance(uint32 gasUnits) external onlyRole(PARAM_ADMIN_ROLE) {
+        _checkPostOpGasAllowance(gasUnits);
         PaymasterStorage storage $ = _s();
         uint32 old = $.postOpGasAllowance;
         $.postOpGasAllowance = gasUnits;
@@ -600,7 +617,7 @@ contract GianoPaymaster is
     }
 
     function setPenaltyBps(uint16 bps) external onlyRole(PARAM_ADMIN_ROLE) {
-        if (bps > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(bps);
+        _checkPenaltyBps(bps);
         PaymasterStorage storage $ = _s();
         uint16 old = $.penaltyBps;
         $.penaltyBps = bps;
@@ -762,6 +779,17 @@ contract GianoPaymaster is
         return feePerGas * (uint256($.postOpGasAllowance) + (executionGasLimit * $.penaltyBps) / 10_000);
     }
 
+    /// @dev The bounds `initialize` and `setPenaltyBps` both enforce.
+    function _checkPenaltyBps(uint16 bps) internal pure {
+        if (bps > MAX_PENALTY_BPS) revert PenaltyBpsTooHigh(bps);
+        if (bps < MIN_PENALTY_BPS) revert PenaltyBpsTooLow(bps);
+    }
+
+    /// @dev The bounds `initialize` and `setPostOpGasAllowance` both enforce.
+    function _checkPostOpGasAllowance(uint32 gasUnits) internal pure {
+        if (gasUnits < MIN_POST_OP_GAS_ALLOWANCE || gasUnits > MAX_POST_OP_GAS_ALLOWANCE) revert PostOpGasAllowanceOutOfRange(gasUnits);
+    }
+
     /// @dev Parses the authorisation header the sponsorship service placed in `paymasterData`.
     function _decodeAuthorisation(bytes calldata pmData) internal pure returns (Authorisation memory auth) {
         if (pmData.length < MIN_PAYMASTER_DATA_LENGTH || uint8(pmData[0]) != PAYMASTER_DATA_VERSION) revert BadPaymasterData();
@@ -782,6 +810,7 @@ contract GianoPaymaster is
                 SPONSORSHIP_AUTHORISATION_TYPEHASH,
                 userOp.sender,
                 userOp.nonce,
+                keccak256(userOp.initCode),
                 keccak256(userOp.callData),
                 userOp.accountGasLimits,
                 userOp.preVerificationGas,
