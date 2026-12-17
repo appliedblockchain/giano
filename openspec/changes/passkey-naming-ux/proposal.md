@@ -29,7 +29,7 @@ user's passkey a misleading name.
   wallet shows a "Your wallet is ready" step before the application hears back. The step has a name field
   prefilled with where the passkey is stored and the device it was made on. Saving it uses the existing rename
   (`PATCH /v1/me/credentials/:id`). When the authenticator reports that the passkey is not backed up, the step warns that it
-  exists only on this device or browser and offers to add a backup passkey through Manage. The step is opt-in on
+  exists only on this device or browser and tells the user to add a backup passkey from Manage once connected. The step is opt-in on
   `createWalletHost`, so a bring-your-own wallet that does not render it is unchanged.
 - **Connect screen.** Buttons named by outcome ("Sign in with my passkey", "Create a new wallet", "Use another
   passkey"), signing in emphasised whenever there is no session, Cancel as a neutral button, and plain wording: the browser can

@@ -34,7 +34,11 @@ test("a device-only passkey is named on creation, and flagged as not backed up",
 	const popup = await createWallet(page, { synced: false });
 
 	await expect(popup.getByTestId("passkey-created-not-synced")).toBeVisible();
-	await expect(popup.getByTestId("passkey-created-backup")).toBeVisible();
+	// The step points to Manage for a backup but opens nothing while the connect waits.
+	await expect(popup.getByTestId("passkey-created-skip")).toBeVisible();
+	await expect(
+		popup.getByRole("button", { name: /backup|manage/i }),
+	).toHaveCount(0);
 	await popup.getByTestId("passkey-created-name").fill("Work laptop");
 	await popup.getByTestId("passkey-created-save").click();
 

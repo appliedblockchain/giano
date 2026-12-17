@@ -116,32 +116,24 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 					<h2>This passkey is not backed up</h2>
 					<p>
 						{storage ? `${storage}. ` : ""}It exists only in this browser or on
-						this device. If you lose it, you lose access to the wallet. Add a
-						backup passkey on another device or password manager.
+						this device. If you lose it, you lose access to the wallet. Once you
+						are connected, add a backup passkey on another device or password
+						manager from Manage wallet.
 					</p>
 				</div>
 			) : null}
 
 			<div className="actions">
-				{synced === false ? (
-					<button
-						type="button"
-						onClick={() => void saveThen(() => request.approveAlternative?.())}
-						disabled={saving}
-						data-testid="passkey-created-backup"
-					>
-						Add a backup
-					</button>
-				) : (
-					<button
-						type="button"
-						onClick={request.approve}
-						disabled={saving}
-						data-testid="passkey-created-skip"
-					>
-						Skip
-					</button>
-				)}
+				{/* No action opens Manage here: the application's connect is still waiting, and adding a
+				    device can outlast its timeout. The warning points to Manage for afterwards. */}
+				<button
+					type="button"
+					onClick={request.approve}
+					disabled={saving}
+					data-testid="passkey-created-skip"
+				>
+					Skip
+				</button>
 				<button
 					type="button"
 					className="primary"

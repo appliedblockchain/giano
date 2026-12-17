@@ -48,9 +48,15 @@ published connector, so it is left out.
 
 ### D3. Backup warning from the authenticator's own report
 
-The step shows "Synced" with the provider when `storage.synced` is true, and a warning with an "Add a backup" action
-when it is false. "Add a backup" opens Manage in the same popup, before the connect returns, where the user adds a passkey. With `synced`
-null (not reported), no claim is made. The storage stays display only (passkey-storage spec).
+The step shows "Synced" with the provider when `storage.synced` is true, and a warning when it is false that tells the
+user to add a backup passkey from Manage once connected. With `synced` null (not reported), no claim is made. The
+storage stays display only (passkey-storage spec).
+
+The step offers no action that opens Manage. It runs while the application's `eth_requestAccounts` is still waiting,
+with the connector's default request timeout (300 s); adding a device in Manage can take as long as its pairing code
+lasts, so the application would get a timeout, or "popup closed", for a connect that went through. Letting the
+connect wait without a timeout, or telling the application the result first, would change the published connector or
+the transport, which this change leaves alone (see D2).
 
 ### D4. Connect copy names outcomes; behaviour unchanged
 

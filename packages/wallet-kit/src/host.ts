@@ -231,7 +231,9 @@ export function createHostRequestHandler({
 	/**
 	 * The 'created' screen, shown after a connect that created a wallet and before the application
 	 * hears back (the popup closes once it does). Naming is optional and never fails the connect. The
-	 * alternative opens the management view, to add a backup passkey while the popup is still open.
+	 * step offers no way into the management view: the application's request is still waiting, and
+	 * adding a device there can outlast the request's timeout, so a backup passkey is added later,
+	 * from Manage.
 	 */
 	const showNewPasskey = async (
 		runtime: WalletRuntime,
@@ -257,14 +259,9 @@ export function createHostRequestHandler({
 			chainName: runtime.chainName,
 			runtime,
 		};
-		const decision = await requests
+		await requests
 			.requestConsent({ kind: "created", params: notice, ...screen })
-			.catch(() => null);
-		if (decision === "alternative") {
-			await requests
-				.requestConsent({ kind: "manage", params: undefined, ...screen })
-				.catch(() => undefined);
-		}
+			.catch(() => undefined);
 	};
 
 	// WK-34: accountsChanged carries the address, so it reaches the dApp only while the origin

@@ -22,12 +22,13 @@ connect. A host that does not enable the step SHALL connect as before.
 
 ### Requirement: A new passkey that does not sync is flagged
 The created step SHALL warn when the authenticator reported that the new passkey is not backed up: it exists only in
-this browser or on this device, and the user should add a backup passkey. It SHALL offer to open the add-a-passkey
-flow. When the backup state is not reported, it SHALL make no claim about syncing.
+this browser or on this device, and the user should add a backup passkey from Manage once connected. It SHALL NOT
+offer an action that opens Manage while the application's connect is waiting. When the backup state is not reported,
+it SHALL make no claim about syncing.
 
 #### Scenario: Saved to a Chrome profile
 - **WHEN** a passkey whose authenticator reports it is not backed up is created on connect
-- **THEN** the step shows the warning and an "Add a backup" action
+- **THEN** the step shows the warning, which points to Manage for adding a backup, and no action that opens Manage
 
 #### Scenario: Synced passkey
 - **WHEN** a passkey reported as backed up by a known provider is created

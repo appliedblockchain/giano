@@ -133,7 +133,7 @@ describe("the 'created' screen", () => {
 		await expect(result).resolves.toEqual([WALLET]);
 	});
 
-	it("opens the management view on 'Add a backup', and returns once it is closed", async () => {
+	it("offers no way into the management view while the connect waits", async () => {
 		const { connect, requests } = harness({
 			registers: true,
 			newPasskeys: newPasskeys(),
@@ -142,11 +142,11 @@ describe("the 'created' screen", () => {
 		await approveConnect(requests);
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
 
-		pendingOf(requests).approveAlternative?.();
-		await vi.waitFor(() => expect(requests.current?.kind).toBe("manage"));
+		expect(pendingOf(requests).approveAlternative).toBeUndefined();
 		pendingOf(requests).approve();
 
 		await expect(result).resolves.toEqual([WALLET]);
+		expect(requests.current).toBeNull();
 	});
 
 	it("is shown without storage details when the registry cannot be read", async () => {

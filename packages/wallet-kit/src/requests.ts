@@ -34,8 +34,8 @@ export type PendingRequest = {
 	 * {@link RefusalNotice}; approve and reject both just close it.
 	 * 'created' is not a request for consent either: a connect created a new wallet, and the user may
 	 * name its passkey before the application hears back (openspec passkey-naming-ux). Its params
-	 * are a {@link PasskeyCreatedNotice}; approve and reject close it, and approveAlternative
-	 * opens the management view to add a backup passkey first.
+	 * are a {@link PasskeyCreatedNotice}; approve and reject both just close it. It has no
+	 * alternative: it never opens the management view while the application's connect waits.
 	 */
 	kind:
 		| "connect"
@@ -168,8 +168,7 @@ export function createRequestStore() {
 					notify();
 					resolve(decision);
 				};
-				const hasAlternative =
-					input.connect !== undefined || input.kind === "created";
+				const hasAlternative = input.connect !== undefined;
 				current = {
 					...input,
 					approve: () => decide("primary"),
