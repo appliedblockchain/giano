@@ -1,5 +1,15 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 9.4.1
+
+### Patch Changes
+
+- Updated dependencies [39e5ac7]
+  - @appliedblockchain/giano-contracts@9.4.1
+  - @appliedblockchain/giano-wallet-core@9.4.1
+  - @appliedblockchain/giano-wallet-transport@9.4.1
+  - @appliedblockchain/giano-tx-describe@9.4.1
+
 ## 9.4.0
 
 ### Minor Changes
