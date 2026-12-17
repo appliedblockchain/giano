@@ -46,7 +46,7 @@ creation flow.
   `getNameForWallet`), and the provider signals the new name after creating a credential. `createWalletApiInjection`
   gains an `onCredentialRegistered` callback. Minor, additive.
 - `@appliedblockchain/giano-wallet-kit`: `passkeyName` drops the date; new consent kind `created` behind a new
-  `createWalletHost` option `nameNewPasskeys`; `useWalletHost` passes it through. Minor, additive. A
+  `createWalletHost` option `nameNewPasskeys`; `WalletHostProvider` passes it through. Minor, additive. A
   bring-your-own wallet sees a different first-passkey name in the browser list.
 - `services/wallet-web`: the connect screen copy and layout, and the new "Your wallet is ready" view.
 - No wallet-api, contract, database or wire-format change.

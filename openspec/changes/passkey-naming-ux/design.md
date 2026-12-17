@@ -49,7 +49,7 @@ published connector, so it is left out.
 ### D3. Backup warning from the authenticator's own report
 
 The step shows "Synced" with the provider when `storage.synced` is true, and a warning with an "Add a backup" action
-when it is false. "Add a backup" opens Manage on the add-a-passkey flow after the connect returns. With `synced`
+when it is false. "Add a backup" opens Manage in the same popup, before the connect returns, where the user adds a passkey. With `synced`
 null (not reported), no claim is made. The storage stays display only (passkey-storage spec).
 
 ### D4. Connect copy names outcomes; behaviour unchanged
