@@ -129,7 +129,7 @@ export function ClaimFlow({
 					) : null}
 					. It works only on the networks where your other device added it,
 					which that device lists; on any other network, it is not an owner yet.
-					To use it, choose <b>Continue with passkey</b> in the app, or{" "}
+					To use it, choose <b>Sign in with my passkey</b> in the app, or{" "}
 					<b>Sign in with passkey</b> here.
 				</p>
 				<div className="actions">
