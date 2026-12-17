@@ -22,7 +22,17 @@ type Types = Record<string, Field[] | undefined>;
 const HIDDEN_CHARACTERS = new RegExp(HIDDEN_CHARACTER.source, "gu");
 
 /** A field's struct type without its array suffixes: `Mail[][]` → `Mail`. */
-const baseType = (type: string): string => type.replace(/(\[\d*\])+$/, "");
+const baseType = (type: string): string => {
+	// A scan from the end, not a regex: `(\[\d*\])+$` backtracks polynomially on a long
+	// `[][]…` string, and the type string comes from the payload.
+	let end = type.length;
+	while (end > 0 && type[end - 1] === "]") {
+		const open = type.lastIndexOf("[", end - 1);
+		if (open < 0 || !/^\d*$/.test(type.slice(open + 1, end - 1))) break;
+		end = open;
+	}
+	return type.slice(0, end);
+};
 
 /**
  * The declarations of the struct types `roots` reach, roots first, each once. EIP-712 hashes
