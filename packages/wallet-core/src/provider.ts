@@ -73,6 +73,7 @@ import {
 import { withValidation } from "./provider-injection/_with-validation";
 import { toBase64Url } from "./provider-injection/wallet-api/serialization";
 import { checkSendCallsRequest } from "./send-calls";
+import { signalPasskeyName } from "./signal-passkey-name";
 
 /**
  * Chain family encoded into the WebAuthn user id (1 byte). EVM covers every chain Giano
@@ -483,6 +484,43 @@ export const createGianoProvider = (
 		});
 	};
 
+	/**
+	 * Once a new passkey's wallet is known, asks the browser to show the passkey under the name the
+	 * injection gives that wallet: a first passkey was created before its wallet existed. Best effort
+	 * and not awaited, so a browser without the Signal API, or a refusal, never holds up or fails the
+	 * connect. The handle is the new credential's own, so no other passkey is renamed.
+	 */
+	const renameNewPasskey = (userHandle: BufferSource, walletAddress: Hex) => {
+		const nameFor = injection.getNameForWallet;
+		// The relying party the credential was created for: ox's default, as no rp is passed.
+		const rpId = (
+			globalThis as { window?: { location?: { hostname?: string } } }
+		).window?.location?.hostname;
+		if (!nameFor || !rpId) return;
+		const handle =
+			userHandle instanceof ArrayBuffer
+				? new Uint8Array(userHandle)
+				: new Uint8Array(
+						userHandle.buffer,
+						userHandle.byteOffset,
+						userHandle.byteLength,
+					);
+		void Promise.resolve()
+			.then(() => nameFor.call(injection, walletAddress))
+			.then((name) =>
+				signalPasskeyName({ rpId, userId: toBase64Url(handle), name }),
+			)
+			.then(
+				(accepted) =>
+					logger.debug(
+						accepted
+							? "Asked the browser to rename the new passkey"
+							: "The browser does not rename passkeys (no Signal API)",
+					),
+				(error) => logger.debug("Could not name the new passkey:", error),
+			);
+	};
+
 	// Synchronous, so the constructor can select the initial chain directly: a misconfigured
 	// initial chain then throws its real error (unknown chain, no bundler, …) from
 	// createGianoProvider, instead of an unhandled rejection followed by "no chain client".
@@ -876,18 +914,16 @@ export const createGianoProvider = (
 				credentialInfo.userVerification ??
 				DEFAULT_USER_VERIFICATION_REQUIREMENT;
 
+			// The handle deliberately carries NO chain id (MC-78): the credential it names is valid on
+			// every chain the deployment serves, and the handle can never be rewritten.
+			const userHandle = await injection.encodeUserId(
+				uuidv4().replace(/-/g, ""),
+				requireFactoryAddress(),
+				ChainType.EVM,
+			);
 			const credential = await createWebAuthnCredential({
 				createFn: passkeyCredentialCreate(preference),
-				user: {
-					name: credentialName,
-					// The handle deliberately carries NO chain id (MC-78): the credential it names is
-					// valid on every chain the deployment serves, and the handle can never be rewritten.
-					id: await injection.encodeUserId(
-						uuidv4().replace(/-/g, ""),
-						requireFactoryAddress(),
-						ChainType.EVM,
-					),
-				},
+				user: { name: credentialName, id: userHandle },
 				challenge: credentialInfo.challenge,
 				authenticatorSelection: {
 					userVerification,
@@ -916,6 +952,7 @@ export const createGianoProvider = (
 					}),
 				);
 
+				renameNewPasskey(userHandle, handlerCreatedAddress);
 				emit("connect", { chainId });
 				emit("accountsChanged", [handlerCreatedAddress]);
 				return [handlerCreatedAddress];
@@ -946,6 +983,7 @@ export const createGianoProvider = (
 			await injection.onCredentialKey(credential.raw.rawId, xyVector);
 
 			const smartAccountAddress = await created.getAddress();
+			renameNewPasskey(userHandle, smartAccountAddress);
 
 			emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
 			emit("accountsChanged", [smartAccountAddress]);
