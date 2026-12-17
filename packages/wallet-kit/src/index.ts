@@ -55,7 +55,9 @@ export {
 // ── the host and consent (WK-08…WK-12) ──
 export {
 	type CreateWalletHostOptions,
+	createHostNewPasskeys,
 	createWalletHost,
+	type HostNewPasskeys,
 	INVITES_NOT_ENABLED_REASON,
 	type WalletHost,
 } from "./host";
@@ -107,6 +109,7 @@ export {
 export type {
 	ConnectOffer,
 	ConsentDecision,
+	PasskeyCreatedNotice,
 	RefusalNotice,
 } from "./requests";
 export {
@@ -118,6 +121,7 @@ export {
 // ── runtimes (WK-01…WK-05) ──
 export {
 	createWalletRuntimes,
+	type NewPasskeyRegistration,
 	type SponsorshipPreflight,
 	type TransactionRequest,
 	type WalletRuntime,

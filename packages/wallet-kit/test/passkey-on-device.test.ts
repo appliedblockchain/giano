@@ -67,25 +67,11 @@ describe("passkeyName", () => {
 		).toBe("Giano · 0xA34a…9227");
 	});
 
-	it("names a first passkey after the day it was made, when its wallet is not known yet", () => {
-		expect(passkeyName("Giano", undefined, new Date(2026, 10, 25, 18, 2))).toBe(
-			"Giano · 2026-11-25",
-		);
-	});
-
-	it("uses the local day, not the UTC one", () => {
-		// 23:30 local on 25 November is the 25th here, whatever the UTC date is.
-		expect(
-			passkeyName("Giano", undefined, new Date(2026, 10, 25, 23, 30)),
-		).toBe("Giano · 2026-11-25");
-		expect(passkeyName("Giano", undefined, new Date(2026, 10, 26, 0, 30))).toBe(
-			"Giano · 2026-11-26",
-		);
+	it("names a first passkey after the brand alone, when its wallet is not known yet", () => {
+		expect(passkeyName("Giano")).toBe("Giano");
 	});
 
 	it("ignores something that is not an address", () => {
-		expect(
-			passkeyName("Giano", "not-an-address", new Date(2026, 10, 25, 12, 0)),
-		).toBe("Giano · 2026-11-25");
+		expect(passkeyName("Giano", "not-an-address")).toBe("Giano");
 	});
 });

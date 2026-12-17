@@ -1,6 +1,7 @@
 import {
 	GianoAccountOwnerError,
 	isSessionEndedError,
+	type RegistryCredential,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
@@ -31,8 +32,19 @@ export type PendingRequest = {
 	 * 'refusal' is not a request for consent: it tells the user why the wallet refused a request
 	 * they already approved, before the application hears of it. Its params are a
 	 * {@link RefusalNotice}; approve and reject both just close it.
+	 * 'created' is not a request for consent either: a connect created a new wallet, and the user may
+	 * name its passkey before the application hears back (openspec passkey-naming-ux). Its params
+	 * are a {@link PasskeyCreatedNotice}; approve and reject close it, and approveAlternative
+	 * opens the management view to add a backup passkey first.
 	 */
-	kind: "connect" | "transaction" | "sign" | "manage" | "invite" | "refusal";
+	kind:
+		| "connect"
+		| "transaction"
+		| "sign"
+		| "manage"
+		| "invite"
+		| "refusal"
+		| "created";
 	method: string;
 	/** The request's parameters, as the application sent them. */
 	params: unknown;
@@ -91,6 +103,23 @@ export type RefusalNotice = {
 	message: string;
 };
 
+/**
+ * A connect created a new wallet: what the 'created' screen shows and does. Every field about the
+ * passkey's storage and origin is display only.
+ */
+export type PasskeyCreatedNotice = {
+	walletAddress: `0x${string}`;
+	/** The new passkey's registry id. */
+	credentialId: string;
+	/** The registry row, for where the passkey is stored; null when it could not be read. */
+	credential: RegistryCredential | null;
+	/**
+	 * Names the passkey in the registry (the same rename as the management view). Resolves to
+	 * whether it was saved; never rejects.
+	 */
+	rename: (name: string) => Promise<boolean>;
+};
+
 /** Which button the user pressed on a consent screen. */
 export type ConsentDecision = "primary" | "alternative";
 
@@ -139,7 +168,8 @@ export function createRequestStore() {
 					notify();
 					resolve(decision);
 				};
-				const hasAlternative = input.connect !== undefined;
+				const hasAlternative =
+					input.connect !== undefined || input.kind === "created";
 				current = {
 					...input,
 					approve: () => decide("primary"),

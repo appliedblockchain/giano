@@ -199,18 +199,13 @@ export function forgetPasskeyOnDevice(now: number = Date.now()): void {
 /**
  * The name a new passkey shows in the browser's and the password manager's picker. Every passkey for
  * a wallet origin shares its relying party, so the name is what tells them apart: the wallet it
- * belongs to when that is known (a passkey added to an existing wallet), else the day it was made
- * (a first passkey, whose wallet is derived from it afterwards).
+ * belongs to when that is known (a passkey added to an existing wallet), else the brand alone (a
+ * first passkey, whose wallet is derived from its key afterwards). The wallet then renames a first
+ * passkey after its wallet through the WebAuthn Signal API, where the browser offers it.
  */
-export function passkeyName(
-	brand: string,
-	walletAddress?: string,
-	now: Date = new Date(),
-): string {
+export function passkeyName(brand: string, walletAddress?: string): string {
 	if (walletAddress && /^0x[0-9a-fA-F]{40}$/.test(walletAddress)) {
 		return `${brand} · ${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`;
 	}
-	// The local date, as the user would say it: a UTC date is tomorrow's for an evening west of UTC.
-	const pad = (n: number) => String(n).padStart(2, "0");
-	return `${brand} · ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+	return brand;
 }

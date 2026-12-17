@@ -3,6 +3,7 @@ import {
 	checkSendCallsRequest,
 	createWalletManagementApi,
 	MAX_BATCH_CALLS,
+	type RegistryCredential,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
@@ -23,12 +24,17 @@ import {
 	type ConnectOffer,
 	type ConsentDecision,
 	createRequestStore,
+	type PasskeyCreatedNotice,
 	type RefusalNotice,
 	type RequestCall,
 	type RequestStore,
 	toRpcError,
 } from "./requests";
-import type { WalletRuntime, WalletRuntimes } from "./runtimes";
+import type {
+	NewPasskeyRegistration,
+	WalletRuntime,
+	WalletRuntimes,
+} from "./runtimes";
 import {
 	checkSelfCall,
 	OPERATION_METHODS,
@@ -85,6 +91,12 @@ export type CreateWalletHostOptions = {
 	runtimes: WalletRuntimes;
 	config: WalletConfig;
 	walletVersion: string;
+	/**
+	 * Shows a 'created' screen after a connect that created a new wallet, before the application
+	 * hears back, so the user can name the new passkey (openspec passkey-naming-ux). Off by default:
+	 * a wallet UI that does not render the 'created' kind connects as before.
+	 */
+	nameNewPasskeys?: boolean;
 };
 
 type RequestContext = {
@@ -125,6 +137,49 @@ export function createHostInvites(walletApiUrl: string): HostInvites {
 	};
 }
 
+/** What the host needs of wallet-api for the 'created' screen (openspec passkey-naming-ux). */
+export type HostNewPasskeys = {
+	/** The new passkey's registry row; null when it cannot be read. Never rejects. */
+	credential: (
+		runtime: WalletRuntime,
+		credentialId: string,
+	) => Promise<RegistryCredential | null>;
+	/** Names the passkey; resolves to whether it was saved. Never rejects. */
+	rename: (
+		runtime: WalletRuntime,
+		credentialId: string,
+		name: string,
+	) => Promise<boolean>;
+};
+
+/** The default {@link HostNewPasskeys}: wallet-api's registry with each runtime's session. */
+export function createHostNewPasskeys(walletApiUrl: string): HostNewPasskeys {
+	const apiFor = (runtime: WalletRuntime) =>
+		createWalletManagementApi({
+			apiUrl: walletApiUrl,
+			getSessionToken: () => runtime.injection.getSessionToken(),
+			onUnauthorized: (token) => runtime.injection.onUnauthorized(token),
+		});
+	return {
+		credential: async (runtime, credentialId) => {
+			try {
+				const rows = await apiFor(runtime).listCredentials();
+				return rows.find((row) => row.credentialId === credentialId) ?? null;
+			} catch {
+				return null;
+			}
+		},
+		rename: async (runtime, credentialId, name) => {
+			try {
+				await apiFor(runtime).renameCredential(credentialId, name);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+
 /**
  * What a label may not contain, as wallet-api refuses it: control characters (C0, DEL, C1), format
  * characters such as the bidi overrides, and the line and paragraph separators.
@@ -157,6 +212,7 @@ export function createHostRequestHandler({
 	grants,
 	sendEvent,
 	invites,
+	newPasskeys,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -165,10 +221,51 @@ export function createHostRequestHandler({
 	sendEvent?: (event: string, data: unknown) => void;
 	/** wallet-api for `giano_inviteMember`; without it, the method is unsupported. */
 	invites?: HostInvites;
+	/** wallet-api for the 'created' screen; without it, a connect that creates a wallet shows none. */
+	newPasskeys?: HostNewPasskeys;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
 	let sessionOrigin: string | null = null;
+
+	/**
+	 * The 'created' screen, shown after a connect that created a wallet and before the application
+	 * hears back (the popup closes once it does). Naming is optional and never fails the connect. The
+	 * alternative opens the management view, to add a backup passkey while the popup is still open.
+	 */
+	const showNewPasskey = async (
+		runtime: WalletRuntime,
+		dappOrigin: string,
+		method: string,
+		registered: NewPasskeyRegistration,
+	): Promise<void> => {
+		if (!newPasskeys) return;
+		const notice: PasskeyCreatedNotice = {
+			walletAddress: registered.walletAddress,
+			credentialId: registered.credentialId,
+			credential: await newPasskeys.credential(
+				runtime,
+				registered.credentialId,
+			),
+			rename: (name) =>
+				newPasskeys.rename(runtime, registered.credentialId, name),
+		};
+		const screen = {
+			method,
+			dappOrigin,
+			chainId: runtime.chainId,
+			chainName: runtime.chainName,
+			runtime,
+		};
+		const decision = await requests
+			.requestConsent({ kind: "created", params: notice, ...screen })
+			.catch(() => null);
+		if (decision === "alternative") {
+			await requests
+				.requestConsent({ kind: "manage", params: undefined, ...screen })
+				.catch(() => undefined);
+		}
+	};
 
 	// WK-34: accountsChanged carries the address, so it reaches the dApp only while the origin
 	// holds a grant. The check runs when the event fires, not when the relay is wired: the
@@ -460,6 +557,8 @@ export function createHostRequestHandler({
 			forwarded = [
 				{ connectChoice: connect ? connectChoiceFor(connect, decision) : null },
 			];
+			// Only a registration made by this connect counts as its new passkey.
+			runtimes.takeRegistration?.();
 		}
 		let result: unknown;
 		try {
@@ -518,6 +617,10 @@ export function createHostRequestHandler({
 					RPC_ERRORS.INTERNAL,
 					"The wallet could not save the connection; try again",
 				);
+			}
+			const registered = runtimes.takeRegistration?.() ?? null;
+			if (registered && newPasskeys) {
+				await showNewPasskey(runtime, context.dappOrigin, method, registered);
 			}
 		}
 		return result;
@@ -730,6 +833,7 @@ export function createWalletHost({
 	runtimes,
 	config,
 	walletVersion,
+	nameNewPasskeys = false,
 }: CreateWalletHostOptions): WalletHost {
 	const requests = createRequestStore();
 
@@ -740,6 +844,9 @@ export function createWalletHost({
 		grants: createConnectionGrants(),
 		sendEvent: (event, data) => transport.sendEvent(event, data),
 		invites: createHostInvites(config.walletApiUrl),
+		...(nameNewPasskeys
+			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }
+			: {}),
 	});
 
 	transport = new TransportHost({
