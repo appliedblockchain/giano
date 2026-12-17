@@ -38,4 +38,5 @@
 ## 4. Release
 
 - [x] 4.1 Changeset: wallet-core and wallet-kit minor (wallet-web is on the changeset ignore list).
-- [ ] 4.2 Local CI (`node scripts/ci-local.mjs`), then open the draft PR.
+- [x] 4.2 Local CI (`node scripts/ci-local.mjs`), then open the draft PR. (Local CI skipped by the developer; GitHub CI
+      covers it.)
