@@ -6,16 +6,22 @@ import type {
 type Choice = { label: string; detail: string; testId: string };
 
 /**
- * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). The primary is
- * what `approve` does and the alternative what `approveAlternative` does; only the words changed.
+ * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). `primary` is
+ * what `approve` does and `alternative` what `approveAlternative` does; the decisions are unchanged.
+ * `lead` says which one is shown first and emphasised.
  * - session: continue with the session's passkey, or sign in with another one.
- * - held-passkey: this device is known to hold a passkey, so signing in comes first.
- * - default: the device never signed in here, so creating a wallet comes first. A stored user that
- *   has passkeys but no "passkey on this device" mark gets a sign-in from the browser, as before.
+ * - held-passkey: this device is known to hold a passkey, so signing in leads.
+ * - default: the device never signed in here. Signing in still leads, because a returning user on a
+ *   new device should not be pushed into a second wallet; creating one is the secondary action.
  */
 const CHOICES: Record<
 	ConnectOffer["primary"],
-	{ explanation: string; primary: Choice; alternative: Choice }
+	{
+		explanation: string;
+		primary: Choice;
+		alternative: Choice;
+		lead: "primary" | "alternative";
+	}
 > = {
 	session: {
 		explanation:
@@ -30,6 +36,7 @@ const CHOICES: Record<
 			detail: "Pick a passkey of another wallet from your browser’s list",
 			testId: "connect-other-passkey",
 		},
+		lead: "primary",
 	},
 	"held-passkey": {
 		explanation:
@@ -44,6 +51,7 @@ const CHOICES: Record<
 			detail: "Only if you want a second, separate wallet",
 			testId: "connect-new-wallet",
 		},
+		lead: "primary",
 	},
 	default: {
 		explanation:
@@ -51,13 +59,14 @@ const CHOICES: Record<
 		primary: {
 			label: "Create a new wallet",
 			detail: "A passkey is saved on this device or in your password manager",
-			testId: "connect-primary",
+			testId: "connect-new-wallet",
 		},
 		alternative: {
 			label: "Sign in with my passkey",
 			detail: "Select your passkey from one of your devices in the next window",
 			testId: "connect-existing-passkey",
 		},
+		lead: "alternative",
 	},
 };
 
@@ -68,7 +77,24 @@ const CHOICES: Record<
  */
 export function Connect({ request }: { request: PendingRequest }) {
 	const state = request.connect?.primary ?? "default";
-	const { explanation, primary, alternative } = CHOICES[state];
+	const { explanation, primary, alternative, lead } = CHOICES[state];
+	const approveButton = {
+		choice: primary,
+		onClick: request.approve,
+		approve: true,
+	};
+	const alternativeButton = request.approveAlternative
+		? {
+				choice: alternative,
+				onClick: request.approveAlternative,
+				approve: false,
+			}
+		: null;
+	const buttons = (
+		lead === "alternative" && alternativeButton
+			? [alternativeButton, approveButton]
+			: [approveButton, alternativeButton]
+	).filter((button) => button !== null);
 	return (
 		<>
 			<div className="origin-banner">
@@ -87,34 +113,21 @@ export function Connect({ request }: { request: PendingRequest }) {
 				</div>
 			</div>
 			<div className="choices">
-				<button
-					type="button"
-					className="primary choice"
-					onClick={request.approve}
-					data-testid={primary.testId}
-				>
-					{primary.label}
-					<small>{primary.detail}</small>
-				</button>
-				{request.approveAlternative ? (
+				{buttons.map(({ choice, onClick, approve }, index) => (
 					<button
+						key={choice.testId}
 						type="button"
-						className="choice"
-						onClick={request.approveAlternative}
-						data-testid={alternative.testId}
+						className={index === 0 ? "primary choice" : "choice"}
+						onClick={onClick}
+						data-testid={choice.testId}
+						// What `approve` does, wherever it is shown: the E2E helpers approve through it.
+						data-approve={approve ? "" : undefined}
 					>
-						{alternative.label}
-						<small>{alternative.detail}</small>
+						{choice.label}
+						<small>{choice.detail}</small>
 					</button>
-				) : null}
+				))}
 			</div>
-			{state === "session" ? null : (
-				<p className="note phone-note" data-testid="connect-phone-note">
-					<b>Passkey on your phone?</b> Choose the phone option in the next
-					window and scan the QR code. A new wallet created from your phone
-					takes two scans: one to create it, one to sign in.
-				</p>
-			)}
 			<div className="actions">
 				<button
 					type="button"

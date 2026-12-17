@@ -26,17 +26,18 @@ API or a failed rename SHALL NOT fail or delay the connect. An application SHALL
 
 ### Requirement: The connect screen names each action by its outcome
 The stock wallet's connect screen SHALL label each action by what it does: continuing with the session's passkey,
-signing in with a passkey the device holds, creating a new wallet, or using another passkey. It SHALL show one primary
-action and a neutral Cancel. Without a session it SHALL say before the browser's dialog that a passkey on a phone is
-used by scanning a QR code, and that creating a wallet from another device takes two scans. The decisions behind the
-actions SHALL be unchanged.
+signing in with a passkey, creating a new wallet, or using another passkey. It SHALL emphasise one action and show a
+neutral Cancel. Without a session, signing in SHALL be the emphasised action and creating a new wallet the secondary
+one. The decisions behind the actions SHALL be unchanged.
 
 #### Scenario: A device known to hold a passkey
 - **WHEN** a device known to hold a passkey opens a connect without a session
-- **THEN** the primary action reads "Sign in with my passkey", the alternative reads "Create a new wallet", and the
-  QR note is shown
+- **THEN** the emphasised action reads "Sign in with my passkey" and the secondary one "Create a new wallet"
+
+#### Scenario: A device that never signed in here
+- **WHEN** a device with no session and no passkey mark opens a connect
+- **THEN** "Sign in with my passkey" is shown first and emphasised, and "Create a new wallet" second
 
 #### Scenario: A session
 - **WHEN** a device with a session opens a connect
-- **THEN** the primary action continues with the session's passkey, the alternative reads "Use another passkey", and
-  no QR note is shown
+- **THEN** the primary action continues with the session's passkey, the alternative reads "Use another passkey"

@@ -54,26 +54,20 @@ null (not reported), no claim is made. The storage stays display only (passkey-s
 
 ### D4. Connect copy names outcomes; behaviour unchanged
 
-| State | Primary | Alternative |
+| State | Emphasised | Secondary |
 |---|---|---|
-| `session` | Continue with this wallet's passkey | Use another passkey |
-| `held-passkey` | Sign in with my passkey | Create a new wallet |
-| `default` | Create a new wallet | Sign in with my passkey |
+| `session` | Continue with this wallet (approve) | Use another passkey (alternative) |
+| `held-passkey` | Sign in with my passkey (approve) | Create a new wallet (alternative) |
+| `default` | Sign in with my passkey (alternative) | Create a new wallet (approve) |
 
-In the `default` state the device has never signed in here, so its primary action creates a wallet. One edge case
-remains: a stored user that has credentials but no "passkey on this device" mark. The primary then asks the browser
-for that user's passkeys, as it does today. The browser's own dialog says it is a sign-in, and nothing is created.
+Without a session, signing in always leads: a returning user on a new device should not be pushed into a second
+wallet. In the `default` state that means wallet-web shows the alternative decision first and emphasised; the
+decisions themselves are unchanged. The button wired to `approve` carries `data-approve`, which the E2E helpers use, and
+each button keeps a test id named by its outcome (`connect-primary` for the approve action in `session` and
+`held-passkey`, `connect-new-wallet` for creating, `connect-existing-passkey` and `connect-other-passkey`).
 
-Each button gets a one-line explanation. The primary action and the alternative keep their decisions and `data-testid`s.
-Cancel becomes a neutral text button. A note under the actions (not in the `session` state) says: "Passkey on your
-phone? Choose the phone option in the next window and scan the QR code. A new wallet takes two scans: one to create
-it, one to sign in."
+Each button gets a one-line explanation. Cancel becomes a neutral text button. The text above the buttons says the
+browser lets the user sign in with a passkey from any device or app that stores it (this device, a password manager or
+a phone); the wallet cannot know where the passkey is. An earlier draft added a note about phone QR scans under the
+buttons; it was dropped as noise.
 
-## Risks / Trade-offs
-
-- Signal API support varies (Chrome 132+ on desktop and Android; other browsers vary or ignore it). Where it is
-  unsupported the list shows the brand alone, which is still better than the date, but two first passkeys of one
-  tenant on such a browser look the same. The user can still tell them apart in the wallet by their label (D2).
-- The created step delays the application's connect result until the user presses Done or Skip, within the
-  transport's 5-minute request timeout.
-- A misreported backup state only mislabels the warning (display only).

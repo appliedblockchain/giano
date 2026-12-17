@@ -31,7 +31,7 @@
 ## 3. Connect screen (D4)
 
 - [x] 3.1 wallet-web `Connect.tsx`: outcome labels and one-line explanations per state, primary emphasis, neutral
-      Cancel, QR note without a session; keep the test ids. Update styles.
+      Cancel, signing in emphasised without a session; mark the approve button with `data-approve`. Update styles.
 - [x] 3.2 Update E2E expectations that read the old button texts, if any.
 
 ## 4. Release

@@ -32,9 +32,8 @@ user's passkey a misleading name.
   exists only on this device or browser and offers to add a backup passkey through Manage. The step is opt-in on
   `createWalletHost`, so a bring-your-own wallet that does not render it is unchanged.
 - **Connect screen.** Buttons named by outcome ("Sign in with my passkey", "Create a new wallet", "Use another
-  passkey"), one primary action, Cancel as a neutral button, a one-line note that a passkey on a phone means scanning a
-  QR code (and that a new wallet takes two scans), and plain wording about where the passkey lives. Behaviour and test
-  ids are unchanged.
+  passkey"), signing in emphasised whenever there is no session, Cancel as a neutral button, and plain wording: the browser can
+  use a passkey from any device that stores it. The decisions behind the buttons are unchanged.
 
 Not in this change: a Giano-drawn passkey picker before sign-in (without a session Giano cannot list a wallet's passkeys
 without disclosing them), an application-set passkey name, provider guidance before the OS dialog, and a single-scan

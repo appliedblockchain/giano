@@ -338,11 +338,6 @@ button.choice small {
 	font-weight: 400;
 	opacity: 0.85;
 }
-.phone-note {
-	font-size: 13px;
-	color: var(--muted);
-	margin: 14px 0 0;
-}
 /* A neutral text button: Cancel is not a destructive action. */
 button.link-plain {
 	flex: none;

@@ -79,13 +79,13 @@ export const TENANTS: Record<"stock" | "byo", Tenant> = {
 export const WALLET_URL = TENANTS.stock.walletUrl;
 
 /**
- * The connect screen's primary action. The stock wallet labels it by outcome, which differs with
- * the device's state ("Create a new wallet", "Sign in with my passkey", "Continue with this
- * wallet"), so it is found by its test id; the BYO wallet by its one label.
+ * The connect screen's approve action: create a wallet on a fresh device, sign in on one known to
+ * hold a passkey, continue with a session. The stock wallet labels it by outcome and, on a fresh
+ * device, shows it second, so it is found by its `data-approve` mark; the BYO wallet by its label.
  */
 export function connectButton(popup: Page, tenant: Tenant) {
 	return tenant.slug === "stock"
-		? popup.getByTestId("connect-primary")
+		? popup.locator("button[data-approve]")
 		: popup.getByRole("button", { name: tenant.ui.connect });
 }
 
