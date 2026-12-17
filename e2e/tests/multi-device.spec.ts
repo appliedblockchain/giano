@@ -689,7 +689,7 @@ test.describe("one wallet, two devices", () => {
 		);
 	});
 
-	test("each passkey is named for the picker: the wallet it joins, or the day a first wallet was made", async ({
+	test("each passkey is named for the picker: the wallet it joins, or the brand for a first wallet", async ({
 		page,
 		browser,
 	}) => {
@@ -699,10 +699,9 @@ test.describe("one wallet, two devices", () => {
 		// Device B's passkey names device A's wallet, so the picker tells it from other wallets'.
 		const short = `${a.address.slice(0, 6)}…${a.address.slice(-4)}`;
 		expect(b.credentials[0].userName).toBe(`Giano E2E · ${short}`);
-		// Device A's passkey made the wallet, before its address was known: it carries the day.
-		expect(a.credentials[0].userName).toMatch(
-			/^Giano E2E · \d{4}-\d{2}-\d{2}$/,
-		);
+		// Device A's passkey made the wallet, before its address was known: it is created under the
+		// brand alone (the wallet then asks the browser to rename it, where the Signal API exists).
+		expect(a.credentials[0].userName).toBe("Giano E2E");
 	});
 
 	test("device A sees which device and browser a passkey was reported from, and each row says where it was added (PS-1)", async ({

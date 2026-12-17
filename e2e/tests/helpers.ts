@@ -90,24 +90,36 @@ export function connectButton(popup: Page, tenant: Tenant) {
 }
 
 /**
- * Approves the connect screen. When the connect creates a wallet, the stock wallet then shows
- * "Your wallet is ready" before the application hears back (openspec passkey-naming-ux): this
- * closes it with Done, unless `passkeyName` is given, which is typed in first. Returns once the
- * popup has closed or shows something else for the test to assert (a refusal, say).
+ * Approves the connect screen, then closes the stock wallet's "Your wallet is ready" step when the
+ * connect created a wallet (see {@link closePasskeyCreated}).
  */
 export async function approveConnect(
 	popup: Page,
 	tenant: Tenant,
-	{ passkeyName }: { passkeyName?: string } = {},
+	options: { passkeyName?: string } = {},
 ): Promise<void> {
 	await connectButton(popup, tenant).click();
-	if (tenant.slug !== "stock") return;
-	const created = popup.getByTestId("passkey-created");
+	if (tenant.slug === "stock") await closePasskeyCreated(popup, options);
+}
+
+/**
+ * When a connect creates a wallet, the stock wallet shows "Your wallet is ready" before the
+ * application hears back (openspec passkey-naming-ux). This closes it with Done, after typing
+ * `passkeyName` when one is given. Returns at once, doing nothing, once the popup has closed or
+ * shows a refusal instead: a connect that signed in shows no such step.
+ */
+export async function closePasskeyCreated(
+	popup: Page,
+	{ passkeyName }: { passkeyName?: string } = {},
+): Promise<void> {
 	const outcome = await Promise.race([
-		created.waitFor({ timeout: 90_000 }).then(
-			() => "created" as const,
-			() => "other" as const,
-		),
+		popup
+			.getByTestId("passkey-created")
+			.waitFor({ timeout: 90_000 })
+			.then(
+				() => "created" as const,
+				() => "other" as const,
+			),
 		popup.waitForEvent("close", { timeout: 90_000 }).then(
 			() => "closed" as const,
 			() => "other" as const,
