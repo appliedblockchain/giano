@@ -8,6 +8,7 @@ import {
 import { ORIGINS } from "../../origins.mjs";
 import {
 	addVirtualAuthenticator,
+	closePasskeyCreated,
 	connectButton,
 	openActionPopup,
 	openWalletPopup,
@@ -135,6 +136,8 @@ async function connect(
 	await approve.focus();
 	await expect(approve).toBeFocused();
 	await approve.press("Enter");
+	// A new wallet: the stock wallet asks to name the passkey before the app hears back.
+	await closePasskeyCreated(popup);
 	await expect(page.getByTestId("account")).toBeVisible({ timeout: 20_000 });
 	return credentials;
 }

@@ -25,7 +25,7 @@
 - [x] 2.3 wallet-web: `PasskeyCreated` view (name field prefilled from provider and device, Save / Skip, sync status
       or not-synced warning with "Add a backup" that opens Manage); wire it in `App.tsx`; enable
       `nameNewPasskeys`. Show and console-log save success or failure.
-- [ ] 2.4 E2E (demo suite): a new wallet from connect shows the step, the saved name appears in Manage, and the
+- [x] 2.4 E2E (demo suite): a new wallet from connect shows the step, the saved name appears in Manage, and the
       dApp gets the address.
 
 ## 3. Connect screen (D4)
