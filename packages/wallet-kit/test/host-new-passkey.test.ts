@@ -3,7 +3,11 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { createConnectionGrants } from "../src/grants";
-import { createHostRequestHandler, type HostNewPasskeys } from "../src/host";
+import {
+	createHostNewPasskeys,
+	createHostRequestHandler,
+	type HostNewPasskeys,
+} from "../src/host";
 import { createRequestStore, type PasskeyCreatedNotice } from "../src/requests";
 import type {
 	NewPasskeyRegistration,
@@ -28,8 +32,11 @@ function harness(options: {
 	/** A registration left over from an earlier, failed connect. */
 	stale?: NewPasskeyRegistration;
 	newPasskeys?: HostNewPasskeys | undefined;
+	/** Holds the first connect after it registered, as account setup does after registration. */
+	gate?: Promise<void>;
 }) {
 	let registration: NewPasskeyRegistration | null = options.stale ?? null;
+	let connects = 0;
 	const runtime = {
 		chainId: 31337,
 		chainName: "Chain 31337",
@@ -42,8 +49,10 @@ function harness(options: {
 			on: vi.fn(),
 			request: vi.fn(async ({ method }: { method: string }) => {
 				if (method === "eth_requestAccounts") {
-					if (options.registers)
+					const first = connects++ === 0;
+					if (options.registers && first)
 						registration = { credentialId: "cred-1", walletAddress: WALLET };
+					if (first && options.gate) await options.gate;
 					return [WALLET];
 				}
 				return undefined;
@@ -178,6 +187,34 @@ describe("the 'created' screen", () => {
 		expect(requests.current).toBeNull();
 	});
 
+	it("is kept for its own connect when a second connect is approved meanwhile", async () => {
+		let open: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+		const { connect, requests } = harness({
+			registers: true,
+			newPasskeys: newPasskeys(),
+			gate,
+		});
+		const first = connect();
+		await approveConnect(requests);
+		// The first connect has registered its passkey and is still setting up the account.
+		const second = connect();
+		await approveConnect(requests);
+
+		open();
+		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
+		expect(
+			(pendingOf(requests).params as PasskeyCreatedNotice).credentialId,
+		).toBe("cred-1");
+		pendingOf(requests).approve();
+
+		await expect(first).resolves.toEqual([WALLET]);
+		await expect(second).resolves.toEqual([WALLET]);
+		expect(requests.current).toBeNull();
+	});
+
 	it("is not shown when the host did not enable it", async () => {
 		const { connect, requests } = harness({ registers: true });
 		const result = connect();
@@ -185,5 +222,26 @@ describe("the 'created' screen", () => {
 
 		await expect(result).resolves.toEqual([WALLET]);
 		expect(requests.current).toBeNull();
+	});
+});
+
+describe("createHostNewPasskeys", () => {
+	it("gives up on a stalled registry read, so the screen still shows", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() => new Promise<Response>(() => {})),
+		);
+		try {
+			const api = createHostNewPasskeys("https://api.test", 20);
+			const runtime = {
+				injection: {
+					getSessionToken: () => "tok",
+					onUnauthorized: vi.fn(),
+				},
+			} as unknown as WalletRuntime;
+			await expect(api.credential(runtime, "cred-1")).resolves.toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
