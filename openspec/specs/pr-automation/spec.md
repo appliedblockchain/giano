@@ -370,6 +370,12 @@ tests, Docker image builds or `node scripts/ci-local.mjs` is not required, and a
 them useful, for example to build a changed image or to reproduce a CI failure locally. When the required checks pass, it MAY push at any time, without
 asking the developer. No hook SHALL block or delay a push.
 
+**Accepted risk.** Push approval, and the `GIANO_PR_PIPELINE_AUTOPUSH` opt-in, were removed deliberately. These agents read
+untrusted input (CI logs, Copilot comments), and the approval step was the only human check between an injected
+instruction and a push to the PR branch. The guardrails that remain (never force-push, stay inside the PR's scope, never
+weaken a test or a check) are instructions to the agents, not hooks or permission rules. The risk is accepted, and no
+opt-out switch exists for pushes; `ai-pipeline:off` and `GIANO_PR_PIPELINE=off` switch the whole pipeline off.
+
 #### Scenario: CI fixer pushes a fix
 - **WHEN** the CI fixer has a lint fix ready and lint, typecheck and the touched packages' tests pass
 - **THEN** it pushes the fix without asking the developer, and reports the pushed commit
