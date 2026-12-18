@@ -261,7 +261,7 @@ and the agent agrees with.
 
 #### Scenario: Missing changeset
 - **WHEN** CI fails because a `packages/` change has no changeset
-- **THEN** the agent adds one and commits it without asking, then asks before pushing it
+- **THEN** the agent adds one, commits it and pushes it without asking
 
 ### Requirement: Agents ask before decisions
 An agent SHALL NOT change, without asking: behavior, public API, wire format or database schema beyond the PR's
@@ -363,23 +363,19 @@ instruction to the agents; no hook checks their pushes.
 - **WHEN** the CI fixer finds a failing test that the code, not the test, should fix but cannot
 - **THEN** it does not delete or skip the test, and reports the failing test with options instead
 
-### Requirement: Agents run the local checks before pushing
-A pipeline agent SHALL run local CI (`node scripts/ci-local.mjs`) before every push, so that failures show up in minutes
-instead of after a GitHub Actions run. It SHALL then ask the developer before each push, through the main session, and
-push only when the developer approves. When `GIANO_PR_PIPELINE_AUTOPUSH` is `on`, it SHALL push as soon as local CI
-passes, without asking. No hook SHALL block or delay a push: asking is an instruction to the agents, not a push gate.
+### Requirement: Agents run the tests and static checks before pushing
+A pipeline agent SHALL run lint (`pnpm lint`) and the tests and typecheck of each package it touched before every push,
+so that failures show up in minutes instead of after a GitHub Actions run. It SHALL NOT be required to run end-to-end
+tests, Docker image builds or `node scripts/ci-local.mjs`. When those checks pass, it MAY push at any time, without
+asking the developer. No hook SHALL block or delay a push.
 
-#### Scenario: CI fixer asks before pushing a fix
-- **WHEN** the CI fixer has a lint fix ready and local CI passes
-- **THEN** it reports the commits it wants to push, the developer is asked, and it pushes only after the approval
+#### Scenario: CI fixer pushes a fix
+- **WHEN** the CI fixer has a lint fix ready and lint, typecheck and the touched packages' tests pass
+- **THEN** it pushes the fix without asking the developer, and reports the pushed commit
 
-#### Scenario: Push declined
-- **WHEN** the developer declines an agent's push
-- **THEN** the agent pushes nothing, releases its lock, and reports where its commits are
-
-#### Scenario: Automatic push opted in
-- **WHEN** `GIANO_PR_PIPELINE_AUTOPUSH=on` and the CI fixer's local CI passes
-- **THEN** it pushes right away, without asking
+#### Scenario: No end-to-end run
+- **WHEN** an agent's fix touches code that the E2E suite covers
+- **THEN** the agent pushes after the tests and static checks pass, without running E2E or the image builds; GitHub runs them
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
 Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path

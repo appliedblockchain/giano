@@ -9,7 +9,7 @@ argument-hint: "[finalize|status|ci|review|copilot] [PR#]"
 Every Giano PR is a **draft** until it has had its reviews. The order is:
 
 ```
-draft ── each push: local CI first (ci-local) ──▶ CI watch (hook) ──red──▶ pr-ci-fixer
+draft ── each push: lint, typecheck and tests of the touched packages first ──▶ CI watch (hook) ──red──▶ pr-ci-fixer
   │
 finalize (developer confirms) ── merge-danger: door label + PR description
   ├─ 1. /code-review high <PR#>  ──▶ pr-review-fixer (internal)
@@ -20,16 +20,13 @@ finalize (developer confirms) ── merge-danger: door label + PR description
                                     (then Docker, E2E and CodeQL run on GitHub for the first time)
 ```
 
-**Local CI.** Before every push, run `node scripts/ci-local.mjs`. It runs the lint, typecheck, build, unit-test, image-build
-and E2E jobs that the change touches, with GitHub CI's commands, so a failure shows up before the push instead of after a
-CI wait. Image builds and E2E go by the files changed since the last green local run, so a fix that touches none of
-their paths skips them; `node scripts/ci-local.mjs --full` runs them by the branch's changes, when the developer asks for
-the full suite. Policy, security-scan and release-integrity checks run on GitHub only. Push when it passes; if it fails, fix it
-first. Nothing blocks a push, and no gate needs a local run: this is for speed. If the runner stops at
-its preflight (exit 3), fix what it lists (tools, Docker, ports, `pnpm install`, variables) instead of retrying. Drafts
-skip Docker, E2E and CodeQL on GitHub (`ci.yml` and the path-filtered determinism and Terraform checks still run);
-label a draft `ci:full` to run all three at its next push. To run Docker or E2E sooner, without a push, use
-`gh workflow run docker.yml --ref <branch>` or `gh workflow run e2e.yml --ref <branch>`; CodeQL has no manual trigger.
+**Checks before a push.** Before every push, run `pnpm lint` and, for each package you touched, `pnpm -F <package> test` and
+`pnpm -F <package> typecheck`. That is all the pipeline requires: no end-to-end tests, no Docker image builds and no
+`node scripts/ci-local.mjs` run, which are never a condition of a push or of marking a PR ready. GitHub runs them: a draft skips
+Docker, E2E and CodeQL (`ci.yml` and the path-filtered determinism and Terraform checks still run); they run when the PR
+leaves draft, or at a draft's next push when it carries the label `ci:full`. The developer can still run
+`node scripts/ci-local.mjs` by hand, and `gh workflow run docker.yml --ref <branch>` or
+`gh workflow run e2e.yml --ref <branch>` starts those two on GitHub without a push; the pipeline never does it for them.
 
 Rules: `openspec/specs/pr-automation/spec.md` and `openspec/specs/local-ci/spec.md`. Design:
 `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
@@ -131,10 +128,6 @@ Run this only when the developer asked for it (the command, or "yes" to your sug
   failing checks from the message. Say so in one line.
 - "[pr-pipeline] No Copilot review … within 60 minutes": tell the developer once. Do not re-request.
 - An agent's report that ends with an `arm` line: run that line (it is how a subagent's push gets a CI wait).
-- An agent's report whose `## Push` section asks to push: send a `PushNotification`, show the commits it lists, and ask
-  the developer (AskUserQuestion: "Push these N commits to <branch>?", options Push / Don't push; with the agent's
-  decisions in the same call). Send the answer to the same agent with SendMessage: `push approved` or `push declined`.
-  Never answer it yourself, and never push its commits from here.
 - "[pr-pipeline] This Bash call failed, so no wait started, but part of it went through": a push in a failed command
   landed, or a Copilot request may have gone through. Run each `arm` line it names (for Copilot, after the check it
   gives).
@@ -147,7 +140,7 @@ then send the answers to the same agent with SendMessage. Stay quiet when there 
 
 ### `/pr-pipeline status [PR#]`
 
-Show `node scripts/pr-ledger.mjs show <PR#>`, `covers <PR#> internal --effort high`, `covers <PR#> security`, `copilot-next <PR#>`, `node scripts/ci-local.mjs verify --json`, `gh pr checks <PR#>`, the draft state, and
+Show `node scripts/pr-ledger.mjs show <PR#>`, `covers <PR#> internal --effort high`, `covers <PR#> security`, `copilot-next <PR#>`, `gh pr checks <PR#>`, the draft state, and
 the lock (`ls "$(git rev-parse --git-common-dir)/pr-pipeline"`).
 
 ### `/pr-pipeline ci|review|copilot [PR#]`
@@ -186,20 +179,14 @@ A lock is stale after 90 minutes, and another stage may then take it. Run the `l
 each push: it refreshes your lock. If it exits non-zero, another stage took the PR meanwhile or the lock failed: do not push; report and stop.
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
-`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Before
-pushing, run `node scripts/ci-local.mjs` in your worktree, so CI failures show up locally.
+`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Do not run
+E2E, the image builds or `node scripts/ci-local.mjs`: the static checks and tests are the whole bar for a push.
 
-**Ask before each push.** When local CI passes, check `printenv GIANO_PR_PIPELINE_AUTOPUSH`:
-
-- `on` (the developer opted in): push right away.
-- anything else (the default): do not push. Keep your lock, and end your report with a `## Push` section that asks to
-  push: the branch, `git log --oneline origin/<branch>..HEAD`, and `git diff --stat origin/<branch>..HEAD`. The main
-  session asks the developer and answers with a message. On `push approved`, push as below and send a new report. On
-  `push declined`, push nothing, release your lock, and report the worktree path and the commits you kept, so the
-  developer can take them over. Make no ledger entry and no thread reply about an unpushed fix.
+**Push when you are ready.** Once lint, typecheck and the tests of the packages you touched pass, push without asking the
+developer. Do not wait for an approval and do not report a push request. When one of those checks fails, fix it first.
 
 Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
-`git fetch` and `git rebase origin/<branch>`, run the local CI again and retry once. If it is rejected again, report and stop. After a
+`git fetch` and `git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a
 push (no hook sees it), end your report with the line
 `node .claude/hooks/pr-pipeline.mjs arm ci <PR#> --sha <full SHA you pushed>` for the main session, so the wait is
 for your commit even when GitHub does not show it yet. After a CI re-run without a push, end it with
@@ -207,8 +194,7 @@ for your commit even when GitHub does not show it yet. After a CI re-run without
 
 ### Fix or ask
 
-Fix and commit without asking only when the fix is clear and inside the PR's intent (the push follows "Ask before each
-push"):
+Fix and commit without asking only when the fix is clear and inside the PR's intent:
 
 - lint, format or type errors;
 - a missing changeset (an empty one for test-only `packages/` changes: `pnpm changeset --empty`);
@@ -254,7 +240,7 @@ End with exactly these sections, short:
 ## Ledger
 - <the record command you ran, or "none">
 ## Push
-- <"push to <branch>? (approval needed)" with the commits and the diff stat, "pushed <sha>", or "none">
+- <"pushed <sha>", or "none">
 ## Next
 - <arm line, if you pushed or re-ran CI>
 ```
