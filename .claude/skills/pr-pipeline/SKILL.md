@@ -21,12 +21,12 @@ finalize (developer confirms) ── merge-danger: door label + PR description
 ```
 
 **Checks before a push.** Before every push, run `pnpm lint` and, for each package you touched, `pnpm -F <package> test` and
-`pnpm -F <package> typecheck`. That is all the pipeline requires: no end-to-end tests, no Docker image builds and no
-`node scripts/ci-local.mjs` run, which are never a condition of a push or of marking a PR ready. GitHub runs them: a draft skips
+`pnpm -F <package> typecheck`. That is all the pipeline requires. End-to-end tests, Docker image builds and `node scripts/ci-local.mjs` are not required,
+and never a condition of a push or of marking a PR ready, but nothing forbids or discourages them: run them whenever you
+judge it useful, for example to build an image you changed before pushing, or to reproduce a CI failure locally. GitHub runs them: a draft skips
 Docker, E2E and CodeQL (`ci.yml` and the path-filtered determinism and Terraform checks still run); they run when the PR
-leaves draft, or at a draft's next push when it carries the label `ci:full`. The developer can still run
-`node scripts/ci-local.mjs` by hand, and `gh workflow run docker.yml --ref <branch>` or
-`gh workflow run e2e.yml --ref <branch>` starts those two on GitHub without a push; the pipeline never does it for them.
+leaves draft, or at a draft's next push when it carries the label `ci:full`. Locally, `node scripts/ci-local.mjs` (or `--full`) runs them with CI's commands; `gh workflow run docker.yml --ref <branch>` or
+`gh workflow run e2e.yml --ref <branch>` starts those two on GitHub without a push.
 
 Rules: `openspec/specs/pr-automation/spec.md` and `openspec/specs/local-ci/spec.md`. Design:
 `openspec/changes/archive/2026-12-02-automate-pr-pipeline/design.md`, and for local CI, the security review and draft CI, `openspec/changes/archive/2026-12-02-pr-pipeline-guardrails/design.md`.
@@ -179,8 +179,8 @@ A lock is stale after 90 minutes, and another stage may then take it. Run the `l
 each push: it refreshes your lock. If it exits non-zero, another stage took the PR meanwhile or the lock failed: do not push; report and stop.
 
 Commit with Conventional Commits (`fix: …`, `test: …`, `chore: …`), never with an AI attribution line or
-`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. Do not run
-E2E, the image builds or `node scripts/ci-local.mjs`: the static checks and tests are the whole bar for a push.
+`Co-Authored-By`. Before committing, run `pnpm lint` and the tests and typecheck of each package you touched. The static
+checks and tests are the whole bar for a push; E2E, the image builds and `node scripts/ci-local.mjs` are optional extras you may run when useful.
 
 **Push when you are ready.** Once lint, typecheck and the tests of the packages you touched pass, push without asking the
 developer. Do not wait for an approval and do not report a push request. When one of those checks fails, fix it first.

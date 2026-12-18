@@ -107,7 +107,8 @@ write a stamp when tracked files had uncommitted changes at the start or the end
 
 ### Requirement: Local CI runs before a push, and never gates it
 Local CI MAY be run before pushing, so failures are found locally, in minutes, instead of after a GitHub Actions run. The PR
-pipeline and its agents SHALL NOT require it, nor E2E or image builds, before a push. No hook SHALL deny or delay a push, from Claude Code or from a terminal, whether or not a stamp exists.
+pipeline SHALL NOT require it, nor E2E or image builds, before a push, and SHALL NOT forbid or discourage an agent from running
+any of them when it judges them useful. No hook SHALL deny or delay a push, from Claude Code or from a terminal, whether or not a stamp exists.
 
 #### Scenario: Push without a run
 - **WHEN** a developer or an agent pushes a commit whose tree has no stamp

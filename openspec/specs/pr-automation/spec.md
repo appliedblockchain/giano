@@ -365,17 +365,22 @@ instruction to the agents; no hook checks their pushes.
 
 ### Requirement: Agents run the tests and static checks before pushing
 A pipeline agent SHALL run lint (`pnpm lint`) and the tests and typecheck of each package it touched before every push,
-so that failures show up in minutes instead of after a GitHub Actions run. It SHALL NOT be required to run end-to-end
-tests, Docker image builds or `node scripts/ci-local.mjs`. When those checks pass, it MAY push at any time, without
+so that failures show up in minutes instead of after a GitHub Actions run. Running end-to-end
+tests, Docker image builds or `node scripts/ci-local.mjs` is not required, and an agent MAY run any of them whenever it judges
+them useful, for example to build a changed image or to reproduce a CI failure locally. When the required checks pass, it MAY push at any time, without
 asking the developer. No hook SHALL block or delay a push.
 
 #### Scenario: CI fixer pushes a fix
 - **WHEN** the CI fixer has a lint fix ready and lint, typecheck and the touched packages' tests pass
 - **THEN** it pushes the fix without asking the developer, and reports the pushed commit
 
-#### Scenario: No end-to-end run
+#### Scenario: No end-to-end run needed
 - **WHEN** an agent's fix touches code that the E2E suite covers
-- **THEN** the agent pushes after the tests and static checks pass, without running E2E or the image builds; GitHub runs them
+- **THEN** the agent may push after the tests and static checks pass, without running E2E or the image builds; GitHub runs them
+
+#### Scenario: Agent runs more than required
+- **WHEN** an agent changes a Dockerfile, or wants to reproduce a failing E2E job from CI
+- **THEN** it may build the image or run E2E locally before it pushes, and nothing in the pipeline prevents it
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
 Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path
