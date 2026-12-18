@@ -450,7 +450,7 @@ A Docker Compose setup of Giano on a developer machine or in CI whose Environmen
 _Avoid_: Local environment, Stack (that is a set of PRs)
 
 **Local CI**:
-`node scripts/ci-local.mjs`: GitHub CI's jobs for the branch's changes, run on the developer's machine before a push.
+`node scripts/ci-local.mjs`: GitHub CI's jobs for the branch's changes, run on the developer's machine. An optional check the developer or an agent may run before a push, to reproduce or pre-empt CI failures; no push waits for it.
 _Avoid_: ci-local (the script's name), Pre-push check
 
 **One-Way Door**:

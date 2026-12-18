@@ -184,6 +184,10 @@ checks and tests are the whole bar for a push; E2E, the image builds and `node s
 
 **Push when you are ready.** Once lint, typecheck and the tests of the packages you touched pass, push without asking the
 developer. Do not wait for an approval and do not report a push request. When one of those checks fails, fix it first.
+Pushing a clear fix does not wait on open decisions in the same report, but never push code that depends on an unanswered
+decision: hold that part back until the developer answers. For a failure outside lint, tests and typecheck (generated-code
+drift, the changeset check, contract tests, pinned versions, Docker or E2E), re-run the specific failing check locally, or
+a close equivalent, before you push, so the push fixes the job that failed.
 
 Push with `git push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected,
 `git fetch` and `git rebase origin/<branch>`, run the checks again and retry once. If it is rejected again, report and stop. After a

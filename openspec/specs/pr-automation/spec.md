@@ -36,7 +36,7 @@ watch the new head instead of ending.
 
 #### Scenario: Lint failure
 - **WHEN** CI fails on the pushed commit because `pnpm lint` reports a formatting error in a changed file
-- **THEN** a background agent fixes it, commits, asks before pushing to the PR branch, and reports the commit in one line
+- **THEN** a background agent fixes it, commits, pushes to the PR branch once lint, typecheck and the touched packages' tests pass, and reports the commit in one line
 
 #### Scenario: Superseded push
 - **WHEN** a second push through Claude lands on the branch before CI for the first one ends
