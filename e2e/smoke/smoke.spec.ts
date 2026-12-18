@@ -14,6 +14,7 @@ import { expect, type Page, test } from "@playwright/test";
 import * as viemChains from "viem/chains";
 import {
 	addVirtualAuthenticator,
+	closePasskeyCreated,
 	openActionPopup,
 	openWalletPopup,
 	TENANTS,
@@ -63,6 +64,20 @@ const allowProduction = process.env.SMOKE_ALLOW_PRODUCTION === "1";
 // Both Wallet Origin apps a tenant can serve: the Stock Wallet (wallet-web), and wallet-byo.
 const either = (a: string, b: string) => new RegExp(`^(${a}|${b})$`);
 const CONNECT = either(TENANTS.stock.ui.connect, TENANTS.byo.ui.connect);
+
+/**
+ * Approves a connect on either Wallet Origin app. The stock wallet labels its actions by outcome and
+ * marks the approve one with `data-approve`; wallet-byo, and a stock wallet deployed before that
+ * change, by the label. A connect that created a wallet then closes the stock wallet's "Your wallet
+ * is ready" step; a sign-in shows none.
+ */
+async function approveConnect(popup: Page): Promise<void> {
+	await popup
+		.locator("button[data-approve]")
+		.or(popup.getByRole("button", { name: CONNECT }))
+		.click();
+	await closePasskeyCreated(popup);
+}
 const APPROVE = either(TENANTS.stock.ui.approveTx, TENANTS.byo.ui.approveTx);
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -155,7 +170,7 @@ for (const target of targets) {
 					const popup = await openWalletPopup(page, "[data-testid=connect]");
 					const { cdp } = await addVirtualAuthenticator(popup);
 					credentials = trackResidentCredentials(cdp);
-					await popup.getByRole("button", { name: CONNECT }).click();
+					await approveConnect(popup);
 					await expect(page.getByTestId("account")).toBeVisible({
 						timeout: 60_000,
 					});
@@ -166,8 +181,10 @@ for (const target of targets) {
 						"[data-testid=connect-chain]",
 						credentials,
 					);
-					await popup.getByRole("button", { name: CONNECT }).click();
-					await popup.waitForEvent("close", { timeout: 60_000 });
+					await approveConnect(popup);
+					// approveConnect may already have seen the popup close.
+					if (!popup.isClosed())
+						await popup.waitForEvent("close", { timeout: 60_000 });
 				}
 
 				const before = new Set(
