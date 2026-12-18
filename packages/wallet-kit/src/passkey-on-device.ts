@@ -202,8 +202,15 @@ export function forgetPasskeyOnDevice(now: number = Date.now()): void {
  * belongs to when that is known (a passkey added to an existing wallet), else the brand alone (a
  * first passkey, whose wallet is derived from its key afterwards). The wallet then renames a first
  * passkey after its wallet through the WebAuthn Signal API, where the browser offers it.
+ *
+ * @param _now - Deprecated and ignored: the name no longer carries the day. Kept so a caller that
+ *               passes it still compiles.
  */
-export function passkeyName(brand: string, walletAddress?: string): string {
+export function passkeyName(
+	brand: string,
+	walletAddress?: string,
+	_now?: Date,
+): string {
 	if (walletAddress && /^0x[0-9a-fA-F]{40}$/.test(walletAddress)) {
 		return `${brand} · ${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`;
 	}

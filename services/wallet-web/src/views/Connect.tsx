@@ -7,7 +7,7 @@ type Choice = { label: string; detail: string; testId: string };
 
 /**
  * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). `primary` is
- * what `approve` does and `alternative` what `approveAlternative` does; the decisions are unchanged.
+ * what `approve` does and `alternative` what `approveAlternative` does.
  * `lead` says which one is shown first and emphasised.
  * - session: continue with the session's passkey, or sign in with another one.
  * - held-passkey: this device is known to hold a passkey, so signing in leads.
@@ -72,8 +72,8 @@ const CHOICES: Record<
 
 /**
  * The connect consent. With a session it continues with that session's passkey. Without one, it
- * offers signing in with a passkey and creating a new wallet, the likelier one first, and says
- * what to expect when the passkey is on a phone.
+ * offers signing in with a passkey, shown first and emphasised, and creating a new wallet, and says
+ * the browser can use a passkey from any device that stores it.
  */
 export function Connect({ request }: { request: PendingRequest }) {
 	const state = request.connect?.primary ?? "default";
