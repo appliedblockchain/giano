@@ -36,7 +36,7 @@ watch the new head instead of ending.
 
 #### Scenario: Lint failure
 - **WHEN** CI fails on the pushed commit because `pnpm lint` reports a formatting error in a changed file
-- **THEN** a background agent fixes it, commits, asks before pushing to the PR branch, and reports the commit in one line
+- **THEN** a background agent fixes it, commits, pushes to the PR branch once lint, typecheck and the touched packages' tests pass, and reports the commit in one line
 
 #### Scenario: Superseded push
 - **WHEN** a second push through Claude lands on the branch before CI for the first one ends
@@ -261,7 +261,7 @@ and the agent agrees with.
 
 #### Scenario: Missing changeset
 - **WHEN** CI fails because a `packages/` change has no changeset
-- **THEN** the agent adds one and commits it without asking, then asks before pushing it
+- **THEN** the agent adds one, commits it and pushes it without asking
 
 ### Requirement: Agents ask before decisions
 An agent SHALL NOT change, without asking: behavior, public API, wire format or database schema beyond the PR's
@@ -363,23 +363,30 @@ instruction to the agents; no hook checks their pushes.
 - **WHEN** the CI fixer finds a failing test that the code, not the test, should fix but cannot
 - **THEN** it does not delete or skip the test, and reports the failing test with options instead
 
-### Requirement: Agents run the local checks before pushing
-A pipeline agent SHALL run local CI (`node scripts/ci-local.mjs`) before every push, so that failures show up in minutes
-instead of after a GitHub Actions run. It SHALL then ask the developer before each push, through the main session, and
-push only when the developer approves. When `GIANO_PR_PIPELINE_AUTOPUSH` is `on`, it SHALL push as soon as local CI
-passes, without asking. No hook SHALL block or delay a push: asking is an instruction to the agents, not a push gate.
+### Requirement: Agents run the tests and static checks before pushing
+A pipeline agent SHALL run lint (`pnpm lint`) and the tests and typecheck of each package it touched before every push,
+so that failures show up in minutes instead of after a GitHub Actions run. Running end-to-end
+tests, Docker image builds or `node scripts/ci-local.mjs` is not required, and an agent MAY run any of them whenever it judges
+them useful, for example to build a changed image or to reproduce a CI failure locally. When the required checks pass, it MAY push at any time, without
+asking the developer. No hook SHALL block or delay a push.
 
-#### Scenario: CI fixer asks before pushing a fix
-- **WHEN** the CI fixer has a lint fix ready and local CI passes
-- **THEN** it reports the commits it wants to push, the developer is asked, and it pushes only after the approval
+**Accepted risk.** Push approval, and the `GIANO_PR_PIPELINE_AUTOPUSH` opt-in, were removed deliberately. These agents read
+untrusted input (CI logs, Copilot comments), and the approval step was the only human check between an injected
+instruction and a push to the PR branch. The guardrails that remain (never force-push, stay inside the PR's scope, never
+weaken a test or a check) are instructions to the agents, not hooks or permission rules. The risk is accepted, and no
+opt-out switch exists for pushes; `ai-pipeline:off` and `GIANO_PR_PIPELINE=off` switch the whole pipeline off.
 
-#### Scenario: Push declined
-- **WHEN** the developer declines an agent's push
-- **THEN** the agent pushes nothing, releases its lock, and reports where its commits are
+#### Scenario: CI fixer pushes a fix
+- **WHEN** the CI fixer has a lint fix ready and lint, typecheck and the touched packages' tests pass
+- **THEN** it pushes the fix without asking the developer, and reports the pushed commit
 
-#### Scenario: Automatic push opted in
-- **WHEN** `GIANO_PR_PIPELINE_AUTOPUSH=on` and the CI fixer's local CI passes
-- **THEN** it pushes right away, without asking
+#### Scenario: No end-to-end run needed
+- **WHEN** an agent's fix touches code that the E2E suite covers
+- **THEN** the agent may push after the tests and static checks pass, without running E2E or the image builds; GitHub runs them
+
+#### Scenario: Agent runs more than required
+- **WHEN** an agent changes a Dockerfile, or wants to reproduce a failing E2E job from CI
+- **THEN** it may build the image or run E2E locally before it pushes, and nothing in the pipeline prevents it
 
 ### Requirement: Finalize classifies the PR as a one-way or two-way door
 Finalize SHALL classify the PR with the `merge-danger` skill, an agent judgement from the diff rather than path
