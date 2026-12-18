@@ -291,6 +291,14 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			expect(choicesSent(calls)).toEqual(["existing"]);
 		});
 
+		it("on a device that never signed in here, the primary action creates a new wallet", async () => {
+			const { handler, requests, context, calls } = harness();
+			const call = handler("eth_requestAccounts", [], context);
+			pendingOf(requests).approve();
+			await call;
+			expect(choicesSent(calls)).toEqual(["new"]);
+		});
+
 		it("sends the choice with the connect alone, never as state other requests could read", async () => {
 			localStorage.setItem(FLAG, "1");
 			const { handler, requests, context, connectChoices } = harness();
@@ -304,12 +312,12 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			const { handler, requests, context, calls } = harness();
 			const call = handler(
 				"eth_requestAccounts",
-				[{ connectChoice: "new" }],
+				[{ connectChoice: "existing" }],
 				context,
 			);
 			pendingOf(requests).approve();
 			await call;
-			expect(choicesSent(calls)).toEqual([null]);
+			expect(choicesSent(calls)).toEqual(["new"]);
 		});
 
 		it("offers no connect choice on other consent screens", async () => {
