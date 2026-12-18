@@ -60,6 +60,60 @@ describe("createWalletRuntimes (WK-01…WK-03)", () => {
 		);
 	});
 
+	it("names a new passkey after its wallet, under the brand (openspec passkey-naming-ux)", async () => {
+		const runtimes = createWalletRuntimes(config);
+		const { injection } = runtimes.runtimeFor(31337);
+		expect(await injection.getNameForCredential()).toBe("Test Wallet");
+		expect(
+			await injection.getNameForWallet?.(
+				"0xA34a51cFF899812e9B208Ad37f14A919f35F9227",
+			),
+		).toBe("Test Wallet · 0xA34a…9227");
+	});
+
+	it("hands over a registration once, then forgets it", async () => {
+		localStorage.clear();
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						verified: true,
+						walletAddress: "0x00000000000000000000000000000000000acc01",
+						credentialId: "cred-1",
+						session: { token: "tok", expiresAt: "2099-01-01T00:00:00Z" },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			const runtimes = createWalletRuntimes(config);
+			expect(runtimes.takeRegistration?.()).toBeNull();
+			await runtimes
+				.runtimeFor(31337)
+				.injection.onCredentialCreated("Test Wallet", new Uint8Array([1]), {
+					id: "AQ",
+					rawId: new Uint8Array([1]).buffer,
+					type: "public-key",
+					authenticatorAttachment: null,
+					response: {
+						clientDataJSON: new Uint8Array([1]).buffer,
+						attestationObject: new Uint8Array([1]).buffer,
+						getTransports: () => [],
+					},
+					getClientExtensionResults: () => ({}),
+				} as never);
+			expect(runtimes.takeRegistration?.()).toEqual({
+				credentialId: "cred-1",
+				walletAddress: "0x00000000000000000000000000000000000acc01",
+			});
+			expect(runtimes.takeRegistration?.()).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+			localStorage.clear();
+		}
+	});
+
 	it("answers not-applicable to the pre-flight when sponsorship is off (R-09)", async () => {
 		const runtimes = createWalletRuntimes(config);
 		await expect(

@@ -9,6 +9,7 @@ import {
 } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -303,7 +304,7 @@ test.describe("one wallet, two devices", () => {
 		const connect = await openWalletPopup(dapp, "#connect");
 		const { cdp, authenticatorId } = await addVirtualAuthenticator(connect);
 		await seedCredentials(cdp, authenticatorId, b.credentials);
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		// Wait for the connect to end either way, so a failure reports its reason at once.
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
@@ -562,7 +563,7 @@ test.describe("one wallet, two devices", () => {
 		const { cdp, authenticatorId } = await addVirtualAuthenticator(connect);
 		await seedCredentials(cdp, authenticatorId, b.credentials);
 		const created = trackResidentCredentials(cdp);
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
 			timeout: 90_000,
@@ -677,7 +678,7 @@ test.describe("one wallet, two devices", () => {
 		const auth = await addVirtualAuthenticator(connect);
 		await seedCredentials(auth.cdp, auth.authenticatorId, joined);
 		await expect(connect.getByTestId("connect-new-wallet")).toBeVisible();
-		await connect.getByRole("button", { name: tenant.ui.connect }).click();
+		await approveConnect(connect, tenant);
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {
 			timeout: 90_000,
@@ -688,7 +689,7 @@ test.describe("one wallet, two devices", () => {
 		);
 	});
 
-	test("each passkey is named for the picker: the wallet it joins, or the day a first wallet was made", async ({
+	test("each passkey is named for the picker: the wallet it joins, or the brand for a first wallet", async ({
 		page,
 		browser,
 	}) => {
@@ -698,10 +699,9 @@ test.describe("one wallet, two devices", () => {
 		// Device B's passkey names device A's wallet, so the picker tells it from other wallets'.
 		const short = `${a.address.slice(0, 6)}…${a.address.slice(-4)}`;
 		expect(b.credentials[0].userName).toBe(`Giano E2E · ${short}`);
-		// Device A's passkey made the wallet, before its address was known: it carries the day.
-		expect(a.credentials[0].userName).toMatch(
-			/^Giano E2E · \d{4}-\d{2}-\d{2}$/,
-		);
+		// Device A's passkey made the wallet, before its address was known: it is created under the
+		// brand alone (the wallet then asks the browser to rename it, where the Signal API exists).
+		expect(a.credentials[0].userName).toBe("Giano E2E");
 	});
 
 	test("device A sees which device and browser a passkey was reported from, and each row says where it was added (PS-1)", async ({

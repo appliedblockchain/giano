@@ -127,11 +127,23 @@ export type WalletRuntime = {
 	) => Promise<TransactionDescription[]>;
 };
 
+/** A passkey and wallet wallet-api has just registered (a connect that created a wallet). */
+export type NewPasskeyRegistration = {
+	/** The credential's registry id, what a rename takes. */
+	credentialId: string;
+	walletAddress: `0x${string}`;
+};
+
 export type WalletRuntimes = {
 	/** Built on first use, then memoised (WK-02, MC-44): a session that uses one chain costs one chain. */
 	runtimeFor: (chainId: number) => WalletRuntime;
 	servedChainIds: readonly number[];
 	descriptorFor: (chainId: number) => WalletChainConfig;
+	/**
+	 * Optional. The last passkey wallet-api registered through the shared injection, if any, and
+	 * forgets it: the host reads it once after a connect, to offer naming the new passkey.
+	 */
+	takeRegistration?: () => NewPasskeyRegistration | null;
 };
 
 type FeeEstimator = () => Promise<{
@@ -256,14 +268,20 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		throw new Error("wallet config: `chains` must list at least one chain");
 	}
 	const externalUserId = getOrCreateExternalUserId();
+	let lastRegistration: NewPasskeyRegistration | null = null;
 
 	const injection = createWalletApiInjection({
 		apiUrl: config.walletApiUrl,
 		passkeyDevicePreference: config.passkeyDevicePreference,
 		externalUserId,
-		// A first passkey's wallet is derived from it afterwards, so its name carries the day: the
-		// day it is created, in the user's time zone, whenever that is.
+		// A first passkey's wallet is derived from its key afterwards, so it is created under the
+		// brand alone, then renamed after its wallet where the browser offers the Signal API.
 		credentialName: () => passkeyName(config.branding.name),
+		walletName: (walletAddress) =>
+			passkeyName(config.branding.name, walletAddress),
+		onCredentialRegistered: (registered) => {
+			lastRegistration = registered;
+		},
 		sessionToken: localStorage.getItem(SESSION_KEY),
 		// A passkey wallet-api does not know (a joining passkey that was declined or expired) is
 		// not this device's passkey after all: stop offering it as the way to connect.
@@ -312,6 +330,11 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		runtimeFor,
 		servedChainIds: config.chains.map((chain) => chain.chainId),
 		descriptorFor,
+		takeRegistration: () => {
+			const registered = lastRegistration;
+			lastRegistration = null;
+			return registered;
+		},
 	};
 }
 

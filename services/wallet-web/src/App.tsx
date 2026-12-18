@@ -12,6 +12,7 @@ import { Connect } from "./views/Connect";
 import { ConnectRefused } from "./views/ConnectRefused";
 import { InviteMember } from "./views/InviteMember";
 import { Manage } from "./views/Manage";
+import { PasskeyCreated } from "./views/PasskeyCreated";
 import { PasskeyDeviceGuidance } from "./views/PasskeyDeviceGuidance";
 import { ReviewTransaction } from "./views/ReviewTransaction";
 import { SignMessage } from "./views/SignMessage";
@@ -25,7 +26,11 @@ const WALLET_VERSION = import.meta.env.VITE_WALLET_VERSION ?? "0.1.0";
  */
 export function App({ config }: { config: WalletConfig }) {
 	return (
-		<WalletHostProvider config={config} walletVersion={WALLET_VERSION}>
+		<WalletHostProvider
+			config={config}
+			walletVersion={WALLET_VERSION}
+			nameNewPasskeys
+		>
 			<Popup config={config} />
 		</WalletHostProvider>
 	);
@@ -88,6 +93,10 @@ function Popup({ config }: { config: WalletConfig }) {
 			{/* A connect the user approved, refused by the wallet: said here before the app hears it. */}
 			{pending?.kind === "refusal" ? (
 				<ConnectRefused request={pending} />
+			) : null}
+			{/* A connect created a new wallet: name its passkey before the app hears back. */}
+			{pending?.kind === "created" ? (
+				<PasskeyCreated request={pending} />
 			) : null}
 			{pending?.kind === "transaction" ? (
 				<ReviewTransaction

@@ -1,14 +1,100 @@
-import type { PendingRequest } from "@appliedblockchain/giano-wallet-kit";
+import type {
+	ConnectOffer,
+	PendingRequest,
+} from "@appliedblockchain/giano-wallet-kit";
+
+type Choice = { label: string; detail: string; testId: string };
+
+/**
+ * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). `primary` is
+ * what `approve` does and `alternative` what `approveAlternative` does.
+ * `lead` says which one is shown first and emphasised.
+ * - session: continue with the session's passkey, or sign in with another one.
+ * - held-passkey: this device is known to hold a passkey, so signing in leads.
+ * - default: the device never signed in here. Signing in still leads, because a returning user on a
+ *   new device should not be pushed into a second wallet; creating one is the secondary action.
+ */
+const CHOICES: Record<
+	ConnectOffer["primary"],
+	{
+		explanation: string;
+		primary: Choice;
+		alternative: Choice;
+		lead: "primary" | "alternative";
+	}
+> = {
+	session: {
+		explanation:
+			"You are signed in on this device. This app only receives your wallet address.",
+		primary: {
+			label: "Continue with this wallet",
+			detail: "Uses the passkey you are signed in with",
+			testId: "connect-primary",
+		},
+		alternative: {
+			label: "Use another passkey",
+			detail: "Pick a passkey of another wallet from your browser’s list",
+			testId: "connect-other-passkey",
+		},
+		lead: "primary",
+	},
+	"held-passkey": {
+		explanation:
+			"Welcome back. Your browser lets you sign in with your passkey from any device or app that stores it: this device, a password manager or your phone.",
+		primary: {
+			label: "Sign in with my passkey",
+			detail: "Select your passkey from one of your devices in the next window",
+			testId: "connect-primary",
+		},
+		alternative: {
+			label: "Create a new wallet",
+			detail: "Only if you want a second, separate wallet",
+			testId: "connect-new-wallet",
+		},
+		lead: "primary",
+	},
+	default: {
+		explanation:
+			"New here? Create a wallet protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone.",
+		primary: {
+			label: "Create a new wallet",
+			detail: "A passkey is saved on this device or in your password manager",
+			testId: "connect-new-wallet",
+		},
+		alternative: {
+			label: "Sign in with my passkey",
+			detail: "Select your passkey from one of your devices in the next window",
+			testId: "connect-existing-passkey",
+		},
+		lead: "alternative",
+	},
+};
 
 /**
  * The connect consent. With a session it continues with that session's passkey. Without one, it
- * says what "Continue with passkey" does on this device and offers the other choice: a device known
- * to hold a passkey signs in with whichever one the browser offers, and can still create a new
- * wallet; a device that never signed in here creates one, and can still use a passkey it holds (one
- * added from another device, or synced from a password manager).
+ * offers signing in with a passkey, shown first and emphasised, and creating a new wallet, and says
+ * the browser can use a passkey from any device that stores it.
  */
 export function Connect({ request }: { request: PendingRequest }) {
-	const primary = request.connect?.primary ?? "default";
+	const state = request.connect?.primary ?? "default";
+	const { explanation, primary, alternative, lead } = CHOICES[state];
+	const approveButton = {
+		choice: primary,
+		onClick: request.approve,
+		approve: true,
+	};
+	const alternativeButton = request.approveAlternative
+		? {
+				choice: alternative,
+				onClick: request.approveAlternative,
+				approve: false,
+			}
+		: null;
+	const buttons = (
+		lead === "alternative" && alternativeButton
+			? [alternativeButton, approveButton]
+			: [approveButton, alternativeButton]
+	).filter((button) => button !== null);
 	return (
 		<>
 			<div className="origin-banner">
@@ -16,7 +102,8 @@ export function Connect({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card">
-				<h2>Connect your Giano wallet</h2>
+				<h2>Connect your wallet</h2>
+				<p data-testid="connect-explanation">{explanation}</p>
 				{/* The chain the dApp asked for and was granted — named on every consent screen (MC-80). */}
 				<div className="kv">
 					<span className="k">Network</span>
@@ -24,39 +111,31 @@ export function Connect({ request }: { request: PendingRequest }) {
 						{request.chainName}
 					</span>
 				</div>
-				<p data-testid="connect-explanation">
-					{primary === "session"
-						? "Continue with the passkey you are signed in with. If this device also holds a passkey for another wallet, choose “Use another passkey” and pick it from your browser’s list. This app only receives your wallet address."
-						: primary === "held-passkey"
-							? "Sign in with a passkey this device holds — your browser lists them. The passkey never leaves your authenticator, and this app only receives your wallet address."
-							: "Continue with your passkey. If you don't have a wallet on this device yet, one is created for you — the passkey never leaves your authenticator, and this app only receives your wallet address."}
-				</p>
+			</div>
+			<div className="choices">
+				{buttons.map(({ choice, onClick, approve }, index) => (
+					<button
+						key={choice.testId}
+						type="button"
+						className={index === 0 ? "primary choice" : "choice"}
+						onClick={onClick}
+						data-testid={choice.testId}
+						// What `approve` does, wherever it is shown: the E2E helpers approve through it.
+						data-approve={approve ? "" : undefined}
+					>
+						{choice.label}
+						<small>{choice.detail}</small>
+					</button>
+				))}
 			</div>
 			<div className="actions">
-				<button type="button" className="danger" onClick={request.reject}>
+				<button
+					type="button"
+					className="link-plain"
+					onClick={request.reject}
+					data-testid="connect-cancel"
+				>
 					Cancel
-				</button>
-				{request.approveAlternative ? (
-					<button
-						type="button"
-						onClick={request.approveAlternative}
-						data-testid={
-							primary === "held-passkey"
-								? "connect-new-wallet"
-								: primary === "session"
-									? "connect-other-passkey"
-									: "connect-existing-passkey"
-						}
-					>
-						{primary === "held-passkey"
-							? "Create a new wallet"
-							: primary === "session"
-								? "Use another passkey"
-								: "Use a passkey I already have"}
-					</button>
-				) : null}
-				<button type="button" className="primary" onClick={request.approve}>
-					Continue with passkey
 				</button>
 			</div>
 		</>

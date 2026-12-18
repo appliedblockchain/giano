@@ -26,12 +26,28 @@ export type CreateWalletApiInjectionOptions = {
 	/** The client project's user id — the R6a binding point between app auth and credentials. */
 	externalUserId: string;
 	/**
-	 * The name the authenticator shows for a new passkey in its picker (for example the brand and the
-	 * day). A function is called for each new passkey. It reaches the authenticator only: it is not
+	 * The name the authenticator shows for a new passkey in its picker (for example the brand). A
+	 * function is called for each new passkey. It reaches the authenticator only: it is not
 	 * sent to wallet-api, so the passkey has no label in wallet-api's registry until the user names
 	 * it, and a wallet shows it by the device and browser it was added from until then.
 	 */
 	credentialName?: string | (() => string);
+	/**
+	 * The name a new passkey should carry in the browser's and the password manager's picker once its
+	 * wallet is known, for example the brand and the shortened address. The provider asks the browser
+	 * to rename the passkey after creating it, through the WebAuthn Signal API where offered. Like
+	 * `credentialName`, it reaches the authenticator only, never wallet-api.
+	 */
+	walletName?: (walletAddress: Hex) => string;
+	/**
+	 * Called once wallet-api has registered a new passkey and its wallet, before the connect returns:
+	 * the registry id of the credential and the wallet it is bound to. The wallet uses it to offer
+	 * naming the passkey right away.
+	 */
+	onCredentialRegistered?: (registered: {
+		credentialId: string;
+		walletAddress: Hex;
+	}) => void;
 	/**
 	 * Production hook: returns headers authorizing the ceremony-options call for this
 	 * user (e.g. an admin-key-backed grant minted by the client project's backend).
@@ -148,6 +164,8 @@ export function createWalletApiInjection(
 		onSessionChanged,
 		onExternalUserIdChanged,
 		onUnknownCredential,
+		walletName,
+		onCredentialRegistered,
 		fetch: fetchImpl = globalThis.fetch.bind(globalThis),
 	} = options;
 	const preference = resolvePasskeyDevicePreference(
@@ -451,6 +469,10 @@ export function createWalletApiInjection(
 		getNameForCredential: () =>
 			typeof credentialName === "function" ? credentialName() : credentialName,
 
+		...(walletName
+			? { getNameForWallet: (walletAddress: Hex) => walletName(walletAddress) }
+			: {}),
+
 		getCredentialInfo: async (options) => {
 			// This call's own choice; the deprecated shared one only when the caller named none.
 			const choice =
@@ -530,7 +552,7 @@ export function createWalletApiInjection(
 		},
 
 		onCredentialCreated: async (_name, challenge, credential) => {
-			// No credentialName: the name given to the authenticator is for its picker (brand and day),
+			// No credentialName: the name given to the authenticator is for its picker (the brand),
 			// not a label for the user. Until the user names it, a wallet shows a passkey by the device
 			// and browser it was added from, as it does for a passkey added from another device.
 			// The user this passkey's own challenge was issued for, whatever ran in between.
@@ -538,6 +560,7 @@ export function createWalletApiInjection(
 			const registeringAs = pendingUserIds.get(challengeKey) ?? externalUserId;
 			const result = await api<{
 				walletAddress: Hex;
+				credentialId: string;
 				session: { token: string };
 			}>("/v1/webauthn/registration/verify", {
 				method: "POST",
@@ -550,6 +573,14 @@ export function createWalletApiInjection(
 			adoptExternalUserId(registeringAs);
 			pendingUserIds.delete(challengeKey);
 			setSession(result.session.token);
+			try {
+				onCredentialRegistered?.({
+					credentialId: result.credentialId,
+					walletAddress: result.walletAddress,
+				});
+			} catch {
+				// A listener's failure is not the registration's: the passkey and wallet exist.
+			}
 			// Phase 2: no server-side wallet deployment — returning null lets the provider
 			// keep the counterfactual first-userop factory/factoryData deployment path.
 			return null;

@@ -35,6 +35,15 @@ export const validationHooks: {
 		}
 		return name;
 	},
+	getNameForWallet: async function (hookKey, ...args) {
+		const hookFn = this.implementation[hookKey];
+		const name = await hookFn.apply(this.implementation, args);
+
+		if (typeof name !== "string" || name.length === 0) {
+			throw new Error("The passkey name must be a non-empty string");
+		}
+		return name;
+	},
 	getCredentialInfo: async function (hookKey, ...args) {
 		const hookFn = this.implementation[hookKey];
 		const info = await hookFn.apply(this.implementation, args);

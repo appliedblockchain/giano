@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { CHAINS, ORIGINS } from "../../origins.mjs";
 import {
+	approveConnect,
 	connectDemo,
 	connectDemoOnChain,
 	openActionPopup,
@@ -22,6 +23,16 @@ async function approve(
 ) {
 	const popup = await openActionPopup(page, trigger, credentials);
 	await popup.getByRole("button", { name: button, exact: true }).click();
+}
+
+/** Opens the connect popup from `trigger` with the passkey seeded, and approves the connect. */
+async function approveConnectFrom(
+	page: Page,
+	trigger: string,
+	credentials: VirtualCredential[],
+) {
+	const popup = await openActionPopup(page, trigger, credentials);
+	await approveConnect(popup, tenant);
 }
 
 // Every transaction is submitted through giano-bundler, and checked via its receipt.
@@ -335,7 +346,7 @@ test("chain controls, failure lab, revoke and reconnect", async ({ page }) => {
 			.getByTestId("ledger-row")
 			.filter({ hasText: "Revoke permissions, then read eth_accounts" }),
 	).toHaveAttribute("data-status", "ok");
-	await approve(page, "[data-testid=connect]", credentials, tenant.ui.connect);
+	await approveConnectFrom(page, "[data-testid=connect]", credentials);
 	await expect(page.getByTestId("account")).toBeVisible({ timeout: 20_000 });
 	await page.getByRole("button", { name: "Disconnect", exact: true }).click();
 	await expect(page.getByTestId("account")).toHaveCount(0);
@@ -347,11 +358,10 @@ test("wagmi and RainbowKit adapters connect, send, refuse chain switching and di
 	test.setTimeout(180_000);
 	const credentials = await connectDemo(page, tenant, ORIGINS.demo);
 	await page.getByTestId("tab-advanced").click();
-	await approve(
+	await approveConnectFrom(
 		page,
 		'#adapters button:has-text("Connect via wagmi")',
 		credentials,
-		tenant.ui.connect,
 	);
 	await expect(page.locator("#adapters")).toContainText("wagmi connected");
 	await approve(
@@ -380,11 +390,10 @@ test("wagmi and RainbowKit adapters connect, send, refuse chain switching and di
 	await page
 		.getByRole("button", { name: "Open RainbowKit connect modal", exact: true })
 		.click();
-	await approve(
+	await approveConnectFrom(
 		page,
 		'[role=dialog] button:has-text("Giano")',
 		credentials,
-		tenant.ui.connect,
 	);
 	await expect(page.locator("#adapters")).toContainText("wagmi connected");
 	await expect(page.locator("[data-testid=violation]")).toHaveCount(0);

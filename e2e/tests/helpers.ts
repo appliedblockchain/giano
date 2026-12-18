@@ -78,6 +78,67 @@ export const TENANTS: Record<"stock" | "byo", Tenant> = {
 
 export const WALLET_URL = TENANTS.stock.walletUrl;
 
+/**
+ * The connect screen's approve action: create a wallet on a fresh device, sign in on one known to
+ * hold a passkey, continue with a session. The stock wallet labels it by outcome and, on a fresh
+ * device, shows it second, so it is found by its `data-approve` mark; the BYO wallet by its label.
+ */
+export function connectButton(popup: Page, tenant: Tenant) {
+	return tenant.slug === "stock"
+		? popup.locator("button[data-approve]")
+		: popup.getByRole("button", { name: tenant.ui.connect });
+}
+
+/**
+ * Approves the connect screen, then closes the stock wallet's "Your wallet is ready" step when the
+ * connect created a wallet (see {@link closePasskeyCreated}).
+ */
+export async function approveConnect(
+	popup: Page,
+	tenant: Tenant,
+	options: { passkeyName?: string } = {},
+): Promise<void> {
+	await connectButton(popup, tenant).click();
+	if (tenant.slug === "stock") await closePasskeyCreated(popup, options);
+}
+
+/**
+ * When a connect creates a wallet, the stock wallet shows "Your wallet is ready" before the
+ * application hears back (openspec passkey-naming-ux). This closes it with Done, after typing
+ * `passkeyName` when one is given. Returns at once, doing nothing, once the popup has closed or
+ * shows a refusal instead: a connect that signed in shows no such step.
+ */
+export async function closePasskeyCreated(
+	popup: Page,
+	{ passkeyName }: { passkeyName?: string } = {},
+): Promise<void> {
+	const outcome = await Promise.race([
+		popup
+			.getByTestId("passkey-created")
+			.waitFor({ timeout: 90_000 })
+			.then(
+				() => "created" as const,
+				() => "other" as const,
+			),
+		popup.waitForEvent("close", { timeout: 90_000 }).then(
+			() => "closed" as const,
+			() => "other" as const,
+		),
+		popup
+			.getByTestId("connect-refused")
+			.waitFor({ timeout: 90_000 })
+			.then(
+				() => "other" as const,
+				() => "other" as const,
+			),
+	]);
+	if (outcome !== "created") return;
+	if (passkeyName !== undefined) {
+		await popup.getByTestId("passkey-created-name").fill(passkeyName);
+	}
+	await popup.getByTestId("passkey-created-save").click();
+}
+
 /** A virtual-authenticator resident credential, as emitted by CDP `WebAuthn.credentialAdded`. */
 export type VirtualCredential = Record<string, unknown>;
 
@@ -216,7 +277,7 @@ export async function connectWallet(
 	const popup = await openWalletPopup(page, "#connect");
 	const { cdp } = await addVirtualAuthenticator(popup);
 	const credentials = trackResidentCredentials(cdp);
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expectOutContains(page, 'accounts: ["0x');
 	return { credentials, address: await readConnectedAddress(page) };
 }
@@ -306,7 +367,7 @@ export async function connectDemo(
 	const popup = await openWalletPopup(page, "[data-testid=connect]");
 	const { cdp } = await addVirtualAuthenticator(popup);
 	const credentials = trackResidentCredentials(cdp);
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expect(page.getByTestId("account")).toBeVisible({ timeout: 20_000 });
 	return credentials;
 }
@@ -327,7 +388,7 @@ export async function connectDemoOnChain(
 	);
 	// wallet-web shows the name alone, the BYO wallet "Network: <name>".
 	await expect(popup.getByTestId("consent-chain")).toContainText(chain.name);
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 }
 
 // ── the sponsorship admin API ────────────────────────────────────────────────

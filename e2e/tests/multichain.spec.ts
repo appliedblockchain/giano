@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { CHAINS } from "../origins.mjs";
 import {
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -59,7 +60,7 @@ test("one passkey transacts on both chains with an IDENTICAL account address (MC
 	await expect(connectPopupB.getByTestId("consent-chain")).toHaveText(
 		CHAINS.b.name,
 	);
-	await connectPopupB.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(connectPopupB, tenant);
 	await expectOutContains(page, 'accountsB: ["0x');
 
 	// Send on chain B (lazy per-chain deployment: the first operation there deploys the

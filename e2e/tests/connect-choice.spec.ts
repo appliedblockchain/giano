@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	closePasskeyCreated,
 	connectWallet,
 	openWalletPopup,
 	seedCredentials,
@@ -72,9 +73,10 @@ test("a signed-out device that holds a passkey can still create a new wallet, th
 	const created = trackResidentCredentials(cdp);
 	// The device is known to hold a passkey: signing in is the default, creating the alternative.
 	await expect(connect.getByTestId("connect-explanation")).toContainText(
-		"passkey this device holds",
+		"Welcome back",
 	);
 	await connect.getByTestId("connect-new-wallet").click();
+	await closePasskeyCreated(connect);
 
 	await expect
 		.poll(async () => (await connectedAddresses(page)).length, {

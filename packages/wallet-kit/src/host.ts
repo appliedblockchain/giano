@@ -3,6 +3,7 @@ import {
 	checkSendCallsRequest,
 	createWalletManagementApi,
 	MAX_BATCH_CALLS,
+	type RegistryCredential,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
@@ -23,12 +24,17 @@ import {
 	type ConnectOffer,
 	type ConsentDecision,
 	createRequestStore,
+	type PasskeyCreatedNotice,
 	type RefusalNotice,
 	type RequestCall,
 	type RequestStore,
 	toRpcError,
 } from "./requests";
-import type { WalletRuntime, WalletRuntimes } from "./runtimes";
+import type {
+	NewPasskeyRegistration,
+	WalletRuntime,
+	WalletRuntimes,
+} from "./runtimes";
 import {
 	checkSelfCall,
 	OPERATION_METHODS,
@@ -85,6 +91,12 @@ export type CreateWalletHostOptions = {
 	runtimes: WalletRuntimes;
 	config: WalletConfig;
 	walletVersion: string;
+	/**
+	 * Shows a 'created' screen after a connect that created a new wallet, before the application
+	 * hears back, so the user can name the new passkey (openspec passkey-naming-ux). Off by default:
+	 * a wallet UI that does not render the 'created' kind connects as before.
+	 */
+	nameNewPasskeys?: boolean;
 };
 
 type RequestContext = {
@@ -125,6 +137,69 @@ export function createHostInvites(walletApiUrl: string): HostInvites {
 	};
 }
 
+/** What the host needs of wallet-api for the 'created' screen (openspec passkey-naming-ux). */
+export type HostNewPasskeys = {
+	/**
+	 * The new passkey's registry row; null when it cannot be read in time. Never rejects, and the
+	 * default gives up after {@link NEW_PASSKEY_READ_TIMEOUT_MS}.
+	 */
+	credential: (
+		runtime: WalletRuntime,
+		credentialId: string,
+	) => Promise<RegistryCredential | null>;
+	/** Names the passkey; resolves to whether it was saved. Never rejects. */
+	rename: (
+		runtime: WalletRuntime,
+		credentialId: string,
+		name: string,
+	) => Promise<boolean>;
+};
+
+/** How long the 'created' screen waits for the new passkey's registry row by default. */
+export const NEW_PASSKEY_READ_TIMEOUT_MS = 5_000;
+
+/** The default {@link HostNewPasskeys}: wallet-api's registry with each runtime's session. */
+export function createHostNewPasskeys(
+	walletApiUrl: string,
+	/** How long the 'created' screen waits for the registry row before it shows without it. */
+	credentialReadTimeoutMs: number = NEW_PASSKEY_READ_TIMEOUT_MS,
+): HostNewPasskeys {
+	const apiFor = (runtime: WalletRuntime) =>
+		createWalletManagementApi({
+			apiUrl: walletApiUrl,
+			getSessionToken: () => runtime.injection.getSessionToken(),
+			onUnauthorized: (token) => runtime.injection.onUnauthorized(token),
+		});
+	return {
+		credential: async (runtime, credentialId) => {
+			// Display only, so a slow or stalled wallet-api never holds the screen back: past the
+			// deadline the screen shows without where the passkey is stored.
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				const rows = await Promise.race([
+					apiFor(runtime).listCredentials(),
+					new Promise<null>((resolve) => {
+						timer = setTimeout(() => resolve(null), credentialReadTimeoutMs);
+					}),
+				]);
+				return rows?.find((row) => row.credentialId === credentialId) ?? null;
+			} catch {
+				return null;
+			} finally {
+				clearTimeout(timer);
+			}
+		},
+		rename: async (runtime, credentialId, name) => {
+			try {
+				await apiFor(runtime).renameCredential(credentialId, name);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+
 /**
  * What a label may not contain, as wallet-api refuses it: control characters (C0, DEL, C1), format
  * characters such as the bidi overrides, and the line and paragraph separators.
@@ -157,6 +232,7 @@ export function createHostRequestHandler({
 	grants,
 	sendEvent,
 	invites,
+	newPasskeys,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -165,10 +241,64 @@ export function createHostRequestHandler({
 	sendEvent?: (event: string, data: unknown) => void;
 	/** wallet-api for `giano_inviteMember`; without it, the method is unsupported. */
 	invites?: HostInvites;
+	/** wallet-api for the 'created' screen; without it, a connect that creates a wallet shows none. */
+	newPasskeys?: HostNewPasskeys;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
 	let sessionOrigin: string | null = null;
+
+	/**
+	 * One connect at a time, from its provider call to the end of its 'created' screen. Approving a
+	 * consent frees the screen before the provider finishes, so a second connect could otherwise
+	 * start meanwhile and clear or take the first one's new passkey (runtimes.takeRegistration).
+	 */
+	let connectChain: Promise<void> = Promise.resolve();
+	const acquireConnect = async (): Promise<() => void> => {
+		const previous = connectChain;
+		let release: () => void = () => {};
+		connectChain = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await previous;
+		return release;
+	};
+
+	/**
+	 * The 'created' screen, shown after a connect that created a wallet and before the application
+	 * hears back (the popup closes once it does). Naming is optional and never fails the connect. The
+	 * step offers no way into the management view: the application's request is still waiting, and
+	 * adding a device there can outlast the request's timeout, so a backup passkey is added later,
+	 * from Manage.
+	 */
+	const showNewPasskey = async (
+		runtime: WalletRuntime,
+		dappOrigin: string,
+		method: string,
+		registered: NewPasskeyRegistration,
+	): Promise<void> => {
+		if (!newPasskeys) return;
+		const notice: PasskeyCreatedNotice = {
+			walletAddress: registered.walletAddress,
+			credentialId: registered.credentialId,
+			credential: await newPasskeys.credential(
+				runtime,
+				registered.credentialId,
+			),
+			rename: (name) =>
+				newPasskeys.rename(runtime, registered.credentialId, name),
+		};
+		const screen = {
+			method,
+			dappOrigin,
+			chainId: runtime.chainId,
+			chainName: runtime.chainName,
+			runtime,
+		};
+		await requests
+			.requestConsent({ kind: "created", params: notice, ...screen })
+			.catch(() => undefined);
+	};
 
 	// WK-34: accountsChanged carries the address, so it reaches the dApp only while the origin
 	// holds a grant. The check runs when the event fires, not when the relay is wired: the
@@ -433,94 +563,110 @@ export function createHostRequestHandler({
 				...(connect ? { connect } : {}),
 			});
 		}
-		let forwarded = params;
-		if (needsConsent) {
-			// The origin can be revoked while the user decides. Checked again with no await before
-			// the provider call. A revoke that arrives while the provider itself awaits (during the
-			// passkey ceremony) is not seen: the request has already started.
-			if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
-			const account = assertNoSelfCall(runtime, method, params);
-			if (account) forwarded = pinSender(method, params, account);
-			// The provider gets the calls the user was shown, bound to the account they were
-			// checked against before consent: the one the user reviewed them for and the
-			// sponsorship pre-flight asked about. Checked again here, so an account change while
-			// the user decided is refused (4100) even when the application gave no `from`, and the
-			// provider refuses it too if the account changes after this check.
-			// Capabilities are not passed on: the optional ones are ignored.
-			if (batch && checked) {
-				forwarded = pinBatch(batch, runtime.chainId, checked);
-				checkBatch(runtime, forwarded);
-			}
-		}
-		// The user's choice travels with this connect alone, as its params: no other request on the
-		// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
-		// application's own params for eth_requestAccounts are replaced, never passed on, so an
-		// application cannot choose for the user.
-		if (method === "eth_requestAccounts") {
-			forwarded = [
-				{ connectChoice: connect ? connectChoiceFor(connect, decision) : null },
-			];
-		}
-		let result: unknown;
+		// Acquired before the grant is checked again below, so no await separates that check from
+		// the provider call.
+		const releaseConnect =
+			method === "eth_requestAccounts" ? await acquireConnect() : null;
 		try {
-			result = await runtime.provider.request({
-				method,
-				params: forwarded,
-			} as never);
-		} catch (error) {
-			const rpcError = toRpcError(error, runtime.injection.isWalletApiUrl);
-			// The user approved and signed in, and the wallet still cannot connect: the passkey is not
-			// an owner on this chain. The popup closes as soon as the application hears back, so the
-			// user is told why first, on the wallet's own screen, and the application then gets the
-			// typed refusal to record.
+			let forwarded = params;
+			if (needsConsent) {
+				// The origin can be revoked while the user decides. Checked again with no await before
+				// the provider call. A revoke that arrives while the provider itself awaits (during the
+				// passkey ceremony) is not seen: the request has already started.
+				if (ACCOUNT_METHODS.has(method)) requireGrant(context.dappOrigin);
+				const account = assertNoSelfCall(runtime, method, params);
+				if (account) forwarded = pinSender(method, params, account);
+				// The provider gets the calls the user was shown, bound to the account they were
+				// checked against before consent: the one the user reviewed them for and the
+				// sponsorship pre-flight asked about. Checked again here, so an account change while
+				// the user decided is refused (4100) even when the application gave no `from`, and the
+				// provider refuses it too if the account changes after this check.
+				// Capabilities are not passed on: the optional ones are ignored.
+				if (batch && checked) {
+					forwarded = pinBatch(batch, runtime.chainId, checked);
+					checkBatch(runtime, forwarded);
+				}
+			}
+			// The user's choice travels with this connect alone, as its params: no other request on the
+			// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
+			// application's own params for eth_requestAccounts are replaced, never passed on, so an
+			// application cannot choose for the user.
+			if (method === "eth_requestAccounts") {
+				forwarded = [
+					{
+						connectChoice: connect ? connectChoiceFor(connect, decision) : null,
+					},
+				];
+				// Only a registration made by this connect counts as its new passkey.
+				runtimes.takeRegistration?.();
+			}
+			let result: unknown;
+			try {
+				result = await runtime.provider.request({
+					method,
+					params: forwarded,
+				} as never);
+			} catch (error) {
+				const rpcError = toRpcError(error, runtime.injection.isWalletApiUrl);
+				// The user approved and signed in, and the wallet still cannot connect: the passkey is not
+				// an owner on this chain. The popup closes as soon as the application hears back, so the
+				// user is told why first, on the wallet's own screen, and the application then gets the
+				// typed refusal to record.
+				if (
+					method === "eth_requestAccounts" &&
+					(rpcError.data as { reason?: unknown } | undefined)?.reason ===
+						NOT_AN_OWNER_REASON
+				) {
+					const notice: RefusalNotice = {
+						reason: NOT_AN_OWNER_REASON,
+						message: rpcError.message,
+					};
+					// If the user closes the window instead of pressing Close, or leaves it open until the
+					// request times out, the application still gets this refusal, not a transport error.
+					context.announceError?.({
+						code: rpcError.code,
+						message: rpcError.message,
+						data: rpcError.data,
+					});
+					await requests
+						.requestConsent({
+							kind: "refusal",
+							method,
+							params: notice,
+							dappOrigin: context.dappOrigin,
+							chainId: runtime.chainId,
+							chainName: runtime.chainName,
+							runtime,
+						})
+						.catch(() => undefined);
+				}
+				throw rpcError;
+			}
+			// The grant is recorded only once the user approved AND the account was established: a
+			// cancelled passkey ceremony after the approval connects nothing.
 			if (
 				method === "eth_requestAccounts" &&
-				(rpcError.data as { reason?: unknown } | undefined)?.reason ===
-					NOT_AN_OWNER_REASON
+				Array.isArray(result) &&
+				result.length > 0
 			) {
-				const notice: RefusalNotice = {
-					reason: NOT_AN_OWNER_REASON,
-					message: rpcError.message,
-				};
-				// If the user closes the window instead of pressing Close, or leaves it open until the
-				// request times out, the application still gets this refusal, not a transport error.
-				context.announceError?.({
-					code: rpcError.code,
-					message: rpcError.message,
-					data: rpcError.data,
-				});
-				await requests
-					.requestConsent({
-						kind: "refusal",
-						method,
-						params: notice,
-						dappOrigin: context.dappOrigin,
-						chainId: runtime.chainId,
-						chainName: runtime.chainName,
-						runtime,
-					})
-					.catch(() => undefined);
+				try {
+					grants.grant(context.dappOrigin);
+				} catch {
+					// Never report a connection the storage did not keep (WK-34).
+					throw new TransportRpcError(
+						RPC_ERRORS.INTERNAL,
+						"The wallet could not save the connection; try again",
+					);
+				}
+				const registered = runtimes.takeRegistration?.() ?? null;
+				if (registered && newPasskeys) {
+					await showNewPasskey(runtime, context.dappOrigin, method, registered);
+				}
 			}
-			throw rpcError;
+			return result;
+		} finally {
+			releaseConnect?.();
 		}
-		// The grant is recorded only once the user approved AND the account was established: a
-		// cancelled passkey ceremony after the approval connects nothing.
-		if (
-			method === "eth_requestAccounts" &&
-			Array.isArray(result) &&
-			result.length > 0
-		) {
-			try {
-				grants.grant(context.dappOrigin);
-			} catch {
-				// Never report a connection the storage did not keep (WK-34).
-				throw new TransportRpcError(
-					RPC_ERRORS.INTERNAL,
-					"The wallet could not save the connection; try again",
-				);
-			}
-		}
-		return result;
 	};
 }
 
@@ -730,6 +876,7 @@ export function createWalletHost({
 	runtimes,
 	config,
 	walletVersion,
+	nameNewPasskeys = false,
 }: CreateWalletHostOptions): WalletHost {
 	const requests = createRequestStore();
 
@@ -740,6 +887,9 @@ export function createWalletHost({
 		grants: createConnectionGrants(),
 		sendEvent: (event, data) => transport.sendEvent(event, data),
 		invites: createHostInvites(config.walletApiUrl),
+		...(nameNewPasskeys
+			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }
+			: {}),
 	});
 
 	transport = new TransportHost({
@@ -790,5 +940,8 @@ function connectChoiceFor(
 	if (offer.primary === "held-passkey") {
 		return decision === "primary" ? "existing" : "new";
 	}
-	return decision === "primary" ? null : "existing";
+	// A device that never signed in here: the primary action is labelled "Create a new wallet", so it
+	// creates one. With no choice, the injection would sign in with the stored user's passkeys when
+	// that user has some (a device whose mark was forgotten), not what the user pressed.
+	return decision === "primary" ? "new" : "existing";
 }

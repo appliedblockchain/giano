@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { CHAINS, ORIGINS } from "../../origins.mjs";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectDemoOnChain,
 	openActionPopup,
 	openWalletPopup,
@@ -44,7 +45,7 @@ test("preflight, connect, sponsored send, identity across chains", async ({
 	const popup = await openWalletPopup(page, "[data-testid=connect]");
 	const { cdp } = await addVirtualAuthenticator(popup);
 	const credentials = trackResidentCredentials(cdp);
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expect(page.getByTestId("account")).toBeVisible({ timeout: 20_000 });
 	const shortAddress = (await page.getByTestId("account").textContent()) ?? "";
 	expect(shortAddress).toMatch(/^0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}$/);

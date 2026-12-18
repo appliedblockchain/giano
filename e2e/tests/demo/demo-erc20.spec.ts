@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { ORIGINS } from "../../origins.mjs";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	openActionPopup,
 	openWalletPopup,
 	TENANTS,
@@ -23,7 +24,7 @@ test("default token: load, mint, transfer, and the no-permit path", async ({
 	const popup = await openWalletPopup(page, "[data-testid=connect]");
 	const { cdp } = await addVirtualAuthenticator(popup);
 	const credentials = trackResidentCredentials(cdp);
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expect(page.getByTestId("account")).toBeVisible({ timeout: 20_000 });
 
 	await page.getByTestId("tab-tokens").click();

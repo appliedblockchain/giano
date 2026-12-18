@@ -10,6 +10,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { CHAINS } from "../origins.mjs";
 import {
+	approveConnect,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -315,7 +316,7 @@ test("an owner change applies on every chain where the wallet is deployed, and i
 	const { credentials, address } = await connectWallet(page, tenant);
 	// Deploy the wallet on chain B too: connect there, then send once.
 	const connectB = await openActionPopup(page, "#connect-chain-b", credentials);
-	await connectB.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(connectB, tenant);
 	await expectOutContains(page, 'accountsB: ["0x');
 	const sendB = await openActionPopup(page, "#send-chain-b", credentials);
 	await sendB.getByRole("button", { name: tenant.ui.approveTx }).click();

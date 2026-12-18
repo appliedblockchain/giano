@@ -1171,6 +1171,69 @@ describe("createWalletApiInjection with several credentials per user", () => {
 		expect(body).not.toHaveProperty("credentialName");
 	});
 
+	it("reports a registered passkey and its wallet to onCredentialRegistered", async () => {
+		const created = await mock.authenticator.create({
+			publicKey: {
+				rp: { id: "localhost", name: "g" },
+				user: { id: new Uint8Array([4]), name: "c", displayName: "c" },
+				challenge: new Uint8Array([1]),
+				pubKeyCredParams: [],
+			},
+		} as CredentialCreationOptions);
+		const { fetchImpl } = walletApi({
+			"/v1/webauthn/registration/verify": {
+				body: {
+					walletAddress: WALLET,
+					credentialId: "cred-1",
+					session: { token: "tok" },
+				},
+			},
+		});
+		const registered: unknown[] = [];
+		const injection = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: fetchImpl as never,
+			onCredentialRegistered: (info) => {
+				registered.push(info);
+				throw new Error("a listener's failure");
+			},
+		});
+
+		await expect(
+			injection.onCredentialCreated(
+				"Giano",
+				new Uint8Array([1]),
+				created as never,
+			),
+		).resolves.toBeNull();
+
+		expect(registered).toEqual([
+			{ credentialId: "cred-1", walletAddress: WALLET },
+		]);
+		expect(injection.getSessionToken()).toBe("tok");
+	});
+
+	it("names a passkey after its wallet only when walletName is given", () => {
+		const { fetchImpl } = walletApi({});
+		const without = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: fetchImpl as never,
+		});
+		expect(without.getNameForWallet).toBeUndefined();
+
+		const named = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: fetchImpl as never,
+			walletName: (address) => `Brand · ${address.slice(0, 6)}`,
+		});
+		expect(named.getNameForWallet?.(WALLET)).toBe(
+			`Brand · ${WALLET.slice(0, 6)}`,
+		);
+	});
+
 	describe("the connect choice", () => {
 		const optionsBodies = (
 			requests: { path: string; body: Record<string, unknown> }[],

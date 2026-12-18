@@ -121,7 +121,7 @@ export function JoinFlow({
 			<FlowShell title="You're in">
 				<p data-testid="join-approved">
 					The admin approved your passkey. Sign in with it here, or choose{" "}
-					<b>Continue with passkey</b> in the app.
+					<b>Sign in with my passkey</b> in the app.
 				</p>
 				<div className="actions">
 					<button

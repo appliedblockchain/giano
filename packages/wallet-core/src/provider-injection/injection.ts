@@ -23,6 +23,13 @@ export type GianoProviderInjection<
 > = {
 	getNameForCredential(): string | Promise<string>;
 	/**
+	 * Optional. The name a new passkey should carry in the browser's and the password manager's
+	 * picker once its wallet is known. A first passkey's wallet is derived from its own key, so the
+	 * name given at creation cannot carry it. When this is set, the provider asks the browser to rename
+	 * the passkey after creating it, through the WebAuthn Signal API where the browser offers it.
+	 */
+	getNameForWallet?(walletAddress: Hex): string | Promise<string>;
+	/**
 	 * Retrieves credential information for WebAuthn operations.
 	 *
 	 * This method is called during both credential creation and sign-in flows to determine:
@@ -117,6 +124,8 @@ export const isGianoProviderInjection = (
 
 	return (
 		typeof typed.getNameForCredential === "function" &&
+		(typeof typed.getNameForWallet === "function" ||
+			typeof typed.getNameForWallet === "undefined") &&
 		typeof typed.getCredentialInfo === "function" &&
 		typeof typed.onCredentialCreated === "function" &&
 		typeof typed.encodeUserId === "function" &&

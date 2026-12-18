@@ -37,6 +37,8 @@ const WalletKitContext = createContext<WalletKitContextValue | null>(null);
 export type WalletHostProviderProps = {
 	config: WalletConfig;
 	walletVersion: string;
+	/** See {@link CreateWalletHostOptions.nameNewPasskeys}. Off by default. */
+	nameNewPasskeys?: boolean;
 	children: ReactNode;
 };
 
@@ -47,14 +49,16 @@ export type WalletHostProviderProps = {
 export function WalletHostProvider({
 	config,
 	walletVersion,
+	nameNewPasskeys = false,
 	children,
 }: WalletHostProviderProps): FunctionComponentElement<
 	ProviderProps<WalletKitContextValue | null>
 > {
 	const runtimes = useMemo(() => createWalletRuntimes(config), [config]);
 	const host = useMemo(
-		() => createWalletHost({ runtimes, config, walletVersion }),
-		[runtimes, config, walletVersion],
+		() =>
+			createWalletHost({ runtimes, config, walletVersion, nameNewPasskeys }),
+		[runtimes, config, walletVersion, nameNewPasskeys],
 	);
 
 	useEffect(() => {

@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
+	connectButton,
 	connectWallet,
 	expectOutContains,
 	openActionPopup,
@@ -32,7 +34,7 @@ test("create wallet + connect through the popup pins the dApp origin", async ({
 	const popup = await openWalletPopup(page, "#connect");
 	await addVirtualAuthenticator(popup);
 	await expect(popup.getByText(new URL(page.url()).origin)).toBeVisible();
-	await popup.getByRole("button", { name: tenant.ui.connect }).click();
+	await approveConnect(popup, tenant);
 	await expectOutContains(page, 'accounts: ["0x');
 });
 
@@ -146,7 +148,7 @@ test("hostile-origin message injection is ignored by the popup", async ({
 	// Inject only once the dApp's real connect request holds the popup's one request slot. Sent
 	// earlier, the forged message can take the slot first, the real connect is refused ("another
 	// request is already pending") and the consent screen never shows.
-	const consent = popup.getByRole("button", { name: tenant.ui.connect });
+	const consent = connectButton(popup, tenant);
 	await expect(consent).toBeVisible();
 
 	await page.evaluate(() => {
