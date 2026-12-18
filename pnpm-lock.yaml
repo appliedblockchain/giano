@@ -512,7 +512,7 @@ importers:
   services/bundler:
     dependencies:
       '@appliedblockchain/giano-contracts':
-        specifier: workspace:^9.4.1
+        specifier: workspace:^9.5.0
         version: link:../../packages/contracts
       pino:
         specifier: 10.4.0
@@ -549,7 +549,7 @@ importers:
   services/paymaster-admin:
     dependencies:
       '@appliedblockchain/giano-paymaster-sdk':
-        specifier: workspace:^9.4.1
+        specifier: workspace:^9.5.0
         version: link:../../packages/paymaster-sdk
       '@chakra-ui/react':
         specifier: 3.38.0
@@ -595,13 +595,13 @@ importers:
   services/wallet-api:
     dependencies:
       '@appliedblockchain/giano-contracts':
-        specifier: workspace:^9.4.1
+        specifier: workspace:^9.5.0
         version: link:../../packages/contracts
       '@appliedblockchain/giano-evm-hsm':
         specifier: workspace:*
         version: link:../../packages/evm-hsm
       '@appliedblockchain/giano-tx-describe':
-        specifier: workspace:^9.4.1
+        specifier: workspace:^9.5.0
         version: link:../../packages/tx-describe
       '@fastify/cors':
         specifier: 11.4.3
@@ -674,7 +674,7 @@ importers:
   services/wallet-web:
     dependencies:
       '@appliedblockchain/giano-wallet-kit':
-        specifier: workspace:^9.4.1
+        specifier: workspace:^9.5.0
         version: link:../../packages/wallet-kit
       react:
         specifier: 19.3.1
