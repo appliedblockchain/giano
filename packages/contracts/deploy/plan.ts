@@ -37,6 +37,7 @@ import {
 	type LabelKey,
 	type NetworkClass,
 	type OverrideKey,
+	selfHostedDeployerAddress,
 } from "./config";
 import { create3Address } from "./create3";
 import { type DeploymentRecord, paymasterProxyDeployBlock } from "./records";
@@ -794,10 +795,17 @@ export function upgradeDeviation(
 		actual: create3Address(signer, label),
 	};
 	const message = `${label} would be deployed by ${signer}, not the ${network} canonical deployer ${canonical}: at ${deviation.actual} instead of ${deviation.expected}`;
-	if (network === "mainnet")
+	if (network === "mainnet") {
+		// On a self-hosted chain the canonical deployer is the install's own key, which the deployment
+		// record names (records.ts activateRecordedSelfHosted), not Giano's 1Password key.
+		const selfHosted = selfHostedDeployerAddress();
 		return {
 			kind: "refuse",
-			reason: `refusing to upgrade: ${message}. Load the mainnet canonical deployer key from its 1Password item into DEPLOYER_PRIVATE_KEY.`,
+			reason:
+				selfHosted && same(selfHosted, canonical)
+					? `refusing to upgrade: ${message}. This chain is self-hosted: load the key of ${canonical}, its own deployer, which the deployment record names, into DEPLOYER_PRIVATE_KEY.`
+					: `refusing to upgrade: ${message}. Load the mainnet canonical deployer key from its 1Password item into DEPLOYER_PRIVATE_KEY.`,
 		};
+	}
 	return { kind: "record", message, deviation };
 }

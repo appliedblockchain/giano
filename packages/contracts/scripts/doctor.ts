@@ -81,7 +81,7 @@ import { p256Report } from "../deploy/p256";
 import { type CoreKey, placements, undeclaredDeviations } from "../deploy/plan";
 import { chainPrerequisites, isContractAccount } from "../deploy/preflight";
 import { type ChainProfile, loadProfile } from "../deploy/profiles";
-import { readRecord } from "../deploy/records";
+import { activateRecordedSelfHosted, readRecord } from "../deploy/records";
 import { entryPointRuntimeCode } from "../entrypoint";
 import { proxyDeployBlock, proxyImplementationWithSource } from "../erc1967";
 import {
@@ -1097,6 +1097,16 @@ async function connect(
 async function doctorChain(flags: Record<string, string>) {
 	const { provider, chainId } = await connect(flags);
 	const profile = selectedProfile(flags, chainId);
+	// A chain whose record `core --self-hosted` marked: its own deployer stands in for the class's
+	// canonical deployer, so reportPlacement compares with it (records.ts activateRecordedSelfHosted).
+	// After connect, which turns a rehearsal on: a marked record is refused during one.
+	const selfHosted = activateRecordedSelfHosted(readRecord(chainId));
+	if (selfHosted)
+		report(
+			"info",
+			"self-hosted",
+			`the deployment record names ${selfHosted} as this chain's own deployer`,
+		);
 	const deployment = resolveDeployment(chainId, flags);
 
 	section("Contracts");

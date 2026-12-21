@@ -12,13 +12,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { getAddress } from "viem";
 import { TIMELOCKED_FUNCTION_NAMES } from "../timelock";
+import { DEPLOYERS, resetSelfHosted } from "./config";
 import {
+	canonicalDeployerProblem,
 	operatorInputProblems,
 	SIGNED_RPC_COMMANDS,
 	timelockCommand,
 } from "./operator-commands";
 import type { ProfileFile } from "./profiles";
+import { activateRecordedSelfHosted } from "./records";
 
 const exec = promisify(execFile);
 
@@ -319,4 +323,31 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 		"Provide TENANT_SLUG.",
 		"Provide WALLET_API_URL.",
 	]);
+});
+
+test("provision and sponsorship pass the canonical deployer check on a mainnet whose record is marked self-hosted", () => {
+	assert.equal(DEPLOYERS.mainnet, null, "update this test once it is");
+	try {
+		assert.match(
+			canonicalDeployerProblem("mainnet") ?? "",
+			/The mainnet canonical deployer is not configured.*core --self-hosted/,
+		);
+		// A record without the marker changes nothing.
+		const record = {
+			chainId: 19937,
+			network: "mainnet" as const,
+			deployer: getAddress("0x4000000000000000000000000000000000000004"),
+			contracts: {},
+			upgrades: [],
+		};
+		assert.equal(activateRecordedSelfHosted(record), null);
+		assert.ok(canonicalDeployerProblem("mainnet"));
+		assert.equal(
+			activateRecordedSelfHosted({ ...record, selfHosted: true }),
+			record.deployer,
+		);
+		assert.equal(canonicalDeployerProblem("mainnet"), undefined);
+	} finally {
+		resetSelfHosted();
+	}
 });

@@ -220,18 +220,38 @@ low-level `deploy:cli core` has no prompt, so with a key it refuses a deviating 
 use the wizard. Runs that sign nothing (`deploy:cli core` without a key, as the Helm deployer Job
 runs it, or `deploy:guided --plan`) print the deviations and go on. A deviation the record already
 lists as confirmed, for the same contract at the same address, is shown but not confirmed again.
-`deploy:cli upgrade` refuses, on a mainnet, any key other than the Canonical Deployer: the upgrade
-target would land at that key's own CREATE3 address. On a testnet it records the deviation.
+`deploy:cli upgrade` refuses, on a mainnet, any key other than the Canonical Deployer (on a
+self-hosted chain, the deployer its record names): the upgrade target would land at that key's own
+CREATE3 address. On a testnet it records the deviation.
 On every non-local chain the paymaster `ROLE_ADMIN` must not be a deployer key (the signer or a Canonical
 Deployer).
 Testnet deviations are shown in the plan and recorded; the usual confirmation is the only gate.
 
 A self-hosted install that serves one chain alone deploys from its own key with
 `deploy:cli core --self-hosted` (`SELF_HOSTED=true` in the deployer image). The key then stands in for
-the class's Canonical Deployer for that run: its own CREATE3 addresses are the Deterministic Addresses, so it
+the class's Canonical Deployer: its own CREATE3 addresses are the Deterministic Addresses, so it
 is not a deviation, and the mainnet Canonical Deployer need not be configured. Overrides and
 contracts recorded elsewhere remain deviations, and a mainnet still refuses them. The flag refuses a
-Giano Canonical Deployer, a devnet, a Rehearsal, and every command but `core`.
+Giano Canonical Deployer, a devnet, a Rehearsal, a deployment record that another deployer wrote,
+a record that names no deployer but lists a contract away from the key's own CREATE3 addresses and
+the profile's overrides (a verify-only run records whatever it finds), and every command but `core`.
+
+When it completes, `core --self-hosted` marks the chain's deployment record as self-hosted
+(`"selfHosted": true`), with the key as the record's `deployer`. Every later run that reads the
+record takes that deployer as the chain's Canonical Deployer, with no flag: `contracts:provision`
+and `contracts:sponsorship` (with or without `--plan`), `deploy:cli core` (a rerun, or a verify-only
+run without a key), `deploy:cli upgrade` and `contracts:doctor`. So a self-hosted mainnet can
+provision, enable sponsorship and upgrade while `DEPLOYERS.mainnet` is not configured, and the doctor
+reports its addresses as deterministic. Every mainnet provisioning rule still applies. An upgrade
+signs with the recorded deployer's key; any other key is refused. A `core` run without the flag also
+signs only with that key: another key is refused before planning, so it never becomes the record's
+deployer. A marked record is refused when it
+names no deployer, when it names a Giano Canonical Deployer, and during a Rehearsal. These commands
+read the record from `deployments/<chainId>.json`, or from `--record-dir` for `deploy:cli`.
+
+A record that an earlier release's `core --self-hosted` wrote has no marker. Rerun
+`deploy:cli core --self-hosted` once with the same key (or the deployer image with
+`SELF_HOSTED=true`): it finds every contract in place, deploys nothing, and adds the marker.
 
 Missing public-chain prerequisites require investigation or the upstream deployment procedure;
 never use anvil impersonation, `setCode`, or local installation commands on either network.

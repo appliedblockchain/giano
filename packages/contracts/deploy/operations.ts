@@ -3,15 +3,16 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { createPublicClient, getAddress, http } from "viem";
+import { type Address, createPublicClient, getAddress, http } from "viem";
 import {
 	delayPolicyProblems,
 	formatDuration,
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
-import { activateRehearsal, classDeployer, ENTRY_POINT_V09 } from "./config";
+import { activateRehearsal, ENTRY_POINT_V09 } from "./config";
 import {
+	canonicalDeployerProblem,
 	operatorInputProblems,
 	SIGNED_RPC_COMMANDS,
 	timelockCommand,
@@ -25,7 +26,7 @@ import {
 	REPO_ROOT,
 	saveTimelockAddress,
 } from "./profiles";
-import { readRecord } from "./records";
+import { activateRecordedSelfHosted, readRecord } from "./records";
 
 class OperatorError extends Error {}
 
@@ -176,6 +177,20 @@ async function main() {
 			);
 			return;
 		}
+		// A chain whose record `core --self-hosted` marked: its own deployer stands in for the class's
+		// canonical deployer, before any address is derived (records.ts activateRecordedSelfHosted).
+		let selfHosted: Address | null;
+		try {
+			selfHosted = activateRecordedSelfHosted(readRecord(profile.chainId));
+		} catch (error) {
+			throw new OperatorError(
+				`${error instanceof Error ? error.message : String(error)}. No action was performed.`,
+			);
+		}
+		if (selfHosted)
+			console.log(
+				`Self-hosted: the deployment record names ${selfHosted} as this chain's own deployer.`,
+			);
 		// Where this chain's contracts are: the record, the profile's overrides, else the class's
 		// deterministic addresses (deploy/plan.ts).
 		let plan: Plan;
@@ -194,10 +209,8 @@ async function main() {
 		const at = (key: "factory" | "paymasterProxy") =>
 			plan.contracts.find((c) => c.key === key)?.actual ?? "";
 		if (writes) {
-			if (!classDeployer(profile.network))
-				throw new OperatorError(
-					`The ${profile.network} canonical deployer is not configured. Configure it and deploy core before provisioning or enabling sponsorship.`,
-				);
+			const deployerProblem = canonicalDeployerProblem(profile.network);
+			if (deployerProblem) throw new OperatorError(deployerProblem);
 			const checkClient = createPublicClient({ transport: http(rpc) });
 			const { checks } = await inspectDeployment(
 				checkClient,

@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { type Address, type Hex, isAddress } from "viem";
 import { proxyDeployBlock } from "../erc1967";
 import {
+	activateSelfHosted,
 	type LabelKey,
 	type NetworkClass,
 	rehearsalDeployerAddress,
@@ -93,6 +94,13 @@ export type DeploymentRecord = {
 	 * every contract in place, does not know who signed.
 	 */
 	deployer: Address | null;
+	/**
+	 * True when the chain is self-hosted: `deployer` is the install's own key, written by
+	 * `core --self-hosted`, and it stands in for the class's canonical deployer in every later run
+	 * (see {@link activateRecordedSelfHosted}). Absent in a record written before it was added, which
+	 * loads as not self-hosted.
+	 */
+	selfHosted?: boolean;
 	contracts: Partial<Record<LabelKey, DeployedContract>>;
 	/** Upgrade targets deployed under versioned labels (`giano.paymaster.impl@v2`), oldest first. */
 	upgrades: (DeployedContract & { of: LabelKey })[];
@@ -164,6 +172,30 @@ export function readRecord(
 		);
 	}
 	return record;
+}
+
+/**
+ * Turns self-hosted mode on (config.ts activateSelfHosted) when `record` is marked self-hosted, so
+ * the recorded deployer answers for the class's canonical deployer in this process. Returns that
+ * deployer, or null for a record that is not marked. Call it right after the record is read, before
+ * any address is derived. Refuses a marked record with no deployer (a corrupt record), and, through
+ * activateSelfHosted, a Giano canonical deployer and a rehearsal.
+ */
+export function activateRecordedSelfHosted(
+	record: DeploymentRecord,
+): Address | null {
+	if (!record.selfHosted) return null;
+	if (!record.deployer)
+		throw new Error(
+			`the chain ${record.chainId} deployment record is marked self-hosted but names no deployer. Rerun \`core --self-hosted\` with the install's own key to repair it`,
+		);
+	try {
+		return activateSelfHosted(record.deployer);
+	} catch (error) {
+		throw new Error(
+			`the chain ${record.chainId} deployment record is marked self-hosted: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
 }
 
 export function writeRecord(
