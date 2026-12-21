@@ -222,6 +222,85 @@ describe("selfHostedRecordProblem", () => {
 			new RegExp(`${file} was written by deployer ${testnet}, not ${OWN_KEY}`),
 		);
 	});
+
+	const entry = (deployer: typeof OWN_KEY, label: string) => ({
+		address: create3Address(deployer, label),
+		label,
+		release: "9.4.0",
+		codehash: `0x${"00".repeat(32)}` as Hex,
+	});
+
+	test("refuses a record with no deployer that lists another deployer's contracts", () => {
+		const testnet = DEPLOYERS.testnet;
+		assert.ok(testnet);
+		const problem = selfHostedRecordProblem(
+			{
+				deployer: null,
+				contracts: {
+					factory: entry(OWN_KEY, LABELS.factory),
+					paymasterProxy: entry(testnet, LABELS.paymasterProxy),
+				},
+				upgrades: [],
+			},
+			OWN_KEY,
+			file,
+		);
+		assert.match(
+			problem ?? "",
+			new RegExp(
+				`${file} names no deployer but lists paymasterProxy at ${create3Address(testnet, LABELS.paymasterProxy)}, which is not ${OWN_KEY}'s CREATE3 address`,
+			),
+		);
+	});
+
+	test("refuses a record with no deployer whose upgrade target another deployer deployed", () => {
+		const testnet = DEPLOYERS.testnet;
+		assert.ok(testnet);
+		const label = `${LABELS.paymasterImplementation}@v2`;
+		assert.match(
+			selfHostedRecordProblem(
+				{
+					deployer: null,
+					contracts: {},
+					upgrades: [
+						{ ...entry(testnet, label), of: "paymasterImplementation" },
+					],
+				},
+				OWN_KEY,
+				file,
+			) ?? "",
+			/names no deployer but lists paymasterImplementation/,
+		);
+	});
+
+	test("accepts a record with no deployer whose contracts sit at the key's own addresses or at the profile's overrides", () => {
+		const elsewhere = getAddress("0x5000000000000000000000000000000000000005");
+		const contracts = Object.fromEntries(
+			CORE_KEYS.map((key) => [key, entry(OWN_KEY, LABELS[key])]),
+		);
+		contracts.factory = {
+			...entry(OWN_KEY, LABELS.factory),
+			address: elsewhere,
+		};
+		const record = { deployer: null, contracts, upgrades: [] };
+		assert.match(
+			selfHostedRecordProblem(record, OWN_KEY, file) ?? "",
+			/lists factory/,
+		);
+		assert.equal(
+			selfHostedRecordProblem(record, OWN_KEY, file, { factory: elsewhere }),
+			undefined,
+		);
+		const { factory: _, ...own } = contracts;
+		assert.equal(
+			selfHostedRecordProblem(
+				{ deployer: null, contracts: own, upgrades: [] },
+				OWN_KEY,
+				file,
+			),
+			undefined,
+		);
+	});
 });
 
 describe("a mainnet plan for the operator's own key", () => {

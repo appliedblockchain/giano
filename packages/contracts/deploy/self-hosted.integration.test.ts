@@ -36,6 +36,7 @@ const OWN = privateKeyToAccount(KEY).address;
 /** anvil's account 2: funded, and not the key the record names. */
 const OTHER_KEY =
 	"0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
+const OTHER = privateKeyToAccount(OTHER_KEY).address;
 /** The role admin, a timelock proposer and executor: given code below, as a Safe would have. */
 const ADMIN = getAddress("0x00000000000000000000000000000000000A0A0A");
 
@@ -149,6 +150,43 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		assert.equal(takeover.status, 1, takeover.output);
 		assert.match(takeover.output, new RegExp(`was written by deployer ${OWN}`));
 		assert.equal(readFileSync(recordFile, "utf8"), before);
+
+		// Nor may another key sign a plain `core` on the marked record: it would become its deployer.
+		const plainTakeover = cli(["core", "--role-admin", ADMIN, ...common], {
+			DEPLOYER_PRIVATE_KEY: OTHER_KEY,
+		});
+		assert.equal(plainTakeover.status, 1, plainTakeover.output);
+		assert.match(
+			plainTakeover.output,
+			new RegExp(`is marked self-hosted for deployer ${OWN}, not ${OTHER}`),
+		);
+		assert.doesNotMatch(plainTakeover.output, /submitted/);
+		assert.equal(readFileSync(recordFile, "utf8"), before);
+
+		// A record with no deployer, as a verify-only run writes it, that lists this key's contracts:
+		// another key may not mark it, and this key may.
+		const { selfHosted: __, ...verifyOnly } = record;
+		const unsigned = `${JSON.stringify({ ...verifyOnly, deployer: null }, null, 2)}\n`;
+		writeFileSync(recordFile, unsigned);
+		const unsignedTakeover = cli(
+			["core", "--role-admin", ADMIN, "--self-hosted", ...common],
+			{ DEPLOYER_PRIVATE_KEY: OTHER_KEY },
+		);
+		assert.equal(unsignedTakeover.status, 1, unsignedTakeover.output);
+		assert.match(
+			unsignedTakeover.output,
+			new RegExp(
+				`names no deployer but lists \\w+ at 0x[0-9a-fA-F]{40}, which is not ${OTHER}'s CREATE3 address`,
+			),
+		);
+		assert.equal(readFileSync(recordFile, "utf8"), unsigned);
+		const reclaimed = core(["--self-hosted"]);
+		assert.equal(reclaimed.status, 0, reclaimed.output);
+		assert.doesNotMatch(reclaimed.output, /submitted/);
+		const reclaimedRecord = JSON.parse(readFileSync(recordFile, "utf8"));
+		assert.equal(getAddress(reclaimedRecord.deployer), OWN);
+		assert.equal(reclaimedRecord.selfHosted, true);
+		assert.deepEqual(reclaimedRecord.deviations ?? [], []);
 
 		// Later runs take the deployer from the marked record, with no flag.
 		const verified = cli(["core", "--role-admin", ADMIN, ...common], {

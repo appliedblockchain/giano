@@ -51,9 +51,10 @@
  * (deploy/config.ts activateSelfHosted), so its own addresses are expected and no wizard is needed,
  * on a mainnet too. Overrides and contracts recorded elsewhere are still deviations. The run marks the
  * deployment record self-hosted (`selfHosted: true`, the key as `deployer`), and refuses a record
- * another deployer wrote. Later `core` and `upgrade` runs need no flag: a marked record makes its
- * deployer the chain's canonical deployer (records.ts activateRecordedSelfHosted), so `upgrade` signs
- * with that key, and a verify-only `core` checks its addresses. `timelock` and
+ * another deployer wrote, or one with no deployer that lists contracts away from the key's addresses.
+ * Later `core` and `upgrade` runs need no flag: a marked record makes its deployer the chain's
+ * canonical deployer (records.ts activateRecordedSelfHosted), so `core` signs only with that key,
+ * `upgrade` signs with it, and a verify-only `core` checks its addresses. `timelock` and
  * `handoff` need no flag: they read the contracts from the record. On a non-local chain
  * `--role-admin` must not be a deployer key. Without a key,
  * `core` and `testing` only verify: every contract must already be in place with a release's code,
@@ -594,6 +595,18 @@ async function deployerContext({
 					: `set DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
 			);
 	}
+	// A marked record names the chain's own deployer. `core` signed by any other key would record that
+	// key as the deployer of the marked record (planOrRefuse), so it refuses before planning; without a
+	// key it only verifies. `upgrade` keeps its own signer rule (upgradeSignerGuard).
+	if (
+		recorded &&
+		command === "core" &&
+		walletClient &&
+		getAddress(walletClient.account.address) !== getAddress(recorded)
+	)
+		throw new Error(
+			`${recordPath(chainId, values["record-dir"] ?? deploymentsDir())} is marked self-hosted for deployer ${getAddress(recorded)}, not ${getAddress(walletClient.account.address)}. \`core\` signs on a self-hosted chain only with that key: set DEPLOYER_PRIVATE_KEY to it, or unset it to verify only`,
+		);
 	if (values["self-hosted"]) {
 		const problem = selfHostedProblem({
 			command,
@@ -606,6 +619,7 @@ async function deployerContext({
 			record,
 			own,
 			recordPath(chainId, values["record-dir"] ?? deploymentsDir()),
+			target.overrides,
 		);
 		if (conflict) throw new Error(conflict);
 		activateSelfHosted(own);

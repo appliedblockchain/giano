@@ -30,8 +30,9 @@ import {
 	isProductionChain,
 	LOCAL_CHAIN_IDS,
 	type NetworkClass,
+	type OverrideKey,
 } from "./config";
-import { CREATEX_ADDRESS } from "./create3";
+import { CREATEX_ADDRESS, create3Address } from "./create3";
 import { type PaymasterParams, privateTestErc20Wanted } from "./deploy";
 import {
 	CORE_KEYS,
@@ -624,16 +625,38 @@ export function selfHostedProblem(options: {
 /**
  * Why `core --self-hosted` must not mark the chain's record for `signer`, or undefined when it may.
  * A record that names another deployer holds that key's contracts: marking it self-hosted would make
- * this key the chain's deployer over them. A record with no deployer yet is anyone's.
+ * this key the chain's deployer over them. A record with no deployer yet (a new chain, or one only
+ * verify-only runs wrote) may be marked only when every contract and upgrade target it lists sits at
+ * the signer's own CREATE3 address for its label, or at the profile's override for that contract: a
+ * verify-only run records whatever contracts it found, which may be another deployer's.
  */
 export function selfHostedRecordProblem(
-	record: { deployer: Address | null },
+	record: Pick<DeploymentRecord, "deployer"> &
+		Partial<Pick<DeploymentRecord, "contracts" | "upgrades">>,
 	signer: Address,
 	file: string,
+	overrides: Partial<Record<OverrideKey, string>> = {},
 ): string | undefined {
-	if (!record.deployer || getAddress(record.deployer) === getAddress(signer))
-		return undefined;
-	return `${file} was written by deployer ${getAddress(record.deployer)}, not ${getAddress(signer)}. --self-hosted marks only a chain whose contracts its own key deployed: sign with that deployer's key, or move the record aside for a new install`;
+	const own = getAddress(signer);
+	if (record.deployer)
+		return getAddress(record.deployer) === own
+			? undefined
+			: `${file} was written by deployer ${getAddress(record.deployer)}, not ${own}. --self-hosted marks only a chain whose contracts its own key deployed: sign with that deployer's key, or move the record aside for a new install`;
+	const listed: [string, { address: string; label: string }][] = [
+		...Object.entries(record.contracts ?? {}),
+		...(record.upgrades ?? []).map(
+			(u) => [u.of, u] as [string, { address: string; label: string }],
+		),
+	];
+	for (const [key, entry] of listed) {
+		if (!entry) continue;
+		const override = overrides[key as OverrideKey];
+		if (override && getAddress(override) === getAddress(entry.address))
+			continue;
+		if (getAddress(entry.address) !== create3Address(own, entry.label))
+			return `${file} names no deployer but lists ${key} at ${getAddress(entry.address)}, which is not ${own}'s CREATE3 address for ${entry.label}. --self-hosted marks only a chain whose contracts its own key deployed: sign with the key that deployed them, or move the record aside for a new install`;
+	}
+	return undefined;
 }
 
 /** The timelock configuration a hand-off is checked against: the profile's, else the recorded one. */
