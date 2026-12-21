@@ -1,12 +1,14 @@
 /**
  * `core --self-hosted` end to end, on a throwaway anvil that declares itself a mainnet (chain 19937,
  * `--network mainnet`): without the flag `core` refuses another key; with it the key deploys at its
- * own addresses with no prompt, a rerun deploys nothing, and `timelock` and `handoff` take the
- * contracts from the record without the flag. Never a public RPC.
+ * own addresses with no prompt and marks the record self-hosted, and a rerun deploys nothing. Later
+ * runs read the marker with no flag: a verify-only `core` checks the key's addresses, and `upgrade`
+ * deploys from the same key and refuses another. `timelock` and `handoff` take the contracts from the
+ * record without the flag. Never a public RPC.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +24,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { TIMELOCKED_FUNCTION_NAMES } from "../timelock";
-import { DEPLOYERS, LABELS } from "./config";
+import { DEPLOYERS, LABELS, upgradeLabel } from "./config";
 import { create3Address } from "./create3";
 import { installCreateX, installEntryPoint } from "./local";
 
@@ -31,6 +33,9 @@ const CHAIN_ID = 19937;
 const KEY =
 	"0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const OWN = privateKeyToAccount(KEY).address;
+/** anvil's account 2: funded, and not the key the record names. */
+const OTHER_KEY =
+	"0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
 /** The role admin, a timelock proposer and executor: given code below, as a Safe would have. */
 const ADMIN = getAddress("0x00000000000000000000000000000000000A0A0A");
 
@@ -108,6 +113,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		);
 		assert.equal(record.network, "mainnet");
 		assert.equal(getAddress(record.deployer), OWN);
+		assert.equal(record.selfHosted, true);
 		assert.deepEqual(record.deviations ?? [], []);
 		for (const key of [
 			"walletImplementation",
@@ -124,6 +130,85 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		const rerun = core(["--self-hosted"]);
 		assert.equal(rerun.status, 0, rerun.output);
 		assert.doesNotMatch(rerun.output, /submitted/);
+
+		// A record an earlier release wrote has no marker: a rerun adds it and deploys nothing.
+		const recordFile = join(dir, `${CHAIN_ID}.json`);
+		const { selfHosted: _, ...unmarked } = record;
+		writeFileSync(recordFile, `${JSON.stringify(unmarked, null, 2)}\n`);
+		const remarked = core(["--self-hosted"]);
+		assert.equal(remarked.status, 0, remarked.output);
+		assert.doesNotMatch(remarked.output, /submitted/);
+		assert.equal(JSON.parse(readFileSync(recordFile, "utf8")).selfHosted, true);
+
+		// Another key may not mark the record this key wrote.
+		const before = readFileSync(recordFile, "utf8");
+		const takeover = cli(
+			["core", "--role-admin", ADMIN, "--self-hosted", ...common],
+			{ DEPLOYER_PRIVATE_KEY: OTHER_KEY },
+		);
+		assert.equal(takeover.status, 1, takeover.output);
+		assert.match(takeover.output, new RegExp(`was written by deployer ${OWN}`));
+		assert.equal(readFileSync(recordFile, "utf8"), before);
+
+		// Later runs take the deployer from the marked record, with no flag.
+		const verified = cli(["core", "--role-admin", ADMIN, ...common], {
+			DEPLOYER_PRIVATE_KEY: "",
+		});
+		assert.equal(verified.status, 0, verified.output);
+		assert.match(
+			verified.output,
+			new RegExp(`the deployment record names ${OWN}`),
+		);
+		assert.match(verified.output, /no key: verify only/);
+		assert.doesNotMatch(verified.output, /submitted/);
+
+		const upgrade = (key: string, flags: string[] = []) =>
+			cli(
+				[
+					"upgrade",
+					"--contract",
+					"paymaster",
+					"--release",
+					record.contracts.paymasterImplementation.release,
+					...flags,
+					...common,
+				],
+				{ DEPLOYER_PRIVATE_KEY: key },
+			);
+		const foreign = upgrade(OTHER_KEY);
+		assert.equal(foreign.status, 1, foreign.output);
+		assert.match(
+			foreign.output,
+			/refusing to upgrade: .*This chain is self-hosted/,
+		);
+
+		const upgraded = upgrade(KEY);
+		assert.equal(upgraded.status, 0, upgraded.output);
+		const target = create3Address(
+			OWN,
+			upgradeLabel(
+				LABELS.paymasterImplementation,
+				record.contracts.paymasterImplementation.release,
+			),
+		);
+		const upgrades = JSON.parse(
+			readFileSync(join(dir, `${CHAIN_ID}.json`), "utf8"),
+		);
+		assert.deepEqual(
+			upgrades.upgrades.map((u: { address: string }) => getAddress(u.address)),
+			[target],
+		);
+		assert.deepEqual(upgrades.deviations ?? [], []);
+		assert.equal(upgrades.selfHosted, true);
+		const targetCode = await client.getCode({ address: target });
+		assert.ok(targetCode && targetCode !== "0x");
+
+		const flagged = upgrade(KEY, ["--self-hosted"]);
+		assert.equal(flagged.status, 1, flagged.output);
+		assert.match(
+			flagged.output,
+			/for `core` only: every other command reads the self-hosted deployer from the deployment record/,
+		);
 
 		const delays = TIMELOCKED_FUNCTION_NAMES.flatMap((name) => [
 			"--delay",

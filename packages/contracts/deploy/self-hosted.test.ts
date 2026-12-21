@@ -19,8 +19,20 @@ import {
 	selfHostedDeployerAddress,
 } from "./config";
 import { create3Address } from "./create3";
-import { CORE_KEYS, deviationGate, planCore } from "./plan";
-import { assertRoleAdminNotDeployer, selfHostedProblem } from "./preflight";
+import {
+	CORE_KEYS,
+	deviationGate,
+	placements,
+	planCore,
+	undeclaredDeviations,
+	upgradeDeviation,
+} from "./plan";
+import {
+	assertRoleAdminNotDeployer,
+	selfHostedProblem,
+	selfHostedRecordProblem,
+} from "./preflight";
+import { activateRecordedSelfHosted, type DeploymentRecord } from "./records";
 
 const OWN_KEY = getAddress("0x4000000000000000000000000000000000000004");
 
@@ -84,6 +96,74 @@ describe("activateSelfHosted", () => {
 	});
 });
 
+/** A mainnet record, marked self-hosted by `core --self-hosted` unless the test says otherwise. */
+function record(fields: Partial<DeploymentRecord> = {}): DeploymentRecord {
+	return {
+		chainId: 19937,
+		network: "mainnet",
+		deployer: OWN_KEY,
+		selfHosted: true,
+		contracts: {},
+		upgrades: [],
+		...fields,
+	};
+}
+
+describe("activateRecordedSelfHosted", () => {
+	test("activates nothing for a record that is not marked, as a record written before the field existed", () => {
+		const { selfHosted: _, ...old } = record();
+		assert.equal(activateRecordedSelfHosted(old), null);
+		assert.equal(
+			activateRecordedSelfHosted(record({ selfHosted: false })),
+			null,
+		);
+		assert.equal(selfHostedDeployerAddress(), null);
+		assert.equal(classDeployer("mainnet"), DEPLOYERS.mainnet);
+	});
+
+	test("makes a marked record's deployer the canonical deployer of the chain's class", () => {
+		assert.equal(activateRecordedSelfHosted(record()), OWN_KEY);
+		assert.equal(classDeployer("mainnet"), OWN_KEY);
+	});
+
+	test("refuses a marked record with no deployer", () => {
+		assert.throws(
+			() => activateRecordedSelfHosted(record({ deployer: null })),
+			/marked self-hosted but names no deployer/,
+		);
+		assert.equal(selfHostedDeployerAddress(), null);
+	});
+
+	test("refuses a marked record that names a Giano canonical deployer", () => {
+		for (const deployer of [DEPLOYERS.testnet, DEPLOYERS.local]) {
+			assert.ok(deployer);
+			assert.throws(
+				() => activateRecordedSelfHosted(record({ deployer })),
+				/marked self-hosted: .*is a Giano canonical deployer/,
+			);
+		}
+		assert.equal(selfHostedDeployerAddress(), null);
+	});
+
+	test("refuses a marked record during a rehearsal", async () => {
+		await activateRehearsal(
+			{
+				request: async () => ({
+					forkConfig: { forkUrl: "https://sepolia.base.org" },
+				}),
+			},
+			{
+				[REHEARSAL_DEPLOYER_ENV]: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+			},
+		);
+		assert.throws(
+			() => activateRecordedSelfHosted(record()),
+			/marked self-hosted: .*during a rehearsal/,
+		);
+		assert.equal(selfHostedDeployerAddress(), null);
+	});
+});
+
 describe("selfHostedProblem", () => {
 	test("accepts core on a remote chain with a key", () => {
 		assert.equal(
@@ -92,11 +172,11 @@ describe("selfHostedProblem", () => {
 		);
 	});
 
-	test("refuses any other command", () => {
+	test("refuses any other command, which reads the deployer from the record", () => {
 		for (const command of ["timelock", "handoff", "upgrade", "testing"])
 			assert.match(
 				selfHostedProblem({ command, local: false, signer: OWN_KEY }) ?? "",
-				/for `core` only/,
+				/for `core` only: every other command reads the self-hosted deployer from the deployment record/,
 			);
 	});
 
@@ -112,6 +192,34 @@ describe("selfHostedProblem", () => {
 		assert.match(
 			selfHostedProblem({ command: "core", local: false }) ?? "",
 			/needs DEPLOYER_PRIVATE_KEY/,
+		);
+	});
+});
+
+describe("selfHostedRecordProblem", () => {
+	const file = "deployments/19937.json";
+
+	test("accepts a record with no deployer yet, or one the key wrote", () => {
+		assert.equal(
+			selfHostedRecordProblem({ deployer: null }, OWN_KEY, file),
+			undefined,
+		);
+		assert.equal(
+			selfHostedRecordProblem(
+				{ deployer: OWN_KEY.toLowerCase() as typeof OWN_KEY },
+				OWN_KEY,
+				file,
+			),
+			undefined,
+		);
+	});
+
+	test("refuses a record another deployer wrote", () => {
+		const testnet = DEPLOYERS.testnet;
+		assert.ok(testnet);
+		assert.match(
+			selfHostedRecordProblem({ deployer: testnet }, OWN_KEY, file) ?? "",
+			new RegExp(`${file} was written by deployer ${testnet}, not ${OWN_KEY}`),
 		);
 	});
 });
@@ -167,6 +275,65 @@ describe("a mainnet plan for the operator's own key", () => {
 			deviationGate(plan, "chain-19937", { interactive: false, signs: true })
 				.kind,
 			"refuse",
+		);
+	});
+});
+
+describe("an upgrade on a self-hosted mainnet", () => {
+	const label = `${LABELS.paymasterImplementation}@v9`;
+
+	test("the recorded deployer's key upgrades with no deviation", () => {
+		activateRecordedSelfHosted(record());
+		assert.deepEqual(
+			upgradeDeviation(
+				"mainnet",
+				classDeployer("mainnet"),
+				OWN_KEY,
+				"paymasterImplementation",
+				label,
+			),
+			{ kind: "none" },
+		);
+	});
+
+	test("another key is refused, and the refusal names the recorded deployer", () => {
+		activateRecordedSelfHosted(record());
+		const other = getAddress("0x6000000000000000000000000000000000000006");
+		const check = upgradeDeviation(
+			"mainnet",
+			classDeployer("mainnet"),
+			other,
+			"paymasterImplementation",
+			label,
+		);
+		assert.equal(check.kind, "refuse");
+		assert.ok(check.kind === "refuse");
+		assert.match(
+			check.reason,
+			new RegExp(`This chain is self-hosted: load the key of ${OWN_KEY}`),
+		);
+		assert.doesNotMatch(check.reason, /1Password/);
+	});
+});
+
+describe("the doctor on a self-hosted mainnet", () => {
+	test("addresses at the recorded deployer's CREATE3 addresses are deterministic, with no undeclared deviation", () => {
+		const marked = record();
+		activateRecordedSelfHosted(marked);
+		const inUse = Object.fromEntries(
+			CORE_KEYS.map((key) => [key, create3Address(OWN_KEY, LABELS[key])]),
+		);
+		// What scripts/doctor.ts reportPlacement does for a mainnet profile.
+		const inUsePlacements = placements(
+			inUse,
+			classDeployer("mainnet"),
+			marked.upgrades,
+		);
+		assert.equal(inUsePlacements.length, CORE_KEYS.length);
+		assert.ok(inUsePlacements.every((p) => p.deterministic));
+		assert.deepEqual(
+			undeclaredDeviations(inUsePlacements, marked, { confirmedOnly: true }),
+			[],
 		);
 	});
 });

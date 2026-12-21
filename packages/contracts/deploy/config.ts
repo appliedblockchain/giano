@@ -142,7 +142,8 @@ let selfHostedDeployer: Address | null = null;
 
 /**
  * A self-hosted install: an operator who deploys their own Giano for the one chain their install
- * serves, with their own key (`core --self-hosted`). The canonical deployers exist so that one
+ * serves, with their own key (`core --self-hosted`, then every later run on a deployment record that
+ * run marked: records.ts activateRecordedSelfHosted). The canonical deployers exist so that one
  * wallet has the same address on every chain. A single-chain install has no use for that, and it
  * must never hold a canonical deployer key.
  *
@@ -154,7 +155,7 @@ let selfHostedDeployer: Address | null = null;
 export function activateSelfHosted(deployer: Address): Address {
 	if (rehearsalDeployer)
 		throw new Error(
-			`--self-hosted cannot run during a rehearsal (${REHEARSAL_DEPLOYER_ENV})`,
+			`self-hosted mode cannot run during a rehearsal (${REHEARSAL_DEPLOYER_ENV})`,
 		);
 	const address = getAddress(deployer);
 	if (
@@ -163,7 +164,7 @@ export function activateSelfHosted(deployer: Address): Address {
 		)
 	)
 		throw new Error(
-			`--self-hosted is for an operator's own key, and ${address} is a Giano canonical deployer`,
+			`self-hosted mode is for an operator's own key, and ${address} is a Giano canonical deployer`,
 		);
 	selfHostedDeployer = address;
 	return address;

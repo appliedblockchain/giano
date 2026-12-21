@@ -613,12 +613,27 @@ export function selfHostedProblem(options: {
 	signer?: Address;
 }): string | undefined {
 	if (options.command !== "core")
-		return "--self-hosted is for `core` only: `timelock` and `handoff` read the contracts from the deployment record, and `upgrade` does not support a self-hosted mainnet install yet";
+		return "--self-hosted is for `core` only: every other command reads the self-hosted deployer from the deployment record that `core --self-hosted` marks";
 	if (options.local)
 		return `--self-hosted is for a testnet or mainnet chain; a local chain (${LOCAL_CHAIN_IDS.join(", ")}) has its own fixed deployer`;
 	if (!options.signer)
 		return "--self-hosted needs DEPLOYER_PRIVATE_KEY: that key becomes this chain's deployer";
 	return undefined;
+}
+
+/**
+ * Why `core --self-hosted` must not mark the chain's record for `signer`, or undefined when it may.
+ * A record that names another deployer holds that key's contracts: marking it self-hosted would make
+ * this key the chain's deployer over them. A record with no deployer yet is anyone's.
+ */
+export function selfHostedRecordProblem(
+	record: { deployer: Address | null },
+	signer: Address,
+	file: string,
+): string | undefined {
+	if (!record.deployer || getAddress(record.deployer) === getAddress(signer))
+		return undefined;
+	return `${file} was written by deployer ${getAddress(record.deployer)}, not ${getAddress(signer)}. --self-hosted marks only a chain whose contracts its own key deployed: sign with that deployer's key, or move the record aside for a new install`;
 }
 
 /** The timelock configuration a hand-off is checked against: the profile's, else the recorded one. */

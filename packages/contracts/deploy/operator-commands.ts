@@ -5,6 +5,7 @@
 import { getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { TIMELOCKED_FUNCTION_NAMES, type TimelockDelays } from "../timelock";
+import { classDeployer, type NetworkClass } from "./config";
 import type { ProfileFile } from "./profiles";
 
 /** The launcher commands that send transactions, and so take --signed-rpc. */
@@ -112,4 +113,16 @@ export function timelockCommand(
 					"--execute",
 				];
 	return signedRpc ? [...args, "--signed-rpc"] : args;
+}
+
+/**
+ * Why provision or sponsorship must not run on a chain of class `network`, or undefined when they
+ * may: both need the class's canonical deployer. On a self-hosted chain that is the deployer its
+ * record names, once records.ts activateRecordedSelfHosted has run.
+ */
+export function canonicalDeployerProblem(
+	network: NetworkClass,
+): string | undefined {
+	if (classDeployer(network)) return undefined;
+	return `The ${network} canonical deployer is not configured. Configure it and deploy core before provisioning or enabling sponsorship. A self-hosted install deploys core with \`deploy:cli core --self-hosted\`, which marks the deployment record.`;
 }

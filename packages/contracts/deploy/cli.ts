@@ -49,7 +49,11 @@
  * and asks for it. `--self-hosted` is for an operator who deploys their own Giano for the one chain
  * their install serves: DEPLOYER_PRIVATE_KEY becomes this chain's canonical deployer for the run
  * (deploy/config.ts activateSelfHosted), so its own addresses are expected and no wizard is needed,
- * on a mainnet too. Overrides and contracts recorded elsewhere are still deviations. `timelock` and
+ * on a mainnet too. Overrides and contracts recorded elsewhere are still deviations. The run marks the
+ * deployment record self-hosted (`selfHosted: true`, the key as `deployer`), and refuses a record
+ * another deployer wrote. Later `core` and `upgrade` runs need no flag: a marked record makes its
+ * deployer the chain's canonical deployer (records.ts activateRecordedSelfHosted), so `upgrade` signs
+ * with that key, and a verify-only `core` checks its addresses. `timelock` and
  * `handoff` need no flag: they read the contracts from the record. On a non-local chain
  * `--role-admin` must not be a deployer key. Without a key,
  * `core` and `testing` only verify: every contract must already be in place with a release's code,
@@ -171,6 +175,7 @@ import {
 	privateTestTokenProblem,
 	scanStartProblem,
 	selfHostedProblem,
+	selfHostedRecordProblem,
 	testingProblem,
 	testTokenProblem,
 	timelockMismatch,
@@ -184,6 +189,7 @@ import {
 	profileForChain,
 } from "./profiles";
 import {
+	activateRecordedSelfHosted,
 	type DeploymentRecord,
 	deploymentsDir,
 	readRecord,
@@ -551,6 +557,16 @@ async function deployerContext({
 	const target = resolveNetwork(chainId, local);
 	// Before anything else: a record of another class means this run resolved the class wrongly.
 	const record = chainRecord(chainId, target);
+	// A chain whose record `core --self-hosted` marked: its own deployer stands in for the class's
+	// canonical deployer, before any address is derived. With the flag, `core` checks the record below.
+	const recorded =
+		!values["self-hosted"] && (command === "core" || command === "upgrade")
+			? activateRecordedSelfHosted(record)
+			: null;
+	if (recorded)
+		log(
+			`self-hosted: the deployment record names ${recorded} as this chain's own deployer; its CREATE3 addresses are the expected ones`,
+		);
 	let walletClient: WalletClient<Transport, Chain, Account> | undefined;
 	if (values.impersonate) {
 		localOnly(local, "--impersonate");
@@ -573,7 +589,9 @@ async function deployerContext({
 			});
 		else if (!verifyOnly)
 			throw new Error(
-				`set DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
+				recorded
+					? `set DEPLOYER_PRIVATE_KEY to the key of ${recorded}, this chain's self-hosted deployer, which the deployment record names`
+					: `set DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
 			);
 	}
 	if (values["self-hosted"]) {
@@ -583,9 +601,16 @@ async function deployerContext({
 			signer: walletClient?.account.address,
 		});
 		if (problem) throw new Error(problem);
-		activateSelfHosted(walletClient?.account.address as Address);
+		const own = walletClient?.account.address as Address;
+		const conflict = selfHostedRecordProblem(
+			record,
+			own,
+			recordPath(chainId, values["record-dir"] ?? deploymentsDir()),
+		);
+		if (conflict) throw new Error(conflict);
+		activateSelfHosted(own);
 		log(
-			`self-hosted: ${walletClient?.account.address} is this chain's own deployer; its CREATE3 addresses are the expected ones`,
+			`self-hosted: ${own} is this chain's own deployer; its CREATE3 addresses are the expected ones`,
 		);
 	}
 	const canonical = classDeployer(target.network);
@@ -656,6 +681,13 @@ async function planOrRefuse(
 	// nothing and leaves it.
 	if (ctx.walletClient && plan.contracts.some((c) => c.code.state === "empty"))
 		ctx.record.deployer = ctx.walletClient.account.address;
+	// `core --self-hosted` marks the record, also when every contract was already in place, so a
+	// rerun marks a record written before the marker existed. Every later run then takes this key as
+	// the chain's deployer (records.ts activateRecordedSelfHosted). Written only when the run completes.
+	if (values["self-hosted"] && ctx.walletClient) {
+		ctx.record.deployer = ctx.walletClient.account.address;
+		ctx.record.selfHosted = true;
+	}
 	return { plan, fixed: fixedAddresses(plan) };
 }
 

@@ -124,12 +124,17 @@ missing.
 
 **Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
 chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
-on the deployer (`core --self-hosted`). That key becomes the chain's deployer for the run, so its
+on the deployer (`core --self-hosted`). That key becomes the chain's deployer, so its
 own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
 be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet
-addresses exist only on your deployment. Then `timelock` and `handoff` (`deploy:cli`, with the same
+addresses exist only on your deployment. The run marks the chain's deployment record as
+self-hosted, with your key as its deployer. Every later command reads the record and takes that key
+as the chain's deployer, with no flag: provisioning, sponsorship, `core` reruns, `upgrade` (signed
+with the same key) and the doctor. Then `timelock` and `handoff` (`deploy:cli`, with the same
 `--record-dir`) hand the paymaster's timelocked roles to your timelock. They take the contracts from
-the record, so they need no flag.
+the record, so they need no flag either. A record that an earlier release wrote has no marker: run
+the deployer once more with `SELF_HOSTED=true` and the same key. It deploys nothing and adds the
+marker.
 
 ## 6. Tenants
 

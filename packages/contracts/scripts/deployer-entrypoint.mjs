@@ -32,6 +32,9 @@
 //                              CREATE3 addresses are then the expected ones, on a testnet or a mainnet,
 //                              without the guided wizard. Overrides and contracts recorded elsewhere
 //                              are still refused on a mainnet. Never with a Giano canonical deployer.
+//                              The run marks the record self-hosted, so every later command (provision,
+//                              sponsorship, upgrade, doctor, core reruns) takes the key as the chain's
+//                              deployer with no flag. Rerun once to mark a record an earlier release wrote.
 //   RELEASE                    optional; the latest release by default
 //   DEPLOY_TESTING=true        also deploy PrivateERC20 + PermissivePaymaster (never on 8453/84532/11155111),
 //                              and the private test token (fixtures/private-test-erc20.json) on a
