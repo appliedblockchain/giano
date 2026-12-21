@@ -76,6 +76,18 @@ Without this check, a self-hosted run on, for example, Giano's committed Base Se
 contracts belong to the Giano testnet deployer. Today that run only adds deviations on a testnet and is refused on a
 mainnet, so the refusal removes no working path.
 
+A record that names no deployer is not always empty. A verify-only `core` run (no key, as the Helm deployer Job runs
+it) records the contracts it finds and leaves `deployer` null. So the run also refuses a record with no deployer that
+lists a contract or upgrade target away from the signer's CREATE3 address for its label, unless the address is the
+profile's override for that contract. A record the signer's own verify-only run wrote, with every contract at the
+signer's addresses, is still accepted.
+
+### `core` without the flag signs only with the recorded deployer
+
+On a marked record, `core` without `--self-hosted` refuses, before planning, a signing key that is not the recorded
+deployer. Otherwise a run that deploys a missing contract would write that key as the record's `deployer` and keep
+the marker, and every later run would take it as the chain's deployer. Without a key, `core` still verifies.
+
 ### `upgrade` keeps its rule, with a self-hosted message
 
 `upgradeDeviation` already refuses, on a mainnet, any signer that is not `classDeployer`. With the marker active, that

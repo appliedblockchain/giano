@@ -233,7 +233,8 @@ the class's Canonical Deployer: its own CREATE3 addresses are the Deterministic 
 is not a deviation, and the mainnet Canonical Deployer need not be configured. Overrides and
 contracts recorded elsewhere remain deviations, and a mainnet still refuses them. The flag refuses a
 Giano Canonical Deployer, a devnet, a Rehearsal, a deployment record that another deployer wrote,
-and every command but `core`.
+a record that names no deployer but lists a contract away from the key's own CREATE3 addresses and
+the profile's overrides (a verify-only run records whatever it finds), and every command but `core`.
 
 When it completes, `core --self-hosted` marks the chain's deployment record as self-hosted
 (`"selfHosted": true`), with the key as the record's `deployer`. Every later run that reads the
@@ -242,7 +243,9 @@ and `contracts:sponsorship` (with or without `--plan`), `deploy:cli core` (a rer
 run without a key), `deploy:cli upgrade` and `contracts:doctor`. So a self-hosted mainnet can
 provision, enable sponsorship and upgrade while `DEPLOYERS.mainnet` is not configured, and the doctor
 reports its addresses as deterministic. Every mainnet provisioning rule still applies. An upgrade
-signs with the recorded deployer's key; any other key is refused. A marked record is refused when it
+signs with the recorded deployer's key; any other key is refused. A `core` run without the flag also
+signs only with that key: another key is refused before planning, so it never becomes the record's
+deployer. A marked record is refused when it
 names no deployer, when it names a Giano Canonical Deployer, and during a Rehearsal. These commands
 read the record from `deployments/<chainId>.json`, or from `--record-dir` for `deploy:cli`.
 

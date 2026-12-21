@@ -22,6 +22,11 @@
 - [x] 4.1 Extend `deploy/self-hosted.integration.test.ts` (anvil, chain 19937 as a mainnet): after `core --self-hosted`, the record is marked; `core` without the flag and without a key verifies; `upgrade --contract paymaster` with the same key deploys the target at its own versioned address; `upgrade` with another key is refused; `upgrade --self-hosted` is refused with the new message. Verify that the test passes with `pnpm -F @appliedblockchain/giano-contracts test`, or with the integration test command the package uses.
 - [x] 4.2 Run `pnpm lint` and the contracts package's typecheck and tests, and verify that they pass.
 
+## 5. Review fixes
+
+- [x] 5.1 In `deploy/preflight.ts` `selfHostedRecordProblem`, refuse a record with no deployer that lists a contract or upgrade target away from the signer's CREATE3 address for its label and from the profile's override (a verify-only run's record). Verify with unit tests in `deploy/self-hosted.test.ts` and a step in `deploy/self-hosted.integration.test.ts`.
+- [x] 5.2 In `deploy/cli.ts` `deployerContext`, refuse `core` without the flag on a marked record when the signing key is not the recorded deployer, before planning. Verify with a step in `deploy/self-hosted.integration.test.ts`: the run is refused and the record is unchanged.
+
 ## Workflow follow-up
 
 - Open a draft PR `feat(contracts): self-hosted mainnet provision, upgrade and doctor (G62)`, and run the PR pipeline. The PR is a one-way door, so it needs a human reviewer.

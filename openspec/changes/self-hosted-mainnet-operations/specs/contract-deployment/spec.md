@@ -29,6 +29,14 @@
 - **WHEN** `core --self-hosted` signs with a key, and the chain's record names a different deployer
 - **THEN** the run refuses before planning, and the record is unchanged
 
+#### Scenario: A record with no deployer that lists another deployer's contracts
+- **WHEN** `core --self-hosted` signs with a key, and the chain's record names no deployer but lists a contract or upgrade target that is neither at the key's CREATE3 address for its label nor at the profile's override for that contract
+- **THEN** the run refuses before planning, and the record is unchanged
+
+#### Scenario: A record with no deployer that lists the key's own contracts
+- **WHEN** `core --self-hosted` signs with a key, and the chain's record names no deployer and lists only contracts at the key's CREATE3 addresses
+- **THEN** the run marks the record self-hosted and names the key as its deployer
+
 ### Requirement: Self-hosted mode keeps every other gate
 In self-hosted mode, an override, or a contract recorded away from the key's addresses, SHALL remain a deviation, and a mainnet SHALL still refuse it without confirmation. The flag SHALL be refused for any command but `core`, on a local chain, without a signing key, for a Giano canonical deployer, and during a rehearsal. A record marked self-hosted SHALL be refused when it names a Giano canonical deployer, and during a rehearsal.
 
@@ -79,6 +87,10 @@ When a chain's record is marked self-hosted, provisioning, sponsorship, `core`, 
 #### Scenario: Upgrading a self-hosted mainnet with another key
 - **WHEN** `deploy:cli upgrade` signs with any other key for that chain
 - **THEN** it refuses before deploying anything
+
+#### Scenario: Core with another key on a self-hosted chain
+- **WHEN** `core` signs without `--self-hosted`, with a key that is not the recorded deployer, for a chain whose record is marked self-hosted
+- **THEN** it refuses before planning, sends nothing, and the record is unchanged
 
 #### Scenario: Verify-only core run on a self-hosted chain
 - **WHEN** `core` runs without a signing key for a chain whose record is marked self-hosted
