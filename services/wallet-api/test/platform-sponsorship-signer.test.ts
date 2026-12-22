@@ -97,6 +97,10 @@ const put = (app: App, token: string, payload: object, version?: number) =>
 		version,
 	});
 
+/** paymasterData: version(1) ‖ tenantId(16) ‖ validUntil(6) ‖ validAfter(6) ‖ feeWei(16) ‖ signer(20) ‖ … */
+const signerIn = (paymasterData: string | undefined) =>
+	`0x${(paymasterData ?? "").slice(2 + 45 * 2, 2 + 65 * 2)}`.toLowerCase();
+
 describe("the sponsorship signer platform routes, with two chains", () => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
@@ -533,9 +537,6 @@ describe("a switch across two replicas over one database", () => {
 	let token: string;
 	const primary = stackHelpers(() => ctx);
 	const other = stackHelpers(() => ({ ...ctx, app: replica }), "replica-user");
-	/** paymasterData: version(1) ‖ tenantId(16) ‖ validUntil(6) ‖ validAfter(6) ‖ feeWei(16) ‖ signer(20) ‖ … */
-	const signerIn = (paymasterData: string | undefined) =>
-		`0x${(paymasterData ?? "").slice(2 + 45 * 2, 2 + 65 * 2)}`.toLowerCase();
 
 	beforeAll(async () => {
 		ctx = await startSponsorshipStack(
@@ -708,9 +709,87 @@ describe("an hsm deployment with no key yet", () => {
 	});
 });
 
-describe("an environment with no admin app (reference)", () => {
+describe("a self-hosted install with a console, outside a TEE (reference)", () => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
+	const primary = stackHelpers(() => ctx);
+	const local = privateKeyToAccount(
+		TEST_SPONSORSHIP_SIGNER_KEY,
+	).address.toLowerCase();
+
+	beforeAll(async () => {
+		ctx = await startSponsorshipStack(
+			{
+				...PLATFORM_ENV,
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.example.com",
+				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
+			},
+			{ hsmSignerAdapterFor },
+		);
+		await primary.setUp();
+		await primary.reset();
+		token = await platformSignIn(ctx.app, ADMIN);
+	}, 180_000);
+
+	afterAll(async () => {
+		if (ctx) await stopTestStack(ctx);
+	});
+
+	it("stores a switch to a KMS key, signs the next sponsorship with it, and so does a second instance", async () => {
+		// Before the switch the environment's local key signs, and the switch is available.
+		const before = await primary.sponsor();
+		expect(before.error).toBeUndefined();
+		expect(signerIn(before.result?.paymasterData)).toBe(local);
+		expect((await view(ctx.app, token)).json()).toMatchObject({
+			environmentChoosesSigner: false,
+			version: 0,
+			signer: { kind: "local", address: local, source: "environment" },
+		});
+
+		ctx.paymasterState.signers = new Set([local, B]);
+		const response = await put(
+			ctx.app,
+			token,
+			{ kind: "hsm", keyRef: OTHER_ARN },
+			0,
+		);
+		expect(response.statusCode).toBe(200);
+		expect(response.json()).toMatchObject({
+			version: 1,
+			signer: { kind: "hsm", keyRef: OTHER_ARN, address: B, source: "stored" },
+		});
+		expect(await ctx.db.select().from(sponsorshipSigner)).toMatchObject([
+			{ kind: "hsm", keyRef: OTHER_ARN, address: B, version: 1 },
+		]);
+		expect(await ctx.db.select().from(sponsorshipSignerHistory)).toMatchObject([
+			{ before: { kind: "local", keyRef: null, address: local } },
+		]);
+
+		const after = await primary.sponsor();
+		expect(after.error).toBeUndefined();
+		expect(signerIn(after.result?.paymasterData)).toBe(B);
+
+		// A second instance, started after the switch with the same environment, as after a restart.
+		const replica = await buildReplica(ctx, { hsmSignerAdapterFor });
+		try {
+			const other = stackHelpers(
+				() => ({ ...ctx, app: replica }),
+				"replica-user",
+			);
+			const result = await other.sponsor();
+			expect(result.error).toBeUndefined();
+			expect(signerIn(result.result?.paymasterData)).toBe(B);
+		} finally {
+			await replica.close();
+		}
+	});
+});
+
+describe("a self-hosted install in a TEE (reference)", () => {
+	let ctx: SponsorshipTestContext;
+	let token: string;
+	const helpers = stackHelpers(() => ctx);
 
 	beforeAll(async () => {
 		// A production-class self-hosted install in a TEE with a local key, and a console.
@@ -721,6 +800,12 @@ describe("an environment with no admin app (reference)", () => {
 			GIANO_DEPLOYMENT_CLASS: "production",
 			GIANO_KEY_CUSTODY: "tee",
 			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
+			// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
+			USEROP_ALLOWED_TARGETS: "any",
+			USEROP_ALLOWED_PAYMASTERS: "any",
+			USEROP_MAX_FEE_PER_GAS: "100000000000",
+			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+			SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 		});
 		token = await platformSignIn(ctx.app, ADMIN);
 	}, 180_000);
@@ -729,7 +814,7 @@ describe("an environment with no admin app (reference)", () => {
 		if (ctx) await stopTestStack(ctx);
 	});
 
-	it("refuses every switch with 409, because the environment chooses the key, and stores nothing", async () => {
+	it("refuses every switch with 409, because of the TEE, and stores nothing", async () => {
 		for (const body of [{ kind: "local" }, { kind: "hsm", keyRef: KEY_ARN }]) {
 			const response = await put(ctx.app, token, body, 0);
 			expect(response.statusCode).toBe(409);
@@ -738,7 +823,7 @@ describe("an environment with no admin app (reference)", () => {
 				error: "environment-chooses-signer",
 			});
 			expect(response.json().message).toMatch(
-				/environment chooses the sponsorship signer/,
+				/runs in a TEE \(GIANO_KEY_CUSTODY=tee\), where the environment chooses the sponsorship signer/,
 			);
 		}
 		expect(await ctx.db.select().from(sponsorshipSigner)).toEqual([]);
@@ -761,5 +846,31 @@ describe("an environment with no admin app (reference)", () => {
 			address: local,
 			probe: { passed: true },
 		});
+	});
+
+	it("signs with its environment's key and leaves a stored signer unchanged", async () => {
+		const local = privateKeyToAccount(
+			TEST_SPONSORSHIP_SIGNER_KEY,
+		).address.toLowerCase();
+		// Only SQL can write a row here. It names a key that is a signer, so only the TEE rule ignores it.
+		await ctx.db.insert(sponsorshipSigner).values({
+			kind: "hsm",
+			keyRef: OTHER_ARN,
+			address: B,
+			updatedBy: "sql",
+		});
+		ctx.paymasterState.signers = new Set([local, B]);
+		await helpers.setUp();
+		await helpers.reset();
+		const result = await helpers.sponsor();
+		expect(result.error).toBeUndefined();
+		expect(signerIn(result.result?.paymasterData)).toBe(local);
+		expect((await view(ctx.app, token)).json()).toMatchObject({
+			version: 0,
+			signer: { kind: "local", address: local, source: "environment" },
+		});
+		expect(await ctx.db.select().from(sponsorshipSigner)).toMatchObject([
+			{ keyRef: OTHER_ARN, address: B, version: 1 },
+		]);
 	});
 });

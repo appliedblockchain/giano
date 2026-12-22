@@ -13,7 +13,6 @@ import {
 	sponsorshipSigner,
 	sponsorshipSignerHistory,
 } from "../src/db/schema.js";
-import { ENVIRONMENTS, resolveEnvironment } from "../src/environments.js";
 import { runMigrations } from "../src/migrate.js";
 import { createKmsSignerAdapter } from "../src/services/kms-signer-adapter.js";
 import {
@@ -32,8 +31,9 @@ import { stopPostgres } from "./postgres.js";
 
 /**
  * The stored sponsorship signer (openspec hsm-signing-keys, design D3, spec sponsorship-signer): the
- * stored signer first, then the environment's, with nothing written at boot; the environments with no
- * admin app; the signer each request resolves; and the previous signer the platform view gives. Over a real database, with a fake KMS.
+ * stored signer first, then the environment's, with nothing written at boot; a TEE, where the
+ * environment chooses; the signer each request resolves; and the previous signer the platform view gives.
+ * Over a real database, with a fake KMS.
  */
 
 const OTHER_ARN =
@@ -295,6 +295,38 @@ describe("the stored sponsorship signer", () => {
 				{ before: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) } },
 			]);
 		});
+
+		it("signs with a local key changed in a local stack, and writes nothing", async () => {
+			const { store: replica } = store({
+				kind: "local",
+				privateKey: SECOND_LOCAL_KEY,
+			});
+			await replica.logAtBoot();
+			const active = await replica.resolve();
+			expect(active.ok && active.address.toLowerCase()).toBe(
+				address(SECOND_LOCAL_KEY),
+			);
+			expect(await rows()).toEqual([]);
+		});
+
+		it("rotates a self-hosted deployment by its environment: each replica signs with its own key", async () => {
+			const old = store({ kind: "hsm", keyRef: KEY_ARN }).store;
+			const next = store({ kind: "hsm", keyRef: OTHER_ARN }).store;
+			await Promise.all([old.logAtBoot(), next.logAtBoot()]);
+			// The old replica signs with its own key until it stops; results are kept by address.
+			const oldActive = await old.resolve();
+			const nextActive = await next.resolve();
+			expect(oldActive.ok && oldActive.address.toLowerCase()).toBe(
+				address(KEY),
+			);
+			expect(nextActive).toMatchObject({
+				ok: true,
+				setKey: `address:${address(OTHER_KEY)}`,
+				rank: 0,
+			});
+			expect(await rows()).toEqual([]);
+			expect(await history()).toEqual([]);
+		});
 	});
 
 	describe("once a signer is stored", () => {
@@ -316,7 +348,7 @@ describe("the stored sponsorship signer", () => {
 					},
 				}),
 			);
-			// The stored signer signs, as in an environment with an admin app such as dev or e2e.
+			// The stored signer signs, as in every install outside a TEE, a self-hosted one included.
 			const active = await replica.resolve();
 			expect(active.ok && active.address.toLowerCase()).toBe(address(KEY));
 		});
@@ -339,9 +371,9 @@ describe("the stored sponsorship signer", () => {
 		});
 	});
 
-	describe("an environment with no admin app", () => {
-		it("signs with its environment's signer, and never reads or writes the row", async () => {
-			// A row cannot be written there; even one left in the database is not used.
+	describe("in a TEE, where the environment chooses", () => {
+		it("signs with its environment's signer, never uses or writes the stored one, and warns that it is not used", async () => {
+			// A switch is refused there; even a row left in the database is not used.
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica, lines } = store(
 				{ kind: "local", privateKey: LOCAL_KEY },
@@ -354,45 +386,32 @@ describe("the stored sponsorship signer", () => {
 			);
 			expect(await rows()).toMatchObject([{ keyRef: KEY_ARN, version: 1 }]);
 			expect(await history()).toEqual([]);
-			expect(lines).toEqual([]);
+			expect(lines).toEqual([
+				{
+					level: "warn",
+					obj: {
+						environment: { kind: "local", address: address(LOCAL_KEY) },
+						stored: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
+					},
+					msg: expect.stringContaining("in a TEE"),
+				},
+			]);
+			expect(JSON.stringify(lines)).not.toContain(LOCAL_KEY.slice(2));
 		});
 
-		it("signs with a local key changed in a local stack, and writes nothing", async () => {
-			const { store: replica } = store(
-				{ kind: "local", privateKey: SECOND_LOCAL_KEY },
+		it("logs no warning when the stored signer is the environment's, or none is stored", async () => {
+			const { store: replica, lines } = store(
+				{ kind: "local", privateKey: LOCAL_KEY },
 				{ environmentChooses: true },
 			);
 			await replica.logAtBoot();
-			const active = await replica.resolve();
-			expect(active.ok && active.address.toLowerCase()).toBe(
-				address(SECOND_LOCAL_KEY),
-			);
-			expect(await rows()).toEqual([]);
-		});
-
-		it("rotates a self-hosted deployment by its environment: each replica signs with its own key", async () => {
-			const old = store(
-				{ kind: "hsm", keyRef: KEY_ARN },
-				{ environmentChooses: true },
-			).store;
-			const next = store(
-				{ kind: "hsm", keyRef: OTHER_ARN },
-				{ environmentChooses: true },
-			).store;
-			await Promise.all([old.logAtBoot(), next.logAtBoot()]);
-			// The old replica signs with its own key until it stops; results are kept by address.
-			const oldActive = await old.resolve();
-			const nextActive = await next.resolve();
-			expect(oldActive.ok && oldActive.address.toLowerCase()).toBe(
-				address(KEY),
-			);
-			expect(nextActive).toMatchObject({
-				ok: true,
-				setKey: `address:${address(OTHER_KEY)}`,
-				rank: 0,
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
 			});
-			expect(await rows()).toEqual([]);
-			expect(await history()).toEqual([]);
+			await replica.logAtBoot();
+			expect(lines).toEqual([]);
 		});
 
 		it("signs with a production TEE install's local key, and stores nothing", async () => {
@@ -415,7 +434,7 @@ describe("the stored sponsorship signer", () => {
 				SPONSORSHIP_SIGNER_KEY_REF: LOCAL_KEY,
 				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
 			} as NodeJS.ProcessEnv);
-			expect(config.ENVIRONMENT.environmentChoosesSigner).toBe(true);
+			expect(config.GIANO_KEY_CUSTODY).toBe("tee");
 			const { store: replica } = store(
 				{ kind: "local", privateKey: LOCAL_KEY },
 				{ environmentChooses: true },
@@ -425,22 +444,6 @@ describe("the stored sponsorship signer", () => {
 			expect(active).toMatchObject({ ok: true, kind: "local" });
 			expect(await rows()).toEqual([]);
 		});
-	});
-
-	it("marks only reference, local-dev and local-sepolia as environments that choose the signer", () => {
-		const marked = Object.entries(ENVIRONMENTS)
-			.filter(
-				([, environment]) =>
-					(environment as { environmentChoosesSigner?: true })
-						.environmentChoosesSigner,
-			)
-			.map(([name]) => name);
-		expect(marked.sort()).toEqual(["local-dev", "local-sepolia", "reference"]);
-		// A self-hosted install with a console keeps the mark: its console cannot switch the key either.
-		expect(
-			resolveEnvironment("reference", { consoleDomain: "console.example.com" })
-				.environmentChoosesSigner,
-		).toBe(true);
 	});
 
 	describe("the signer for a request", () => {

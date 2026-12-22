@@ -49,7 +49,7 @@ export function signerStatus(view: SponsorshipSignerView): SignerStatus {
 		return {
 			state: "environment",
 			text: view.environmentChoosesSigner
-				? "The environment's signer (SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF). This environment runs no admin app, so it always chooses the signer."
+				? "The environment's signer (SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF). wallet-api runs in a TEE, so its environment always chooses the signer."
 				: "The environment's signer (SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF). No signer is stored yet: the first switch stores one, and the stored signer then comes first.",
 		};
 	return {
@@ -148,7 +148,7 @@ export function switchBlocker(
 	checked: CheckedSigner | undefined,
 ): string | undefined {
 	if (view.environmentChoosesSigner)
-		return "This environment runs no admin app, so it chooses the sponsorship signer: wallet-api refuses a switch here. Set SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api.";
+		return "wallet-api runs in a TEE, so its environment chooses the sponsorship signer: wallet-api refuses a switch here. Set SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api.";
 	if (!form.ok) return form.problem;
 	if (!checked || !sameInput(checked.input, form.input))
 		return "Check the key first.";

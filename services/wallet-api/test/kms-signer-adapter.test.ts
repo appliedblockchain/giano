@@ -329,11 +329,45 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 		}
 	});
 
-	it("accepts hsm with no key ARN where an admin app can set one, and refuses it where the environment chooses", () => {
-		expect(() =>
-			loadConfig(env({ SPONSORSHIP_SIGNER_KIND: "hsm" })),
-		).not.toThrow();
-		for (const environment of ["reference", "local-dev", "local-sepolia"])
+	it("lets the environment choose the signer only in a TEE, also in a self-hosted install with a console", async () => {
+		const reference = {
+			GIANO_ENVIRONMENT: "reference",
+			SPONSORSHIP_SIGNER_KIND: "local",
+			SPONSORSHIP_SIGNER_KEY_REF: KEY,
+		};
+		for (const [extra, environmentChooses] of [
+			[{}, false],
+			[{ GIANO_CONSOLE_DOMAIN: "console.example.com" }, false],
+			[{ GIANO_KEY_CUSTODY: "tee" }, true],
+			[
+				{
+					GIANO_KEY_CUSTODY: "tee",
+					GIANO_CONSOLE_DOMAIN: "console.example.com",
+				},
+				true,
+			],
+		] as const) {
+			const config = loadConfig(env({ ...reference, ...extra }));
+			const { db, pool } = createDb(config.DATABASE_URL);
+			try {
+				const app = await buildApp({ config, db, seedChainPolicies: false });
+				expect(app.sponsorshipSigner?.environmentChooses).toBe(
+					environmentChooses,
+				);
+				await app.close();
+			} finally {
+				await pool.end();
+			}
+		}
+	});
+
+	it("accepts hsm with no key ARN in every environment outside a TEE, and refuses it in a TEE", () => {
+		for (const environment of [
+			"test",
+			"reference",
+			"local-dev",
+			"local-sepolia",
+		])
 			expect(() =>
 				loadConfig(
 					env({
@@ -341,7 +375,18 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 						GIANO_ENVIRONMENT: environment,
 					}),
 				),
-			).toThrow(/SPONSORSHIP_SIGNER_KEY_REF: required .* runs no admin app/);
+			).not.toThrow();
+		expect(() =>
+			loadConfig(
+				env({
+					SPONSORSHIP_SIGNER_KIND: "hsm",
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_KEY_CUSTODY: "tee",
+				}),
+			),
+		).toThrow(
+			/SPONSORSHIP_SIGNER_KEY_REF: required .* in a TEE, only the environment can give the key/,
+		);
 		// When it is set, it is still checked as a key ARN.
 		expect(() =>
 			loadConfig(
@@ -352,9 +397,17 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 				}),
 			),
 		).toThrow(/must be a KMS key ARN/);
-		// A local signer still needs its key.
-		expect(() => loadConfig(env({ SPONSORSHIP_SIGNER_KIND: "local" }))).toThrow(
-			/SPONSORSHIP_SIGNER_KEY_REF: required when SPONSORSHIP_ENABLED=true/,
-		);
+		// A local signer still needs its key, also in a self-hosted install.
+		for (const environment of ["test", "reference"])
+			expect(() =>
+				loadConfig(
+					env({
+						SPONSORSHIP_SIGNER_KIND: "local",
+						GIANO_ENVIRONMENT: environment,
+					}),
+				),
+			).toThrow(
+				/SPONSORSHIP_SIGNER_KEY_REF: required when SPONSORSHIP_ENABLED=true/,
+			);
 	});
 });

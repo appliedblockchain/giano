@@ -14,7 +14,6 @@ import {
 import { z } from "zod";
 import {
 	ENVIRONMENT_NAMES,
-	environmentChoosesSigner,
 	type ReferenceConsole,
 	resolveEnvironment,
 } from "./environments.js";
@@ -428,16 +427,16 @@ const envSchema = z
 		 * (`arn:<partition>:kms:<region>:<account>:key/<key id>`). A key ARN, never an alias ARN: the key's
 		 * address is cached for the life of the process, and an alias can be moved to another key while
 		 * it runs. The region comes from the ARN, and the credentials from the runtime role (the ECS task
-		 * role), never from static keys. Optional with `hsm` where an admin app runs: a platform admin
-		 * then sets the key in the console.
+		 * role), never from static keys. Optional with `hsm` outside a TEE: a platform admin can then
+		 * set the key in the console, and until then wallet-api refuses sponsorship.
 		 *
 		 * `local`: a 32-byte hex private key. It is never stored in the database.
 		 *
-		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). In an
-		 * environment with an admin app, these two variables name the signer while none is stored; once a
-		 * platform admin switches it, the stored signer decides, and a changed variable only logs a
-		 * warning. In an environment with no admin app (`environmentChoosesSigner` in
-		 * src/environments.ts), each replica signs with the signer these variables name.
+		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). These two
+		 * variables name the signer while none is stored; once a platform admin switches it, the stored
+		 * signer decides, and a changed variable only logs a warning. A stored local signer still takes its
+		 * key from here. In a TEE (GIANO_KEY_CUSTODY=tee), each replica always signs with the signer these
+		 * variables name (openspec sponsorship-signer-self-hosted, design D1).
 		 */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
@@ -846,19 +845,19 @@ const envSchema = z
 						"SPONSORSHIP_ENABLED=true but no configured chain resolves a sponsorship paymaster (sponsorshipPaymaster in GIANO_CHAINS, or the contracts registry)",
 				});
 			}
-			// With `hsm` in an environment with an admin app, the key can be set later in the console
-			// (openspec hsm-signing-keys, design D3): wallet-api starts with sponsorship unavailable. Where
-			// the environment chooses the signer, nothing else could ever set it.
+			// With `hsm` outside a TEE, the key can be set later in the console: wallet-api starts with
+			// sponsorship unavailable (openspec sponsorship-signer-self-hosted, design D3). In a TEE only the
+			// environment can give the key.
 			const keyRefOptional =
 				env.SPONSORSHIP_SIGNER_KIND === "hsm" &&
-				!environmentChoosesSigner(env.GIANO_ENVIRONMENT);
+				env.GIANO_KEY_CUSTODY !== "tee";
 			if (!env.SPONSORSHIP_SIGNER_KEY_REF && !keyRefOptional) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
 					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
 					message:
-						env.SPONSORSHIP_SIGNER_KIND === "hsm"
-							? `required when SPONSORSHIP_ENABLED=true in GIANO_ENVIRONMENT=${env.GIANO_ENVIRONMENT}, which runs no admin app to set the key`
+						env.GIANO_KEY_CUSTODY === "tee"
+							? "required when SPONSORSHIP_ENABLED=true and GIANO_KEY_CUSTODY=tee: in a TEE, only the environment can give the key"
 							: "required when SPONSORSHIP_ENABLED=true",
 				});
 			}

@@ -1287,12 +1287,13 @@ The HSM signer is in place (OpenSpec change `hsm-signing-keys`). Its boundary is
 EIP-712 digest itself and asks the adapter only to sign it. The adapter for AWS KMS is in
 `services/wallet-api/src/services/kms-signer-adapter.ts`. It wraps the `HsmSigner` of
 `packages/evm-hsm`, a copy of `evm-hsm-signer`, which normalises `s` and finds the recovery bit. The
-stock image builds it from `SPONSORSHIP_SIGNER_KIND=hsm` and a key ARN. In the `infra/iac`
-workspaces (a Hosted Deployment), a platform admin chooses the key in paymaster-admin's *Sponsorship
-signer* tab, and the stored key comes before the environment's
-([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)). In a Self-Hosted
-Deployment (`GIANO_ENVIRONMENT=reference`), the environment always chooses the key, also when the
-operator runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`.
+stock image builds it from `SPONSORSHIP_SIGNER_KIND=hsm` and a key ARN. A platform admin chooses the
+key in paymaster-admin's *Sponsorship signer* tab, and the stored key comes before the environment's
+([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)). This applies to the
+`infra/iac` workspaces (a Hosted Deployment), and to a Self-Hosted Deployment
+(`GIANO_ENVIRONMENT=reference`) that runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`. With no stored
+key, the environment's key signs. In a TEE (`GIANO_KEY_CUSTODY=tee`), the environment always chooses the
+key, and wallet-api refuses a switch.
 
 secp256k1 signing is what HSM-backed services support best, and the recovered address is what the
 contract's signer set holds — no new curve work, and `ecrecover` stays the on-chain check.
@@ -1330,11 +1331,11 @@ enforcement.
 
 - **Rotation** (R-20): add the new key to the on-chain signer set (`SIGNER_ADMIN_ROLE`, an immediate
   role), switch the service to the new key, then revoke the old key once the authorisations it signed
-  have expired. Both are valid in the middle, so there is no downtime and no redeployment. A Hosted
-  Deployment switches in paymaster-admin's *Sponsorship signer* tab
+  have expired. Both are valid in the middle, so there is no downtime and no redeployment. An
+  install with paymaster-admin switches in its *Sponsorship signer* tab
   ([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)). A Self-Hosted
-  Deployment switches with `SPONSORSHIP_SIGNER_KEY_REF` and a roll (`DEVELOPER-GUIDE.md`, "Rotate the
-  signing key"). The service holds one signer at a time; the
+  Deployment with no paymaster-admin and no stored signer, and any install in a TEE, switch with
+  `SPONSORSHIP_SIGNER_KEY_REF` and a roll (`DEVELOPER-GUIDE.md`, "Rotate the signing key"). The service holds one signer at a time; the
   contract holds a set, which is D2's "built to become many".
 - **Emergency stop** (R-19): two independent levers — the deployment-wide config switch that stops
   the service issuing signatures immediately without a restart, and `pause()` on the contract, which

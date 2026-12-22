@@ -40,6 +40,10 @@ or write the stored signer. With sponsorship enabled and no key, it SHALL refuse
 - **WHEN** wallet-api runs with `GIANO_KEY_CUSTODY=tee`, a local key, and a signer stored in its database
 - **THEN** it signs with the local key, and does not change the stored signer
 
+#### Scenario: Another signer stored in a TEE install
+- **WHEN** wallet-api starts with `GIANO_KEY_CUSTODY=tee`, and the stored signer is not the environment's
+- **THEN** it logs a warning that the stored signer is not used and that names both signers, a local key by its address only
+
 #### Scenario: Key rotated in a TEE install
 - **WHEN** the operator of a TEE install changes the key in the environment and restarts wallet-api
 - **THEN** wallet-api signs with the new key, and stores nothing

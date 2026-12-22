@@ -324,29 +324,32 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			}
 		});
 
-		it("requires the key reference only where no admin app can set the key (design D5)", () => {
-			// An admin app runs here: a platform admin sets the key, so wallet-api starts without one.
-			expect(
-				loadConfig(
-					env({
-						GIANO_DEPLOYMENT_CLASS: "testnet",
-						SPONSORSHIP_SIGNER_KIND: "hsm",
-						SPONSORSHIP_SIGNER_KEY_REF: "",
-					}),
-				).SPONSORSHIP_SIGNER_KIND,
-			).toBe("hsm");
-			// The environment chooses the signer here, so nothing could ever set the key.
+		it("requires the key reference only in a TEE (OpenSpec sponsorship-signer-self-hosted, design D3)", () => {
+			// Outside a TEE a platform admin can set the key later, so wallet-api starts without one.
+			for (const GIANO_ENVIRONMENT of ["test", "reference", "local-dev"])
+				expect(
+					loadConfig(
+						env({
+							GIANO_ENVIRONMENT,
+							GIANO_DEPLOYMENT_CLASS: "testnet",
+							SPONSORSHIP_SIGNER_KIND: "hsm",
+							SPONSORSHIP_SIGNER_KEY_REF: "",
+						}),
+					).SPONSORSHIP_SIGNER_KIND,
+				).toBe("hsm");
+			// In a TEE the environment chooses the signer, so nothing else could ever set the key.
 			expect(() =>
 				loadConfig(
 					env({
-						GIANO_ENVIRONMENT: "local-dev",
-						GIANO_DEPLOYMENT_CLASS: "development",
+						GIANO_ENVIRONMENT: "reference",
+						GIANO_DEPLOYMENT_CLASS: "testnet",
+						GIANO_KEY_CUSTODY: "tee",
 						SPONSORSHIP_SIGNER_KIND: "hsm",
 						SPONSORSHIP_SIGNER_KEY_REF: "",
 					}),
 				),
 			).toThrow(
-				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED=true in GIANO_ENVIRONMENT=local-dev/s,
+				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED=true and GIANO_KEY_CUSTODY=tee/s,
 			);
 		});
 	});
