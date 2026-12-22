@@ -21,7 +21,7 @@ switch, and SHALL give the TEE as the reason.
 `PUT /v1/platform/sponsorship-signer` SHALL replace the stored signer with a KMS key, named by its key ARN, or with the
 local key. It SHALL require `If-Match` with the current version (428 without it, 412 for another version). It SHALL
 refuse with 400 an unknown field, a key reference that is not a KMS key ARN, and the local key when wallet-api has none.
-It SHALL work in every environment with platform routes, except in a TEE install (`GIANO_KEY_CUSTODY=tee`), where it SHALL
+It SHALL work wherever platform routes exist, except in a TEE install (`GIANO_KEY_CUSTODY=tee`), where it SHALL
 refuse every switch with 409.
 
 #### Scenario: Concurrent switch
