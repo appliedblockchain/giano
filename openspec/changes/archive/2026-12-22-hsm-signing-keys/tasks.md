@@ -193,7 +193,9 @@ to 6 are PRs 2 to 5.
 
 ## Workflow follow-up
 
-- Archive this change in PR 5, the last PR of the stack that touches it.
+- This change was archived on 2026-12-22, in its own PR after the stack merged, with 5.2 and 5.3 not ticked. Their code
+  is merged (#439). No record shows that these checks on `dev` ran: the Terraform plan and apply,
+  `aws kms get-public-key`, and the second plan with no change.
 - Later, not in this change: decide who applies the Terraform (proposal: DevOps), and prove R6 on the `dev`
   workspace by switching it to a pool key in the admin app, with class `testnet`.
 - Replace `packages/evm-hsm` with the published `@appliedblockchain/evm-hsm-*` packages once they install.
