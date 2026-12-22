@@ -98,7 +98,6 @@ Groups 1 to 4 are PR 1. Groups 5 to 7 are PR 2, stacked on PR 1. Push and open e
 
 ## Workflow follow-up
 
-- Merge #467, which archives `hsm-signing-keys`, before this change is archived (design D6).
 - Archive this change with PR 2.
 - One release after PR 2, remove the `SPONSORSHIP_SIGNER_KIND` warning, its test and its scenarios in `sponsorship-signer`.
 - Tell the G60 work about the TEE key rule in `production-key-ceremony`: KMS keys for the bundler must be refused in a TEE.

@@ -33,7 +33,8 @@ and D5):
 ### D1. Outside a TEE, the stored signer always comes first
 
 The store loses its `environmentChooses` option and always uses the "stored, then environment" path. The mark, its helper
-function and the 409 `environment-chooses-signer` are deleted.
+function and the 409 `environment-chooses-signer` are deleted. This replaces the rule of `hsm-signing-keys` (G8) for
+environments with no admin app.
 
 Upgrades are safe: only a switch writes the row, and the marked environments refuse every switch today. So no row exists
 there, and the environment's key keeps signing.
@@ -110,20 +111,7 @@ alternative is to require the key when no console is set. It keeps the early fai
 
 In a TEE, only the environment can give the key, so a missing key refuses to start.
 
-### D6. How this change relates to `hsm-signing-keys`
-
-`hsm-signing-keys` (G8) adds `sponsorship-signer` and `platform-console-sponsorship-signer`, which this change modifies.
-They reach `openspec/specs` when #467 archives it.
-
-- **#467 is merged before this change is archived.** In the other order, `openspec archive` refuses this change, because the
-  target specs do not exist.
-- **Its files are not edited here.** They describe what G8 shipped, and #467 moves them to the archive. This document
-  records that D1 and D2 replace its rule for environments with no admin app (its D3 and D5).
-- **The code does not wait.** This change is archived with PR 2, at the end of the stack.
-
-In `production-key-ceremony`, both changes have deltas, but on different requirements, so they do not conflict.
-
-### D7. Two stacked PRs
+### D6. Two stacked PRs
 
 PR 1 holds this change, D1 to D3 and the `hsm` part of D5. PR 2 holds D4 and the rest of D5. The specs describe the state
 after PR 2. PR 1 alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` as it is.

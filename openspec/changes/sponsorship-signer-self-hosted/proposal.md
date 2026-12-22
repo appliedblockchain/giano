@@ -45,9 +45,6 @@ None.
 
 ### Modified Capabilities
 
-`openspec/specs` does not hold the first two yet. #467 adds them when it archives `hsm-signing-keys`, so it must be merged
-before this change is archived (design D6).
-
 - `sponsorship-signer`: one precedence rule for every install outside a TEE, the TEE exception, and the signer kind from
   the key's format.
 - `platform-console-sponsorship-signer`: a switch works in a self-hosted install, and is refused in a TEE install.
