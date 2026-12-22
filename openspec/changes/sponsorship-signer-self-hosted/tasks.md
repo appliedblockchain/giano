@@ -46,7 +46,8 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 - [ ] 4.1 Add one function that parses `SPONSORSHIP_SIGNER_KEY_REF` (design D2) and use it in `src/config.ts` and
       `src/app.ts`. Remove `SPONSORSHIP_SIGNER_KIND` from the schema. Keep the `production` refusal, now on the parsed kind,
       and name `SPONSORSHIP_SIGNER_KEY_REF` in the messages. Verify: tests for a key ARN, a hex key, an empty value, an
-      alias ARN, a short hex key and a hex key with no `0x`, and that no error message contains the value.
+      alias ARN, a short hex key and a hex key with no `0x`, that a TEE install starts with a key ARN, and that no error
+      message contains the value.
 - [ ] 4.2 Let the store take "no environment signer", and start with no key outside a TEE (design D3). Verify: tests that
       wallet-api starts with no key in `production` and in `reference`, `/readyz` answers 503, sponsorship is refused with
       `temporarily-unavailable`, a first switch then makes it work, and a TEE install with no key is refused.

@@ -44,6 +44,11 @@ or write the stored signer. With sponsorship enabled and no key, it SHALL refuse
 - **WHEN** the operator of a TEE install changes the key in the environment and restarts wallet-api
 - **THEN** wallet-api signs with the new key, and stores nothing
 
+#### Scenario: KMS key ARN in a TEE install
+- **WHEN** wallet-api starts with sponsorship enabled, `GIANO_KEY_CUSTODY=tee`, a KMS key ARN in
+  `SPONSORSHIP_SIGNER_KEY_REF`, and `SPONSORSHIP_SIGNER_KIND` set to `local` or unset
+- **THEN** it starts and signs with that KMS key, and does not use or write the stored signer
+
 #### Scenario: No key in a TEE install
 - **WHEN** wallet-api starts with sponsorship enabled, `GIANO_KEY_CUSTODY=tee` and no `SPONSORSHIP_SIGNER_KEY_REF`
 - **THEN** it refuses to start, naming `SPONSORSHIP_SIGNER_KEY_REF`

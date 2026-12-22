@@ -20,7 +20,8 @@ PR 1, the fix:
 PR 2, the cleanup:
 
 - Remove `SPONSORSHIP_SIGNER_KIND`. The format of `SPONSORSHIP_SIGNER_KEY_REF` gives the kind: a KMS key ARN is `hsm`, a
-  32-byte hex key is `local`, and any other non-empty value refuses to start.
+  32-byte hex key is `local`, and any other non-empty value refuses to start. This also applies in a TEE install, which then
+  starts with a KMS key ARN whatever the variable said. G63 closes this gap.
 - For one release, wallet-api ignores `SPONSORSHIP_SIGNER_KIND` and logs a warning when it is set. A later
   release removes the warning.
 - Outside a TEE, with no stored signer and no `SPONSORSHIP_SIGNER_KEY_REF`, wallet-api starts, refuses

@@ -18,7 +18,8 @@ and D5):
 **Goals:**
 
 - A self-hosted install outside a TEE can switch its signer in its admin app.
-- A TEE install behaves as it does today.
+- A TEE install behaves as it does today, with one exception after PR 2: it also starts with a KMS key ARN when
+  `SPONSORSHIP_SIGNER_KIND` is `local` or unset (D2, Risks).
 - One variable names the environment's signer.
 
 **Non-Goals:**
@@ -109,6 +110,10 @@ alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` as it is.
   restart until an admin switches to the new local key in the console.
 - [After PR 2, a rollout with a forgotten key completes, and all sponsorship is refused] → The docs and the release note say
   to check after a rollout that plain `/readyz` answers 200.
+- [After PR 2, a TEE install whose configuration says `SPONSORSHIP_SIGNER_KIND=local` starts with a KMS key ARN, and signs
+  with a key outside the TEE. Today it refuses to start] → Accepted until G63, which adds the key rules of a TEE install. The
+  added risk is small: who controls `SPONSORSHIP_SIGNER_KEY_REF` can already supply another local key today, and a sponsorship
+  is valid only when a signer admin registered the key's address on the paymaster.
 - [A rollback to before PR 1 after a switch: `reference` signs with the environment's key again, and does not start when the
   environment has no key] → The runbook's rollback section covers self-hosted installs. When the environment has a key,
   switch back to it first, and keep it registered. When it has none, first set `SPONSORSHIP_SIGNER_KEY_REF` to the stored
