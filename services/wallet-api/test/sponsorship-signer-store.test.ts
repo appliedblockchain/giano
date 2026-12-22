@@ -346,11 +346,60 @@ describe("the stored sponsorship signer", () => {
 						environment: { kind: "hsm", keyRef: OTHER_ARN },
 						stored: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
 					},
+					msg: expect.stringMatching(/the stored signer signs/),
 				}),
 			);
 			// The stored signer signs, as in every install outside a TEE, a self-hosted one included.
 			const active = await replica.resolve();
 			expect(active.ok && active.address.toLowerCase()).toBe(address(KEY));
+		});
+
+		it("warns at boot that sponsorship is refused when the stored signer is local and the environment names another key", async () => {
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
+			});
+			for (const [environment, named, reason] of [
+				[
+					{ kind: "local", privateKey: SECOND_LOCAL_KEY },
+					{ kind: "local", address: address(SECOND_LOCAL_KEY) },
+					"address-mismatch",
+				],
+				[
+					{ kind: "hsm", keyRef: KEY_ARN },
+					{ kind: "hsm", keyRef: KEY_ARN },
+					"no-local-key",
+				],
+			] as const) {
+				const { store: replica, lines } = store(environment);
+				await replica.logAtBoot();
+				expect(lines).toEqual([
+					{
+						level: "warn",
+						obj: {
+							environment: named,
+							stored: {
+								kind: "local",
+								keyRef: null,
+								address: address(LOCAL_KEY),
+							},
+						},
+						msg: expect.stringMatching(
+							/sponsorship is refused.*local key there again.*or switch the signer/,
+						),
+					},
+				]);
+				expect(await replica.resolve()).toEqual({ ok: false, reason });
+			}
+			// The stored signer's own key: it signs, and there is nothing to warn about.
+			const { store: replica, lines } = store({
+				kind: "local",
+				privateKey: LOCAL_KEY,
+			});
+			await replica.logAtBoot();
+			expect(lines).toEqual([]);
+			expect(await replica.resolve()).toMatchObject({ ok: true });
 		});
 
 		it("never logs or stores a local private key", async () => {

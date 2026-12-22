@@ -281,7 +281,8 @@ export function createSponsorshipSignerStore({
 
 	/**
 	 * Logs a warning when the environment names another signer than the stored one: which of the two signs,
-	 * and which has no effect.
+	 * and which has no effect. A stored local signer takes its key from the environment, so outside a TEE
+	 * neither signs then: `resolveStored` refuses until the key is restored or the signer is switched.
 	 */
 	function warnIfEnvironmentDiffers(row: StoredSigner) {
 		if (!environment) return;
@@ -301,15 +302,17 @@ export function createSponsorshipSignerStore({
 			},
 			environmentChooses
 				? "a sponsorship signer is stored, but in a TEE (GIANO_KEY_CUSTODY=tee) it is not used: the signer from SPONSORSHIP_SIGNER_KEY_REF signs. Its address must be a signer on every paymaster"
-				: "SPONSORSHIP_SIGNER_KEY_REF names another signer than the stored one, and has no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
+				: row.kind === "local"
+					? "the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names another key: sponsorship is refused. Set the stored signer's local key there again and restart wallet-api, or switch the signer in the console (Sponsorship signer)"
+					: "SPONSORSHIP_SIGNER_KEY_REF names another signer than the stored one, and has no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
 		);
 	}
 
 	/**
 	 * Logs at boot what signs, and writes nothing (design D3). A warning when the environment names another
-	 * signer than the stored one: in a TEE the stored one has no effect, elsewhere the environment's. With
-	 * no row, which signer signs; in a TEE nothing then, because the signer-set check logs the signer.
-	 * Reads no key service. A database error propagates.
+	 * signer than the stored one: in a TEE the stored one has no effect, elsewhere the environment's, or
+	 * with a stored local signer sponsorship is refused. With no row, which signer signs; in a TEE nothing
+	 * then, because the signer-set check logs the signer. Reads no key service. A database error propagates.
 	 */
 	async function logAtBoot(): Promise<void> {
 		const row = await read();
