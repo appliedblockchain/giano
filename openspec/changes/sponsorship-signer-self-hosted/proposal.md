@@ -1,6 +1,6 @@
 # Proposal
 
-Ticket: G61. Items marked **[review]** are proposals that the developer has not confirmed yet.
+Ticket: G61.
 
 ## Why
 
@@ -21,9 +21,9 @@ PR 2, the cleanup:
 
 - Remove `SPONSORSHIP_SIGNER_KIND`. The format of `SPONSORSHIP_SIGNER_KEY_REF` gives the kind: a KMS key ARN is `hsm`, a
   32-byte hex key is `local`, and any other non-empty value refuses to start.
-- **[review]** For one release, wallet-api ignores `SPONSORSHIP_SIGNER_KIND` and logs a warning when it is set. A later
+- For one release, wallet-api ignores `SPONSORSHIP_SIGNER_KIND` and logs a warning when it is set. A later
   release removes the warning.
-- **[review]** Outside a TEE, with no stored signer and no `SPONSORSHIP_SIGNER_KEY_REF`, wallet-api starts, refuses
+- Outside a TEE, with no stored signer and no `SPONSORSHIP_SIGNER_KEY_REF`, wallet-api starts, refuses
   sponsorship and logs a warning.
 
 Unchanged: a `production` deployment outside a TEE still refuses a local key.

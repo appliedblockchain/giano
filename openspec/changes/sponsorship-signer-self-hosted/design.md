@@ -1,7 +1,5 @@
 # Design
 
-Items marked **[review]** are proposals that the developer has not confirmed yet.
-
 ## Context
 
 See `proposal.md` for the motivation. The current behaviour comes from `openspec/changes/hsm-signing-keys` (design D3
@@ -59,7 +57,7 @@ No configuration that starts today changes its meaning: the kind and the format 
 configuration that is refused today, a hex key with `SPONSORSHIP_SIGNER_KIND=hsm`. It now starts with the local key outside
 `production`, with the warning below. `production` still refuses it.
 
-**[review]** For one release, a set `SPONSORSHIP_SIGNER_KIND` only logs a warning. Refusing it would stop every install that
+For one release, a set `SPONSORSHIP_SIGNER_KIND` only logs a warning. Refusing it would stop every install that
 sets it today. A later release removes the warning, and the variable is then ignored like any unknown variable.
 
 Alternative: keep the variable as an optional check of the format. Rejected: the developer wants fewer variables, and the
@@ -71,7 +69,7 @@ This follows from D1 and D2. Today, `hsm` with no key starts where an admin app 
 refuses to start.
 
 - PR 1 allows `hsm` with no key in the environments that had the mark. `local` with no key still refuses to start.
-- **[review]** PR 2 allows it in every install outside a TEE. Without `SPONSORSHIP_SIGNER_KIND`, an empty value has no kind,
+- PR 2 allows it in every install outside a TEE. Without `SPONSORSHIP_SIGNER_KIND`, an empty value has no kind,
   so wallet-api cannot tell the two cases apart. It starts, refuses sponsorship, answers 503 on `/readyz` and logs a
   warning.
 
