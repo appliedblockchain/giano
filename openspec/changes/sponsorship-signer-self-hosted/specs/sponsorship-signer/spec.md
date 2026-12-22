@@ -32,29 +32,21 @@ the variable, it SHALL log one warning at boot when the variable has a value, sa
 - **WHEN** a `testnet` wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and a 32-byte hex key
 - **THEN** its environment's signer is the local key, and it logs the same warning
 
-### Requirement: A TEE install signs only with its environment's local key
-With `GIANO_KEY_CUSTODY=tee`, wallet-api SHALL sign every sponsorship with the local key from its environment, and SHALL
-NOT use a stored signer. With sponsorship enabled, it SHALL refuse to start with a KMS key or with no key, and the message
-SHALL give the TEE as the reason.
+### Requirement: In a TEE install the environment chooses the signer
+With `GIANO_KEY_CUSTODY=tee`, each wallet-api replica SHALL sign with the key from its own environment, and SHALL NOT use
+or write the stored signer. With sponsorship enabled and no key, it SHALL refuse to start.
 
-#### Scenario: KMS key in a TEE install
-- **WHEN** wallet-api starts with sponsorship enabled, `GIANO_KEY_CUSTODY=tee` and a KMS key ARN in
-  `SPONSORSHIP_SIGNER_KEY_REF`
-- **THEN** it refuses to start, naming `SPONSORSHIP_SIGNER_KEY_REF` and saying that a TEE install keeps its keys inside the
-  TEE
+#### Scenario: Stored signer in a TEE install
+- **WHEN** wallet-api runs with `GIANO_KEY_CUSTODY=tee`, a local key, and a signer stored in its database
+- **THEN** it signs with the local key, and does not change the stored signer
+
+#### Scenario: Key rotated in a TEE install
+- **WHEN** the operator of a TEE install changes the key in the environment and restarts wallet-api
+- **THEN** wallet-api signs with the new key, and stores nothing
 
 #### Scenario: No key in a TEE install
 - **WHEN** wallet-api starts with sponsorship enabled, `GIANO_KEY_CUSTODY=tee` and no `SPONSORSHIP_SIGNER_KEY_REF`
 - **THEN** it refuses to start, naming `SPONSORSHIP_SIGNER_KEY_REF`
-
-#### Scenario: Stored signer in a TEE install
-- **WHEN** wallet-api starts with `GIANO_KEY_CUSTODY=tee`, a local key, and a signer stored in its database
-- **THEN** it signs with the local key, does not change the stored signer, and logs a warning that the stored signer is
-  ignored
-
-#### Scenario: Key rotated in a TEE install
-- **WHEN** the operator changes the local key inside the TEE and restarts wallet-api
-- **THEN** wallet-api signs with the new local key, and stores nothing
 
 ## MODIFIED Requirements
 
@@ -174,6 +166,6 @@ address differs from the stored address.
 ### Requirement: In an environment with no admin app the environment chooses the signer
 **Reason**: A self-hosted install can run its own admin app, so the environment's name no longer shows whether someone can
 switch the signer. "The stored signer comes first, then the environment's" now applies to every install outside a TEE, and
-"A TEE install signs only with its environment's local key" covers the TEE.
+"In a TEE install the environment chooses the signer" keeps the old rule for the TEE.
 **Migration**: None. An install that never switched its signer has none stored, so its environment's signer keeps signing,
 and a rotation through the environment works as before.

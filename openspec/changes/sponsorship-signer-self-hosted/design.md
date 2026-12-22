@@ -10,31 +10,35 @@ and D5):
 - `environments.ts` marks `reference`, `local-dev` and `local-sepolia` with `environmentChoosesSigner`. The signer store
   then never reads or writes the row, and the switch route answers 409 `environment-chooses-signer`. The mark stays when
   `GIANO_CONSOLE_DOMAIN` gives `reference` a console.
-- `config.ts` requires `SPONSORSHIP_SIGNER_KEY_REF` everywhere except for `hsm` where the mark is absent. It accepts a KMS
-  key together with `GIANO_KEY_CUSTODY=tee`.
+- `config.ts` requires `SPONSORSHIP_SIGNER_KEY_REF` everywhere except for `hsm` where the mark is absent.
 - `config.ts` already refuses a `SPONSORSHIP_SIGNER_KIND` that does not match the format of the key.
+- `GIANO_KEY_CUSTODY=tee` is accepted only in `reference`. So today the mark also stops a TEE install from switching.
 - `local-dev` and `local-sepolia` register no platform route, so they never have a stored signer.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- One precedence rule outside a TEE, with no exception by environment name.
-- One explicit rule in a TEE, enforced at startup and in the API.
+- A self-hosted install outside a TEE can switch its signer in its admin app.
+- A TEE install behaves as it does today.
 - One variable names the environment's signer.
 
 **Non-Goals:**
 
-- wallet-api cannot check that it really runs in a TEE. `GIANO_KEY_CUSTODY` stays the operator's statement.
+- New rules for a TEE install, such as the refusal of a KMS key at startup (G63).
 - No migration, and no change to the stored tables, the signer-set check or the KMS adapter.
 
 ## Decisions
 
-### D1. Outside a TEE, the stored signer always comes first
+### D1. The TEE, not the environment's name, decides whether the environment chooses
 
-The store loses its `environmentChooses` option and always uses the "stored, then environment" path. The mark, its helper
-function and the 409 `environment-chooses-signer` are deleted. This replaces the rule of `hsm-signing-keys` (G8) for
-environments with no admin app.
+The mark and its helper function are deleted from `environments.ts`. `app.ts` sets the store's existing option
+`environmentChooses` from `GIANO_KEY_CUSTODY=tee`. The store, the 409 `environment-chooses-signer` and the view field
+`environmentChoosesSigner` keep their form. Only the texts change: they give the TEE as the reason, not a missing admin
+app. This replaces the rule of `hsm-signing-keys` (G8) for environments with no admin app.
+
+The TEE condition must be in this change. Without it, removing the mark would let an admin move a TEE install to a KMS key
+outside the TEE.
 
 Upgrades are safe: only a switch writes the row, and the marked environments refuse every switch today. So no row exists
 there, and the environment's key keeps signing.
@@ -45,41 +49,7 @@ removed its console keeps the stored signer. The operator sets the console again
 Alternative: make the mark depend on `GIANO_CONSOLE_DOMAIN`. Rejected. When a stored signer exists, there is no reason to
 ignore it, and removing the console would silently change the key that signs.
 
-### D2. In a TEE, only the environment's local key signs
-
-`GIANO_KEY_CUSTODY=tee` replaces the mark as the only condition for "the environment decides". The store takes the custody
-as an option.
-
-- **Startup.** With sponsorship enabled, `config.ts` refuses a KMS key and a missing key. With sponsorship off, no key is
-  used, so the key is not checked, as today.
-- **Stored signer.** Ignored for signing, in `/readyz` and in the view. `logAtBoot` reads the row once, only to warn that it
-  is ignored. This can happen when an install moves into a TEE with its old database.
-- **Switch.** Refused with 409 `tee-key-custody`, before the version check. The schema still refuses a malformed body first,
-  with 400.
-- **Check.** Refused in the same way. A check of a KMS key asks a key outside the TEE for a signature, and its result could
-  never be used. This was not in the ticket. **[review]**
-- **Previous signer.** The view gives none. The history describes stored signers, and none of them signs here.
-
-The TEE rule is in PR 1. Without it, removing the mark would let an admin move a TEE install to a KMS key outside the TEE.
-
-**[review]** A TEE install with a KMS key stops at the upgrade, with no transition period. A warning period would leave the
-rule broken for a release. The message says what to set. I know of no TEE install that uses a KMS key, but the repository
-cannot prove it, so the release note says it.
-
-Alternative: allow a switch between several local keys inside the TEE. Out of scope: no one asked for it.
-
-### D3. The view gives `keyCustody` instead of `environmentChoosesSigner`
-
-The view field is `keyCustody: "tee" | null`. The admin app derives its text from it.
-
-The two services can run different versions for a short time during a roll. Both mixes are safe, because wallet-api always
-decides:
-
-- An old console with a new wallet-api misses the old field and offers the form. In a TEE, wallet-api refuses with a message
-  that the console shows.
-- A new console with an old wallet-api misses the new field and offers the form. The old wallet-api refuses with its old 409.
-
-### D4. The key's format gives the kind (PR 2)
+### D2. The key's format gives the kind (PR 2)
 
 One function parses `SPONSORSHIP_SIGNER_KEY_REF` into a KMS key, a local key, nothing or "invalid". `config.ts` uses it for
 its checks, and `app.ts` uses it to build the environment's signer. The formats are the current ones: `parseKmsKeyArn`, and
@@ -95,26 +65,26 @@ sets it today. A later release removes the warning, and the variable is then ign
 Alternative: keep the variable as an optional check of the format. Rejected: the developer wants fewer variables, and the
 format already gives the answer.
 
-### D5. A missing key does not stop wallet-api outside a TEE
+### D3. A missing key does not stop wallet-api outside a TEE
 
-**[review]** With no stored signer and no key, wallet-api starts, refuses sponsorship, answers 503 on `/readyz` and logs a
-warning. A platform admin can then set the first key in the console. This already works for `hsm` in Giano's own
-environments.
+This follows from D1 and D2. Today, `hsm` with no key starts where an admin app can set the key, and `local` with no key
+refuses to start.
 
-- PR 1 extends it to `hsm` in the marked environments, because the mark is gone. A `local` kind with no key still refuses
-  to start.
-- PR 2 extends it to every install outside a TEE, because an empty value no longer has a kind.
+- PR 1 allows `hsm` with no key in the environments that had the mark. `local` with no key still refuses to start.
+- **[review]** PR 2 allows it in every install outside a TEE. Without `SPONSORSHIP_SIGNER_KIND`, an empty value has no kind,
+  so wallet-api cannot tell the two cases apart. It starts, refuses sponsorship, answers 503 on `/readyz` and logs a
+  warning.
 
-The cost: a forgotten key is a warning and a failed `/readyz`, not a failed start. An install with no console has no one to
-set a key, so the warning names both ways to fix it: the console, or `SPONSORSHIP_SIGNER_KEY_REF` and a restart. The
-alternative is to require the key when no console is set. It keeps the early failure, but adds a second condition to the rule.
+The cost: a forgotten key is a warning and a failed `/readyz`, not a failed start. The warning names both ways to fix it:
+the console, or `SPONSORSHIP_SIGNER_KEY_REF` and a restart. The alternative is to require the key when no console is set. It
+keeps the early failure, but adds a second condition to the rule.
 
-In a TEE, only the environment can give the key, so a missing key refuses to start.
+In a TEE, only the environment can give the key, so a missing key still refuses to start.
 
-### D6. Two stacked PRs
+### D4. Two stacked PRs
 
-PR 1 holds this change, D1 to D3 and the `hsm` part of D5. PR 2 holds D4 and the rest of D5. The specs describe the state
-after PR 2. PR 1 alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` as it is.
+PR 1 holds D1 and the `hsm` part of D3. PR 2 holds D2 and the rest of D3. The specs describe the state after PR 2. PR 1
+alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` as it is.
 
 ## Risks / Trade-offs
 
@@ -128,15 +98,12 @@ after PR 2. PR 1 alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` a
 - [A rollback to before PR 2 after `SPONSORSHIP_SIGNER_KIND` was removed: the old image defaults to `local` and refuses a
   KMS key ARN] → The release note says to set the variable again before such a rollback. Giano's workspaces use a local key
   today, so the default fits them.
-- [An install that leaves the TEE, with a signer stored earlier, signs with that stored signer again] → The boot log and the
-  documentation of `GIANO_KEY_CUSTODY` say so.
 - [A self-hosted wallet-api needs AWS credentials to use a KMS key] → The switch's probe fails with the reason before
   anything is stored.
 
 ## Migration Plan
 
-1. Release PR 1. No step for an install outside a TEE. A TEE install with a KMS key first sets a local key that it created
-   inside the TEE, and registers its address on each paymaster.
+1. Release PR 1. Operators do nothing.
 2. Release PR 2. Operators remove `SPONSORSHIP_SIGNER_KIND` when it suits them. In `infra/iac`, the removal changes the
    wallet-api task definition, and is safe before or after the image because the value there is `local`, the old default.
 3. In a later release, remove the warning.

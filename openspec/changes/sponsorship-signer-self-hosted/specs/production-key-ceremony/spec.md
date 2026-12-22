@@ -1,21 +1,5 @@
 # Spec Delta
 
-## ADDED Requirements
-
-### Requirement: Every service key of a TEE install stays inside the TEE
-With `GIANO_KEY_CUSTODY=tee`, every private key that a Giano service signs with SHALL be held inside the TEE, the
-sponsorship signer and the bundler executors included. A service SHALL NOT sign with a key held outside the TEE, such as a
-KMS key. A service that gains support for such keys SHALL refuse them in a TEE install.
-
-#### Scenario: KMS key for the sponsorship signer
-- **WHEN** wallet-api starts in a TEE install with sponsorship enabled and a KMS key as its sponsorship signer
-- **THEN** it refuses to start, and gives the TEE as the reason
-
-#### Scenario: Operator reads the key rule
-- **WHEN** an operator reads the `GIANO_KEY_CUSTODY` documentation in `specs/DEVELOPER-GUIDE.md`
-- **THEN** it says that the sponsorship key and the bundler executor keys are created and kept inside the TEE, and that a
-  KMS key is refused
-
 ## MODIFIED Requirements
 
 ### Requirement: Production-class signing never uses an in-process key
