@@ -1,15 +1,18 @@
-# Rotate the sponsorship signer (Hosted Deployment)
+# Rotate the sponsorship signer
 
 The sponsorship signer is the key that wallet-api signs each sponsorship with. Its address must be a
 signer on the paymaster of every sponsoring chain. This runbook replaces it with another key, with no
 downtime and no redeploy.
 
-It applies to the `infra/iac` workspaces `dev`, `stg` and `prd`, where the stored signer decides. In a
-Self-Hosted Deployment (`GIANO_ENVIRONMENT=reference`), the environment always chooses the signer.
-This is true even when the operator runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`: wallet-api
-refuses a switch in the *Sponsorship signer* tab there. Rotate a Self-Hosted Deployment's key with
-the environment, as [`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing
-key") says.
+It is written for the `infra/iac` workspaces `dev`, `stg` and `prd` (the Hosted Deployment). A
+Self-Hosted Deployment (`GIANO_ENVIRONMENT=reference`) that runs its own paymaster-admin
+(`GIANO_CONSOLE_DOMAIN`) switches in the same tab: read [Self-Hosted Deployment](#self-hosted-deployment)
+first. Two kinds of install rotate with the environment instead, as
+[`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing key") says:
+
+- a Self-Hosted Deployment with no paymaster-admin and no stored signer;
+- an install in a TEE (`GIANO_KEY_CUSTODY=tee`), where the environment always chooses the signer and
+  wallet-api refuses a switch in the tab.
 
 The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key inventory is in
 [`key-ceremony.md`](key-ceremony.md#inventory).
@@ -40,6 +43,24 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 - A switch to a key outside the workspace's pool fails at the check: wallet-api's task role may sign
   only with the pool's keys. A new key beyond the pool is a Terraform change and a new ceremony
   record ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)).
+
+## Self-Hosted Deployment
+
+The steps under "Rotate" and "Switch back" apply, with these differences:
+
+- **You do DevOps' part.** There is no Terraform pool of keys. You create the AWS KMS key
+  (`ECC_SECG_P256K1`, sign and verify) and give wallet-api's runtime role `kms:Sign` and
+  `kms:GetPublicKey` on it. Without them, the check in the tab fails and nothing is stored.
+- **Switch only when every replica runs a version that supports it.** wallet-api 9.6.0 and earlier
+  ignores the stored signer in a Self-Hosted Deployment, so such a replica keeps signing with the
+  environment's key.
+- **A stored "Local key" still needs the same local key in the environment**
+  (`SPONSORSHIP_SIGNER_KEY_REF`). To replace that key, switch to a KMS key first. Otherwise wallet-api
+  refuses every sponsorship from the restart until a platform admin switches to the new local key.
+- **Without paymaster-admin, the stored signer stays.** If you stored a signer and then removed
+  `GIANO_CONSOLE_DOMAIN`, the stored signer still signs. Set `GIANO_CONSOLE_DOMAIN` again to switch.
+- **In a TEE, set `GIANO_KEY_CUSTODY=tee`.** Without it, a platform admin can switch to a key outside
+  the TEE.
 
 ## Before you start
 
@@ -126,6 +147,22 @@ environment sets.
 
 If the code is rolled back first, wallet-api signs with the environment's signer at once. If that
 address is no longer a signer, every sponsorship fails until the signer admin adds it again.
+
+### Roll a Self-Hosted Deployment back to 9.6.0 or earlier
+
+In a Self-Hosted Deployment, wallet-api 9.6.0 and earlier ignores the stored signer and signs with the
+environment's signer. With `SPONSORSHIP_SIGNER_KIND=hsm` and no key, it does not start. If no signer is
+stored and the environment has a key, roll back with no extra step. Otherwise, before the rollback:
+
+- **The environment has a key:** switch back to it in the *Sponsorship signer* tab (see "Switch back"),
+  and keep its address registered on every paymaster.
+- **The environment has no key:** set `SPONSORSHIP_SIGNER_KEY_REF` to the stored KMS key's ARN and
+  `SPONSORSHIP_SIGNER_KIND=hsm`. Keep that key's address registered. An image before 9.3.0 cannot sign
+  with a KMS key.
+
+The stored signer stays in the database during the rollback. If it is "Local key", keep that local key
+in the environment until the next upgrade. If you change it, wallet-api refuses every sponsorship after
+the upgrade until a platform admin switches in the tab.
 
 ### Roll the Terraform back
 

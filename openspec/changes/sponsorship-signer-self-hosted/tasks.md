@@ -4,41 +4,41 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 
 ## 1. PR 1: wallet-api
 
-- [ ] 1.1 Remove `environmentChoosesSigner` from `src/environments.ts` (type, three entries, helper function, comment). In
+- [x] 1.1 Remove `environmentChoosesSigner` from `src/environments.ts` (type, three entries, helper function, comment). In
       `src/app.ts`, set the store's `environmentChooses` from `GIANO_KEY_CUSTODY=tee` (design D1). In `src/config.ts`, make
       the key reference optional with `hsm` outside a TEE (design D3). Update the comments. Verify: config tests show that
       `hsm` with no key starts in `reference` and is refused in a TEE, and that `local` with no key is still refused.
-- [ ] 1.2 In `src/routes/platform-sponsorship-signer.ts`, make the message of 409 `environment-chooses-signer` give the TEE
+- [x] 1.2 In `src/routes/platform-sponsorship-signer.ts`, make the message of 409 `environment-chooses-signer` give the TEE
       as the reason. Make the store's "no signer" warning name both the console and the environment. Verify: a route test
       for a switch in a TEE install, with nothing stored.
-- [ ] 1.3 Update the tests that assert the old rule in `test/sponsorship-signer-store.test.ts`,
+- [x] 1.3 Update the tests that assert the old rule in `test/sponsorship-signer-store.test.ts`,
       `test/sponsorship-signer.test.ts`, `test/platform-sponsorship-signer.test.ts` and `test/kms-signer-adapter.test.ts`.
       Keep the test of a rotation through the environment with no stored signer. Verify: they cover a stored signer in
       `reference` with and without a TEE.
-- [ ] 1.4 Add route tests for a `reference` install with `GIANO_CONSOLE_DOMAIN` and no TEE: a switch to a KMS key is stored,
+- [x] 1.4 Add route tests for a `reference` install with `GIANO_CONSOLE_DOMAIN` and no TEE: a switch to a KMS key is stored,
       the next sponsorship is signed with it, and a second app instance on the same database uses it. Verify: the tests
       pass, and the generated OpenAPI document does not change.
 
 ## 2. PR 1: paymaster-admin
 
-- [ ] 2.1 In `src/lib/sponsorship-signer.ts`, `src/lib/platform-api.ts` and `src/platform/SponsorshipSignerTab.tsx`, give the
+- [x] 2.1 In `src/lib/sponsorship-signer.ts`, `src/lib/platform-api.ts` and `src/platform/SponsorshipSignerTab.tsx`, give the
       TEE as the reason where the text says that the environment runs no admin app. Verify: `git grep -i "no admin app"
       services` finds no text about the signer, and the paymaster-admin tests and typecheck pass.
 
 ## 3. PR 1: docs and release note
 
-- [ ] 3.1 Update `specs/DEVELOPER-GUIDE.md` ("Rotate the signing key" and the variables table), `PAYMASTER-SPECS.md` (the
+- [x] 3.1 Update `specs/DEVELOPER-GUIDE.md` ("Rotate the signing key" and the variables table), `PAYMASTER-SPECS.md` (the
       paragraph on Self-Hosted Deployments), `docs/SPONSORSHIP-SIGNER-RUNBOOK.md`, the wallet-api README, and the comments in
       `values.yaml` and `docker-compose.reference.yml`: outside a TEE, with an admin app, switch in the console; with no
       stored signer, the environment still works; in a TEE, the environment chooses. Say that a stored "Local key" still
       needs the same local key in the environment. Add the self-hosted rollbacks to before PR 1 (design, Risks), also for an
       environment with no key. Verify: no text says that a self-hosted environment always chooses the signer.
-- [ ] 3.2 Add a changeset with the release note: self-hosted installs can switch in the console, the check for a row inserted
+- [x] 3.2 Add a changeset with the release note: self-hosted installs can switch in the console, the check for a row inserted
       by hand, "switch only when every replica runs this version", "set `GIANO_KEY_CUSTODY=tee` in every TEE install before
       the upgrade", the rule for a stored "Local key", and the rollback note. The changeset names
       `@appliedblockchain/giano-contracts`, as the 9.3.0 signer release did, and never an ignored package such as wallet-api
       (`.changeset/README.md`). Verify: `pnpm changeset status` lists `@appliedblockchain/giano-contracts` for a bump.
-- [ ] 3.3 Check PR 1 as a whole. Verify: `pnpm lint` passes, and so do the tests and typecheck of wallet-api and
+- [x] 3.3 Check PR 1 as a whole. Verify: `pnpm lint` passes, and so do the tests and typecheck of wallet-api and
       paymaster-admin.
 
 ## 4. PR 2: kind from the key's format

@@ -18,11 +18,11 @@ import {
  *
  * One row holds the kind (`local` or `hsm`), the KMS key ARN for `hsm`, and the address. Only a
  * platform admin's switch writes it (routes/platform-sponsorship-signer.ts); nothing is written at boot.
- * In an environment with an admin app, each sponsorship request takes the row when one exists, otherwise
- * the signer that `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name, otherwise none.
- * Every replica uses a switch from its next request. In an environment with no admin app
- * (`environmentChoosesSigner` in src/environments.ts), each replica signs with the signer its
- * environment names, and the row is never read or written.
+ * Each sponsorship request takes the row when one exists, otherwise the signer that
+ * `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name, otherwise none. Every replica uses a
+ * switch from its next request. In a TEE (`GIANO_KEY_CUSTODY=tee`), each replica signs with the signer
+ * its environment names, and the row is never used or written (openspec sponsorship-signer-self-hosted,
+ * design D1).
  *
  * No private key is stored: a `local` row signs with the private key from this process's environment,
  * and only when that key has the stored address.
@@ -96,7 +96,7 @@ export type SponsorshipSignerStoreOptions = {
 	db: Db;
 	/** The signer the environment names. */
 	environment: EnvironmentSigner;
-	/** The environment chooses the signer, and the row is not used (design D3). */
+	/** The environment chooses the signer, and the row is not used: true in a TEE only. */
 	environmentChooses: boolean;
 	/** Builds the adapter for a KMS key ARN. Called once for each key ARN; the adapter is kept. */
 	adapterFor: (keyRef: string) => HsmSignerAdapter;
@@ -321,7 +321,7 @@ export function createSponsorshipSignerStore({
 		if (environment.kind === "hsm" && !environment.keyRef)
 			log.warn(
 				{},
-				"no sponsorship signer is stored, and SPONSORSHIP_SIGNER_KEY_REF names none: sponsorship is refused until a platform admin sets a key in the console (Sponsorship signer)",
+				"no sponsorship signer is stored, and SPONSORSHIP_SIGNER_KEY_REF names none: sponsorship is refused until a platform admin sets a key in the console (Sponsorship signer), or the environment names one and wallet-api restarts",
 			);
 		else
 			log.info(
@@ -359,7 +359,7 @@ export function createSponsorshipSignerStore({
 	}
 
 	return {
-		/** Whether the environment chooses the signer (design D3). */
+		/** Whether the environment chooses the signer: true in a TEE only. */
 		environmentChooses,
 		/** The signer for one request; see {@link SignerSource}. */
 		resolve,

@@ -23,9 +23,9 @@ import { ifMatchVersion } from "./if-match.js";
  *
  * A switch is checked before it is stored: an `hsm` key must sign the probe, and its address must be a
  * signer on every sponsoring chain that answers. A chain that does not answer does not refuse it, so a
- * rotation still works during an incident; sponsorship there waits for the signer-set check. Where the
- * environment chooses the signer (`environmentChoosesSigner` in src/environments.ts), a switch would
- * have no effect, and is refused with 409.
+ * rotation still works during an incident; sponsorship there waits for the signer-set check. In a TEE
+ * (GIANO_KEY_CUSTODY=tee) the environment chooses the signer, and a switch is refused with 409 (openspec
+ * sponsorship-signer-self-hosted, design D1).
  */
 
 const HISTORY_PAGE_SIZE = 50;
@@ -75,13 +75,13 @@ const chainRegistrationSchema = z.object({
 });
 
 const viewSchema = z.object({
-	/** The environment chooses the signer, and a switch is refused (design D3). */
+	/** wallet-api runs in a TEE, where the environment chooses the signer and a switch is refused. */
 	environmentChoosesSigner: z.boolean(),
 	/** 0 when no signer is stored; send it in If-Match to switch. */
 	version: z.number().int(),
 	/**
-	 * The active signer (design D3): the stored one, or with none stored (and always where the
-	 * environment chooses) the one the environment names. Null when there is neither, or when KMS does
+	 * The active signer (design D3): the stored one, or with none stored (and always in a TEE)
+	 * the one the environment names. Null when there is neither, or when KMS does
 	 * not give the environment key's address; `signerMissing` says which.
 	 */
 	signer: signerSnapshotSchema
@@ -311,11 +311,12 @@ export default async function platformSponsorshipSignerRoutes(
 			},
 		},
 		async (request, reply) => {
-			// 0. The environment chooses the key here, so a stored switch would change nothing (design D3).
+			// 0. In a TEE the environment chooses the key: a switch could move it outside the TEE.
 			if (store.environmentChooses)
 				return reply.code(409).send({
 					error: "environment-chooses-signer",
-					message: `GIANO_ENVIRONMENT=${opts.config.ENVIRONMENT.name} runs no admin app, so its environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api`,
+					message:
+						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
 				});
 			// 1. The version.
 			const version = ifMatchVersion(request);

@@ -241,7 +241,7 @@ describe("sponsorship signer status", () => {
 		expect(signerStatus(env).text).toMatch(/first switch stores one/);
 		expect(
 			signerStatus({ ...env, environmentChoosesSigner: true }).text,
-		).toMatch(/always chooses the signer/);
+		).toMatch(/runs in a TEE, so its environment always chooses the signer/);
 	});
 
 	it("shows a stored signer with its version", () => {
@@ -359,14 +359,14 @@ describe("sponsorship signer switch", () => {
 		expect(blocker).not.toMatch(/84532/);
 	});
 
-	it("refuses every switch where the environment chooses the signer", () => {
+	it("refuses every switch in a TEE, where the environment chooses the signer", () => {
 		expect(
 			switchBlocker(
 				view({ environmentChoosesSigner: true }),
 				hsmForm,
 				checked(),
 			),
-		).toMatch(/refuses a switch here/);
+		).toMatch(/runs in a TEE.*refuses a switch here/);
 	});
 
 	it("names the old and the new address in the confirmation", () => {

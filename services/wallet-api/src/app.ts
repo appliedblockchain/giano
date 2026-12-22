@@ -216,8 +216,10 @@ export async function buildApp({
 	// no routes, no signer, no chain reads.
 	const ledger = createLedgerService(db);
 	// The active sponsorship signer: the row in the database, or with no row the environment's signer
-	// (openspec hsm-signing-keys, design D3). Each sponsorship request reads it once. Only a platform
-	// admin's switch writes the row; nothing is written at boot.
+	// (openspec hsm-signing-keys, design D3). In a TEE the environment always chooses, so that no admin
+	// can move the key outside the TEE (openspec sponsorship-signer-self-hosted, design D1). Each
+	// sponsorship request reads it once. Only a platform admin's switch writes the row; nothing is
+	// written at boot.
 	const sponsorshipSigner = config.SPONSORSHIP_ENABLED
 		? createSponsorshipSignerStore({
 				db,
@@ -232,9 +234,7 @@ export async function buildApp({
 								// An empty value names no key, as an unset one does.
 								keyRef: config.SPONSORSHIP_SIGNER_KEY_REF || undefined,
 							},
-				environmentChooses: Boolean(
-					config.ENVIRONMENT.environmentChoosesSigner,
-				),
+				environmentChooses: config.GIANO_KEY_CUSTODY === "tee",
 				adapterFor: hsmSignerAdapterFor,
 				log: app.log,
 			})

@@ -541,7 +541,7 @@ export type SponsorshipSignerChain = {
  * then says why.
  */
 export type SponsorshipSignerView = {
-	/** An environment with no admin app (`reference`, `local-dev`, `local-sepolia`): a switch is refused. */
+	/** wallet-api runs in a TEE, so its environment chooses the signer: a switch is refused. */
 	environmentChoosesSigner: boolean;
 	/** Send it back in If-Match; 0 when no signer is stored. */
 	version: number;

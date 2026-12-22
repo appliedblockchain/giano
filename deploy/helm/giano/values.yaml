@@ -78,6 +78,10 @@ walletApi:
   #     EKS Pod Identity, give the KMS role to a dedicated service account and name it in
   #     serviceAccountName below. Never give it to the namespace's "default" service account:
   #     every pod that runs as "default", the bundler included, could then sign with the key.
+  # These two variables name the signer while none is stored in the database. If you run your own
+  # paymaster-admin (GIANO_CONSOLE_DOMAIN), switch the signer in its Sponsorship signer tab: the
+  # stored signer then comes first. A stored "Local key" still needs the same local key here. In a
+  # TEE, set GIANO_KEY_CUSTODY=tee: these variables then always choose the signer.
   existingSecret: ""
   # The service account the wallet-api pods run as. Empty: the namespace's "default". This chart
   # creates no service account; create it, with the KMS role, before you set its name here.
