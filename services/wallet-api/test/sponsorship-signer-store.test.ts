@@ -386,7 +386,7 @@ describe("the stored sponsorship signer", () => {
 							},
 						},
 						msg: expect.stringMatching(
-							/sponsorship is refused.*local key there again.*or switch the signer/,
+							/sponsorship is refused.*local key there again.*or switch the signer.*production deployment outside a TEE.*switch to a KMS key/,
 						),
 					},
 				]);
@@ -404,7 +404,7 @@ describe("the stored sponsorship signer", () => {
 
 		it("warns at boot when the stored signer is local and the environment names no key, and not for a stored KMS key", async () => {
 			const restoreOrSwitch =
-				/sponsorship is refused.*local key.*restart wallet-api, or switch the signer/;
+				/sponsorship is refused.*local key.*restart wallet-api, or switch the signer.*production deployment outside a TEE.*switch to a KMS key/;
 			await storeRow({
 				kind: "local",
 				keyRef: null,

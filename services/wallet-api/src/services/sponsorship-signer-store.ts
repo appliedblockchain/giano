@@ -87,6 +87,14 @@ export const snapshotOf = (row: SignerSnapshot): SignerSnapshot => ({
 const messageOf = (error: unknown) =>
 	(error instanceof Error ? error.message : String(error)).slice(0, 300);
 
+/**
+ * How to recover when a stored local signer has no matching key in the environment: the end of each such
+ * message, after "set the stored signer's local key". A production deployment outside a TEE does not
+ * start with a local key (config.ts), so there only a switch to a KMS key helps.
+ */
+const RESTART_OR_SWITCH =
+	"restart wallet-api, or switch the signer in the console (Sponsorship signer). A production deployment outside a TEE does not start with a local key: there, switch to a KMS key";
+
 export type SponsorshipSignerStoreOptions = {
 	db: Db;
 	/** The signer the environment names; undefined when it names none. */
@@ -229,7 +237,7 @@ export function createSponsorshipSignerStore({
 				errorOnce(
 					`no-local-key:${row.version}`,
 					{ storedAddress: row.address },
-					"ALERT: the stored sponsorship signer is local, but this wallet-api has no local key: sponsorship is refused. Set the stored signer's local key in SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api, or switch the signer in the console (Sponsorship signer)",
+					`ALERT: the stored sponsorship signer is local, but this wallet-api has no local key: sponsorship is refused. Set the stored signer's local key in SPONSORSHIP_SIGNER_KEY_REF and ${RESTART_OR_SWITCH}`,
 				);
 				return { ok: false, reason: "no-local-key" };
 			}
@@ -290,7 +298,7 @@ export function createSponsorshipSignerStore({
 			if (row.kind === "local")
 				log.warn(
 					{ stored: snapshotOf(row) },
-					"the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names no key: sponsorship is refused. Set the stored signer's local key there again and restart wallet-api, or switch the signer in the console (Sponsorship signer)",
+					`the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names no key: sponsorship is refused. Set the stored signer's local key there again and ${RESTART_OR_SWITCH}`,
 				);
 			return;
 		}
@@ -311,7 +319,7 @@ export function createSponsorshipSignerStore({
 			environmentChooses
 				? "a sponsorship signer is stored, but in a TEE (GIANO_KEY_CUSTODY=tee) it is not used: the signer from SPONSORSHIP_SIGNER_KEY_REF signs. Its address must be a signer on every paymaster"
 				: row.kind === "local"
-					? "the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names another key: sponsorship is refused. Set the stored signer's local key there again and restart wallet-api, or switch the signer in the console (Sponsorship signer)"
+					? `the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names another key: sponsorship is refused. Set the stored signer's local key there again and ${RESTART_OR_SWITCH}`
 					: "SPONSORSHIP_SIGNER_KEY_REF names another signer than the stored one, and has no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
 		);
 	}
