@@ -59,8 +59,27 @@ The steps under "Rotate" and "Switch back" apply, with these differences:
   refuses every sponsorship from the restart until a platform admin switches to the new local key.
 - **Without paymaster-admin, the stored signer stays.** If you stored a signer and then removed
   `GIANO_CONSOLE_DOMAIN`, the stored signer still signs. Set `GIANO_CONSOLE_DOMAIN` again to switch.
+- **After each rollout, check that plain `/readyz` answers 200.** With `SPONSORSHIP_SIGNER_KIND=hsm`, no
+  key in the environment and no stored signer, wallet-api starts but refuses every sponsorship. Plain
+  `/readyz` then answers 503. The Helm readiness probe does not show it, because it calls
+  `/readyz?signer=skip`. To fix it, set a key in the *Sponsorship signer* tab. Without paymaster-admin,
+  set `SPONSORSHIP_SIGNER_KEY_REF` and restart wallet-api.
 - **In a TEE, set `GIANO_KEY_CUSTODY=tee`.** Without it, a platform admin can switch to a key outside
-  the TEE.
+  the TEE. If a signer is already stored, read the next section before you set it.
+
+### Set `GIANO_KEY_CUSTODY=tee` after a switch
+
+With this variable, wallet-api ignores the stored signer and signs with the environment's signer from
+the restart. If that address is not a signer on a paymaster, sponsorship fails on that chain. So follow
+these steps in order:
+
+1. Check that `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name the key inside the TEE.
+   With no key, wallet-api does not start.
+2. Register that key's address on every paymaster (step 3 of "Rotate"), if it is not registered.
+3. Set the variable and restart every replica. wallet-api logs a warning that the stored signer is not
+   used.
+4. Keep the stored signer's address registered for at least 31 minutes after the last old replica
+   stops. Then remove it.
 
 ## Before you start
 
@@ -160,9 +179,18 @@ stored and the environment has a key, roll back with no extra step. Otherwise, b
   `SPONSORSHIP_SIGNER_KIND=hsm`. Keep that key's address registered. An image before 9.3.0 cannot sign
   with a KMS key.
 
-The stored signer stays in the database during the rollback. If it is "Local key", keep that local key
-in the environment until the next upgrade. If you change it, wallet-api refuses every sponsorship after
-the upgrade until a platform admin switches in the tab.
+The stored signer stays in the database during the rollback. After the next upgrade, wallet-api signs with
+it again, whatever key the environment names then. So until that upgrade:
+
+- **Keep the stored signer's address registered on every paymaster**, also if you rotate to another key
+  through the environment.
+- **If it is a KMS key,** keep the key, and keep `kms:Sign` and `kms:GetPublicKey` on it for wallet-api's
+  runtime role.
+- **If it is "Local key",** keep that local key in the environment, so do not rotate until the upgrade.
+
+Otherwise sponsorship fails after the upgrade until a platform admin switches in the tab. If you rotated
+during the rollback, switch to the new key in the tab after the upgrade. Then remove the old address
+(step 7 of "Rotate").
 
 ### Roll the Terraform back
 
