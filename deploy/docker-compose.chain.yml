@@ -119,9 +119,9 @@ services:
       # provision-sponsorship.sh installs its rules through the admin API. Funding without rules
       # sponsors nothing, and the stack gives no hint that that is why.
       SPONSORSHIP_ENABLED: "true"
-      # `local` is refused outright when GIANO_DEPLOYMENT_CLASS is `production`; a testnet key
-      # guarding worthless balances is the case the distinction exists to allow.
-      SPONSORSHIP_SIGNER_KIND: local
+      # A 32-byte hex private key: a local key. It is refused outright when GIANO_DEPLOYMENT_CLASS is
+      # `production`; a testnet key guarding worthless balances is the case the distinction exists to
+      # allow.
       SPONSORSHIP_SIGNER_KEY_REF: ${SPONSORSHIP_SIGNER_KEY:?set SPONSORSHIP_SIGNER_KEY in the selected operator file}
       # Credits tenant balances from on-chain deposits. Without it a funded tenant stays at zero.
       PAYMASTER_WATCHER_ENABLED: "true"

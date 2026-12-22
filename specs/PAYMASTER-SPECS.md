@@ -1287,7 +1287,7 @@ The HSM signer is in place (OpenSpec change `hsm-signing-keys`). Its boundary is
 EIP-712 digest itself and asks the adapter only to sign it. The adapter for AWS KMS is in
 `services/wallet-api/src/services/kms-signer-adapter.ts`. It wraps the `HsmSigner` of
 `packages/evm-hsm`, a copy of `evm-hsm-signer`, which normalises `s` and finds the recovery bit. The
-stock image builds it from `SPONSORSHIP_SIGNER_KIND=hsm` and a key ARN. A platform admin chooses the
+stock image builds it from a key ARN. A platform admin chooses the
 key in paymaster-admin's *Sponsorship signer* tab, and the stored key comes before the environment's
 ([`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md)). This applies to the
 `infra/iac` workspaces (a Hosted Deployment), and to a Self-Hosted Deployment
@@ -1299,7 +1299,7 @@ secp256k1 signing is what HSM-backed services support best, and the recovered ad
 contract's signer set holds — no new curve work, and `ecrecover` stays the on-chain check.
 
 **The gate between the two is not `NODE_ENV`.** It was: `config.ts` refused
-`SPONSORSHIP_SIGNER_KIND=local` when `NODE_ENV=production`, which was right when the local signer was
+a local key when `NODE_ENV=production`, which was right when the local signer was
 for development only. D16 puts testnet on the local signer too, and a testnet deployment runs as a
 production build — so that check refused a configuration that is now intended. The gate is instead an
 explicit statement of what the deployment is:
@@ -1308,7 +1308,7 @@ explicit statement of what the deployment is:
 GIANO_DEPLOYMENT_CLASS: 'development' | 'testnet' | 'production'   // no default; must be stated
 ```
 
-`SPONSORSHIP_SIGNER_KIND=local` is refused at config load when the class is `production` (R-66) —
+A local key in `SPONSORSHIP_SIGNER_KEY_REF` is refused at config load when the class is `production` (R-66) —
 at boot, with a legible message, rather than at the first sponsorship request. Requiring the class to
 be stated rather than defaulted is deliberate: a default that happens to be permissive is how an
 env-var key reaches production.
@@ -1548,9 +1548,8 @@ New `wallet-api` environment, following the existing zod-validated conventions:
 | `SPONSORSHIP_ENABLED` | Deployment-wide master switch; off means the routes 404 and nothing is signed |
 | `PAYMASTER_ADDRESS` | The sponsorship paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. No default — it must be stated, and it is what gates the signer (§9.1) |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` \| `local` — `local` refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66), unless `GIANO_KEY_CUSTODY=tee` |
-| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs in a measured TEE that creates and keeps the sponsorship key, so R-66 accepts `local` (§9.1) |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The HSM key resource name, or the dev private key |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs in a measured TEE that creates and keeps the sponsorship key, so R-66 accepts a local key (§9.1) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer: a KMS key ARN, or a 32-byte hex private key. The format gives the kind. A private key is refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66), unless `GIANO_KEY_CUSTODY=tee`. With no key, wallet-api refuses to start in a TEE; elsewhere it starts and refuses sponsorship |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | The platform cost cap on wallet-management operations (§6.3). A tenant may lower it, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window; minutes, not hours (R-07) |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Slightly above the validity window (§7.4) |

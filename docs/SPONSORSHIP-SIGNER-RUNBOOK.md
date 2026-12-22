@@ -31,15 +31,15 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
   from its next request. No service restarts.
 - A switch never moves a KMS alias. The aliases (`alias/giano-<workspace>-sponsorship-signer-<n>`) are
   names for people. wallet-api accepts a key ARN only, never an alias ARN.
-- A switch never changes an environment variable. `SPONSORSHIP_SIGNER_KIND` and
-  `SPONSORSHIP_SIGNER_KEY_REF` choose the signer before the first switch only. After the first
-  switch, a change to them does not switch the signer: wallet-api logs a warning at boot and keeps
-  the stored signer.
+- A switch never changes an environment variable. `SPONSORSHIP_SIGNER_KEY_REF` chooses the signer
+  before the first switch only. Its format gives the kind: a KMS key ARN, or a 32-byte hex private key
+  (a local key). After the first switch, a change to it does not switch the signer: wallet-api logs a
+  warning at boot and keeps the stored signer.
 - One exception: while the stored signer is "Local key", wallet-api still takes the local key from
   the environment (`sponsorship-signer-key` in Secrets Manager). If DevOps changes or removes that
-  key, or sets `SPONSORSHIP_SIGNER_KIND` to `hsm`, the local key no longer matches the stored
-  address, and wallet-api refuses every sponsorship. DevOps changes the local key only after the
-  platform admin has switched to a KMS key.
+  key, or replaces it with a KMS key ARN, the local key no longer matches the stored address, and
+  wallet-api refuses every sponsorship. DevOps changes the local key only after the platform admin has
+  switched to a KMS key.
 - A switch to a key outside the workspace's pool fails at the check: wallet-api's task role may sign
   only with the pool's keys. A new key beyond the pool is a Terraform change and a new ceremony
   record ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)).
@@ -59,11 +59,11 @@ The steps under "Rotate" and "Switch back" apply, with these differences:
   refuses every sponsorship from the restart until a platform admin switches to the new local key.
 - **Without paymaster-admin, the stored signer stays.** If you stored a signer and then removed
   `GIANO_CONSOLE_DOMAIN`, the stored signer still signs. Set `GIANO_CONSOLE_DOMAIN` again to switch.
-- **After each rollout, check that plain `/readyz` answers 200.** With `SPONSORSHIP_SIGNER_KIND=hsm`, no
-  key in the environment and no stored signer, wallet-api starts but refuses every sponsorship. Plain
-  `/readyz` then answers 503. The Helm readiness probe does not show it, because it calls
-  `/readyz?signer=skip`. To fix it, set a key in the *Sponsorship signer* tab. Without paymaster-admin,
-  set `SPONSORSHIP_SIGNER_KEY_REF` and restart wallet-api.
+- **After each rollout, check that plain `/readyz` answers 200.** With no key in the environment and
+  no stored signer, wallet-api starts but refuses every sponsorship. Plain `/readyz` then answers 503.
+  The Helm readiness probe does not show it, because it calls `/readyz?signer=skip`. To fix it, set a
+  key in the *Sponsorship signer* tab. Without paymaster-admin, set `SPONSORSHIP_SIGNER_KEY_REF` and
+  restart wallet-api.
 - **In a TEE, set `GIANO_KEY_CUSTODY=tee`.** Without it, a platform admin can switch to a key outside
   the TEE. If a signer is already stored, read the next section before you set it.
 
@@ -73,8 +73,8 @@ With this variable, wallet-api ignores the stored signer and signs with the envi
 the restart. If that address is not a signer on a paymaster, sponsorship fails on that chain. So follow
 these steps in order:
 
-1. Check that `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name the key inside the TEE.
-   With no key, wallet-api does not start.
+1. Check that `SPONSORSHIP_SIGNER_KEY_REF` holds the key inside the TEE, and not a KMS key ARN. With
+   no key, wallet-api does not start.
 2. Register that key's address on every paymaster (step 3 of "Rotate"), if it is not registered.
 3. Set the variable and restart every replica. wallet-api logs a warning that the stored signer is not
    used.
@@ -148,8 +148,9 @@ Use this when the new key fails after the switch, for example when **Health** sh
 ### Roll the code back to before the stored signer
 
 wallet-api before PR 2 of `hsm-signing-keys` (the signer in the database) does not read the stored
-signer. It signs with the environment's signer again: the kind in `SPONSORSHIP_SIGNER_KIND` and the
-key in `SPONSORSHIP_SIGNER_KEY_REF`. Before the production cutover
+signer. It signs with the environment's signer again: the key in `SPONSORSHIP_SIGNER_KEY_REF`. It also
+needs `SPONSORSHIP_SIGNER_KIND` ("Roll back to a version that reads `SPONSORSHIP_SIGNER_KIND`" below).
+Before the production cutover
 ([`specs/INFRASTRUCTURE.md`](../specs/INFRASTRUCTURE.md#20-non-goals-and-the-path-to-staging) §20),
 that is the local key in Secrets Manager. After the cutover, it is the KMS key whose ARN the
 environment sets.
@@ -167,11 +168,24 @@ environment sets.
 If the code is rolled back first, wallet-api signs with the environment's signer at once. If that
 address is no longer a signer, every sponsorship fails until the signer admin adds it again.
 
+### Roll back to a version that reads `SPONSORSHIP_SIGNER_KIND`
+
+wallet-api 9.6.0 and earlier takes the kind of the environment's signer from
+`SPONSORSHIP_SIGNER_KIND`, with `local` as the default. Later versions ignore it. If you removed the
+variable, set it again before the rollback:
+
+- **`SPONSORSHIP_SIGNER_KEY_REF` is a KMS key ARN, or it is empty:** set `SPONSORSHIP_SIGNER_KIND=hsm`.
+  Without it, the earlier version does not start.
+- **It is a private key:** set `SPONSORSHIP_SIGNER_KIND=local`, or leave the variable unset. The earlier
+  version does not start with `hsm` and a private key.
+
+A Self-Hosted Deployment with no key also needs the next section.
+
 ### Roll a Self-Hosted Deployment back to 9.6.0 or earlier
 
 In a Self-Hosted Deployment, wallet-api 9.6.0 and earlier ignores the stored signer and signs with the
-environment's signer. With `SPONSORSHIP_SIGNER_KIND=hsm` and no key, it does not start. If no signer is
-stored and the environment has a key, roll back with no extra step. Otherwise, before the rollback:
+environment's signer. With no key, it does not start. If no signer is stored and the environment has a
+key, roll back with no extra step. Otherwise, before the rollback:
 
 - **The environment has a key:** switch back to it in the *Sponsorship signer* tab (see "Switch back"),
   and keep its address registered on every paymaster.

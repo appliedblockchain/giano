@@ -665,9 +665,8 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_ENABLED` | Master switch. Off means the sponsorship routes 404 and nothing is signed |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | The production paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. **Required, no default** — it is what gates the signer below. Not `NODE_ENV`: a testnet deployment runs as a production build, and testnet is where a local key is allowed |
-| `SPONSORSHIP_SIGNER_KIND` | `hsm` (an AWS KMS key) \| `local` (a private key in `SPONSORSHIP_SIGNER_KEY_REF`) — **`local` is refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee` |
-| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept `SPONSORSHIP_SIGNER_KIND=local`. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there. With `tee`, the environment always chooses the sponsorship signer, and wallet-api refuses a switch in paymaster-admin. Set it in every install that runs in a TEE: without it, a platform admin can switch to a key outside the TEE. If a signer is already stored, first follow "Set `GIANO_KEY_CUSTODY=tee` after a switch" in [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md) |
-| `SPONSORSHIP_SIGNER_KEY_REF` | `hsm`: the key ARN of an AWS KMS `ECC_SECG_P256K1` signing key, `arn:aws:kms:<region>:<account>:key/<key id>`. A key ARN, never an alias ARN: wallet-api refuses to start with anything else. The region comes from the ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on this key), never from static keys. Optional with `hsm` outside a TEE: wallet-api then starts, answers 503 on `/readyz` and refuses sponsorship until a platform admin sets a key, or you set it here and restart. Check plain `/readyz` after a rollout: the Helm readiness probe calls `/readyz?signer=skip`, which does not check the signer. wallet-api checks the key's address against each paymaster's signer set, and refuses sponsorship on a chain until the address is confirmed there. `local`: a 32-byte hex key (development and testnet, or production with `GIANO_KEY_CUSTODY=tee`). Required with `local`, and always in a TEE. Outside a TEE, a signer stored with paymaster-admin comes before these variables ("Rotate the signing key" below) |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept a local key. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there. With `tee`, the environment always chooses the sponsorship signer, and wallet-api refuses a switch in paymaster-admin. Set it in every install that runs in a TEE: without it, a platform admin can switch to a key outside the TEE. If a signer is already stored, first follow "Set `GIANO_KEY_CUSTODY=tee` after a switch" in [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer. The format gives the kind, and wallet-api refuses to start with any other value. **KMS key:** the key ARN of an AWS KMS `ECC_SECG_P256K1` signing key, `arn:aws:kms:<region>:<account>:key/<key id>`. A key ARN, never an alias ARN. The region comes from the ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on this key), never from static keys. wallet-api checks the key's address against each paymaster's signer set, and refuses sponsorship on a chain until the address is confirmed there. **Local key:** a 32-byte hex private key. **Refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee`. **No key:** in a TEE, wallet-api refuses to start. Outside a TEE it starts, answers 503 on `/readyz` and refuses sponsorship until a platform admin sets a key, or you set it here and restart. Check plain `/readyz` after a rollout: the Helm readiness probe calls `/readyz?signer=skip`, which does not check the signer. Outside a TEE, a signer stored with paymaster-admin comes before this variable ("Rotate the signing key" below) |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
@@ -725,11 +724,11 @@ on the install.
 [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). A signer admin adds the
 new address on each paymaster, a platform admin switches the key in paymaster-admin's *Sponsorship
 signer* tab, and the signer admin removes the old address after the time the tab gives. No redeploy.
-The environment variables do not switch the key: `SPONSORSHIP_SIGNER_KIND` and
-`SPONSORSHIP_SIGNER_KEY_REF` choose the signer before the first switch only. After it, a change to
-them does not switch the key, and wallet-api logs a warning at boot. One exception: while the stored
-signer is the local key, wallet-api still takes that key from the environment. A change to the local
-key, or its removal, then stops every sponsorship until a platform admin switches the signer.
+The environment does not switch the key: `SPONSORSHIP_SIGNER_KEY_REF` chooses the signer before the
+first switch only. After it, a change to this variable does not switch the key, and wallet-api logs a
+warning at boot. One exception: while the stored signer is the local key, wallet-api still takes that
+key from the environment. A change to the local key, or its removal, then stops every sponsorship
+until a platform admin switches the signer.
 
 *With the environment* (a Self-Hosted Deployment with no paymaster-admin and no stored signer, or any
 install in a TEE, `GIANO_KEY_CUSTODY=tee`): wallet-api signs with the environment's signer. In a TEE this
@@ -739,7 +738,7 @@ is always so, and wallet-api refuses a switch in paymaster-admin:
 # 1. Add the new key on chain: addSigner(<new>), SIGNER_ADMIN_ROLE. An immediate role: the timelock
 #    does not delay it.
 # 2. Point the service at the new key: SPONSORSHIP_SIGNER_KEY_REF=<new>, then roll.
-#    With hsm, <new> is the new key's ARN. Never move a KMS alias to the new key instead.
+#    For a KMS key, <new> is the new key's ARN. Never move a KMS alias to the new key instead.
 #    During the roll, old and new replicas each sign with their own key, and both are signers.
 # 3. Verify the new key is accepted.
 pnpm --filter @appliedblockchain/giano-wallet-api verify:authorisation   # with the new key
@@ -1038,7 +1037,7 @@ P-256 passkey).
       exactly how such a key reaches production.
 - [ ] **`METRICS_BEARER_TOKEN`** set (at least 16 characters) and given to your Prometheus scraper.
       wallet-api refuses to boot without it outside `development`.
-- [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KIND=hsm`, with `SPONSORSHIP_SIGNER_KEY_REF` set to
+- [ ] **Gas sponsorship** (if enabled): `SPONSORSHIP_SIGNER_KEY_REF` set to
       the key ARN of an AWS KMS `ECC_SECG_P256K1` key, and its address in each paymaster's signer set — a
       local key is refused for a production deployment class, and this key authorises spending against
       customer funds.

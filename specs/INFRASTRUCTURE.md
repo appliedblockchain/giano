@@ -2518,8 +2518,8 @@ deployment. If a service ever appears to need one, the answer is a task-role per
 
 ### 10.4 The sponsorship signer constraint
 
-`services/wallet-api/src/config.ts` refuses `SPONSORSHIP_SIGNER_KIND=local` when
-`GIANO_DEPLOYMENT_CLASS=production`. The stock image supports `hsm`: wallet-api signs with an AWS KMS
+`services/wallet-api/src/config.ts` refuses a local key in `SPONSORSHIP_SIGNER_KEY_REF` when
+`GIANO_DEPLOYMENT_CLASS=production`. With a KMS key ARN there, the stock image signs with that AWS KMS
 key through `packages/evm-hsm` (OpenSpec change `hsm-signing-keys`).
 
 `kms.tf` creates a pool of `ECC_SECG_P256K1` signing keys in each workspace,
@@ -2528,8 +2528,8 @@ key through `packages/evm-hsm` (OpenSpec change `hsm-signing-keys`).
 it never leaves KMS. The key policy grants `kms:Sign` to `wallet-api-task` only, and an
 `aws_iam_role_policy` on that role grants `kms:Sign` and `kms:GetPublicKey` on the pool's keys only.
 
-The environment names the signer before the first switch only: `SPONSORSHIP_SIGNER_KIND=local`, with
-the key held in Secrets Manager. A platform admin then switches to a pool key, by key ARN, in
+The environment names the signer before the first switch only: `SPONSORSHIP_SIGNER_KEY_REF`, a local
+key held in Secrets Manager. A platform admin then switches to a pool key, by key ARN, in
 paymaster-admin's *Sponsorship signer* tab. The stored key comes first from then on, and every replica
 uses it from its next request, with no redeploy and no alias move. The rotation runbook is
 [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). The key inventory for
@@ -2538,7 +2538,7 @@ each workspace is in [`docs/key-ceremony.md`](../docs/key-ceremony.md).
 This environment declares itself `testnet`, which is what it is. The signer authorises spending
 against the paymaster's deposit on **either** chain and nothing else: it is the same key for both,
 since it signs paymaster data rather than holding funds itself. An environment that declares
-`production` must switch to a pool key first, and its environment must stop naming a `local` key.
+`production` must switch to a pool key first, and its environment must stop naming a local key.
 
 ### 10.5 The GitHub Actions OIDC role
 
@@ -3023,8 +3023,7 @@ and `SPONSORSHIP_PAYMASTER_ADDRESS` as shorthand-only.
 | `GIANO_CHAINS` | the backend chain document, both chains, below | **ASM** `giano-dev-chains` (composed — embeds both RPC URLs, [§7.3](#73-the-secrets)) |
 | `BUNDLER_BASE_URL` | `http://bundler.giano-dev.local:4337` — each chain submits to `<BUNDLER_BASE_URL>/<chainId>` ([§9.4](#94-service-discovery)) | literal |
 | `SPONSORSHIP_ENABLED` | `true` | literal |
-| `SPONSORSHIP_SIGNER_KIND` | `local` — the signer before the first switch: wallet-api signs with it until a platform admin stores a signer in paymaster-admin's *Sponsorship signer* tab, and the stored signer then comes first (openspec `hsm-signing-keys` D3) | literal |
-| `SPONSORSHIP_SIGNER_KEY_REF` | 32-byte hex key — with `SPONSORSHIP_SIGNER_KIND`, the signer before the first switch | **ASM** `giano-dev-sponsorship-signer-key` |
+| `SPONSORSHIP_SIGNER_KEY_REF` | 32-byte hex key, a local key — the signer before the first switch: wallet-api signs with it until a platform admin stores a signer in paymaster-admin's *Sponsorship signer* tab, and the stored signer then comes first (openspec `hsm-signing-keys` D3) | **ASM** `giano-dev-sponsorship-signer-key` |
 | `PAYMASTER_WATCHER_ENABLED` | `true` | literal |
 | `METRICS_BEARER_TOKEN` | random | **ASM** `giano-dev-metrics-bearer-token` |
 | `LOG_LEVEL` | `info` | literal |
@@ -4869,13 +4868,11 @@ What a production workspace changes, and nothing else:
 - `enable_deletion_protection = true` on the ALB
 - `GIANO_DEPLOYMENT_CLASS = "production"` — which requires a switch to a pool KMS key first
   ([§10.4](#104-the-sponsorship-signer-constraint))
-- `SPONSORSHIP_SIGNER_KIND = "hsm"` in `ecs_services.tf`, in the same apply as the class, and no
-  local `SPONSORSHIP_SIGNER_KEY_REF`: remove it from `secret_arns` in every case. Then leave it
-  unset, or set it in `environment` to the pool key's ARN. Never name it in both `environment` and
-  `secret_arns`: a `secret_arns` entry left in place still points at the local key. wallet-api
-  refuses `local` in the `production` class, and with `hsm` it refuses a `SPONSORSHIP_SIGNER_KEY_REF`
-  that is not a key ARN. After this, "Local key" is no longer a way back in the *Sponsorship
-  signer* tab
+- no local `SPONSORSHIP_SIGNER_KEY_REF`, in the same apply as the class: remove it from `secret_arns`
+  in `ecs_services.tf` in every case. Then leave it unset, or set it in `environment` to the pool
+  key's ARN. Never name it in both `environment` and `secret_arns`: a `secret_arns` entry left in
+  place still points at the local key. wallet-api refuses a local key in the `production` class. After
+  this, "Local key" is no longer a way back in the *Sponsorship signer* tab
 - `openRegistration: false` and server-to-server registration through tenant admin keys
 - `gha_allowed_refs = ["main"]`
 - its own DNS prefix, its own tenant hostnames, its own passkeys, its own 1Password note
