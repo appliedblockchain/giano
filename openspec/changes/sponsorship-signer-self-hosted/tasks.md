@@ -30,10 +30,14 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 - [ ] 3.1 Update `specs/DEVELOPER-GUIDE.md` ("Rotate the signing key" and the variables table), `PAYMASTER-SPECS.md` (the
       paragraph on Self-Hosted Deployments), `docs/SPONSORSHIP-SIGNER-RUNBOOK.md`, the wallet-api README, and the comments in
       `values.yaml` and `docker-compose.reference.yml`: outside a TEE, with an admin app, switch in the console; with no
-      stored signer, the environment still works; in a TEE, the environment chooses. Add the self-hosted rollback (design,
-      Risks). Verify: no text says that a self-hosted environment always chooses the signer.
+      stored signer, the environment still works; in a TEE, the environment chooses. Say that a stored "Local key" still
+      needs the same local key in the environment. Add the self-hosted rollbacks to before PR 1 (design, Risks), also for an
+      environment with no key. Verify: no text says that a self-hosted environment always chooses the signer.
 - [ ] 3.2 Add a changeset with the release note: self-hosted installs can switch in the console, the check for a row inserted
-      by hand, and "switch only when every replica runs this version". Verify: `pnpm changeset status` passes.
+      by hand, "switch only when every replica runs this version", "set `GIANO_KEY_CUSTODY=tee` in every TEE install before
+      the upgrade", the rule for a stored "Local key", and the rollback note. The changeset names
+      `@appliedblockchain/giano-contracts`, as the 9.3.0 signer release did, and never an ignored package such as wallet-api
+      (`.changeset/README.md`). Verify: `pnpm changeset status` lists `@appliedblockchain/giano-contracts` for a bump.
 - [ ] 3.3 Check PR 1 as a whole. Verify: `pnpm lint` passes, and so do the tests and typecheck of wallet-api and
       paymaster-admin.
 
@@ -61,11 +65,13 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
       `docker compose config` works for each changed compose file, and the Terraform CI check passes.
 - [ ] 5.2 Update `DEVELOPER-GUIDE.md`, `PAYMASTER-SPECS.md`, `INFRASTRUCTURE.md` (§10.4, the variables table and the
       production steps), `SPONSORSHIP-SIGNER-RUNBOOK.md`, `key-ceremony.md` and the wallet-api README. In the runbook's
-      rollback section, say to set the variable again before a rollback to an image that needs it. Verify:
-      `git grep SPONSORSHIP_SIGNER_KIND` finds only `openspec/`, migration 0019, the changelogs, the rollback notes, the
+      rollback section, say to set the variable again before a rollback to an image that needs it: the kind of the key, or
+      `hsm` with no key. Say to check plain `/readyz` after a rollout, because the Helm readiness probe skips the signer.
+      Verify: `git grep SPONSORSHIP_SIGNER_KIND` finds only `openspec/`, migration 0019, the changelogs, the rollback notes, the
       warning and its test.
 - [ ] 5.3 Add a changeset with the release note: the variable is ignored and can be removed, a missing key no longer stops
-      the start outside a TEE, and the rollback note. Verify: `pnpm changeset status` passes.
+      the start outside a TEE, "check plain `/readyz` after the rollout", and the rollback note. The changeset names the same
+      package as in task 3.2. Verify: `pnpm changeset status` lists that package for a bump.
 
 ## 6. PR 2: integration check
 

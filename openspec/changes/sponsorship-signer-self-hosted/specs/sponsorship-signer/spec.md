@@ -74,7 +74,8 @@ key SHALL be named by its key ARN, never by an alias ARN.
 ### Requirement: The stored signer comes first, then the environment's
 wallet-api SHALL NOT write the signer at boot. Outside a TEE install, in every environment, it SHALL sign with the stored
 signer when one exists, otherwise with the signer that `SPONSORSHIP_SIGNER_KEY_REF` names, and otherwise SHALL refuse
-sponsorship. Once a signer is stored, this variable SHALL NOT change which key signs there.
+sponsorship. Once a signer is stored, this variable SHALL NOT change which key signs there. A stored local signer still needs
+its key in this variable ("A stored local signer needs a local key").
 
 #### Scenario: Existing deployment upgraded
 - **WHEN** a deployment with a local key in its environment and no stored signer starts the new release
@@ -129,7 +130,7 @@ sponsorship. Once a signer is stored, this variable SHALL NOT change which key s
   that signed until then
 
 #### Scenario: Environment changed after a switch
-- **WHEN** a signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
+- **WHEN** a KMS signer is stored and wallet-api starts with `SPONSORSHIP_SIGNER_KEY_REF` naming another key
 - **THEN** it keeps signing with the stored signer, and logs a warning that names both keys, a local key by its address
   only
 

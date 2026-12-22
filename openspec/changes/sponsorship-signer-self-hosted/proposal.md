@@ -53,4 +53,5 @@ None.
 - **Docs**: `DEVELOPER-GUIDE.md`, `PAYMASTER-SPECS.md`, `INFRASTRUCTURE.md`, `SPONSORSHIP-SIGNER-RUNBOOK.md` and
   `key-ceremony.md`.
 - **Existing self-hosted installs**: an upgrade does not change the signer. Only a switch writes the stored signer, and
-  `reference` refuses every switch today. The exception is a row that someone inserted by hand with SQL.
+  `reference` refuses every switch today. The exception is a row that someone inserted by hand with SQL. An install that
+  runs in a TEE must set `GIANO_KEY_CUSTODY=tee` before the upgrade, or its admins can switch the signer.
