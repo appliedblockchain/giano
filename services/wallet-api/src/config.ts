@@ -23,7 +23,11 @@ import {
 	CHAIN_POLICY_ENV,
 	type ChainPolicyOverrides,
 } from "./services/chain-policy.js";
-import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "./services/kms-key-arn.js";
+import { KMS_KEY_ARN_FORMAT } from "./services/kms-key-arn.js";
+import {
+	parseSignerKeyRef,
+	SIGNER_KEY_REF_FORMATS,
+} from "./services/signer-key-ref.js";
 
 /**
  * The largest SPONSORSHIP_VALIDITY_SECONDS any replica may run with. The platform signer view adds it
@@ -400,14 +404,6 @@ const envSchema = z
 		/** The production sponsorship paymaster. Defaults from the contracts registry for known chains. */
 		SPONSORSHIP_PAYMASTER_ADDRESS: addressSchema.optional(),
 		/**
-		 * Where the signing key lives. `hsm` asks AWS KMS (a hardware-backed key service) for each
-		 * signature and never sees the key; `local` holds it in this process and is refused for a production
-		 * deployment, because this key authorises spending against customer funds and an environment
-		 * variable is the worst blast radius of the available options. The one exception is a
-		 * self-hosted install in a TEE (GIANO_KEY_CUSTODY below).
-		 */
-		SPONSORSHIP_SIGNER_KIND: z.enum(["hsm", "local"]).default("local"),
-		/**
 		 * Where this process itself runs, when that changes what a `local` key means. `tee`: wallet-api
 		 * runs inside a measured trusted execution environment (a TDX confidential VM, for example), and
 		 * the operator creates the key inside that VM and passes it to wallet-api there. The production
@@ -423,20 +419,30 @@ const envSchema = z
 			.optional()
 			.transform((v) => (v ? v : undefined)),
 		/**
-		 * `hsm`: the ARN of the AWS KMS `ECC_SECG_P256K1` key
-		 * (`arn:<partition>:kms:<region>:<account>:key/<key id>`). A key ARN, never an alias ARN: the key's
-		 * address is cached for the life of the process, and an alias can be moved to another key while
-		 * it runs. The region comes from the ARN, and the credentials from the runtime role (the ECS task
-		 * role), never from static keys. Optional with `hsm` outside a TEE: a platform admin can then
-		 * set the key in the console, and until then wallet-api refuses sponsorship.
+		 * The environment's sponsorship signer. The format of the value gives its kind (openspec
+		 * sponsorship-signer-self-hosted, design D2):
 		 *
-		 * `local`: a 32-byte hex private key. It is never stored in the database.
+		 * `hsm`: the ARN of an AWS KMS `ECC_SECG_P256K1` key
+		 * (`arn:<partition>:kms:<region>:<account>:key/<key id>`). KMS (a hardware-backed key service)
+		 * makes each signature, and this process never sees the key. A key ARN, never an alias ARN: the
+		 * key's address is cached for the life of the process, and an alias can be moved to another key
+		 * while it runs. The region comes from the ARN, and the credentials from the runtime role (the ECS
+		 * task role), never from static keys.
 		 *
-		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). These two
-		 * variables name the signer while none is stored; once a platform admin switches it, the stored
+		 * `local`: a 32-byte hex private key, held in this process and never stored in the database. It is
+		 * refused for a production deployment, because this key authorises spending against customer funds
+		 * and an environment variable is the worst blast radius of the available options. The one exception
+		 * is a self-hosted install in a TEE (GIANO_KEY_CUSTODY above).
+		 *
+		 * Unset or empty: outside a TEE, wallet-api starts and refuses sponsorship until a platform admin
+		 * sets a key in the console, or this variable is set and wallet-api restarts. In a TEE it refuses to
+		 * start.
+		 *
+		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). This
+		 * variable names the signer while none is stored; once a platform admin switches it, the stored
 		 * signer decides, and a changed variable only logs a warning. A stored local signer still takes its
-		 * key from here. In a TEE (GIANO_KEY_CUSTODY=tee), each replica always signs with the signer these
-		 * variables name (openspec sponsorship-signer-self-hosted, design D1).
+		 * key from here. In a TEE (GIANO_KEY_CUSTODY=tee), each replica always signs with the signer this
+		 * variable names (openspec sponsorship-signer-self-hosted, design D1).
 		 */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
@@ -845,68 +851,48 @@ const envSchema = z
 						"SPONSORSHIP_ENABLED=true but no configured chain resolves a sponsorship paymaster (sponsorshipPaymaster in GIANO_CHAINS, or the contracts registry)",
 				});
 			}
-			// With `hsm` outside a TEE, the key can be set later in the console: wallet-api starts with
-			// sponsorship unavailable (openspec sponsorship-signer-self-hosted, design D3). In a TEE only the
-			// environment can give the key.
-			const keyRefOptional =
-				env.SPONSORSHIP_SIGNER_KIND === "hsm" &&
-				env.GIANO_KEY_CUSTODY !== "tee";
-			if (!env.SPONSORSHIP_SIGNER_KEY_REF && !keyRefOptional) {
+			const signerKey = parseSignerKeyRef(env.SPONSORSHIP_SIGNER_KEY_REF);
+			// Outside a TEE, the key can be set later in the console: wallet-api starts with sponsorship
+			// unavailable (openspec sponsorship-signer-self-hosted, design D3). In a TEE only the environment
+			// can give the key.
+			if (!signerKey && env.GIANO_KEY_CUSTODY === "tee") {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
 					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
 					message:
-						env.GIANO_KEY_CUSTODY === "tee"
-							? "required when SPONSORSHIP_ENABLED=true and GIANO_KEY_CUSTODY=tee: in a TEE, only the environment can give the key"
-							: "required when SPONSORSHIP_ENABLED=true",
+						"required when SPONSORSHIP_ENABLED=true and GIANO_KEY_CUSTODY=tee: in a TEE, only the environment can give the key",
 				});
 			}
-			// The key that authorises spending customer funds must not sit in this process where the
-			// funds are real, and refusing to boot is the only enforcement that cannot be forgotten.
-			//
-			// Gated on the deployment's class rather than on NODE_ENV: development and testnet may hold
-			// the key locally (on testnet the balances are worthless, and it is what lets the demo stack
-			// provision itself without a credential), and both of those can run as a production build.
-			//
-			// GIANO_KEY_CUSTODY=tee is the one exception, for a self-hosted install only (checked above,
-			// whether or not sponsorship is on).
-			if (
-				env.SPONSORSHIP_SIGNER_KIND === "local" &&
-				env.GIANO_DEPLOYMENT_CLASS === "production" &&
-				env.GIANO_KEY_CUSTODY !== "tee"
-			) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["SPONSORSHIP_SIGNER_KIND"],
-					message:
-						'must be "hsm" when GIANO_DEPLOYMENT_CLASS=production — a local key authorising spend against ' +
-						"customer funds has the worst blast radius of the available options " +
-						"(a self-hosted install in a TEE may set GIANO_KEY_CUSTODY=tee)",
-				});
-			}
-			if (
-				env.SPONSORSHIP_SIGNER_KIND === "local" &&
-				!/^0x[0-9a-fA-F]{64}$/.test(env.SPONSORSHIP_SIGNER_KEY_REF ?? "")
-			) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
-					message:
-						"must be a 32-byte hex private key when SPONSORSHIP_SIGNER_KIND=local",
-				});
-			}
-			if (
-				env.SPONSORSHIP_SIGNER_KIND === "hsm" &&
-				env.SPONSORSHIP_SIGNER_KEY_REF &&
-				!parseKmsKeyArn(env.SPONSORSHIP_SIGNER_KEY_REF)
-			) {
+			if (signerKey === "invalid") {
 				// Not echoed: a mistaken value could be a private key.
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
 					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
 					message:
-						`must be a KMS key ARN (${KMS_KEY_ARN_FORMAT}) when SPONSORSHIP_SIGNER_KIND=hsm. ` +
+						`must be ${SIGNER_KEY_REF_FORMATS}. ` +
 						"An alias ARN is refused: a rotation changes the key ARN and never moves an alias",
+				});
+			} else if (
+				// The key that authorises spending customer funds must not sit in this process where the
+				// funds are real, and refusing to boot is the only enforcement that cannot be forgotten.
+				//
+				// Gated on the deployment's class rather than on NODE_ENV: development and testnet may hold
+				// the key locally (on testnet the balances are worthless, and it is what lets the demo stack
+				// provision itself without a credential), and both of those can run as a production build.
+				//
+				// GIANO_KEY_CUSTODY=tee is the one exception, for a self-hosted install only (checked above,
+				// whether or not sponsorship is on).
+				signerKey?.kind === "local" &&
+				env.GIANO_DEPLOYMENT_CLASS === "production" &&
+				env.GIANO_KEY_CUSTODY !== "tee"
+			) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
+					message:
+						`must be a KMS key ARN (${KMS_KEY_ARN_FORMAT}) when GIANO_DEPLOYMENT_CLASS=production — a local key ` +
+						"authorising spend against customer funds has the worst blast radius of the available options " +
+						"(a self-hosted install in a TEE may set GIANO_KEY_CUSTODY=tee)",
 				});
 			}
 			if (

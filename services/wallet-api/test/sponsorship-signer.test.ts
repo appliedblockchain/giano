@@ -9,6 +9,10 @@ import {
 	PAYMASTER_DATA_VERSION,
 	tenantIdToBytes16,
 } from "../src/services/paymaster-contract.js";
+import {
+	ignoredSignerKindWarning,
+	parseSignerKeyRef,
+} from "../src/services/signer-key-ref.js";
 import { packUints } from "../src/services/sponsorship-service.js";
 import {
 	AUTHORISATION_TYPES,
@@ -205,7 +209,6 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
 			SPONSORSHIP_ENABLED: "true",
 			SPONSORSHIP_PAYMASTER_ADDRESS: PAYMASTER,
-			SPONSORSHIP_SIGNER_KIND: "local",
 			SPONSORSHIP_SIGNER_KEY_REF: KEY,
 			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
 			...extra,
@@ -214,7 +217,9 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 	it("refuses an in-process key in a production deployment with sponsorship on", () => {
 		expect(() =>
 			loadConfig(env({ GIANO_DEPLOYMENT_CLASS: "production" })),
-		).toThrow(/must be "hsm" when GIANO_DEPLOYMENT_CLASS=production/);
+		).toThrow(
+			/SPONSORSHIP_SIGNER_KEY_REF: must be a KMS key ARN .* when GIANO_DEPLOYMENT_CLASS=production/,
+		);
 	});
 
 	it("accepts an in-process key in a self-hosted production install that runs in a TEE", () => {
@@ -230,7 +235,7 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
 			}),
 		);
-		expect(config.SPONSORSHIP_SIGNER_KIND).toBe("local");
+		expect(config.SPONSORSHIP_SIGNER_KEY_REF).toBe(KEY);
 		expect(config.GIANO_KEY_CUSTODY).toBe("tee");
 	});
 
@@ -267,7 +272,9 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			loadConfig(
 				env({ GIANO_DEPLOYMENT_CLASS: "production", GIANO_KEY_CUSTODY: "" }),
 			),
-		).toThrow(/must be "hsm" when GIANO_DEPLOYMENT_CLASS=production/);
+		).toThrow(
+			/SPONSORSHIP_SIGNER_KEY_REF: must be a KMS key ARN .* when GIANO_DEPLOYMENT_CLASS=production/,
+		);
 	});
 
 	it("refuses an unknown GIANO_KEY_CUSTODY", () => {
@@ -281,62 +288,118 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 	it("accepts an in-process key on a testnet deployment", () => {
 		expect(
 			loadConfig(env({ GIANO_DEPLOYMENT_CLASS: "testnet" }))
-				.SPONSORSHIP_SIGNER_KIND,
-		).toBe("local");
+				.SPONSORSHIP_SIGNER_KEY_REF,
+		).toBe(KEY);
 	});
 
-	describe("an hsm key is a KMS key ARN (OpenSpec hsm-signing-keys, design D3)", () => {
+	describe("the key's format gives the kind (OpenSpec sponsorship-signer-self-hosted, design D2)", () => {
 		const KEY_ARN =
 			"arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+		const INVALID = {
+			"an alias ARN":
+				"arn:aws:kms:eu-west-2:111122223333:alias/giano-sponsorship-signer",
+			"a hex key that is one character too short": KEY.slice(0, -1),
+			"a hex key with no 0x": KEY.slice(2),
+			"a plain string": "giano-sponsorship-signer",
+			"a space": " ",
+		};
+
+		it("reads a KMS key ARN as hsm, a hex key as local, and an empty or unset value as no signer", () => {
+			expect(parseSignerKeyRef(KEY_ARN)).toEqual({
+				kind: "hsm",
+				keyRef: KEY_ARN,
+			});
+			expect(parseSignerKeyRef(KEY)).toEqual({
+				kind: "local",
+				privateKey: KEY,
+			});
+			expect(parseSignerKeyRef("")).toBeUndefined();
+			expect(parseSignerKeyRef(undefined)).toBeUndefined();
+		});
 
 		it("accepts a KMS key ARN, also in a production deployment", () => {
-			for (const GIANO_DEPLOYMENT_CLASS of ["testnet", "production"]) {
-				const config = loadConfig(
-					env({
-						GIANO_DEPLOYMENT_CLASS,
-						SPONSORSHIP_SIGNER_KIND: "hsm",
-						SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
-					}),
-				);
-				expect(config.SPONSORSHIP_SIGNER_KIND).toBe("hsm");
-				expect(config.SPONSORSHIP_SIGNER_KEY_REF).toBe(KEY_ARN);
-			}
-		});
-
-		it("refuses an alias ARN, a hex key and a plain string, naming the variable and the format", () => {
-			for (const value of [
-				"arn:aws:kms:eu-west-2:111122223333:alias/giano-sponsorship-signer",
-				KEY,
-				"giano-sponsorship-signer",
-			]) {
-				const load = () =>
-					loadConfig(
-						env({
-							GIANO_DEPLOYMENT_CLASS: "testnet",
-							SPONSORSHIP_SIGNER_KIND: "hsm",
-							SPONSORSHIP_SIGNER_KEY_REF: value,
-						}),
-					);
-				expect(load).toThrow(/SPONSORSHIP_SIGNER_KEY_REF/);
-				expect(load).toThrow(
-					/must be a KMS key ARN \(arn:<partition>:kms:<region>:<account>:key\/<key id>\)/,
-				);
-			}
-		});
-
-		it("requires the key reference only in a TEE (OpenSpec sponsorship-signer-self-hosted, design D3)", () => {
-			// Outside a TEE a platform admin can set the key later, so wallet-api starts without one.
-			for (const GIANO_ENVIRONMENT of ["test", "reference", "local-dev"])
+			for (const GIANO_DEPLOYMENT_CLASS of ["testnet", "production"])
 				expect(
 					loadConfig(
 						env({
-							GIANO_ENVIRONMENT,
-							GIANO_DEPLOYMENT_CLASS: "testnet",
-							SPONSORSHIP_SIGNER_KIND: "hsm",
-							SPONSORSHIP_SIGNER_KEY_REF: "",
+							GIANO_DEPLOYMENT_CLASS,
+							SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 						}),
-					).SPONSORSHIP_SIGNER_KIND,
-				).toBe("hsm");
+					).SPONSORSHIP_SIGNER_KEY_REF,
+				).toBe(KEY_ARN);
+		});
+
+		it("accepts a KMS key ARN in a TEE install, whatever SPONSORSHIP_SIGNER_KIND says", () => {
+			for (const extra of [{}, { SPONSORSHIP_SIGNER_KIND: "local" }] as Record<
+				string,
+				string
+			>[])
+				expect(() =>
+					loadConfig(
+						env({
+							GIANO_ENVIRONMENT: "reference",
+							GIANO_DEPLOYMENT_CLASS: "testnet",
+							GIANO_KEY_CUSTODY: "tee",
+							SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
+							...extra,
+						}),
+					),
+				).not.toThrow();
+		});
+
+		it.each(Object.entries(INVALID))(
+			"refuses %s, naming the variable and both formats, and never the value",
+			(_name, value) => {
+				expect(parseSignerKeyRef(value)).toBe("invalid");
+				for (const GIANO_DEPLOYMENT_CLASS of ["testnet", "production"]) {
+					let message = "";
+					try {
+						loadConfig(
+							env({
+								GIANO_DEPLOYMENT_CLASS,
+								SPONSORSHIP_SIGNER_KEY_REF: value,
+							}),
+						);
+					} catch (error) {
+						message = (error as Error).message;
+					}
+					expect(message).toContain(
+						"SPONSORSHIP_SIGNER_KEY_REF: must be a KMS key ARN (arn:<partition>:kms:<region>:<account>:key/<key id>) or a 32-byte hex private key",
+					);
+					if (value.trim()) expect(message).not.toContain(value);
+				}
+			},
+		);
+
+		it("never shows a local key that production refuses", () => {
+			let message = "";
+			try {
+				loadConfig(env({ GIANO_DEPLOYMENT_CLASS: "production" }));
+			} catch (error) {
+				message = (error as Error).message;
+			}
+			expect(message).toContain("SPONSORSHIP_SIGNER_KEY_REF");
+			expect(message).not.toContain(KEY.slice(2));
+		});
+
+		it("requires a key only in a TEE (design D3)", () => {
+			// Outside a TEE a platform admin can set the key later, so wallet-api starts without one.
+			for (const GIANO_DEPLOYMENT_CLASS of ["testnet", "production"])
+				for (const GIANO_ENVIRONMENT of ["test", "reference"])
+					expect(() =>
+						loadConfig(
+							env({
+								GIANO_ENVIRONMENT,
+								GIANO_DEPLOYMENT_CLASS,
+								SPONSORSHIP_SIGNER_KEY_REF: "",
+								// production in `reference` requires a stated relay policy (G6)
+								USEROP_ALLOWED_TARGETS: "any",
+								USEROP_ALLOWED_PAYMASTERS: "any",
+								USEROP_MAX_FEE_PER_GAS: "100000000000",
+								USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+							}),
+						),
+					).not.toThrow();
 			// In a TEE the environment chooses the signer, so nothing else could ever set the key.
 			expect(() =>
 				loadConfig(
@@ -344,13 +407,29 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 						GIANO_ENVIRONMENT: "reference",
 						GIANO_DEPLOYMENT_CLASS: "testnet",
 						GIANO_KEY_CUSTODY: "tee",
-						SPONSORSHIP_SIGNER_KIND: "hsm",
 						SPONSORSHIP_SIGNER_KEY_REF: "",
 					}),
 				),
 			).toThrow(
 				/SPONSORSHIP_SIGNER_KEY_REF.*required when SPONSORSHIP_ENABLED=true and GIANO_KEY_CUSTODY=tee/s,
 			);
+		});
+
+		it("ignores SPONSORSHIP_SIGNER_KIND, and warns only when it has a value", () => {
+			for (const SPONSORSHIP_SIGNER_KIND of ["hsm", "local", "other"]) {
+				const set = env({
+					GIANO_DEPLOYMENT_CLASS: "testnet",
+					SPONSORSHIP_SIGNER_KIND,
+				});
+				expect(loadConfig(set)).not.toHaveProperty("SPONSORSHIP_SIGNER_KIND");
+				expect(ignoredSignerKindWarning(set)).toMatch(
+					/SPONSORSHIP_SIGNER_KIND is ignored and can be removed/,
+				);
+			}
+			expect(
+				ignoredSignerKindWarning(env({ SPONSORSHIP_SIGNER_KIND: "" })),
+			).toBeUndefined();
+			expect(ignoredSignerKindWarning(env({}))).toBeUndefined();
 		});
 	});
 });

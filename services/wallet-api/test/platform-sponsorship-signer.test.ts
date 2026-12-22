@@ -114,7 +114,6 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 		ctx = await startSponsorshipStack(
 			{
 				...PLATFORM_ENV,
-				SPONSORSHIP_SIGNER_KIND: "hsm",
 				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 			},
 			{ hsmSignerAdapterFor, chainIds: [31337, 31338] },
@@ -542,7 +541,6 @@ describe("a switch across two replicas over one database", () => {
 		ctx = await startSponsorshipStack(
 			{
 				...PLATFORM_ENV,
-				SPONSORSHIP_SIGNER_KIND: "hsm",
 				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 			},
@@ -650,7 +648,27 @@ describe("a switch across two replicas over one database", () => {
 	});
 });
 
-describe("an hsm deployment with no key yet", () => {
+describe.each([
+	[
+		"a production deployment",
+		{
+			GIANO_DEPLOYMENT_CLASS: "production",
+			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
+			// production sponsors only with a stated relay policy (G6)
+			USEROP_ALLOWED_TARGETS: "any",
+			USEROP_ALLOWED_PAYMASTERS: "any",
+			USEROP_MAX_FEE_PER_GAS: "100000000000",
+			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+		},
+	],
+	[
+		"a self-hosted install with a console",
+		{
+			GIANO_ENVIRONMENT: "reference",
+			GIANO_CONSOLE_DOMAIN: "console.example.com",
+		},
+	],
+])("%s with no key yet", (_name, extraEnv) => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
 	const helpers = stackHelpers(() => ctx);
@@ -659,7 +677,7 @@ describe("an hsm deployment with no key yet", () => {
 		ctx = await startSponsorshipStack(
 			{
 				...PLATFORM_ENV,
-				SPONSORSHIP_SIGNER_KIND: "hsm",
+				...extraEnv,
 				SPONSORSHIP_SIGNER_KEY_REF: "",
 				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 			},

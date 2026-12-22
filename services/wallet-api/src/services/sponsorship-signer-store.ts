@@ -1,9 +1,10 @@
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
-import { type Address, getAddress, type Hex } from "viem";
+import { type Address, getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { SPONSORSHIP_VALIDITY_SECONDS_MAX } from "../config.js";
 import type { Db } from "../db/index.js";
 import { sponsorshipSigner, sponsorshipSignerHistory } from "../db/schema.js";
+import type { EnvironmentSigner } from "./signer-key-ref.js";
 import {
 	createHsmSponsorshipSigner,
 	createLocalSponsorshipSigner,
@@ -19,9 +20,8 @@ import {
  * One row holds the kind (`local` or `hsm`), the KMS key ARN for `hsm`, and the address. Only a
  * platform admin's switch writes it (routes/platform-sponsorship-signer.ts); nothing is written at boot.
  * Each sponsorship request takes the row when one exists, otherwise the signer that
- * `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF` name, otherwise none. Every replica uses a
- * switch from its next request. In a TEE (`GIANO_KEY_CUSTODY=tee`), each replica signs with the signer
- * its environment names, and the row is never used or written (openspec sponsorship-signer-self-hosted,
+ * `SPONSORSHIP_SIGNER_KEY_REF` names, otherwise none. Every replica uses a switch from its next request.
+ * In a TEE (`GIANO_KEY_CUSTODY=tee`), each replica signs with the signer its environment names, and the row is never used or written (openspec sponsorship-signer-self-hosted,
  * design D1).
  *
  * No private key is stored: a `local` row signs with the private key from this process's environment,
@@ -41,11 +41,6 @@ export type StoredSigner = typeof sponsorshipSigner.$inferSelect;
 
 /** Why no signer is active: the environment names none, or KMS does not give its key's address. */
 export type SignerMissing = "not-configured" | "environment-key-unavailable";
-
-/** What the environment names: `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF`. */
-export type EnvironmentSigner =
-	| { kind: "local"; privateKey: Hex }
-	| { kind: "hsm"; keyRef?: string };
 
 /**
  * Added to a switch time, with the validity limit, before the previous signer can be removed. It covers
@@ -94,8 +89,8 @@ const messageOf = (error: unknown) =>
 
 export type SponsorshipSignerStoreOptions = {
 	db: Db;
-	/** The signer the environment names. */
-	environment: EnvironmentSigner;
+	/** The signer the environment names; undefined when it names none. */
+	environment: EnvironmentSigner | undefined;
 	/** The environment chooses the signer, and the row is not used: true in a TEE only. */
 	environmentChooses: boolean;
 	/** Builds the adapter for a KMS key ARN. Called once for each key ARN; the adapter is kept. */
@@ -112,7 +107,7 @@ export function createSponsorshipSignerStore({
 }: SponsorshipSignerStoreOptions) {
 	// The local key, when the environment has one. Its address is the only part ever logged or stored.
 	const local =
-		environment.kind === "local"
+		environment?.kind === "local"
 			? {
 					signer: createLocalSponsorshipSigner(
 						environment.privateKey,
@@ -164,7 +159,7 @@ export function createSponsorshipSignerStore({
 				keyRef: null,
 				address: local.address.toLowerCase(),
 			};
-		if (environment.kind === "hsm" && environment.keyRef) {
+		if (environment?.kind === "hsm") {
 			const address = await hsmFor(environment.keyRef).adapter.getAddress();
 			return {
 				kind: "hsm",
@@ -186,7 +181,7 @@ export function createSponsorshipSignerStore({
 				setKey: `address:${local.address.toLowerCase()}`,
 				rank: 0,
 			};
-		if (environment.kind === "hsm" && environment.keyRef) {
+		if (environment?.kind === "hsm") {
 			const { adapter, signer } = hsmFor(environment.keyRef);
 			try {
 				const address = await adapter.getAddress();
@@ -289,6 +284,7 @@ export function createSponsorshipSignerStore({
 	 * and which has no effect.
 	 */
 	function warnIfEnvironmentDiffers(row: StoredSigner) {
+		if (!environment) return;
 		const named =
 			environment.kind === "local"
 				? { kind: "local", address: local?.address.toLowerCase() }
@@ -296,8 +292,7 @@ export function createSponsorshipSignerStore({
 		const differs =
 			environment.kind === "local"
 				? row.kind !== "local" || row.address !== named.address
-				: environment.keyRef !== undefined &&
-					(row.kind !== "hsm" || row.keyRef !== environment.keyRef);
+				: row.kind !== "hsm" || row.keyRef !== environment.keyRef;
 		if (!differs) return;
 		log.warn(
 			{
@@ -305,8 +300,8 @@ export function createSponsorshipSignerStore({
 				stored: snapshotOf(row),
 			},
 			environmentChooses
-				? "a sponsorship signer is stored, but in a TEE (GIANO_KEY_CUSTODY=tee) it is not used: the signer from SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF signs. Its address must be a signer on every paymaster"
-				: "SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF name another signer than the stored one, and have no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
+				? "a sponsorship signer is stored, but in a TEE (GIANO_KEY_CUSTODY=tee) it is not used: the signer from SPONSORSHIP_SIGNER_KEY_REF signs. Its address must be a signer on every paymaster"
+				: "SPONSORSHIP_SIGNER_KEY_REF names another signer than the stored one, and has no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
 		);
 	}
 
@@ -323,7 +318,7 @@ export function createSponsorshipSignerStore({
 			return;
 		}
 		if (environmentChooses) return;
-		if (environment.kind === "hsm" && !environment.keyRef)
+		if (!environment)
 			log.warn(
 				{},
 				"no sponsorship signer is stored, and SPONSORSHIP_SIGNER_KEY_REF names none: sponsorship is refused until a platform admin sets a key in the console (Sponsorship signer), or the environment names one and wallet-api restarts",
@@ -335,7 +330,7 @@ export function createSponsorshipSignerStore({
 					keyRef: environment.kind === "hsm" ? environment.keyRef : undefined,
 					address: local?.address.toLowerCase(),
 				},
-				"no sponsorship signer is stored: the signer from SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF signs until a platform admin switches it",
+				"no sponsorship signer is stored: the signer from SPONSORSHIP_SIGNER_KEY_REF signs until a platform admin switches it",
 			);
 	}
 

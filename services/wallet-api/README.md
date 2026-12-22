@@ -166,15 +166,15 @@ database (`sponsorship_signer`, migration 0019; openspec change `hsm-signing-key
 signs with the key in this process's environment, and only when that key has the stored address.
 
 - **The stored signer first, then the environment's.** For each request, wallet-api signs with the stored
-  signer when there is one, otherwise with the signer `SPONSORSHIP_SIGNER_KIND` and
-  `SPONSORSHIP_SIGNER_KEY_REF` name, as before, and otherwise refuses sponsorship (`hsm` with no key ARN).
-  wallet-api never writes the signer at boot: only a switch writes it, so an upgraded deployment keeps its
-  key with no step.
-- **Once stored, the stored signer decides.** `SPONSORSHIP_SIGNER_KIND` and `SPONSORSHIP_SIGNER_KEY_REF`
-  no longer change which key signs. When they name another key, wallet-api logs a warning at boot with
-  both. A platform admin switches the signer in the console (*Sponsorship signer*), through the routes
-  below; every replica uses the new signer from its next request, with no restart. The first switch's
-  history entry records the environment's signer as the signer before it.
+  signer when there is one, otherwise with the signer `SPONSORSHIP_SIGNER_KEY_REF` names, and otherwise
+  refuses sponsorship. The format of that variable gives the kind: a KMS key ARN is `hsm`, and a 32-byte
+  hex private key is `local`. wallet-api never writes the signer at boot: only a switch writes it, so an
+  upgraded deployment keeps its key with no step.
+- **Once stored, the stored signer decides.** `SPONSORSHIP_SIGNER_KEY_REF` no longer changes which key
+  signs. When it names another key, wallet-api logs a warning at boot with both. A platform admin
+  switches the signer in the console (*Sponsorship signer*), through the routes below; every replica uses
+  the new signer from its next request, with no restart. The first switch's history entry records the
+  environment's signer as the signer before it.
   A stored `local` signer still needs the same local key in `SPONSORSHIP_SIGNER_KEY_REF`: if that key
   changes, wallet-api refuses sponsorship until a platform admin switches.
 - **Self-hosted installs follow the same rule.** With its own admin app (`GIANO_CONSOLE_DOMAIN`), a
@@ -265,7 +265,7 @@ example). Highlights:
 | `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | single-chain shorthand only, **overrides**: `any`, or comma-separated addresses. Unset, the stored policy applies |
 | `USEROP_RATE_LIMIT_PER_MINUTE` | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS` / `SESSION_TTL_SECONDS` / `CEREMONY_RATE_LIMIT_PER_MINUTE` | tuning |
-| `SPONSORSHIP_SIGNER_KIND` / `SPONSORSHIP_SIGNER_KEY_REF` | the sponsorship signer while none is stored: `local` with a 32-byte hex private key, or `hsm` with a KMS key ARN (never an alias ARN; optional outside a TEE). Once a platform admin stores a signer, they choose the key only in a TEE ([Sponsorship signer](#sponsorship-signer)) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | the sponsorship signer while none is stored: a KMS key ARN (never an alias ARN), or a 32-byte hex private key (refused in the `production` class, except in a TEE). Optional outside a TEE: with no signer at all, wallet-api starts, refuses sponsorship and answers `503` on `/readyz`. Once a platform admin stores a signer, this variable chooses the key only in a TEE ([Sponsorship signer](#sponsorship-signer)) |
 | `METRICS_BEARER_TOKEN` | bearer token for `GET /metrics`, at least 16 characters; required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production` |
 | `SESSION_IDLE_TIMEOUT_SECONDS` / `SESSION_MAX_PER_USER` | wallet session idle timeout (3600; at least 300, at most `SESSION_TTL_SECONDS`), live sessions per user before the ones used longest ago are revoked (10) |
 | `TRUST_PROXY` | the proxies allowed to set `X-Forwarded-For`: comma-separated IPs, CIDRs and `loopback` / `linklocal` / `uniquelocal`. Unset trusts none, so behind a proxy `request.ip` is the proxy and the per-IP ceremony rate limit covers the whole tenant. AWS sets the VPC CIDR. Never `true` |

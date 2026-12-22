@@ -9,7 +9,6 @@ import {
 	validatorCompiler,
 	type ZodTypeProvider,
 } from "fastify-type-provider-zod";
-import type { Hex } from "viem";
 import type { AppConfig } from "./config.js";
 import type { Db } from "./db/index.js";
 import { logSerializers } from "./log-serializers.js";
@@ -51,6 +50,10 @@ import type { PaymasterReader } from "./services/paymaster-contract.js";
 import { createPlatformAdminService } from "./services/platform-admins.js";
 import { createPlatformSessionService } from "./services/platform-sessions.js";
 import { createSessionService } from "./services/sessions.js";
+import {
+	parseSignerKeyRef,
+	SIGNER_KEY_REF_FORMATS,
+} from "./services/signer-key-ref.js";
 import { createLedgerService } from "./services/sponsorship-ledger.js";
 import type { HsmSignerAdapter } from "./services/sponsorship-signer.js";
 import {
@@ -220,20 +223,18 @@ export async function buildApp({
 	// can move the key outside the TEE (openspec sponsorship-signer-self-hosted, design D1). Each
 	// sponsorship request reads it once. Only a platform admin's switch writes the row; nothing is
 	// written at boot.
+	const environmentSigner = config.SPONSORSHIP_ENABLED
+		? parseSignerKeyRef(config.SPONSORSHIP_SIGNER_KEY_REF)
+		: undefined;
+	// loadConfig refuses it; this is for a config that was built another way.
+	if (environmentSigner === "invalid")
+		throw new Error(
+			`SPONSORSHIP_SIGNER_KEY_REF must be ${SIGNER_KEY_REF_FORMATS}`,
+		);
 	const sponsorshipSigner = config.SPONSORSHIP_ENABLED
 		? createSponsorshipSignerStore({
 				db,
-				environment:
-					config.SPONSORSHIP_SIGNER_KIND === "local"
-						? {
-								kind: "local",
-								privateKey: config.SPONSORSHIP_SIGNER_KEY_REF as Hex,
-							}
-						: {
-								kind: "hsm",
-								// An empty value names no key, as an unset one does.
-								keyRef: config.SPONSORSHIP_SIGNER_KEY_REF || undefined,
-							},
+				environment: environmentSigner,
 				environmentChooses: config.GIANO_KEY_CUSTODY === "tee",
 				adapterFor: hsmSignerAdapterFor,
 				log: app.log,

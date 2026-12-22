@@ -36,10 +36,8 @@ const config = loadConfig({
 	BUNDLER_URL: "http://localhost:4337",
 	SPONSORSHIP_ENABLED: "true",
 	SPONSORSHIP_PAYMASTER_ADDRESS: "0x0000000000000000000000000000000000000001",
-	// `local` is refused for a production deployment class, which is the point — so the document is
-	// generated against the production signer shape.
-	SPONSORSHIP_SIGNER_KIND: "hsm",
-	// A key ARN: `hsm` refuses anything else. The adapter below stands in for the key.
+	// A local key is refused for a production deployment class, which is the point — so the document is
+	// generated against the production signer shape, a KMS key ARN. The adapter below stands in for the key.
 	SPONSORSHIP_SIGNER_KEY_REF:
 		"arn:aws:kms:eu-west-1:000000000000:key/00000000-0000-0000-0000-000000000000",
 	// A production deployment class refuses to start with GET /metrics open. The route is hidden
