@@ -60,14 +60,16 @@ its checks, and `app.ts` uses it to build the environment's signer. The formats 
 `0x` with 64 hex digits. They cannot overlap. An invalid value is never shown, because it could be a private key.
 
 No configuration that starts today changes its meaning: the kind and the format must already agree. Two configurations that
-are refused today now start, with the warning below:
+are refused today now start. When the variable is set, they log the warning below:
 
 - A hex key with `SPONSORSHIP_SIGNER_KIND=hsm` starts with the local key. `production` outside a TEE still refuses it.
 - A KMS key ARN with `SPONSORSHIP_SIGNER_KIND=local`, or with the variable unset (the default is `local`), starts with the
   KMS key. This is also true in a TEE install, where the KMS key is outside the TEE.
 
-For one release, a set `SPONSORSHIP_SIGNER_KIND` only logs a warning. Refusing it would stop every install that
-sets it today. A later release removes the warning, and the variable is then ignored like any unknown variable.
+For one release, a set `SPONSORSHIP_SIGNER_KIND` only logs a warning. When it says another kind than the key's format, the
+warning also names both kinds and the key that is the environment's signer, because one of the two may be a mistake. It never
+shows the key. Refusing the variable would stop every install that sets it today. A later release removes the warning, and
+the variable is then ignored like any unknown variable.
 
 Alternative: keep the variable as an optional check of the format. Rejected: the developer wants fewer variables, and the
 format already gives the answer.

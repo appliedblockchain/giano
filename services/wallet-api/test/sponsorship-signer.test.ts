@@ -431,6 +431,43 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 			).toBeUndefined();
 			expect(ignoredSignerKindWarning(env({}))).toBeUndefined();
 		});
+
+		it("names both kinds in the warning when SPONSORSHIP_SIGNER_KIND differs from the key's format", () => {
+			const warning = (
+				SPONSORSHIP_SIGNER_KIND: string,
+				SPONSORSHIP_SIGNER_KEY_REF: string | undefined,
+			) =>
+				ignoredSignerKindWarning({
+					...env({ SPONSORSHIP_SIGNER_KIND }),
+					SPONSORSHIP_SIGNER_KEY_REF,
+				});
+			const kmsKey = warning("local", KEY_ARN);
+			expect(kmsKey).toMatch(/is ignored and can be removed/);
+			expect(kmsKey).toMatch(
+				/It says local, but .* is a KMS key ARN \(hsm\), .* is that KMS key/,
+			);
+			expect(kmsKey).not.toContain(KEY_ARN);
+			const localKey = warning("hsm", KEY);
+			expect(localKey).toMatch(/is ignored and can be removed/);
+			expect(localKey).toMatch(
+				/It says hsm, but .* is a private key \(local\), .* is that local key/,
+			);
+			expect(localKey).not.toContain(KEY.slice(2));
+
+			// The kinds agree, there is no usable key to compare with, or the variable names no kind.
+			const plain = warning("local", KEY);
+			expect(plain).not.toMatch(/It says/);
+			for (const [kind, key] of [
+				["hsm", KEY_ARN],
+				["hsm", ""],
+				["local", undefined],
+				["local", KEY.slice(0, -1)],
+				["other", KEY_ARN],
+				// A private key put in the wrong variable is not shown.
+				[KEY, KEY_ARN],
+			] as [string, string | undefined][])
+				expect(warning(kind, key)).toBe(plain);
+		});
 	});
 });
 

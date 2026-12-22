@@ -31,13 +31,23 @@ export function parseSignerKeyRef(
 
 /**
  * The boot warning for a `SPONSORSHIP_SIGNER_KIND` that is still set, or undefined. Earlier releases read
- * the kind from it; it now has no effect. Remove this one release later (openspec
+ * the kind from it; it now has no effect. When it says another kind than the key's format, the warning
+ * names both, because one of the two may be a mistake. Never shows the key, nor an unknown value of the
+ * variable: either could be a private key. Remove this one release later (openspec
  * sponsorship-signer-self-hosted, design D2).
  */
 export function ignoredSignerKindWarning(
 	env: NodeJS.ProcessEnv,
 ): string | undefined {
-	return env.SPONSORSHIP_SIGNER_KIND
-		? "SPONSORSHIP_SIGNER_KIND is ignored and can be removed: the format of SPONSORSHIP_SIGNER_KEY_REF gives the kind of the sponsorship signer"
-		: undefined;
+	const declared = env.SPONSORSHIP_SIGNER_KIND;
+	if (!declared) return undefined;
+	const ignored =
+		"SPONSORSHIP_SIGNER_KIND is ignored and can be removed: the format of SPONSORSHIP_SIGNER_KEY_REF gives the kind of the sponsorship signer";
+	const key = parseSignerKeyRef(env.SPONSORSHIP_SIGNER_KEY_REF);
+	if (!key || key === "invalid") return ignored;
+	if (declared === "local" && key.kind === "hsm")
+		return `${ignored}. It says local, but SPONSORSHIP_SIGNER_KEY_REF is a KMS key ARN (hsm), so the environment's signer is that KMS key. Check that this is the key you want`;
+	if (declared === "hsm" && key.kind === "local")
+		return `${ignored}. It says hsm, but SPONSORSHIP_SIGNER_KEY_REF is a private key (local), so the environment's signer is that local key. Check that this is the key you want`;
+	return ignored;
 }
