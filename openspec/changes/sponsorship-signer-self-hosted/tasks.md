@@ -60,7 +60,7 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 
 ## 5. PR 2: deployment files, docs and release note
 
-- [ ] 5.1 Remove the variable from `docker-compose.{chain,e2e,infrastructure,infrastructure.aws}.yml`,
+- [x] 5.1 Remove the variable from `docker-compose.{chain,e2e,infrastructure,infrastructure.aws}.yml`,
       `infrastructure.aws.env.example` and `infra/iac/ecs_services.tf`, and update the comments there, in
       `docker-compose.reference.yml`, `values.yaml` and the wallet-api `Dockerfile`. Leave migration 0019 unchanged. Verify:
       `docker compose config` works for each changed compose file, and the Terraform CI check passes.
@@ -76,7 +76,7 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 
 ## 6. PR 2: integration check
 
-- [ ] 6.1 Check PR 2 as a whole. Verify: `pnpm lint` passes, so do the tests and typecheck of wallet-api and
+- [x] 6.1 Check PR 2 as a whole. Verify: `pnpm lint` passes, so do the tests and typecheck of wallet-api and
       paymaster-admin, and the E2E suite passes with the changed compose files, locally or on GitHub with the label
       `ci:full`.
 
