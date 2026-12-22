@@ -284,7 +284,10 @@ export function createSponsorshipSignerStore({
 		? resolveEnvironment
 		: resolveStored;
 
-	/** Logs a warning when the environment names another signer than the stored one, which then has no effect. */
+	/**
+	 * Logs a warning when the environment names another signer than the stored one: which of the two signs,
+	 * and which has no effect.
+	 */
 	function warnIfEnvironmentDiffers(row: StoredSigner) {
 		const named =
 			environment.kind === "local"
@@ -301,23 +304,25 @@ export function createSponsorshipSignerStore({
 				environment: named,
 				stored: snapshotOf(row),
 			},
-			"SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF name another signer than the stored one, and have no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
+			environmentChooses
+				? "a sponsorship signer is stored, but in a TEE (GIANO_KEY_CUSTODY=tee) it is not used: the signer from SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF signs. Its address must be a signer on every paymaster"
+				: "SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF name another signer than the stored one, and have no effect: the stored signer signs. Switch it in the console (Sponsorship signer)",
 		);
 	}
 
 	/**
-	 * Logs at boot what signs, and writes nothing (design D3). Where the environment chooses, nothing to
-	 * log here: the signer-set check logs the signer. Elsewhere: a warning when the environment names
-	 * another signer than the stored one, which then has no effect; with no row, which signer signs.
+	 * Logs at boot what signs, and writes nothing (design D3). A warning when the environment names another
+	 * signer than the stored one: in a TEE the stored one has no effect, elsewhere the environment's. With
+	 * no row, which signer signs; in a TEE nothing then, because the signer-set check logs the signer.
 	 * Reads no key service. A database error propagates.
 	 */
 	async function logAtBoot(): Promise<void> {
-		if (environmentChooses) return;
 		const row = await read();
 		if (row) {
 			warnIfEnvironmentDiffers(row);
 			return;
 		}
+		if (environmentChooses) return;
 		if (environment.kind === "hsm" && !environment.keyRef)
 			log.warn(
 				{},

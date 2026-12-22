@@ -121,6 +121,12 @@ alone is safe to release: it leaves `SPONSORSHIP_SIGNER_KIND` as it is.
 - [After that rollback, the old version ignores the stored signer, but the row stays. If it is "Local key" and the operator
   then changes the local key, the next upgrade refuses all sponsorship] → The runbook says to keep that local key until the
   next upgrade, or to switch in the console right after it.
+- [The same happens with a stored KMS key: after the next upgrade it signs again, also when the operator rotated through the
+  environment meanwhile and removed it from the paymasters] → The runbook says to keep the stored key registered and usable
+  until the next upgrade, and then to switch in the console.
+- [An operator sets `GIANO_KEY_CUSTODY=tee` after a switch: the environment's key signs from the restart, and may no longer be
+  registered on the paymasters] → The runbook says to register it first. wallet-api logs a warning at boot when a stored
+  signer is not used because of the TEE.
 - [A rollback to before PR 2 after `SPONSORSHIP_SIGNER_KIND` was removed: the old image defaults to `local`, and refuses a
   KMS key ARN or an empty value] → The release note says to set the variable again before such a rollback: the kind of the
   key, or `hsm` when the environment has no key. A rollback to before PR 1 also needs a key in `reference`, as above. Giano's

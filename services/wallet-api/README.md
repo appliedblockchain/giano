@@ -182,7 +182,8 @@ signs with the key in this process's environment, and only when that key has the
   changing `SPONSORSHIP_SIGNER_KEY_REF` and rolling wallet-api, as before.
 - **Except in a TEE.** With `GIANO_KEY_CUSTODY=tee`, each replica signs with the signer its environment
   names, the stored signer is never used or written, and a switch through the API is refused with `409`.
-  Otherwise an admin could move the key outside the TEE.
+  Otherwise an admin could move the key outside the TEE. If another signer is stored, wallet-api logs a
+  warning at boot that it is not used.
 - **One key for each request.** A sponsorship request reads the stored signer once (or with none, takes
   the environment's), puts its address in `paymasterData.signer`, and signs with its key. When the key's address differs from the stored one, the
   request is refused with `temporarily-unavailable` and both addresses are logged at error level.

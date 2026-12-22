@@ -372,7 +372,7 @@ describe("the stored sponsorship signer", () => {
 	});
 
 	describe("in a TEE, where the environment chooses", () => {
-		it("signs with its environment's signer, and never uses or writes the stored one", async () => {
+		it("signs with its environment's signer, never uses or writes the stored one, and warns that it is not used", async () => {
 			// A switch is refused there; even a row left in the database is not used.
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica, lines } = store(
@@ -386,6 +386,31 @@ describe("the stored sponsorship signer", () => {
 			);
 			expect(await rows()).toMatchObject([{ keyRef: KEY_ARN, version: 1 }]);
 			expect(await history()).toEqual([]);
+			expect(lines).toEqual([
+				{
+					level: "warn",
+					obj: {
+						environment: { kind: "local", address: address(LOCAL_KEY) },
+						stored: { kind: "hsm", keyRef: KEY_ARN, address: address(KEY) },
+					},
+					msg: expect.stringContaining("in a TEE"),
+				},
+			]);
+			expect(JSON.stringify(lines)).not.toContain(LOCAL_KEY.slice(2));
+		});
+
+		it("logs no warning when the stored signer is the environment's, or none is stored", async () => {
+			const { store: replica, lines } = store(
+				{ kind: "local", privateKey: LOCAL_KEY },
+				{ environmentChooses: true },
+			);
+			await replica.logAtBoot();
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
+			});
+			await replica.logAtBoot();
 			expect(lines).toEqual([]);
 		});
 
