@@ -402,6 +402,48 @@ describe("the stored sponsorship signer", () => {
 			expect(await replica.resolve()).toMatchObject({ ok: true });
 		});
 
+		it("warns at boot when the stored signer is local and the environment names no key, and not for a stored KMS key", async () => {
+			const restoreOrSwitch =
+				/sponsorship is refused.*local key.*restart wallet-api, or switch the signer/;
+			await storeRow({
+				kind: "local",
+				keyRef: null,
+				address: address(LOCAL_KEY),
+			});
+			const { store: replica, lines } = store(undefined);
+			await replica.logAtBoot();
+			expect(lines).toEqual([
+				{
+					level: "warn",
+					obj: {
+						stored: {
+							kind: "local",
+							keyRef: null,
+							address: address(LOCAL_KEY),
+						},
+					},
+					msg: expect.stringMatching(restoreOrSwitch),
+				},
+			]);
+			// The alert of the first refused request gives both ways out too.
+			expect(await replica.resolve()).toEqual({
+				ok: false,
+				reason: "no-local-key",
+			});
+			expect(lines.at(-1)).toMatchObject({
+				level: "error",
+				msg: expect.stringMatching(restoreOrSwitch),
+			});
+
+			// A stored KMS key needs no key in the environment.
+			await db.delete(sponsorshipSigner);
+			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
+			const kmsReplica = store(undefined);
+			await kmsReplica.store.logAtBoot();
+			expect(kmsReplica.lines).toEqual([]);
+			expect(await kmsReplica.store.resolve()).toMatchObject({ ok: true });
+		});
+
 		it("never logs or stores a local private key", async () => {
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			const { store: replica, lines } = store({

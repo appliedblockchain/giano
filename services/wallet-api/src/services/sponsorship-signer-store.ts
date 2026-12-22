@@ -229,7 +229,7 @@ export function createSponsorshipSignerStore({
 				errorOnce(
 					`no-local-key:${row.version}`,
 					{ storedAddress: row.address },
-					"ALERT: the stored sponsorship signer is local, but this wallet-api has no local key: sponsorship is refused. Switch the signer in the console (Sponsorship signer)",
+					"ALERT: the stored sponsorship signer is local, but this wallet-api has no local key: sponsorship is refused. Set the stored signer's local key in SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api, or switch the signer in the console (Sponsorship signer)",
 				);
 				return { ok: false, reason: "no-local-key" };
 			}
@@ -237,7 +237,7 @@ export function createSponsorshipSignerStore({
 				errorOnce(
 					`local-mismatch:${row.version}`,
 					{ storedAddress: row.address, localAddress: local.address },
-					"ALERT: the local key's address differs from the stored sponsorship signer's address: sponsorship is refused. Switch the signer in the console (Sponsorship signer)",
+					"ALERT: the local key's address differs from the stored sponsorship signer's address: sponsorship is refused. Set the stored signer's local key in SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api, or switch the signer in the console (Sponsorship signer)",
 				);
 				return { ok: false, reason: "address-mismatch" };
 			}
@@ -282,10 +282,18 @@ export function createSponsorshipSignerStore({
 	/**
 	 * Logs a warning when the environment names another signer than the stored one: which of the two signs,
 	 * and which has no effect. A stored local signer takes its key from the environment, so outside a TEE
-	 * neither signs then: `resolveStored` refuses until the key is restored or the signer is switched.
+	 * neither signs then: `resolveStored` refuses until the key is restored or the signer is switched. The
+	 * same holds when the environment names no key.
 	 */
 	function warnIfEnvironmentDiffers(row: StoredSigner) {
-		if (!environment) return;
+		if (!environment) {
+			if (row.kind === "local")
+				log.warn(
+					{ stored: snapshotOf(row) },
+					"the stored sponsorship signer is a local key, and SPONSORSHIP_SIGNER_KEY_REF names no key: sponsorship is refused. Set the stored signer's local key there again and restart wallet-api, or switch the signer in the console (Sponsorship signer)",
+				);
+			return;
+		}
 		const named =
 			environment.kind === "local"
 				? { kind: "local", address: local?.address.toLowerCase() }
