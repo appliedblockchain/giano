@@ -171,13 +171,19 @@ address is no longer a signer, every sponsorship fails until the signer admin ad
 ### Roll back to a version that reads `SPONSORSHIP_SIGNER_KIND`
 
 wallet-api 9.6.0 and earlier takes the kind of the environment's signer from
-`SPONSORSHIP_SIGNER_KIND`, with `local` as the default. Later versions ignore it. If you removed the
-variable, set it again before the rollback:
+`SPONSORSHIP_SIGNER_KIND`, with `local` as the default. Later versions ignore it, also when it does not
+match the key. So before every rollback, check the value that the wallet-api container will get, even if
+you never removed the variable:
 
 - **`SPONSORSHIP_SIGNER_KEY_REF` is a KMS key ARN, or it is empty:** set `SPONSORSHIP_SIGNER_KIND=hsm`.
-  Without it, the earlier version does not start.
+  With `local` or without the variable, the earlier version does not start.
 - **It is a private key:** set `SPONSORSHIP_SIGNER_KIND=local`, or leave the variable unset. The earlier
   version does not start with `hsm` and a private key.
+
+Giano's own deployment files no longer pass the variable to the container. If you roll back only the
+image, a value in the `.env` file of `deploy/docker-compose.infrastructure.aws.yml` has no effect. Add
+`SPONSORSHIP_SIGNER_KIND` to wallet-api's `environment` in that file, or in `infra/iac/ecs_services.tf`
+for ECS.
 
 A Self-Hosted Deployment with no key also needs the next section.
 
@@ -185,13 +191,18 @@ A Self-Hosted Deployment with no key also needs the next section.
 
 In a Self-Hosted Deployment, wallet-api 9.6.0 and earlier ignores the stored signer and signs with the
 environment's signer. With no key, it does not start. If no signer is stored and the environment has a
-key, roll back with no extra step. Otherwise, before the rollback:
+key, only the check in the previous section is needed. Otherwise, before the rollback:
 
 - **The environment has a key:** switch back to it in the *Sponsorship signer* tab (see "Switch back"),
   and keep its address registered on every paymaster.
-- **The environment has no key:** set `SPONSORSHIP_SIGNER_KEY_REF` to the stored KMS key's ARN and
-  `SPONSORSHIP_SIGNER_KIND=hsm`. Keep that key's address registered. An image before 9.3.0 cannot sign
-  with a KMS key.
+- **The environment has no key, and the stored signer is a KMS key:** set `SPONSORSHIP_SIGNER_KEY_REF` to
+  that key's ARN and `SPONSORSHIP_SIGNER_KIND=hsm`. Keep that key's address registered. An image before
+  9.3.0 cannot sign with a KMS key.
+- **The environment has no key, and there is no stored KMS key:** the earlier version has no key to sign
+  with, so it does not start. Do one of these:
+  - Set `SPONSORSHIP_SIGNER_KEY_REF` to a key that the earlier image supports, with the matching
+    `SPONSORSHIP_SIGNER_KIND`, and register its address on every paymaster (step 3 of "Rotate").
+  - Set `SPONSORSHIP_ENABLED=false` for the rollback. wallet-api then starts, and sponsors nothing.
 
 The stored signer stays in the database during the rollback. After the next upgrade, wallet-api signs with
 it again, whatever key the environment names then. So until that upgrade:
