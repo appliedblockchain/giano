@@ -9,9 +9,9 @@ agreeing to without losing any warning or any part of what they sign.
 
 ### Requirement: A valid sign-in message may have any visible character in its statement
 A valid sign-in message SHALL follow the EIP-4361 format exactly, with one extension: its statement MAY contain any
-visible character, where the standard allows only some ASCII ones. The statement SHALL have at least one visible
-character, and the ASCII space SHALL be the only blank character in it. A message whose resources grant
-capabilities (`urn:recap:`, ignoring letter case) is not a valid sign-in message here.
+visible character, where the standard allows only some ASCII ones. The statement stays optional. When there is one, it
+SHALL have at least one visible character, and the ASCII space SHALL be the only blank character in it. A message whose
+resources grant capabilities (`urn:recap:`, ignoring letter case) is not a valid sign-in message here.
 
 #### Scenario: A statement with accents that matches
 - **WHEN** an application asks to sign a matching sign-in message with the statement "Accedi per vedere la tua identità"
