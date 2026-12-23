@@ -35,7 +35,7 @@ See proposal.md for the motivation. The facts below come from reading the code.
 
 "Address" alone is not enough for the owner, because Manage also shows the Smart Account's own "Address". This applies
 to `Manage.tsx` with its repair notes, `AddressFlow.tsx`, `RemoveFlow.tsx` and `RepairFlow.tsx`. Titles and buttons in
-the add flow follow: "Review: add this address", "Add address", "Address added". Text that means someone else's wallet
+the add flow follow: "Review: add this external address", "Add address", "External address added". Text that means someone else's wallet
 ("a software or hardware wallet you already hold") is reworded too, for example "an Ethereum address you control in
 another app or hardware device".
 
@@ -122,8 +122,10 @@ notice.
 - **[A malformed sign-in message gets no domain warning]** A hostile site can add text to another site's message so that
   the strict parser refuses it, while a lenient server might still accept it. → The user sees the full message with the
   origin banner, exactly as today. The change does not make this case worse, and does not improve it.
-- **[Portafino's message may not follow the standard]** → It would keep the current screen. A real message is needed
-  before the R2 work is finished.
+- **[Another Portafino message may differ]** A real message from its `/register` page on the dev site follows EIP-4361:
+  it has a statement, `Expiration Time` and `Request ID`, and its domain and chain match. Messages from its other pages
+  and addresses were not checked. → A message in another format keeps the current screen, and one with another domain
+  shows a warning. Neither blocks signing.
 - **[A BYO Wallet shows new wording]** A BYO Wallet that displays `wallet-kit` messages gets "account" where it had
   "wallet". → The changeset says so. Codes and reasons stay, so no logic breaks unless it compares message text.
 
@@ -137,4 +139,4 @@ its delta spec to the text the first one left.
 
 ## Open Questions
 
-- A real Portafino login message shows whether it follows EIP-4361 and has a statement. This does not block PRs 1 and 2.
+None.

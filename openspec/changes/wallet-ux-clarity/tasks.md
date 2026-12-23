@@ -27,7 +27,8 @@
 ## 2. Readable sign-in message (PR 3: R2)
 
 - [ ] 2.1 wallet-kit: add the strict EIP-4361 parser next to `personal-message.ts` (D2). Verify with unit tests: valid
-      messages with and without a statement and optional fields; and refusals for extra text before or after, missing,
+      messages with and without a statement and optional fields; a message with the same fields as Portafino's (statement,
+      long hexadecimal nonce, `Expiration Time`, `Request ID`) and made-up values; and refusals for extra text before or after, missing,
       repeated or reordered fields, a wrong version, a malformed address or timestamp, CRLF line endings and a
       `urn:recap:` resource.
 - [ ] 2.2 wallet-kit: add the comparison with the origin, the connected account and the chain, and export the function and
@@ -45,5 +46,4 @@
 
 ## Workflow follow-up
 
-- Before PR 3 is finished: check a real Portafino login message against the parser.
 - PR 3 archives this change and syncs its specs, after checking them against G66 if that landed first.
