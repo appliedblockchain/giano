@@ -8,9 +8,9 @@ agreeing to without losing any warning or any part of what they sign.
 ## ADDED Requirements
 
 ### Requirement: A matching sign-in message shows its statement
-When a message to sign is a valid EIP-4361 message whose domain, address and chain match the request, the screen SHALL
-show the message's statement as the main text and the full message in a collapsed "Show details" section. When the
-message has no statement, the main text SHALL be "Sign in to `<domain>`".
+When a message to sign is a valid EIP-4361 message whose domain, address and chain match the request, and whose `URI`
+names the application's host, the screen SHALL show the message's statement as the main text and the full message in a
+collapsed "Show details" section. When the message has no statement, the main text SHALL be "Sign in to `<domain>`".
 
 #### Scenario: A statement
 - **WHEN** an application asks to sign a matching sign-in message with the statement "Sign in to Portafino to continue"
@@ -95,6 +95,25 @@ full. So SHALL a message whose resources grant capabilities (`urn:recap:`, ignor
 #### Scenario: A line separator in the statement
 - **WHEN** the statement of a sign-in message contains a Unicode line or paragraph separator
 - **THEN** the full message is shown and the statement is not used as the main text
+
+### Requirement: A URI on another host keeps the full view
+A message whose domain, address and chain match, but whose `URI` has no host or a host other than the application's,
+SHALL be shown in full, as any other message, with no warning about the `URI`. The hosts are compared ignoring letter
+case. The port, the scheme and the path of the `URI` are not compared.
+
+#### Scenario: A URI on the application's host
+- **WHEN** `https://app.example.com` asks to sign a matching sign-in message whose `URI` is
+  `https://app.example.com/register`
+- **THEN** the statement is the main text
+
+#### Scenario: A URI on another host
+- **WHEN** `https://evil.example` asks to sign a message for `evil.example` whose `URI` is
+  `https://app.example.com/login`
+- **THEN** the full message is shown, not collapsed, and no warning is added for the `URI`
+
+#### Scenario: Another domain and a URI on another host
+- **WHEN** `https://evil.example` asks to sign a message whose domain and `URI` name `app.example.com`
+- **THEN** the warning about the domain is shown with the full message
 
 ### Requirement: Warnings are never collapsed
 Every warning on the sign screen SHALL be visible without opening "Show details".

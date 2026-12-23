@@ -3,7 +3,8 @@
 ## Purpose
 
 Defines the words the Stock Wallet uses for the user's Smart Account and for an external address that owns it, so
-that a non-technical user meets one term for each.
+that a non-technical user meets one term for each. Also defines that its texts do not name the app itself, and how it
+shows a service error.
 
 ## ADDED Requirements
 
@@ -41,6 +42,44 @@ button.
 #### Scenario: A tenant's brand contains the word
 - **WHEN** the tenant's brand name is "Acme Wallet"
 - **THEN** the brand name is shown unchanged
+
+### Requirement: The texts do not name the app
+Text that is about the Stock Wallet itself, or about a service behind it, SHALL be worded so that it names neither. It
+SHALL NOT use "wallet", "account", "Giano", "this app" or the tenant's brand name for them. The header SHALL show the
+brand name and no other text. The page title SHALL be "Giano".
+
+#### Scenario: A transaction that cannot be explained
+- **WHEN** an application sends a transaction the Stock Wallet has no description for
+- **THEN** the heading reads "This transaction cannot be explained"
+
+#### Scenario: A transaction to approve
+- **WHEN** the screen says what approving a transaction does
+- **THEN** the text says that it is signed and submitted, and names no service
+
+#### Scenario: The header
+- **WHEN** the Stock Wallet opens for a tenant whose brand name is "Acme"
+- **THEN** the header shows only "Acme"
+
+### Requirement: A service error is shown in the Stock Wallet's own words
+When a service, a network or the passkey prompt fails in the management screen, the Stock Wallet SHALL show its own text:
+a specific one for an error code the user can act on, and one general text for any other. It SHALL NOT show the raw text
+of the error, and SHALL write that text to the console with its code. The error codes SHALL NOT change.
+
+#### Scenario: A code the user can act on
+- **WHEN** a sign-in is refused with the code `credential-removed`
+- **THEN** the screen tells the user to sign in with a different passkey, in text that does not say "wallet"
+
+#### Scenario: Any other failure
+- **WHEN** a user starts to add a passkey and wallet-api answers 500
+- **THEN** the screen shows the general text, with no path, status or service name, and the console has the raw text
+
+#### Scenario: A failure on one network
+- **WHEN** an owner change fails on one network with an error from a service
+- **THEN** that network's row shows the Stock Wallet's own text, not the raw error
+
+#### Scenario: A message a Giano package wrote for the user
+- **WHEN** an addition stops because its code was already used
+- **THEN** the screen shows that explanation, not the general text
 
 ### Requirement: An external owner is an external address
 The Stock Wallet SHALL call an owner that is an Ethereum address, not a passkey, an "external address", and SHALL NOT

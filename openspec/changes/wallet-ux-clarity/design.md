@@ -14,7 +14,8 @@ See proposal.md for the motivation. The facts below come from reading the code.
 **Goals:**
 
 - Put every decision that can be tested without a browser in `wallet-kit`, and keep `wallet-web` to display.
-- Keep the behaviour of a BYO Wallet as it is. Only the wording of the `wallet-kit` messages it displays changes.
+- Keep the behaviour of a BYO Wallet as it is. Only the wording of the `wallet-kit` messages it displays and the default
+  brand name change.
 
 **Non-Goals:**
 
@@ -41,6 +42,19 @@ the add flow follow: "Review: add this external address", "Add address", "Extern
 ("a software or hardware wallet you already hold") is reworded too, for example "an Ethereum address you control in
 another app or hardware device".
 
+The texts do not name the app or the services behind it. Many strings use "wallet" for them, not for the Smart Account,
+and "account" would be wrong there. So each use is classified before it is replaced:
+
+| What "wallet" means | What to write | Example |
+|---|---|---|
+| The user's Smart Account | "account" | "Your wallet is ready" becomes "Your account is ready" |
+| The app or a service | A sentence that needs no name | "This wallet cannot explain this transaction" becomes "This transaction cannot be explained" |
+| Someone else's wallet | A description | As above |
+
+Those sentences do not use "Giano", "this app" or the tenant's brand name. Each tenant shows the wallet under its own
+brand name, so its users may not know Giano. "This app" already means the application that asks. The brand name would
+have to be passed into the `wallet-kit` messages. The header shows only the brand name: "· secure wallet" is removed.
+
 "Account" has no third meaning. `AddFlow.tsx` and `InviteFlow.tsx` say "saving it to your account failed" for the user's
 record in wallet-api. They drop those words: "but saving it failed".
 
@@ -49,12 +63,19 @@ Some texts send the user to the management screen by quoting "Manage wallet" (`P
 These texts describe the action and quote no label, for example "To use it here, manage your account on a device whose
 passkey already works on this network". The demo's button does not change.
 
-The messages that Giano packages write and the Stock Wallet shows follow the same terms. Most come from `wallet-kit`: the
-management controller, the repair notes and the refusal notice. Rewording them in the package was chosen over
+The messages that Giano packages write and the Stock Wallet shows follow the same terms and the same rule. Most come
+from `wallet-kit`: the management controller, the repair notes and the refusal notice. Rewording them in the package was chosen over
 translating them in `wallet-web`, which would need a copy of each message and would miss new ones. The error codes and
 reasons that code reads do not change. A message that reaches both the screen and an application gets the new wording.
 
 The page title in `index.html` becomes "Giano".
+
+The default brand name in `wallet-kit` changes from "Giano Wallet" to "Giano". The Stock Wallet shows it only when the
+tenant's settings cannot be loaded. A tenant's own brand name does not change. The default has two more effects:
+
+- A BYO Wallet that builds its configuration with `resolveWalletConfig` and sets no brand name shows "Giano".
+- A passkey created while the default is in use is named after it, so its name starts with "Giano". Existing passkeys
+  keep their names.
 
 Existing test ids stay, such as `connect-new-wallet` and `manage-create-wallet`. E2E tests that select the owner row by
 the text "Ethereum account", or check "already controls this wallet", change with the copy. The BYO example has its own
@@ -110,6 +131,11 @@ are allowed and stay in the details.
   message must equal the origin's.
 - **Address.** Compared with the connected account, ignoring letter case.
 - **Chain.** Compared with the session's chain.
+- **URI.** Its host is compared with the application's host, both normalised. The port, the scheme and the path are not
+  compared. When the host differs, or the URI has none (`did:key:…`), a message that matches in every other way is not
+  eligible: the current screen shows it in full, with no new warning. EIP-4361 allows a URI on another host, so a warning
+  would be false for some honest messages. When the domain, address or chain differs, the URI changes nothing: those
+  warnings are shown as usual.
 - **Unknown account.** If the connected account is not known when the screen opens, the current screen is used.
 - **Expiry.** Not compared. The server refuses an expired message, and a wrong device clock would cause false warnings.
 
@@ -130,6 +156,38 @@ a visible state. No icon package is added.
 An alternative was plain text that becomes an input after a click. It adds a step, and the field would be harder to
 notice.
 
+### D6. Service errors get the Stock Wallet's own text
+
+Today some screens show the raw text of a failure, for example "/v1/… failed with 500", or a sentence from wallet-api
+that says "wallet". The Stock Wallet shows its own text instead, chosen by the error code:
+
+| Code | Text |
+|---|---|
+| `credential-removed` | This passkey is no longer an owner of this account. Sign in with a different passkey. |
+| `unknown-credential` | This passkey is not registered here. Sign in with a different passkey. |
+| `too-many-pending` | Too many requests are open. Cancel one or wait until one expires, then try again. |
+| `cancelled` (the passkey prompt) | You cancelled the passkey. Try again when ready. |
+| `sponsorship-unavailable`, new | Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. |
+| any other | Something went wrong. Try again in a moment. |
+
+The claim and join screens keep their own texts for the codes they know, and stop adding the raw message to the general
+one. The sponsorship refusal in Manage stops adding it too, as the transaction screen already does: its text is chosen by
+the reason.
+
+The texts are in `wallet-web`. Today only the claim and join errors carry a code. `wallet-kit` adds an optional code next
+to the message in the other places: the error step of the add, address, remove, invite and repair flows, the error of the
+management state, and the detail of each network's progress. The code is present when the message is, or contains, raw
+text from a service, a network or the browser. It is absent when `wallet-kit` wrote the whole message for the user, such
+as "This pending addition was already used", and `wallet-web` then shows the message. The code is the service's own, or
+the kind of failure, as the join flow already derives it. The one new code is `sponsorship-unavailable`, for a check that
+fails before anything is signed: `wallet-kit` writes that message, but adds the raw text at its end. The code changes no
+message, so a BYO Wallet still gets the raw text, and existing codes do not change.
+
+The raw text goes to the console with its code. wallet-api does not change.
+
+Alternative considered: rewording the messages in wallet-api and `wallet-core`. It would add wallet-api to this change,
+and the user would still see technical text.
+
 ## Risks / Trade-offs
 
 - **[The statement is the application's own text and may mislead]** → It is the main text only when the domain matches
@@ -142,7 +200,10 @@ notice.
   and addresses were not checked. → A message in another format keeps the current screen, and one with another domain
   shows a warning. Neither blocks signing.
 - **[A BYO Wallet shows new wording]** A BYO Wallet that displays `wallet-kit` messages gets "account" where it had
-  "wallet". → The changeset says so. Codes and reasons stay, so no logic breaks unless it compares message text.
+  "wallet", and "Giano" as the default brand name. → The changeset says so. Codes and reasons stay, so no logic breaks
+  unless it compares message text.
+- **[A general error text hides the cause]** The user cannot quote the raw text to support. → The console has it, with
+  the code.
 
 ## Migration Plan
 
