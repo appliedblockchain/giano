@@ -49,11 +49,11 @@ When the description is not unknown, the stock wallet's transaction review SHALL
 - **THEN** value fields use that currency's symbol, and "ETH" appears nowhere on the screen
 
 ### Requirement: Raw data is the last resort and is labelled as such
-When the description is unknown, the review SHALL show a prominent warning that the wallet cannot explain what this transaction does, the reason in plain words (no mapping for this contract and function, malformed call, or contract creation), the contract address and selector when known, and the raw value and calldata. The approve action SHALL remain available, because refusing would block legitimate but unmapped applications, but the user SHALL have seen the warning before any approve control is offered.
+When the description is unknown, the review SHALL show a prominent warning that this transaction cannot be explained, the reason in plain words (no mapping for this contract and function, malformed call, or contract creation), the contract address and selector when known, and the raw value and calldata. The approve action SHALL remain available, because refusing would block legitimate but unmapped applications, but the user SHALL have seen the warning before any approve control is offered.
 
 #### Scenario: Unmapped contract call
 - **WHEN** the application requests a call to a contract and selector with no mapping
-- **THEN** the screen shows the "cannot explain this transaction" warning, the selector and contract, and the raw calldata, and no intent sentence
+- **THEN** the screen shows the "This transaction cannot be explained" warning, the selector and contract, and the raw calldata, and no intent sentence
 
 #### Scenario: Nothing readable is fabricated
 - **WHEN** the description is unknown
@@ -125,7 +125,7 @@ The stock wallet SHALL show a batch on one review screen. The screen SHALL show:
 - **THEN** the screen shows their sum in the chain's currency
 
 ### Requirement: One undescribed call warns about the whole batch
-When any call of a batch is unknown, the review SHALL show the "cannot explain" warning above the batch, naming each unknown call by its position, before any approve control. Each unknown call SHALL show its reason and raw data as an unknown single transaction does, and described calls SHALL still show their descriptions.
+When any call of a batch is unknown, the review SHALL show the "cannot be explained" warning above the batch, naming each unknown call by its position, before any approve control. Each unknown call SHALL show its reason and raw data as an unknown single transaction does, and described calls SHALL still show their descriptions.
 
 #### Scenario: Second call unmapped
 - **WHEN** the second call of a three-call batch has no mapping

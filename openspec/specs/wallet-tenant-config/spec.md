@@ -32,7 +32,7 @@ wallet-api SHALL serve a public `GET /v1/tenant-config`. It SHALL resolve the te
 - **THEN** `branding` is `{ "name": <the tenant's RP name> }`
 
 ### Requirement: The stock wallet prefers the tenant's settings
-The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-config`, and SHALL take its `allowedDappOrigins`, `branding` and `rpId` only from wallet-api. The config file SHALL NOT set them. When wallet-api answers 404, the request fails in any other way, takes more than 5 seconds, or answers a body without that shape, the wallet SHALL accept no dApp, SHALL use the page's host name as RP ID and "Giano Wallet" as brand name, and SHALL log a warning. An empty tenant allowlist SHALL be used as it is.
+The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-config`, and SHALL take its `allowedDappOrigins`, `branding` and `rpId` only from wallet-api. The config file SHALL NOT set them. When wallet-api answers 404, the request fails in any other way, takes more than 5 seconds, or answers a body without that shape, the wallet SHALL accept no dApp, SHALL use the page's host name as RP ID and "Giano" as brand name, and SHALL log a warning. An empty tenant allowlist SHALL be used as it is.
 
 #### Scenario: A tenant host
 - **WHEN** the wallet loads on a tenant's host and wallet-api answers
@@ -40,11 +40,11 @@ The stock wallet SHALL load `/config.json`, then `${walletApiUrl}/v1/tenant-conf
 
 #### Scenario: A host that is no tenant
 - **WHEN** wallet-api answers `/v1/tenant-config` with 404
-- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano Wallet" as brand name, and logs a warning
+- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano" as brand name, and logs a warning
 
 #### Scenario: wallet-api does not answer
 - **WHEN** the request to `/v1/tenant-config` fails or times out
-- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano Wallet" as brand name, and logs a warning
+- **THEN** the wallet accepts no dApp, uses the page's host name as RP ID and "Giano" as brand name, and logs a warning
 
 #### Scenario: Another wallet built on the kit
 - **WHEN** a wallet calls `loadWalletConfig`
