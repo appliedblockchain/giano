@@ -67,7 +67,7 @@
       account, and no warning for an expired message. For the `URI`: the same host with a path, another port and another
       letter case match; another host, the application's host only in the user information, and a URI with no host are not
       eligible; and a message with another domain and another `URI` host still gives the domain difference.
-- [ ] 2.3 wallet-web: render the three results in `SignMessage.tsx`, with "Show details" and one warning per mismatch, and
+- [x] 2.3 wallet-web: render the three results in `SignMessage.tsx`, with "Show details" and one warning per mismatch, and
       all warnings outside the details (D4). Verify with E2E: a matching message shows the statement with the details
       collapsed; a message for another domain shows the warning and the full message and can be signed; a message
       whose `URI` names another host shows the full message with no warning; a plain message is unchanged.
