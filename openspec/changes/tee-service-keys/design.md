@@ -63,7 +63,13 @@ Alternative: refuse only KMS keys. Rejected: it adds a second rule, for a check 
 | The install's own deployer key (`SELF_HOSTED=true`), when the install creates it inside the TEE | Yes | The operator. No running service reads it. |
 | Canonical deployer | No | Applied Blockchain holds it, and never gives it to a client. |
 | Bootstrap Key / role admin | No | It holds authority over the contracts and stays with its holder outside. |
+| Timelock proposer and executor keys | No | They are the real signers of the role admin in production. They stay with their holders outside. |
+| Immediate role holders: signer admin, parameter admin, pauser, stake admin, tenant admin, fee collector | No | Each holds authority over the contracts and stays with its holder outside. |
+| Paymaster operator | No | No running service signs with it. During provisioning it is also the Bootstrap Key. |
 | Platform admins' keys | No | Each admin holds a wallet. |
+
+The table covers every key of the `docs/key-ceremony.md` inventory except the anvil dev keys, which are for local chains and
+CI only. An excluded key follows the same rules as outside a TEE: an in-scope production key still needs its ceremony.
 
 A key that the rule covers does not come from an ABIP-8 ceremony, in the `production` class too. The operator creates it
 inside the TEE, so there is no DevOps ceremony, clean VM, secret store or ceremony record for it. The specs state this

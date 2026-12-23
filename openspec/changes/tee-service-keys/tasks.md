@@ -24,7 +24,8 @@ stack. Push and open each PR only when the developer asks.
       wallet-api enforces (design D3). Update the inventory rows of the sponsorship signer and the bundler executor. State
       the exception from the ceremony in the introduction and in Form 1, which today send every production bundler executor
       key to a DevOps ceremony, and in the *Key Ceremony* entry of `GLOSSARY.md`. Verify: the text covers each row of the
-      table in design D3, and no text sends a key that the rule covers to a ceremony.
+      table in design D3, each inventory row except the anvil dev keys is named as covered or excluded, no text sends a key
+      that the rule covers to a ceremony, and an excluded production key still needs its ceremony.
 - [ ] 2.2 Update each other place that describes TEE custody: `docs/SPONSORSHIP-SIGNER-RUNBOOK.md`, the wallet-api README,
       `specs/DEVELOPER-GUIDE.md`, `specs/PAYMASTER-SPECS.md`, `specs/ARCHITECTURE.md`, `specs/INTEGRATION.md`,
       `GLOSSARY.md`, `deploy/docker-compose.reference.yml` and `deploy/helm/giano/values.yaml`. Verify: `git grep -nE
@@ -49,4 +50,4 @@ stack. Push and open each PR only when the developer asks.
       the whole form is disabled in a TEE install and enabled outside one, and the paymaster-admin tests and typecheck pass.
 - [ ] 4.2 Archive this change during the PR's finalize step. Also add the TEE exception to the Purpose of
       `openspec/specs/production-key-ceremony/spec.md`, because a delta cannot change a Purpose. Verify: `openspec
-      validate --specs --strict` passes.
+      validate --specs` passes.

@@ -11,12 +11,17 @@ the install's own deployer key (`SELF_HOSTED=true`) when the install creates it 
 
 ### Requirement: The TEE key rule names its limits
 `docs/key-ceremony.md` SHALL name the keys that the TEE rule excludes: the canonical deployers, the Bootstrap Key and any
-other role admin, and the platform admins' keys. It SHALL say that wallet-api only refuses a KMS key as the sponsorship
-signer, and that the operator is responsible for the rest of the rule.
+other role admin, the timelock proposer and executor keys, the immediate role holders, the paymaster operator, and the
+platform admins' keys. It SHALL say that wallet-api only refuses a KMS key as the sponsorship signer, and that the
+operator is responsible for the rest of the rule.
 
 #### Scenario: Operator checks what wallet-api enforces
 - **WHEN** an operator reads the TEE rule in `docs/key-ceremony.md`
 - **THEN** it says which keys stay outside the TEE, and that wallet-api cannot check where a local key was created
+
+#### Scenario: Operator looks up the paymaster operator key
+- **WHEN** the operator of a `production` TEE install reads where to create the paymaster operator key
+- **THEN** `docs/key-ceremony.md` says that the key stays outside the TEE, and that it still comes from a ceremony
 
 ### Requirement: A TEE key needs no key ceremony
 The operator of a TEE install SHALL create each key that the TEE rule covers inside the TEE, with no ABIP-8 ceremony and
