@@ -196,12 +196,15 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
    - **Bundler executor and operator:** fund the address on each chain, and watch its balance
      (`giano.chain.balance`).
 5. **Rotate** an in-scope key that was generated outside a ceremony, or that the development team has
-   seen. A key that a self-hosted TEE install created inside the TEE needs no ceremony, so this step does
-   not apply to it. Do it
-   with a new ceremony, then move every on-chain role to the new address, then destroy the old key
-   (ABIP-8 "Migration / Adoption"). For the sponsorship signer, switch to another key of the pool with
-   the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md). A key beyond the pool is a Terraform change
-   and a new form 2 record.
+   seen. Do it with a new ceremony, then move every on-chain role to the new address, then destroy the
+   old key (ABIP-8 "Migration / Adoption"). For the sponsorship signer, switch to another key of the
+   pool with the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md). A key beyond the pool is a
+   Terraform change and a new form 2 record.
+
+   A service key of a [self-hosted TEE install](#keys-of-a-self-hosted-tee-install) needs no ceremony,
+   so do not rotate it only because it has none. Replace it when it was created outside the TEE, when it
+   left the TEE unencrypted, or when a person has seen it. The operator creates the new key inside the
+   TEE, with no ceremony, moves to its address, and destroys the old key.
 
 ## What the repository does to keep it this way
 
