@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how the stock wallet shows a Sign-In with Ethereum (EIP-4361) message, so that a user reads what they are
+Defines how the Stock Wallet shows a Sign-In with Ethereum (EIP-4361) message, so that a user reads what they are
 agreeing to without losing any warning or any part of what they sign.
 
 ## ADDED Requirements

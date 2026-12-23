@@ -12,10 +12,13 @@
       `demo/passkey-device-preference`), and assert the new connect and Manage labels. Verify that these suites pass.
 - [ ] 1.4 Documentation: update the places that quote a changed label, including `specs/WALLET-SDK-SPECS.md`. Verify with
       a search for each old label outside changelogs and archived changes.
-- [ ] 1.5 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
+- [ ] 1.5 Glossary: update `GLOSSARY.md` (Smart Account, Owner, Wallet Management, new External Address) and the
+      "Externally-owned account" entry in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (D1). Verify that each entry matches
+      the labels on screen.
+- [ ] 1.6 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
       (D5). Verify in `e2e/tests/demo/passkey-created.spec.ts`: the icon is visible with a prefilled name, and using it
       focuses the field.
-- [ ] 1.6 List in the PR the messages written by `wallet-kit` that `wallet-web` shows and that still say "wallet". Verify
+- [ ] 1.7 List in the PR the messages written by `wallet-kit` that `wallet-web` shows and that still say "wallet". Verify
       that the PR description contains the list.
 
 ## 2. Readable sign-in message (PR 3: R2)
@@ -34,7 +37,8 @@
       is unchanged.
 - [ ] 2.4 Document the sign-in view and its conditions in `specs/DEVELOPER-GUIDE.md`, and the new export in
       `packages/wallet-kit/README.md`. Verify that the documented example message passes the parser's tests.
-- [ ] 2.5 Add a changeset: wallet-kit minor. Verify that the changeset check passes.
+- [ ] 2.5 Glossary: add Sign-In Message to `GLOSSARY.md` (D1). Verify that it matches the `sign-in-message` spec.
+- [ ] 2.6 Add a changeset: wallet-kit minor. Verify that the changeset check passes.
 
 ## 3. New user hint (PR 4: R4)
 
@@ -48,7 +52,8 @@
       each connect, no params without a valid hint, and a function that throws or returns a promise.
 - [ ] 3.4 Document the hint and `connectHint` in `packages/connector/README.md`, `specs/DEVELOPER-GUIDE.md` and
       `specs/INTEGRATION.md`, with when to send it. Verify that the examples typecheck against the connector.
-- [ ] 3.5 Add a changeset: connector and wallet-kit minor. Verify that the changeset check passes.
+- [ ] 3.5 Glossary: add New User Hint to `GLOSSARY.md` (D1). Verify that it matches the `passkey-sign-in` spec.
+- [ ] 3.6 Add a changeset: connector and wallet-kit minor. Verify that the changeset check passes.
 
 ## Workflow follow-up
 

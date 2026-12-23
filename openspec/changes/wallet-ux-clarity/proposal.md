@@ -33,8 +33,8 @@ Not in this change:
 
 ### New Capabilities
 
-- `account-wording`: the words the stock wallet uses for the Giano account and for an external address that owns it.
-- `sign-in-message`: how the stock wallet shows a Sign-In with Ethereum message, and what it warns about.
+- `account-wording`: the words the Stock Wallet uses for the Smart Account and for an external address that owns it.
+- `sign-in-message`: how the Stock Wallet shows a Sign-In with Ethereum message, and what it warns about.
 
 ### Modified Capabilities
 
@@ -51,6 +51,7 @@ Not in this change:
 - `@appliedblockchain/giano-connector`: the optional `connectHint` on `createGianoConnector` and `giano`. Minor,
   additive.
 - E2E tests that find elements by a changed label, and documentation that quotes one.
+- `GLOSSARY.md`: each PR updates the terms it changes or adds.
 - Integration guides: `packages/connector/README.md`, `specs/DEVELOPER-GUIDE.md`, `specs/INTEGRATION.md`.
 - No wallet-api, contract, database or dependency change. The hint is an optional parameter: an older wallet ignores
   it.

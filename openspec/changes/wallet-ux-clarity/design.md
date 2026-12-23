@@ -34,11 +34,11 @@ See proposal.md for the motivation. The facts below come from reading the code.
 
 | Meaning | Term |
 |---|---|
-| The user's Giano account | account |
+| The user's Smart Account | account |
 | An owner that is an Ethereum address | external address |
 | The action that adds one | Add an external Ethereum address |
 
-"Address" alone is not enough for the owner, because Manage also shows the Giano account's own "Address". This applies
+"Address" alone is not enough for the owner, because Manage also shows the Smart Account's own "Address". This applies
 to `Manage.tsx` with its repair notes, `AddressFlow.tsx`, `RemoveFlow.tsx` and `RepairFlow.tsx`. Titles and buttons in
 the add flow follow: "Review: add this address", "Add address", "Address added". Text that means someone else's wallet
 ("a software or hardware wallet you already hold") is reworded too, for example "an Ethereum address you control in
@@ -52,6 +52,18 @@ copy and does not change.
 
 Documentation changes only where it quotes a changed label. That includes the sample code in
 `specs/WALLET-SDK-SPECS.md`.
+
+`GLOSSARY.md` keeps "Smart Account" as the term for documentation, code comments and specs, and keeps "Account" in its
+list of terms to avoid there. The entry gains the exception: user-facing text in the Stock Wallet says "account". Each PR
+updates the glossary for what it ships, so that the glossary never describes something that does not exist yet:
+
+| PR | Glossary change |
+|---|---|
+| 2 | Smart Account: the user-facing word. New entry External Address, linked from Owner. Wallet Management: its user-facing name, "Manage your account" |
+| 3 | New entry Sign-In Message: an EIP-4361 message, and when the Consent Screen shows its statement |
+| 4 | New entry New User Hint: what it changes and what it cannot do |
+
+The glossary in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` has "Externally-owned account". It gets the user-facing term too.
 
 ### D2. A strict EIP-4361 parser in wallet-kit
 

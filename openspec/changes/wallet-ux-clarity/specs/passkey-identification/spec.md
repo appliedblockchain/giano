@@ -20,7 +20,7 @@ The wallet origin SHALL offer a single sign-in that lets the browser list every 
 ## ADDED Requirements
 
 ### Requirement: The new passkey's name field looks editable
-On the step shown after a passkey is created, the stock wallet SHALL show the name in a field with a visible border and
+On the step shown after a passkey is created, the Stock Wallet SHALL show the name in a field with a visible border and
 an edit icon, also when the name is prefilled. Activating the icon SHALL move the focus to the field. The icon SHALL
 have an accessible name.
 
