@@ -7,7 +7,7 @@
  *     bring-up by e2e/devnet/provision-tx-mappings.mjs, through the real admin API): an intent
  *     sentence, no raw calldata — in the stock wallet and in the bring-your-own wallet's own rendering;
  *   - a plain value transfer, described in the chain's currency with no mapping at all;
- *   - a call nothing describes (malformed selector-only calldata): the "cannot explain" warning
+ *   - a call nothing describes (malformed selector-only calldata): the "cannot be explained" warning
  *     and the raw data, and nothing that looks like a description.
  * The generic (selector-only) fallback has no dApp fixture that reaches it — every contract the
  * fixture calls is either mapped or unmapped-and-malformed — so it is covered by the library's and
@@ -84,7 +84,7 @@ test("stock wallet: an unexplainable call shows the warning and the raw data, an
 	const unknown = popup.getByTestId("tx-unknown");
 	await expect(unknown).toBeVisible();
 	await expect(unknown).toHaveAttribute("data-reason", "decode-failed");
-	await expect(unknown).toContainText("cannot explain this transaction");
+	await expect(unknown).toContainText("This transaction cannot be explained");
 	await expect(unknown).toContainText("0xa9059cbb");
 	await expect(popup.getByTestId("tx-raw")).toHaveText("0xa9059cbb");
 	await expect(popup.getByTestId("tx-intent")).toHaveCount(0);

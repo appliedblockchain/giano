@@ -21,6 +21,7 @@ import { RemoveFlow } from "./manage/RemoveFlow";
 import { BlockedNote, presenceLabel, RepairFlow } from "./manage/RepairFlow";
 import { addedFromLabel, RefusalNotice, storageLabel } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
+import { ServiceError } from "./service-error";
 
 /**
  * The wallet-management interface (WM-01…WM-11), rendered over the kit's headless
@@ -108,20 +109,22 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 			<>
 				<PasskeyDeviceGuidance />
 				<div className="card">
-					<h2>Manage your wallet</h2>
+					<h2>Manage your account</h2>
 					{state.notice ? (
 						<p className="note" data-testid="manage-notice">
 							{NOTICES[state.notice]}
 						</p>
 					) : null}
 					<p>
-						Sign in to see and control the passkeys and accounts that can act on
-						your wallet.
+						Sign in to see and control the passkeys and external addresses that
+						can act on your account.
 					</p>
 					{state.error ? (
-						<div className="error" data-testid="manage-error">
-							{state.error}
-						</div>
+						<ServiceError
+							message={state.error}
+							code={state.errorCode}
+							testId="manage-error"
+						/>
 					) : null}
 				</div>
 				<div className="actions" style={{ flexDirection: "column" }}>
@@ -140,7 +143,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 						disabled={state.busy}
 						data-testid="manage-claim-entry"
 					>
-						Add this device to an existing wallet
+						Add this device to an existing account
 					</button>
 					{/* Sign-in uses a passkey the device holds; a new user creates their wallet here. */}
 					<button
@@ -149,7 +152,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 						disabled={state.busy}
 						data-testid="manage-create-wallet"
 					>
-						Create a new wallet
+						Create a new account
 					</button>
 					{onClose ? (
 						<button type="button" onClick={onClose}>
@@ -165,7 +168,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 	return (
 		<>
 			<div className="card">
-				<h2>Wallet</h2>
+				<h2>Account</h2>
 				{state.walletAddress ? (
 					<>
 						{/* The address on a line of its own, so it breaks only where it must. */}
@@ -193,9 +196,11 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					<p>{state.view === "loading" ? "Loading…" : "No data yet."}</p>
 				)}
 				{state.error ? (
-					<div className="error" data-testid="manage-error">
-						{state.error}
-					</div>
+					<ServiceError
+						message={state.error}
+						code={state.errorCode}
+						testId="manage-error"
+					/>
 				) : null}
 			</div>
 
@@ -205,8 +210,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				<div className="card" data-testid="manage-unsaved-unknown">
 					<p>
 						We could not check for passkeys that were added but not saved, so a
-						passkey shown as added outside this app may be one. Try again to
-						check.
+						passkey shown as added elsewhere may be one. Try again to check.
 					</p>
 					<div className="actions">
 						<button type="button" onClick={() => void actions.load()}>
@@ -222,7 +226,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					<h2>The owner set could not be read</h2>
 					<p>
 						None of the served networks could be reached, so what controls this
-						wallet cannot be shown right now. This is a connectivity problem,
+						account cannot be shown right now. This is a connectivity problem,
 						not your credential list.
 					</p>
 					<div className="actions">
@@ -235,7 +239,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 
 			{state.walletAddress && state.view === "set" && (
 				<div className="card">
-					<h2>Who can use this wallet</h2>
+					<h2>Who can use this account</h2>
 					{/* WM-06: the list is the one read from this network. */}
 					{state.chains.length > 1 && state.referenceChainName ? (
 						<p className="owner-meta">Read from {state.referenceChainName}.</p>
@@ -255,9 +259,9 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 					</div>
 					{state.owners.length === 1 ? (
 						<p data-testid="manage-last-owner-note">
-							This is the only credential that can act on the wallet, so it
-							cannot be removed — removing it would lock the wallet forever. Add
-							another passkey or account first.
+							This is the only credential that can act on the account, so it
+							cannot be removed — removing it would lock the account forever.
+							Add another passkey or external address first.
 						</p>
 					) : null}
 					{state.strays.map((stray) => (
@@ -275,13 +279,13 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							<span className="v">
 								{stray.removedAt
 									? "removed — no longer an owner"
-									: "NOT an owner of this wallet"}
+									: "NOT an owner of this account"}
 							</span>
 						</div>
 					))}
 					{!state.deployed ? (
 						<p>
-							The wallet is not deployed on any served network yet — owner
+							The account is not deployed on any served network yet — owner
 							management becomes available with its first transaction.
 						</p>
 					) : null}
@@ -328,7 +332,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 							data-testid="manage-add-address"
 							disabled={!state.deployed}
 						>
-							Add an Ethereum account
+							Add an external Ethereum address
 						</button>
 					</div>
 				</div>
@@ -338,7 +342,7 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 				<h2>Signed-in devices</h2>
 				<p className="note">
 					Lost a device, or signed in somewhere you no longer trust? Sign out
-					everywhere ends the session on every device signed in to this wallet,
+					everywhere ends the session on every device signed in to this account,
 					this one included. Each one needs its passkey to sign in again.
 				</p>
 			</div>
@@ -492,7 +496,7 @@ const NOTICES: Record<ManagementNotice, string> = {
 	"session-ended": "Your session ended. Sign in again.",
 	"signed-out-everywhere": "You're signed out on every device.",
 	"signed-out-everywhere-unconfirmed":
-		"You're signed out on this device, but the wallet service couldn't confirm the others. They may still be signed in. Sign in and try again once you're back online.",
+		"You're signed out on this device, but we couldn't confirm the others. They may still be signed in. Sign in and try again once you're back online.",
 };
 
 /**
@@ -516,10 +520,10 @@ function Divergence({
 		<div className="card" data-testid="manage-divergence">
 			<h2>⚠ Owners differ between networks</h2>
 			<p>
-				Some owners of this wallet are not owners on every network it is
-				deployed on. An owner added while the wallet was not yet deployed on a
+				Some owners of this account are not owners on every network it is
+				deployed on. An owner added while the account was not yet deployed on a
 				network was never added there, and nothing adds it later: on that
-				network it cannot sign in or act for the wallet.
+				network it cannot sign in or act for the account.
 			</p>
 			<div className="owner-list" data-testid="manage-divergence-owners">
 				{missing.map((owner) => (
@@ -540,7 +544,7 @@ function Divergence({
 							{owner.removedAt
 								? " · removed, so it is not added back"
 								: owner.kind === "address"
-									? " · an Ethereum account: add it by hand"
+									? " · an external address: add it by hand"
 									: ""}
 						</div>
 						<div className="owner-foot">
@@ -554,11 +558,11 @@ function Divergence({
 			) : null}
 			{plan && plan.addressOwners.length > 0 ? (
 				<p className="note" data-testid="manage-repair-address-owners">
-					Ethereum accounts are not added back automatically: the wallet keeps
-					no record of them, so it cannot tell one that was never added on a
-					network from one you removed there. If an account listed should own
-					this wallet everywhere, add it again with “Add an Ethereum account”:
-					it is added only on the networks that do not list it.
+					External addresses are not added back automatically: no record of them
+					is kept, so one that was never added on a network looks the same as
+					one you removed there. If an external address listed should own this
+					account everywhere, add it again with “Add an external Ethereum
+					address”: it is added only on the networks that do not list it.
 				</p>
 			) : null}
 			{plan && plan.steps.length > 0 ? (
@@ -649,7 +653,7 @@ function OwnerRowView({
 	const title =
 		row.name ??
 		(row.kind === "address"
-			? "Ethereum account"
+			? "External address"
 			: (device ??
 				(row.credentialId || row.unsaved
 					? "Passkey"
@@ -712,12 +716,12 @@ function OwnerRowView({
 					</span>
 				) : (
 					// WM-04: an owner with no registry row is listed, never silently omitted.
-					"Added outside this app"
+					"Added elsewhere"
 				)}
 			</div>
 			{missingOn.length > 0 ? (
 				<div className="owner-meta" data-testid="manage-owner-missing-on">
-					Not an owner on {missingOn.join(", ")}: it cannot act for the wallet
+					Not an owner on {missingOn.join(", ")}: it cannot act for the account
 					there.
 				</div>
 			) : null}

@@ -410,6 +410,16 @@ test.describe("one wallet, two devices", () => {
 			"no longer an owner",
 			{ timeout: 30_000 },
 		);
+		// The Stock Wallet's own text, not wallet-api's.
+		await expect(b.wallet.getByTestId("manage-error")).toHaveText(
+			"This passkey is no longer an owner of this account. Sign in with a different passkey.",
+		);
+		await expect(
+			b.wallet.getByRole("heading", { name: "Manage your account" }),
+		).toBeVisible();
+		await expect(b.wallet.getByTestId("manage-create-wallet")).toHaveText(
+			"Create a new account",
+		);
 		await expect(b.wallet.getByTestId("settings-address")).toHaveCount(0);
 	});
 
@@ -596,13 +606,13 @@ test.describe("one wallet, two devices", () => {
 		// Device B loads the list with the address in it.
 		await signInDeviceB(b);
 		const addressOnB = b.wallet.locator("[data-testid=manage-owner-row]", {
-			hasText: "Ethereum account",
+			hasText: "External address",
 		});
 		await expect(addressOnB).toHaveCount(1, { timeout: 30_000 });
 
 		// Device A removes it first.
 		const addressOnA = a.popup.locator("[data-testid=manage-owner-row]", {
-			hasText: "Ethereum account",
+			hasText: "External address",
 		});
 		await addressOnA.getByTestId("manage-remove").click();
 		await a.popup.getByTestId("manage-remove-approve").click();
@@ -677,7 +687,9 @@ test.describe("one wallet, two devices", () => {
 		const connect = await openWalletPopup(dapp, "#connect");
 		const auth = await addVirtualAuthenticator(connect);
 		await seedCredentials(auth.cdp, auth.authenticatorId, joined);
-		await expect(connect.getByTestId("connect-new-wallet")).toBeVisible();
+		await expect(connect.getByTestId("connect-new-wallet")).toContainText(
+			"Create a new account",
+		);
 		await approveConnect(connect, tenant);
 		const out = dapp.getByTestId("out");
 		await expect(out).toContainText(/accounts: \[|connect:error/, {

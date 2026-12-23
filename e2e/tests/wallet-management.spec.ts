@@ -48,6 +48,14 @@ test("the application opens the interface with no parameters and gets no owner d
 }) => {
 	const { popup } = await openManagement(page);
 	await expect(popup.getByTestId("manage-owner-row")).toHaveCount(1);
+	// The user's words: an "account", and "external address" for the other kind of owner.
+	await expect(popup).toHaveTitle("Giano");
+	await expect(
+		popup.getByRole("heading", { name: "Account", exact: true }),
+	).toBeVisible();
+	await expect(popup.getByTestId("manage-add-address")).toHaveText(
+		"Add an external Ethereum address",
+	);
 	await popup.getByTestId("manage-close").click();
 	// WM-40: the only thing the dApp learns is that the view closed — no owner set returned.
 	await expectOutContains(page, "manage:closed: (no data returned)");
@@ -190,7 +198,7 @@ test("remove a credential: gone on-chain; last owner cannot be removed (WM-27, W
 
 	// remove the EOA owner (not the session's own credential, so no sign-out)
 	const eoaRow = popup.locator("[data-testid=manage-owner-row]", {
-		hasText: "Ethereum account",
+		hasText: "External address",
 	});
 	await eoaRow.getByTestId("manage-remove").click();
 	await popup.getByTestId("manage-remove-approve").click();
@@ -262,7 +270,7 @@ const OWNER_KEY =
 const STRANGER_KEY =
 	"0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e" as const;
 
-test("an added Ethereum account can then sign for the wallet on its own, and a stranger cannot (WM-24, WM-26)", async ({
+test("an added external address can then sign for the wallet on its own, and a stranger cannot (WM-24, WM-26)", async ({
 	page,
 }) => {
 	const { address, popup } = await openManagement(page);
@@ -378,7 +386,9 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 		await addAddress(popup, EOA);
 		// Still on the input, with the reason: nothing to sign.
 		await expect(popup.getByTestId("manage-address-input")).toBeVisible();
-		await expect(popup.getByText("already controls this wallet")).toBeVisible();
+		await expect(
+			popup.getByText("already controls this account"),
+		).toBeVisible();
 	});
 
 	test("a network that cannot be read is a failure, not a skipped chain, and the change is not reported complete", async ({
@@ -399,6 +409,31 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 		await expect(
 			popup.getByTestId("manage-chain-progress-31338"),
 		).toHaveAttribute("data-state", "failed");
+	});
+
+	test("a failure of wallet-api is shown in the Stock Wallet's own words, with the raw text in the console", async ({
+		page,
+	}) => {
+		const { popup } = await openManagement(page);
+		const errors: string[] = [];
+		popup.on("console", (message) => {
+			if (message.type() === "error") errors.push(message.text());
+		});
+		await popup.route("**/v1/wallet/pending-additions", (route) =>
+			route.fulfill({
+				status: 500,
+				contentType: "application/json",
+				body: JSON.stringify({ message: "wallet database is down" }),
+			}),
+		);
+		await popup.getByTestId("manage-add-passkey").click();
+		await expect(popup.getByTestId("manage-flow-error")).toHaveText(
+			"Something went wrong. Try again in a moment.",
+			{ timeout: 30_000 },
+		);
+		await expect
+			.poll(() => errors.join("\n"))
+			.toContain("wallet database is down");
 	});
 
 	test("when sponsorship cannot be checked, nothing is prompted and the user is told to try again", async ({
@@ -464,11 +499,11 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 			},
 		);
 		await popup.getByTestId("manage-flow-done").click();
-		// Saved: the new passkey is a known row, not "added outside this app".
+		// Saved: the new passkey is a known row, not "added elsewhere".
 		await expect(popup.getByTestId("manage-owner-row")).toHaveCount(2, {
 			timeout: 30_000,
 		});
-		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
+		await expect(popup.getByText("Added elsewhere")).toHaveCount(0);
 	});
 
 	test("a passkey whose save failed can be saved later from the passkey list", async ({
@@ -536,7 +571,7 @@ test.describe("refusals and failures the user meets (PS-1 leftovers)", () => {
 			timeout: 30_000,
 		});
 		await expect(popup.getByTestId("manage-unsaved-unknown")).toHaveCount(0);
-		await expect(popup.getByText("Added outside this app")).toHaveCount(0);
+		await expect(popup.getByText("Added elsewhere")).toHaveCount(0);
 
 		// Saving asks for a name, in the same box as Rename. Still failing: the row says so, once,
 		// and the box stays open with the name typed.

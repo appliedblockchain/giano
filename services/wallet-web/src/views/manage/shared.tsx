@@ -8,6 +8,7 @@ import type {
 } from "@appliedblockchain/giano-wallet-kit";
 import type { ReactNode } from "react";
 import { renderSVG } from "uqr";
+import { serviceErrorText, useRawErrorLog } from "../service-error";
 import { refusalCopy } from "../sponsorship-copy";
 
 /** The WM-48/WM-49 copy: who can act on the refusal, keyed off the machine-readable reason. */
@@ -20,6 +21,7 @@ export function RefusalNotice({
 	message: string;
 	ruleResults: readonly SponsorshipRuleResult[];
 }) {
+	useRawErrorLog(message, reason);
 	const copy = refusalCopy(reason, ruleResults);
 	return (
 		<div
@@ -32,49 +34,56 @@ export function RefusalNotice({
 			<p>
 				<b>{copy.action}</b>
 			</p>
-			<p style={{ fontSize: 12 }}>{message}</p>
 		</div>
 	);
 }
 
 /** Per-chain progress (WM-44): visible until every served chain has answered. */
 export function ChainProgressList({ progress }: { progress: ChainProgress[] }) {
-	const describe = (row: ChainProgress) => {
-		switch (row.state) {
-			case "waiting":
-				return "waiting…";
-			case "checking":
-				return "checking…";
-			case "skipped":
-				return row.detail ?? "skipped";
-			case "refused":
-				return row.detail ?? "refused";
-			case "submitted":
-				return "submitted — waiting for confirmation…";
-			case "confirmed":
-				return "confirmed ✓";
-			case "failed":
-				return `failed: ${row.detail ?? "unknown error"}`;
-		}
-	};
 	return (
 		<div data-testid="manage-chain-progress">
 			{progress.map((row) => (
-				<div
-					className="kv"
-					key={row.chainId}
-					data-testid={`manage-chain-progress-${row.chainId}`}
-					data-state={row.state}
-				>
-					<span className="k">
-						{row.chainName} ({row.chainId})
-					</span>
-					{/* Prose ("not deployed — skipped"), so wrapped between words, not monospace. */}
-					<span className="v plain">{describe(row)}</span>
-				</div>
+				<ChainProgressRow key={row.chainId} row={row} />
 			))}
 		</div>
 	);
+}
+
+function ChainProgressRow({ row }: { row: ChainProgress }) {
+	useRawErrorLog(row.detail, row.code);
+	return (
+		<div
+			className="kv"
+			data-testid={`manage-chain-progress-${row.chainId}`}
+			data-state={row.state}
+		>
+			<span className="k">
+				{row.chainName} ({row.chainId})
+			</span>
+			{/* Prose ("not deployed — skipped"), so wrapped between words, not monospace. */}
+			<span className="v plain">{describeProgress(row)}</span>
+		</div>
+	);
+}
+
+function describeProgress(row: ChainProgress): string {
+	switch (row.state) {
+		case "waiting":
+			return "waiting…";
+		case "checking":
+			return "checking…";
+		case "skipped":
+			return row.detail ?? "skipped";
+		case "refused":
+			// Why, and who can act on it, is in the refusal notice above the list.
+			return "refused — the network fee is not covered here";
+		case "submitted":
+			return "submitted — waiting for confirmation…";
+		case "confirmed":
+			return "confirmed ✓";
+		case "failed":
+			return `failed: ${serviceErrorText(row.detail ?? "unknown error", row.code)}`;
+	}
 }
 
 /**
@@ -116,16 +125,17 @@ export function AppliedChainsNote({
 	return (
 		<div data-testid="manage-applied-chains-note">
 			<p>
-				{subject} can now sign in and use this wallet on{" "}
+				{subject} can now sign in and use this account on{" "}
 				<b>{listNames(applied)}</b>.
 			</p>
 			{skipped.length > 0 ? (
 				<p data-testid="manage-skipped-chains-note">
-					It can't use the wallet on <b>{listNames(skipped)}</b> yet: the wallet
-					is not deployed there, so the change was skipped. Once the wallet is
-					deployed on {skipped.length === 1 ? "that network" : "one of them"},
-					open <b>Manage wallet</b> from a device that already works there and
-					bring the owners up to date.
+					It can't use the account on <b>{listNames(skipped)}</b> yet: the
+					account is not deployed there, so the change was skipped. Once the
+					account is deployed on{" "}
+					{skipped.length === 1 ? "that network" : "one of them"}, manage your
+					account on a device that already works there and bring the owners up
+					to date.
 				</p>
 			) : null}
 		</div>
@@ -137,8 +147,8 @@ export function ChainsNotice({ chains }: { chains: ManagementChainStatus[] }) {
 	const names = chains.map((chain) => `${chain.chainName} (${chain.chainId})`);
 	return (
 		<p data-testid="manage-chains-notice">
-			This change applies on every network this wallet serves:{" "}
-			<b>{names.join(", ")}</b>. A network where the wallet is not deployed yet
+			This change applies on every network supported here:{" "}
+			<b>{names.join(", ")}</b>. A network where the account is not deployed yet
 			is skipped and stated.
 		</p>
 	);

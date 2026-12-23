@@ -25,15 +25,15 @@ const CHOICES: Record<
 > = {
 	session: {
 		explanation:
-			"You are signed in on this device. This app only receives your wallet address.",
+			"You are signed in on this device. This app only receives your account address.",
 		primary: {
-			label: "Continue with this wallet",
+			label: "Continue with this account",
 			detail: "Uses the passkey you are signed in with",
 			testId: "connect-primary",
 		},
 		alternative: {
 			label: "Use another passkey",
-			detail: "Pick a passkey of another wallet from your browser’s list",
+			detail: "Pick a passkey of another account from your browser’s list",
 			testId: "connect-other-passkey",
 		},
 		lead: "primary",
@@ -47,17 +47,17 @@ const CHOICES: Record<
 			testId: "connect-primary",
 		},
 		alternative: {
-			label: "Create a new wallet",
-			detail: "Only if you want a second, separate wallet",
+			label: "Create a new account",
+			detail: "Only if you want a second, separate account",
 			testId: "connect-new-wallet",
 		},
 		lead: "primary",
 	},
 	default: {
 		explanation:
-			"New here? Create a wallet protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone.",
+			"New here? Create an account protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone.",
 		primary: {
-			label: "Create a new wallet",
+			label: "Create a new account",
 			detail: "A passkey is saved on this device or in your password manager",
 			testId: "connect-new-wallet",
 		},
@@ -102,7 +102,7 @@ export function Connect({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card">
-				<h2>Connect your wallet</h2>
+				<h2>Connect your account</h2>
 				<p data-testid="connect-explanation">{explanation}</p>
 				{/* The chain the dApp asked for and was granted — named on every consent screen (MC-80). */}
 				<div className="kv">

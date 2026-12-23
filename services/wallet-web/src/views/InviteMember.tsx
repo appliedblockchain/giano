@@ -15,7 +15,7 @@ export function InviteMember({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card">
-				<h2>Invite a member to this wallet</h2>
+				<h2>Invite a member to this account</h2>
 				<div className="kv">
 					<span className="k">Member</span>
 					<span className="v plain" data-testid="invite-label">
@@ -24,13 +24,13 @@ export function InviteMember({ request }: { request: PendingRequest }) {
 				</div>
 				<p data-testid="invite-explanation">
 					The app gets a link to send them. Whoever uses that link can set up a
-					passkey for this wallet. It does nothing until you approve it from
-					Manage, and once approved it has <b>full control of the wallet</b>,
-					like your own passkey.
+					passkey for this account. It does nothing until you approve it on the
+					screen where you manage your account, and once approved it has{" "}
+					<b>full control of the account</b>, like your own passkey.
 				</p>
 				<p className="note">
-					The link expires if no one uses it, and you can cancel it from Manage
-					at any time.
+					The link expires if no one uses it, and you can cancel it on that same
+					screen at any time.
 				</p>
 			</div>
 			<div className="actions">

@@ -4,6 +4,7 @@ import type {
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
+import { ServiceError } from "../service-error";
 import {
 	AppliedChainsNote,
 	addedFromLabel,
@@ -72,7 +73,7 @@ export function AddFlow({
 				<p>
 					{flow.pairingUrl ? "Or open " : "Open "}
 					<b className="url">{window.location.origin}</b> there, choose{" "}
-					<b>“Add this device to an existing wallet”</b>, and enter:
+					<b>“Add this device to an existing account”</b>, and enter:
 				</p>
 				<div
 					className="data-box"
@@ -122,7 +123,7 @@ export function AddFlow({
 				<FlowShell title="Review: add this passkey">
 					<p>
 						A new passkey was created on this device. Approving adds it as an
-						owner of your wallet, with full and equal control.
+						owner of your account, with full and equal control.
 					</p>
 					<div className="kv">
 						<span className="k">Fingerprint</span>
@@ -270,9 +271,9 @@ export function AddFlow({
 		return (
 			<FlowShell title="Added, but not saved yet">
 				<p data-testid="manage-save-failed">
-					The passkey is now an owner of your wallet, but saving it to your
-					account failed, so it cannot sign in yet. Try again; nothing is signed
-					twice. You can also save it later from your list of passkeys.
+					The passkey is now an owner of your account, but saving it failed, so
+					it cannot sign in yet. Try again; nothing is signed twice. You can
+					also save it later from your list of passkeys.
 				</p>
 				<ChainProgressList progress={flow.chains} />
 				<div className="actions">
@@ -346,9 +347,11 @@ export function AddFlow({
 	// flow.step === 'error'
 	return (
 		<FlowShell title="Something went wrong">
-			<div className="error" data-testid="manage-flow-error">
-				{flow.message}
-			</div>
+			<ServiceError
+				message={flow.message}
+				code={flow.code}
+				testId="manage-flow-error"
+			/>
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back

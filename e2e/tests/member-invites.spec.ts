@@ -309,7 +309,7 @@ test.describe("member invites (PS-3)", () => {
 			const page2 = await other.newPage();
 			await page2.goto(inviteUrl);
 			await expect(page2.getByTestId("join-refused")).toContainText(
-				"tell the wallet's admin not to approve it",
+				"tell the account's admin not to approve it",
 				{ timeout: 30_000 },
 			);
 			await expect(page2.getByTestId("join-create-passkey")).toHaveCount(0);

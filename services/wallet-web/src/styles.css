@@ -359,13 +359,45 @@ button.link-plain {
 .text-input {
 	box-sizing: border-box;
 	width: 100%;
-	margin-top: 6px;
 	border-radius: 8px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--muted);
 	padding: 10px;
 	background: var(--bg);
 	color: var(--fg);
 	font: inherit;
+}
+/* A text input with an edit icon inside its right edge. */
+.editable-field {
+	position: relative;
+	margin-top: 6px;
+}
+.editable-field .text-input {
+	padding-right: 44px;
+}
+.text-input:focus-visible {
+	border-color: var(--accent);
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+.text-input:hover:not(:focus):not(:disabled) {
+	border-color: var(--fg);
+}
+.edit-icon {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	padding: 0;
+	border: none;
+	background: none;
+	color: var(--muted);
+}
+.edit-icon:hover:not(:disabled) {
+	color: var(--fg);
 }
 .hint {
 	font-size: 12.5px;

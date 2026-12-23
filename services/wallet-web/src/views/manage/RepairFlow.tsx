@@ -5,6 +5,7 @@ import type {
 	RepairResult,
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
+import { ServiceError } from "../service-error";
 import { ChainProgressList, FlowShell, RefusalNotice } from "./shared";
 
 /**
@@ -17,7 +18,7 @@ import { ChainProgressList, FlowShell, RefusalNotice } from "./shared";
 export function presenceLabel(owner: OwnerPresence): string {
 	if (owner.name) return owner.name;
 	if (owner.kind === "address" && owner.address) return owner.address;
-	return owner.kind === "address" ? "Ethereum account" : "Passkey";
+	return owner.kind === "address" ? "External address" : "Passkey";
 }
 
 export function RepairFlow({
@@ -82,7 +83,7 @@ export function RepairFlow({
 						onChange={(event) => flow.acknowledge(event.target.checked)}
 						data-testid="manage-repair-understood"
 					/>
-					<span>Every owner listed should own this wallet.</span>
+					<span>Every owner listed should own this account.</span>
 				</label>
 				<div className="actions">
 					<button type="button" onClick={flow.back}>
@@ -155,9 +156,11 @@ export function RepairFlow({
 	// flow.step === 'error'
 	return (
 		<FlowShell title="Something went wrong">
-			<div className="error" data-testid="manage-flow-error">
-				{flow.message}
-			</div>
+			<ServiceError
+				message={flow.message}
+				code={flow.code}
+				testId="manage-flow-error"
+			/>
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back
@@ -200,7 +203,7 @@ export function BlockedNote({
 		<p className="note" data-testid="manage-repair-blocked">
 			The passkey you are signed in with is not an owner on {names} either, so
 			it cannot add owners there. Sign in with a passkey that is an owner there,
-			such as the one this wallet was created with, to add them.
+			such as the one this account was created with, to add them.
 		</p>
 	);
 }

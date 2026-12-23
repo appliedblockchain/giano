@@ -76,9 +76,7 @@ function Popup({ config }: { config: WalletConfig }) {
 
 	return (
 		<div className="shell">
-			<div className="brand">
-				{config.branding.name} <small>· secure wallet</small>
-			</div>
+			<div className="brand">{config.branding.name}</div>
 
 			{pending?.kind === "connect" ||
 			pending?.kind === "transaction" ||

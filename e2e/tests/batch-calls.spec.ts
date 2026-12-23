@@ -205,7 +205,7 @@ test.describe("stock wallet", () => {
 		const warning = popup.getByTestId("batch-unknown");
 		await expect(warning).toBeVisible();
 		await expect(warning).toHaveAttribute("data-calls", "2");
-		await expect(warning).toContainText("cannot explain call 2");
+		await expect(warning).toContainText("Call 2 cannot be explained");
 		const calls = popup.getByTestId("batch-call");
 		await expect(calls).toHaveCount(2);
 		await expect(calls.nth(0)).toHaveAttribute("data-kind", "described");

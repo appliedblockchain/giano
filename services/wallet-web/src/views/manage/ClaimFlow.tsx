@@ -2,6 +2,7 @@ import type {
 	ManagementController,
 	ManagementFlow,
 } from "@appliedblockchain/giano-wallet-kit";
+import { useRawErrorLog } from "../service-error";
 import { FlowShell, formatClaimCode } from "./shared";
 
 /**
@@ -18,13 +19,15 @@ export function ClaimFlow({
 	flow: Extract<ManagementFlow, { type: "claim" }>;
 	actions: ManagementController;
 }) {
+	const failure = flow.step === "error" ? flow : null;
+	useRawErrorLog(failure?.message, failure?.code);
 	if (flow.step === "input" || flow.step === "depositing") {
 		const depositing = flow.step === "depositing";
 		return (
-			<FlowShell title="Add this device to an existing wallet">
+			<FlowShell title="Add this device to an existing account">
 				<p>
 					Enter the code shown on the device that already holds a passkey for
-					the wallet. Both devices need to stay open.
+					the account. Both devices need to stay open.
 				</p>
 				<input
 					// Shown as the other device shows it ("3X8K-GVVG"), whether typed or filled in from
@@ -90,7 +93,7 @@ export function ClaimFlow({
 				</div>
 				{flow.walletAddress ? (
 					<div className="kv">
-						<span className="k">Joining wallet</span>
+						<span className="k">Joining account</span>
 						<span className="v" data-testid="manage-claim-wallet">
 							{flow.walletAddress}
 						</span>
@@ -120,7 +123,7 @@ export function ClaimFlow({
 			<FlowShell title="This device was added">
 				<p data-testid="manage-claim-approved">
 					Your other device approved this passkey and it is now an owner of the
-					wallet
+					account{" "}
 					{flow.walletAddress ? (
 						<>
 							{" "}
@@ -151,8 +154,8 @@ export function ClaimFlow({
 			<FlowShell title="Declined — nothing was added">
 				<p data-testid="manage-claim-declined">
 					Your other device declined this passkey, so it was not added to the
-					wallet. The passkey this device created belongs to no wallet: you can
-					delete it from your password manager. To try again, ask your other
+					account. The passkey this device created belongs to no account: you
+					can delete it from your password manager. To try again, ask your other
 					device for a fresh code.
 				</p>
 				<div className="actions">
@@ -176,11 +179,11 @@ export function ClaimFlow({
 		return (
 			<FlowShell title="The code expired">
 				<p data-testid="manage-claim-expired">
-					The code expired before this passkey was added to the wallet. If your
+					The code expired before this passkey was added to the account. If your
 					other device approved it just as the code expired, it may still be
 					added: this screen keeps checking for a few minutes and says so if it
-					is. Before you delete this passkey from your password manager, check
-					in <b>Manage wallet</b> on your other device that it is not listed as
+					is. Before you delete this passkey from your password manager, manage
+					your account on your other device and check that it is not listed as
 					an owner. To try again, ask your other device for a fresh code.
 				</p>
 				<div className="actions">
@@ -213,7 +216,7 @@ export function ClaimFlow({
 							? "This code was declined on your other device, so nothing was added. Ask it for a fresh code to try again."
 							: flow.code === "credential-already-registered"
 								? "This passkey is already registered. Try again: a new passkey will be created on this device."
-								: "Something went wrong talking to the wallet service — this may be a connection problem; try again.";
+								: "Something went wrong. This may be a connection problem: try again in a moment.";
 
 	return (
 		<FlowShell title="That didn't work">
@@ -224,11 +227,6 @@ export function ClaimFlow({
 			>
 				{explanation}
 			</div>
-			{/* The service's own message only when the copy above is the generic one: for a known
-			    code it repeats the same thing in other words. */}
-			{KNOWN_CLAIM_CODES.has(flow.code) ? null : (
-				<p style={{ fontSize: 12 }}>{flow.message}</p>
-			)}
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back
@@ -249,14 +247,3 @@ export function ClaimFlow({
 		</FlowShell>
 	);
 }
-
-/** The claim error codes with copy of their own above. */
-const KNOWN_CLAIM_CODES: ReadonlySet<string> = new Set([
-	"cancelled",
-	"pending-expired",
-	"pending-unknown",
-	"pending-consumed",
-	"pending-already-filled",
-	"pending-declined",
-	"credential-already-registered",
-]);

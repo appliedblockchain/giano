@@ -4,6 +4,7 @@ import type {
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
+import { ServiceError } from "../service-error";
 import {
 	ChainProgressList,
 	ChainsNotice,
@@ -29,7 +30,7 @@ export function RemoveFlow({
 		const { owner } = flow;
 		// WM-32: the confirmation identifies the credential by more than its name.
 		const title =
-			owner.name ?? (owner.kind === "address" ? "Ethereum account" : "Passkey");
+			owner.name ?? (owner.kind === "address" ? "External address" : "Passkey");
 		return (
 			<FlowShell title="Review: remove this credential">
 				<div className="kv">
@@ -39,7 +40,7 @@ export function RemoveFlow({
 				<div className="kv">
 					<span className="k">Kind</span>
 					<span className="v">
-						{owner.kind === "address" ? "Ethereum account" : "passkey"}
+						{owner.kind === "address" ? "external address" : "passkey"}
 					</span>
 				</div>
 				<div className="kv">
@@ -60,8 +61,8 @@ export function RemoveFlow({
 					{owner.kind === "address" ? owner.address : owner.ownerBytes}
 				</div>
 				<p>
-					Once removed it can no longer sign for this wallet. The passkey itself
-					stays on its device — it will be refused, not deleted.
+					Once removed it can no longer sign for this account. The passkey
+					itself stays on its device — it will be refused, not deleted.
 				</p>
 				{flow.endsThisSession ? (
 					<p data-testid="manage-remove-current-warning">
@@ -140,9 +141,11 @@ export function RemoveFlow({
 	// flow.step === 'error'
 	return (
 		<FlowShell title="Something went wrong">
-			<div className="error" data-testid="manage-flow-error">
-				{flow.message}
-			</div>
+			<ServiceError
+				message={flow.message}
+				code={flow.code}
+				testId="manage-flow-error"
+			/>
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back
