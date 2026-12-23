@@ -8,23 +8,23 @@
       ids and identifiers (D1). Verify with a case-insensitive search for "wallet" in `services/wallet-web`: only
       identifiers, test ids, comments and third-party names remain. Verify also that no sentence calls the app or a
       service "account", "Giano" or "this app".
-- [ ] 1.2 wallet-web: use "external address" for address owners in `Manage.tsx` (list title, signed-out introduction,
+- [x] 1.2 wallet-web: use "external address" for address owners in `Manage.tsx` (list title, signed-out introduction,
       last-owner note and repair notes), `AddressFlow.tsx` (titles, buttons, input errors and the review text),
       `RemoveFlow.tsx` and `RepairFlow.tsx`, and "Add an external Ethereum address" for the action. In `AddFlow.tsx` and
       `InviteFlow.tsx`, remove "to your account" from the text for a passkey that could not be saved (D1). Before the
       replacement in 1.1, list every user-facing "account" in `services/wallet-web`, because afterwards the two meanings
       look the same. Verify that each one on the list was changed, and that a search for "Ethereum account" finds
       nothing.
-- [ ] 1.3 wallet-web: in `PasskeyCreated.tsx`, `ConnectRefused.tsx`, `manage/shared.tsx` and `ClaimFlow.tsx`, describe how
+- [x] 1.3 wallet-web: in `PasskeyCreated.tsx`, `ConnectRefused.tsx`, `manage/shared.tsx` and `ClaimFlow.tsx`, describe how
       to reach the management screen and quote no button label (D1). Verify that a search for "Manage wallet" and "Manage
       account" in `services/wallet-web` finds nothing on screen.
 - [ ] 1.4 E2E: update the tests that select or check changed text (`wallet-management`, `multi-device`,
       `member-invites`, `transaction-display`, `batch-calls`, `demo/passkey-device-preference`), and assert the new
       connect and Manage labels. Verify that these suites pass.
-- [ ] 1.5 Documentation: update the places that quote a changed label, including `specs/WALLET-SDK-SPECS.md`,
+- [x] 1.5 Documentation: update the places that quote a changed label, including `specs/WALLET-SDK-SPECS.md`,
       and the default brand name "Giano Wallet" there and in `specs/DEVELOPER-GUIDE.md`. Verify with a search for each
       old label outside changelogs and archived changes.
-- [ ] 1.6 Glossary: update `GLOSSARY.md` (Smart Account, Owner, Wallet Management, new External Address) and the
+- [x] 1.6 Glossary: update `GLOSSARY.md` (Smart Account, Owner, Wallet Management, new External Address) and the
       "Externally-owned account" entry in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (D1). Verify that each entry matches
       the labels on screen.
 - [ ] 1.7 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
@@ -36,16 +36,16 @@
       Find the messages from each place `wallet-web` renders one. Verify that the packages' unit tests pass with the new
       text, that no message shown on screen says "wallet" or names the app, and that each "account" in one means the
       Smart Account.
-- [ ] 1.9 wallet-kit: change the default brand name to "Giano" (D1). Verify with the config unit tests: the default is
+- [x] 1.9 wallet-kit: change the default brand name to "Giano" (D1). Verify with the config unit tests: the default is
       "Giano", and a tenant's own name is unchanged.
-- [ ] 1.10 wallet-kit: add the optional error code next to the messages that have none (D6). Verify with unit tests: a
+- [x] 1.10 wallet-kit: add the optional error code next to the messages that have none (D6). Verify with unit tests: a
       wallet-api error, a network failure and a cancelled passkey prompt carry a code, a message the kit wrote carries
       none, and existing codes are unchanged.
 - [ ] 1.11 wallet-web: show the Stock Wallet's own text by code in Manage and its flows, including each network's progress
       and the sponsorship refusal, and send the raw text only to the console (D6). Verify with E2E: a 500 from wallet-api
       while adding a passkey shows the general text, and a removed passkey's sign-in shows its own text. The
       existing tests for "could not be checked" and "no longer an owner" still pass unchanged.
-- [ ] 1.12 Add a changeset: wallet-kit minor, and patch for any other package changed in 1.8. It tells BYO Wallets about
+- [x] 1.12 Add a changeset: wallet-kit minor, and patch for any other package changed in 1.8. It tells BYO Wallets about
       the new wording, the optional error code and the default brand name "Giano", which also names new passkeys created
       with it. Verify that the changeset check passes.
 

@@ -940,7 +940,7 @@ function connectChoiceFor(
 	if (offer.primary === "held-passkey") {
 		return decision === "primary" ? "existing" : "new";
 	}
-	// A device that never signed in here: the primary action is labelled "Create a new wallet", so it
+	// A device that never signed in here: the primary action is labelled "Create a new account", so it
 	// creates one. With no choice, the injection would sign in with the stored user's passkeys when
 	// that user has some (a device whose mark was forgotten), not what the user pressed.
 	return decision === "primary" ? "new" : "existing";
