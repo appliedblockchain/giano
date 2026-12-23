@@ -7,7 +7,7 @@ must not feel worse than the version those users have today.
 
 ## What Changes
 
-- **"Account" instead of "wallet" (R1).** All user-facing text written in `services/wallet-web` calls the user's Giano
+- **"Account" instead of "wallet" (R1).** All text the Stock Wallet shows, whether `services/wallet-web` or a Giano package writes it, calls the user's Giano
   account an "account": "Create a new account", "Manage your account". The other kind of owner, today an "Ethereum
   account", becomes an "external address", and its button reads "Add an external Ethereum address". Test ids, code
   identifiers, API names and package names do not change.
@@ -26,7 +26,7 @@ No breaking change. An application that sends no hint sees no difference in the 
 Not in this change:
 
 - the passkey's name in the browser's list (G65);
-- text written outside `services/wallet-web`, such as the messages `wallet-kit` returns, the demo and the consoles;
+- the text of the demo, the BYO example and the consoles, and errors that only an application receives;
 - the Portafino change that sends the hint.
 
 ## Capabilities
@@ -46,7 +46,8 @@ Not in this change:
 ## Impact
 
 - `services/wallet-web`: copy in all views, the sign screen, the connect screen, the created step and styles.
-- `@appliedblockchain/giano-wallet-kit`: a strict EIP-4361 parser and check, and the validated hint on the connect
+- `@appliedblockchain/giano-wallet-kit`: the wording of the messages a wallet shows, which a BYO Wallet that displays
+  them also gets; a strict EIP-4361 parser and check, and the validated hint on the connect
   offer. Minor, additive.
 - `@appliedblockchain/giano-connector`: the optional `connectHint` on `createGianoConnector` and `giano`. Minor,
   additive.

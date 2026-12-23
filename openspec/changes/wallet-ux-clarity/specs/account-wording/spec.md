@@ -8,18 +8,21 @@ that a non-technical user meets one term for each.
 ## ADDED Requirements
 
 ### Requirement: The Stock Wallet calls the user's account an account
-User-facing text written by the Stock Wallet SHALL call the user's Smart Account an "account", and SHALL NOT use the
-word "wallet" except in a third party's name. This covers labels, headings, explanations, warnings, errors and the
-page title. Text the Stock Wallet receives and shows, such as a tenant's brand name or a message from a library, is
-not covered.
+Text the Stock Wallet shows SHALL call the user's Smart Account an "account", and SHALL NOT use the word "wallet" except
+in a third party's name or a tenant's brand name. This covers labels, headings, explanations, warnings, errors and the
+page title, whichever Giano package writes them.
 
 #### Scenario: Connect screen
 - **WHEN** an application asks to connect on a device that never signed in
-- **THEN** the screen offers "Create a new account" and no text written by the Stock Wallet says "wallet"
+- **THEN** the screen offers "Create a new account" and no Giano text on the screen says "wallet"
 
 #### Scenario: Management screen
 - **WHEN** a signed-in user opens the management screen
 - **THEN** its heading reads "Manage your account"
+
+#### Scenario: An error message from a Giano package
+- **WHEN** an owner change fails and the screen shows the message a Giano package wrote
+- **THEN** the message says "account", not "wallet"
 
 #### Scenario: A tenant's brand contains the word
 - **WHEN** the tenant's brand name is "Acme Wallet"

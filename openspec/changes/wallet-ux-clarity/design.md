@@ -20,13 +20,14 @@ See proposal.md for the motivation. The facts below come from reading the code.
 **Goals:**
 
 - Put every decision that can be tested without a browser in `wallet-kit`, and keep `wallet-web` to display.
-- Keep a bring-your-own wallet and an application that sends no hint exactly as they are.
+- Keep the behaviour of a BYO Wallet, and of an application that sends no hint, as it is. Only the wording of the
+  `wallet-kit` messages a BYO Wallet displays changes.
 
 **Non-Goals:**
 
 - Verify a sign-in message on behalf of the application's server: nonce, times and signature stay its job.
 - Rename anything in code, in an API or in a test id.
-- Change text written by `wallet-kit`, the demo, the BYO example or the consoles.
+- Change the text of the demo, the BYO example or the consoles, or errors that only an application receives.
 
 ## Decisions
 
@@ -43,6 +44,11 @@ to `Manage.tsx` with its repair notes, `AddressFlow.tsx`, `RemoveFlow.tsx` and `
 the add flow follow: "Review: add this address", "Add address", "Address added". Text that means someone else's wallet
 ("a software or hardware wallet you already hold") is reworded too, for example "an Ethereum address you control in
 another app or hardware device".
+
+The messages that Giano packages write and the Stock Wallet shows follow the same terms. Most come from `wallet-kit`: the
+management controller, the repair notes and the refusal notice. Rewording them in the package was chosen over
+translating them in `wallet-web`, which would need a copy of each message and would miss new ones. The error codes and
+reasons that code reads do not change. A message that reaches both the screen and an application gets the new wording.
 
 The page title in `index.html` becomes "Giano".
 
@@ -148,9 +154,8 @@ uses the raw provider sends the params directly.
   origin banner, exactly as today. The change does not make this case worse, and does not improve it.
 - **[Portafino's message may not follow the standard]** → It would keep the current screen. A real message is needed
   before the R2 work is finished.
-- **[Some "wallet" text stays visible]** `wallet-web` shows messages that `wallet-kit` writes, for example when an owner
-  change fails or a connect is refused, and some of them say "wallet". → Out of scope by decision. PR 2 lists the ones
-  it finds, so that a follow-up can be decided.
+- **[A BYO Wallet shows new wording]** A BYO Wallet that displays `wallet-kit` messages gets "account" where it had
+  "wallet". → The changeset says so. Codes and reasons stay, so no logic breaks unless it compares message text.
 - **[An application sends the hint for a returning user]** → Signing in stays visible as the second action. A device
   known to hold a passkey ignores the hint.
 

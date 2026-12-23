@@ -18,8 +18,11 @@
 - [ ] 1.6 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
       (D5). Verify in `e2e/tests/demo/passkey-created.spec.ts`: the icon is visible with a prefilled name, and using it
       focuses the field.
-- [ ] 1.7 List in the PR the messages written by `wallet-kit` that `wallet-web` shows and that still say "wallet". Verify
-      that the PR description contains the list.
+- [ ] 1.7 wallet-kit, and any other package whose messages `wallet-web` shows: use the same terms in those messages,
+      keeping codes, reasons and developer-only errors (D1). Find them from each place `wallet-web` renders a message.
+      Verify that the packages' unit tests pass with the new text and that no message shown on screen says "wallet".
+- [ ] 1.8 Add a changeset for the packages changed in 1.7: patch, with a note for BYO Wallets. Verify that the changeset
+      check passes.
 
 ## 2. Readable sign-in message (PR 3: R2)
 
