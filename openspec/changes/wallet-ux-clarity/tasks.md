@@ -18,7 +18,7 @@
 - [x] 1.3 wallet-web: in `PasskeyCreated.tsx`, `ConnectRefused.tsx`, `manage/shared.tsx` and `ClaimFlow.tsx`, describe how
       to reach the management screen and quote no button label (D1). Verify that a search for "Manage wallet" and "Manage
       account" in `services/wallet-web` finds nothing on screen.
-- [ ] 1.4 E2E: update the tests that select or check changed text (`wallet-management`, `multi-device`,
+- [x] 1.4 E2E: update the tests that select or check changed text (`wallet-management`, `multi-device`,
       `member-invites`, `transaction-display`, `batch-calls`, `demo/passkey-device-preference`), and assert the new
       connect and Manage labels. Verify that these suites pass.
 - [x] 1.5 Documentation: update the places that quote a changed label, including `specs/WALLET-SDK-SPECS.md`,
@@ -27,7 +27,7 @@
 - [x] 1.6 Glossary: update `GLOSSARY.md` (Smart Account, Owner, Wallet Management, new External Address) and the
       "Externally-owned account" entry in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` (D1). Verify that each entry matches
       the labels on screen.
-- [ ] 1.7 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
+- [x] 1.7 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
       (D5). Verify in `e2e/tests/demo/passkey-created.spec.ts`: the icon is visible with a prefilled name, and using it
       focuses the field.
 - [x] 1.8 wallet-kit, and any other package whose messages `wallet-web` shows: use the same terms in those messages,
@@ -41,7 +41,7 @@
 - [x] 1.10 wallet-kit: add the optional error code next to the messages that have none (D6). Verify with unit tests: a
       wallet-api error, a network failure and a cancelled passkey prompt carry a code, a message the kit wrote carries
       none, and existing codes are unchanged.
-- [ ] 1.11 wallet-web: show the Stock Wallet's own text by code in Manage and its flows, including each network's progress
+- [x] 1.11 wallet-web: show the Stock Wallet's own text by code in Manage and its flows, including each network's progress
       and the sponsorship refusal, and send the raw text only to the console (D6). Verify with E2E: a 500 from wallet-api
       while adding a passkey shows the general text, and a removed passkey's sign-in shows its own text. The
       existing tests for "could not be checked" and "no longer an owner" still pass unchanged.
