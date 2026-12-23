@@ -27,10 +27,10 @@ All tasks go in one implementation PR.
 - [x] 2.2 wallet-kit: add the `appPasskeyNames` host option and `connect.newPasskeyName`, and forward the name only when the
       screen showed it and the user chose to create (D2, D5). Verify with unit tests: option off, invalid name, each of the
       connect offers (the name is there exactly when an action creates a wallet), each decision, and an application's own `connectChoice` or `passkeyName` param still ignored.
-- [ ] 2.3 wallet-web: enable the option, and show the name in `Connect.tsx`. Verify with E2E in `connect-choice.spec.ts`: the
+- [x] 2.3 wallet-web: enable the option, and show the name in `Connect.tsx`. Verify with E2E in `connect-choice.spec.ts`: the
       full name is on screen, the created passkey has that `userName`, and no name is shown when the screen
       offers no creation.
-- [ ] 2.4 E2E: update the naming test in `multi-device.spec.ts` (brand alone for a claim) and assert the label in
+- [x] 2.4 E2E: update the naming test in `multi-device.spec.ts` (brand alone for a claim) and assert the label in
       `member-invites.spec.ts`. Set the brand explicitly, because G64 changes the default. Assert also that no wallet-api
       request contains the app-provided name.
 
