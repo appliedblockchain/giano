@@ -404,7 +404,7 @@ services:
   # exits 0 (see its `depends_on`), so a stack that cannot sponsor fails to come up instead of coming
   # up broken.
   sponsorship-provisioner:
-    image: node:26-alpine
+    image: node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
     depends_on:
       wallet-api:
         condition: service_healthy
@@ -422,7 +422,7 @@ services:
   # stack brought up without this step shows raw calldata in the review screen — which reads as a
   # broken feature rather than an unconfigured one.
   tx-mapping-provisioner:
-    image: node:26-alpine
+    image: node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
     depends_on:
       wallet-api:
         condition: service_healthy
