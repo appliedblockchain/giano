@@ -12,7 +12,7 @@
 # e2e/wallet-byo/Dockerfile), -dev to install and the runtime variant to run. The runtime has no
 # shell; it runs as node (1000:1000).
 
-FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
+FROM dhi.io/node:26-alpine3.23-dev@sha256:01923da62465b82d1b6beec0a3265cf88b1e221b7b7bed6b59459a2619a502ba AS build
 RUN corepack enable
 WORKDIR /repo/services/silent-data-gateway
 # This package is its own pnpm workspace (see pnpm-workspace.yaml here): its .npmrc routes the
@@ -21,7 +21,7 @@ COPY services/silent-data-gateway/package.json services/silent-data-gateway/pnpm
 # Only the production dependencies, from the lockfile.
 RUN pnpm install --frozen-lockfile --prod
 
-FROM dhi.io/node:26-alpine3.23@sha256:d4b4f027e4dee26945c063042686fe57c522340a1fa5f08f9ab7453954ac22f5
+FROM dhi.io/node:26-alpine3.23@sha256:2961e909c12466ebea9e9ab1a57e550d51a6cf8bf2e8c727a16151dafae12785
 # The whole tree, so pnpm's symlinks into node_modules/.pnpm stay internally consistent.
 COPY --from=build --chown=1000:1000 /repo /repo
 COPY --chown=1000:1000 services/silent-data-gateway/start.mjs /repo/services/silent-data-gateway/start.mjs
