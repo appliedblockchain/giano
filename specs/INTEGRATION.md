@@ -69,8 +69,10 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   `GIANO_CONSOLE_DOMAIN` (its hostname, which becomes the sign-in domain) and
   `GIANO_BOOTSTRAP_ADMINS` (comma-separated addresses), on both wallet-api and the init step. Any
   other environment refuses them. Neither tenants nor platform admins are configuration: both are
-  rows. For a production class with a local sponsorship key inside a measured TEE, see
-  `GIANO_KEY_CUSTODY` in the sponsorship variables of `specs/DEVELOPER-GUIDE.md`.
+  rows. For an install inside a measured TEE, see `GIANO_KEY_CUSTODY` in the sponsorship variables of
+  `specs/DEVELOPER-GUIDE.md`: the sponsorship key is then a local key created inside the TEE, and
+  wallet-api refuses a KMS key. `docs/key-ceremony.md` ("Keys of a self-hosted TEE install") says which
+  keys to create there.
 - **wallet-web** — `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`,
   `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS` (default from the contracts registry). The
   wallet reads the dApp allowlist, the RP ID and the brand name of the tenant that owns its host
@@ -124,7 +126,8 @@ missing.
 
 **Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
 chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
-on the deployer (`core --self-hosted`). That key becomes the chain's deployer, so its
+on the deployer (`core --self-hosted`). A self-hosted TEE install that creates this key inside the TEE
+keeps it there (`docs/key-ceremony.md`). That key becomes the chain's deployer, so its
 own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
 be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet
 addresses exist only on your deployment. The run marks the chain's deployment record as

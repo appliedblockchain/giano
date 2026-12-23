@@ -18,6 +18,10 @@
  *   SPONSORSHIP_SIGNER_KEY_REF=0x... \
  *   PAYMASTER_TENANT_ID=<uuid> \
  *   pnpm --filter @appliedblockchain/giano-wallet-api verify:authorisation
+ *
+ * It reads the raw private key. For a self-hosted TEE install (GIANO_KEY_CUSTODY=tee), run it only
+ * inside the TEE. Outside it, check the key's registration by its public address:
+ * `giano-doctor chain --signers <address>`.
  */
 import { gianoPaymasterAbi } from "@appliedblockchain/giano-contracts";
 import {

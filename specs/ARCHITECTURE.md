@@ -296,7 +296,7 @@ shape rather than a separate build.
 | Tenants | Several unrelated ones, isolated per [§6](#6-isolation) | Usually one. Several of the client's own applications are possible, isolated per [§6](#6-isolation) |
 | Chains | A `GIANO_CHAINS` list; the dApp names its chain at handshake | Typically one: `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` and nothing else. No chain picker, no `chainId` on any request |
 | Contracts | Canonical | Canonical, or the client's own instances — a choice that is not reversible in practice, because the two are different wallet universes |
-| Sponsorship signer | HSM in production | HSM in production, or a TEE (`GIANO_KEY_CUSTODY=tee`) |
+| Sponsorship signer | HSM in production | HSM in production. In a TEE (`GIANO_KEY_CUSTODY=tee`), a local key created inside the TEE, never an HSM key |
 | Data | The operator's | Entirely in the client's infrastructure, in a jurisdiction of their choosing |
 
 Chain Adoption is a deployment action, never an admin API call, and it is gated by the

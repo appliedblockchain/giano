@@ -244,7 +244,7 @@ wallet-api's ERC-7677 endpoint. It checks the Sponsorship Rules, that the Tenant
 _Avoid_: Paymaster service, Paymaster API
 
 **Sponsorship Signer**:
-The key that approves each sponsored User Operation for the Paymaster. It holds no funds. In production it lives in an HSM; a self-hosted `reference` install may keep it inside a TEE instead.
+The key that approves each sponsored User Operation for the Paymaster. It holds no funds. In production it lives in an HSM. In a self-hosted TEE install it is created inside the TEE and stays there, never in an HSM.
 _Avoid_: Paymaster signer, Signing key (too vague)
 
 ### Paymaster funds
@@ -384,7 +384,7 @@ A frozen contract build. Deployments use a Contract Release, never a fresh build
 _Avoid_: Release (too vague), Contract version
 
 **Deployment Class**:
-`development`, `testnet` or `production`: how strict one wallet-api deployment must be. `GIANO_DEPLOYMENT_CLASS` sets it. `production` requires the Sponsorship Signer to be in an HSM, unless a self-hosted `reference` install runs wallet-api in a TEE (`GIANO_KEY_CUSTODY=tee`).
+`development`, `testnet` or `production`: how strict one wallet-api deployment must be. `GIANO_DEPLOYMENT_CLASS` sets it. `production` requires the Sponsorship Signer to be in an HSM, unless a self-hosted `reference` install runs wallet-api in a TEE (`GIANO_KEY_CUSTODY=tee`). There the Sponsorship Signer must be a local key, in every class.
 _Avoid_: Network Class (that is per chain), Environment (that names the copy)
 
 **Deployment Record**:
@@ -404,7 +404,7 @@ One running copy of Giano's services: `dev`, `stg` or `prd` on AWS, `reference` 
 _Avoid_: Stage, Network Class (that is per chain), devnet (that is a chain)
 
 **Key Ceremony**:
-The ABIP-8 procedure in which DevOps creates a production key with `multichain-keygen` on a clean, dedicated VM. The key goes straight into the secret store; the ceremony record holds its public address, never the private key. It applies to every key that can move mainnet value or hold a privileged role.
+The ABIP-8 procedure in which DevOps creates a production key with `multichain-keygen` on a clean, dedicated VM. The key goes straight into the secret store; the ceremony record holds its public address, never the private key. It applies to every key that can move mainnet value or hold a privileged role, except the service keys of a self-hosted TEE install, which the operator creates inside the TEE (`docs/key-ceremony.md`).
 _Avoid_: Key generation (too vague), Ceremony (alone, that is WebAuthn)
 
 **Network Class**:
