@@ -20,7 +20,7 @@ Deploying Giano from nothing, contracts and environment together? Follow
 From the repository root:
 
 ```sh
-# Node 24+; use the pnpm version pinned by package.json.
+# Node 24+ (on Node 26: 26.15.1 or later); use the pnpm version pinned by package.json.
 corepack enable
 corepack pnpm install --frozen-lockfile
 pnpm contracts:deploy

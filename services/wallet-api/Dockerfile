@@ -7,7 +7,7 @@
 # run. The runtime has no shell, no package manager and no curl, and runs as the image's own non-root
 # user (node, 1000:1000); refresh a pin with docs/abip-compliance.md § "Refreshing a pinned digest".
 
-FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
+FROM dhi.io/node:26-alpine3.23-dev@sha256:01923da62465b82d1b6beec0a3265cf88b1e221b7b7bed6b59459a2619a502ba AS build
 RUN corepack enable
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
@@ -40,7 +40,7 @@ RUN pnpm --filter @appliedblockchain/giano-contracts build:ts \
  && pnpm --filter @appliedblockchain/giano-wallet-api --legacy deploy --prod /out \
  && rm -rf /out/node_modules/.pnpm/typescript@* /out/node_modules/.pnpm/@typescript+*
 
-FROM dhi.io/node:26-alpine3.23@sha256:d4b4f027e4dee26945c063042686fe57c522340a1fa5f08f9ab7453954ac22f5
+FROM dhi.io/node:26-alpine3.23@sha256:2961e909c12466ebea9e9ab1a57e550d51a6cf8bf2e8c727a16151dafae12785
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /out /app

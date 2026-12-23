@@ -14,7 +14,7 @@
 # the start-up script renders /config.js and the server block from GIANO_* variables, so exactly
 # envsubst and jq are copied in from the nginx -dev image and the script uses nothing else.
 
-FROM dhi.io/node:26-alpine3.23-dev@sha256:c486cabef0753100024f29570b62e3c0c7188d89ebe7d3e5a3e50ad8e59da09f AS build
+FROM dhi.io/node:26-alpine3.23-dev@sha256:01923da62465b82d1b6beec0a3265cf88b1e221b7b7bed6b59459a2619a502ba AS build
 RUN corepack enable
 WORKDIR /app
 # The demo is its own pnpm workspace (lockfile, policy, .npmrc), outside the repo's — it installs Giano
