@@ -329,22 +329,80 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 				).toBe(KEY_ARN);
 		});
 
-		it("accepts a KMS key ARN in a TEE install, whatever SPONSORSHIP_SIGNER_KIND says", () => {
-			for (const extra of [{}, { SPONSORSHIP_SIGNER_KIND: "local" }] as Record<
-				string,
-				string
-			>[])
+		describe("in a TEE install (OpenSpec tee-service-keys, design D1)", () => {
+			const teeEnv = (extra: Record<string, string> = {}) =>
+				env({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_KEY_CUSTODY: "tee",
+					// production in `reference` requires a stated relay policy (G6)
+					USEROP_ALLOWED_TARGETS: "any",
+					USEROP_ALLOWED_PAYMASTERS: "any",
+					USEROP_MAX_FEE_PER_GAS: "100000000000",
+					USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+					...extra,
+				});
+
+			it.each(["testnet", "production"])(
+				"refuses a KMS key ARN in the %s class, whatever SPONSORSHIP_SIGNER_KIND says, and never shows it",
+				(GIANO_DEPLOYMENT_CLASS) => {
+					for (const extra of [
+						{},
+						{ SPONSORSHIP_SIGNER_KIND: "local" },
+						{ SPONSORSHIP_SIGNER_KIND: "hsm" },
+					] as Record<string, string>[]) {
+						let message = "";
+						try {
+							loadConfig(
+								teeEnv({
+									GIANO_DEPLOYMENT_CLASS,
+									SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
+									...extra,
+								}),
+							);
+						} catch (error) {
+							message = (error as Error).message;
+						}
+						expect(message).toMatch(
+							/SPONSORSHIP_SIGNER_KEY_REF: .* when GIANO_KEY_CUSTODY=tee: a KMS key is outside the TEE/,
+						);
+						expect(message).not.toContain(KEY_ARN);
+					}
+				},
+			);
+
+			it.each(["testnet", "production"])(
+				"accepts a local key in the %s class",
+				(GIANO_DEPLOYMENT_CLASS) => {
+					expect(
+						loadConfig(teeEnv({ GIANO_DEPLOYMENT_CLASS }))
+							.SPONSORSHIP_SIGNER_KEY_REF,
+					).toBe(KEY);
+				},
+			);
+
+			it("does not read the key with sponsorship disabled", () => {
 				expect(() =>
 					loadConfig(
-						env({
-							GIANO_ENVIRONMENT: "reference",
-							GIANO_DEPLOYMENT_CLASS: "testnet",
-							GIANO_KEY_CUSTODY: "tee",
+						teeEnv({
+							GIANO_DEPLOYMENT_CLASS: "production",
+							SPONSORSHIP_ENABLED: "false",
 							SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
-							...extra,
 						}),
 					),
 				).not.toThrow();
+			});
+		});
+
+		it("accepts a KMS key ARN in a self-hosted install outside a TEE", () => {
+			expect(() =>
+				loadConfig(
+					env({
+						GIANO_ENVIRONMENT: "reference",
+						GIANO_DEPLOYMENT_CLASS: "testnet",
+						SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
+					}),
+				),
+			).not.toThrow();
 		});
 
 		it.each(Object.entries(INVALID))(

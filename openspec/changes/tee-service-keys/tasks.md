@@ -5,15 +5,15 @@ stack. Push and open each PR only when the developer asks.
 
 ## 1. PR 2: wallet-api
 
-- [ ] 1.1 In `src/config.ts`, refuse a parsed `hsm` key when `GIANO_KEY_CUSTODY=tee` and sponsorship is enabled (design D1).
+- [x] 1.1 In `src/config.ts`, refuse a parsed `hsm` key when `GIANO_KEY_CUSTODY=tee` and sponsorship is enabled (design D1).
       Update the comments of `GIANO_KEY_CUSTODY` and `SPONSORSHIP_SIGNER_KEY_REF`. Verify: config tests show the refusal in
       `production` and in `testnet`, with a message that gives the TEE and not the ARN. They also show that a local key in a
       TEE starts, and that a KMS key outside a TEE starts.
-- [ ] 1.2 In `src/routes/platform-sponsorship-signer.ts`, answer the check with 409 `environment-chooses-signer` when
+- [x] 1.2 In `src/routes/platform-sponsorship-signer.ts`, answer the check with 409 `environment-chooses-signer` when
       `store.environmentChooses` (design D2). Share the error with the switch, and make its message fit both. Verify: a route
       test shows 409 for a KMS key and for the local key, with no call to the probe, and the generated OpenAPI document is up
       to date.
-- [ ] 1.3 Update the tests that assert the old rule: `test/sponsorship-signer.test.ts` ("accepts a KMS key ARN in a TEE
+- [x] 1.3 Update the tests that assert the old rule: `test/sponsorship-signer.test.ts` ("accepts a KMS key ARN in a TEE
       install"), `test/platform-sponsorship-signer.test.ts` ("still reads the signer and checks a key") and
       `test/kms-signer-adapter.test.ts` (the TEE cases with a KMS key). Keep what else they check. Verify: the wallet-api
       tests and typecheck pass.

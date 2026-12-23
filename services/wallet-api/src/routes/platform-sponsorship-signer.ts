@@ -24,8 +24,8 @@ import { ifMatchVersion } from "./if-match.js";
  * A switch is checked before it is stored: an `hsm` key must sign the probe, and its address must be a
  * signer on every sponsoring chain that answers. A chain that does not answer does not refuse it, so a
  * rotation still works during an incident; sponsorship there waits for the signer-set check. In a TEE
- * (GIANO_KEY_CUSTODY=tee) the environment chooses the signer, and a switch is refused with 409 (openspec
- * sponsorship-signer-self-hosted, design D1).
+ * (GIANO_KEY_CUSTODY=tee) the environment chooses the signer, and a check and a switch are refused with
+ * 409 for every key (openspec tee-service-keys, design D2).
  */
 
 const HISTORY_PAGE_SIZE = 50;
@@ -75,7 +75,7 @@ const chainRegistrationSchema = z.object({
 });
 
 const viewSchema = z.object({
-	/** wallet-api runs in a TEE, where the environment chooses the signer and a switch is refused. */
+	/** wallet-api runs in a TEE, where the environment chooses the signer, and a check and a switch are refused. */
 	environmentChoosesSigner: z.boolean(),
 	/** 0 when no signer is stored; send it in If-Match to switch. */
 	version: z.number().int(),
@@ -247,6 +247,13 @@ export default async function platformSponsorshipSignerRoutes(
 			"this wallet-api has no local key, so it cannot sign with a local signer. Choose a KMS key",
 	};
 
+	/** In a TEE, the refusal of a check and of a switch, for every key. */
+	const environmentChoosesSigner = {
+		error: "environment-chooses-signer",
+		message:
+			"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer, so a key cannot be checked or switched here: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
+	};
+
 	app.get(
 		"/v1/platform/sponsorship-signer",
 		{
@@ -277,6 +284,9 @@ export default async function platformSponsorshipSignerRoutes(
 			},
 		},
 		async (request, reply) => {
+			// Before any call to KMS or a chain: a check only prepares a switch, and a TEE refuses every switch.
+			if (store.environmentChooses)
+				return reply.code(409).send(environmentChoosesSigner);
 			if (request.body.kind === "local" && !store.localAddress)
 				return reply.code(400).send(noLocalKey);
 			const { probe, chains } = await check(request.body);
@@ -313,11 +323,7 @@ export default async function platformSponsorshipSignerRoutes(
 		async (request, reply) => {
 			// 0. In a TEE the environment chooses the key: a switch could move it outside the TEE.
 			if (store.environmentChooses)
-				return reply.code(409).send({
-					error: "environment-chooses-signer",
-					message:
-						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
-				});
+				return reply.code(409).send(environmentChoosesSigner);
 			// 1. The version.
 			const version = ifMatchVersion(request);
 			if (version === undefined)
