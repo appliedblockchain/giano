@@ -4,28 +4,22 @@
 
 See proposal.md for the motivation. The facts below come from reading the code.
 
-- **Connect.** The host (`packages/wallet-kit/src/host.ts`) decides the connect offer with `connectOfferFor(runtime)`:
-  `session`, `held-passkey` or `default`. `services/wallet-web/src/views/Connect.tsx` maps each state to two actions,
-  and `lead` says which comes first. The application's `eth_requestAccounts` params reach the consent request. The host
-  then replaces them with the user's choice, `[{ connectChoice }]`, before it calls the provider.
-- **Connector.** The thin provider already forwards `eth_requestAccounts` params to the popup, and the transport's
-  parameter check has no rule for that method. The wagmi connector (`packages/connector/src/connector.ts`) sends none.
 - **Signing.** `services/wallet-web/src/views/SignMessage.tsx` shows `personal_sign` and `eth_sign` messages with
   `describePersonalMessage`, which returns text only for valid UTF-8 with no hidden character, and hex otherwise. It has
   no EIP-4361 handling. The chain warning exists for typed data only.
-- **Tests.** `wallet-web` has no unit tests: E2E covers its screens. `wallet-kit` and `connector` have unit tests.
+- **Tests.** `wallet-web` has no unit tests: E2E covers its screens. `wallet-kit` has unit tests.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Put every decision that can be tested without a browser in `wallet-kit`, and keep `wallet-web` to display.
-- Keep the behaviour of a BYO Wallet, and of an application that sends no hint, as it is. Only the wording of the
-  `wallet-kit` messages a BYO Wallet displays changes.
+- Keep the behaviour of a BYO Wallet as it is. Only the wording of the `wallet-kit` messages it displays changes.
 
 **Non-Goals:**
 
 - Verify a sign-in message on behalf of the application's server: nonce, times and signature stay its job.
+- Change which actions the connect screen offers, or their order: that is G66.
 - Rename anything in code, in an API or in a test id.
 - Change the text of the demo, the BYO example or the consoles, or errors that only an application receives.
 
@@ -67,7 +61,6 @@ updates the glossary for what it ships, so that the glossary never describes som
 |---|---|
 | 2 | Smart Account: the user-facing word. New entry External Address, linked from Owner. Wallet Management: its user-facing name, "Manage your account" |
 | 3 | New entry Sign-In Message: an EIP-4361 message, and when the Consent Screen shows its statement |
-| 4 | New entry New User Hint: what it changes and what it cannot do |
 
 The glossary in `specs/WALLET-MANAGEMENT-REQUIREMENTS.md` has "Externally-owned account". It gets the user-facing term too.
 
@@ -122,29 +115,6 @@ a visible state. No icon package is added.
 An alternative was plain text that becomes an input after a click. It adds a step, and the field would be harder to
 notice.
 
-### D6. The hint is an object in `eth_requestAccounts`
-
-`params: [{ newUser: true }]`. An object can get more fields later (G65) without a second format. The host reads the
-hint from the original params, in one function that returns a hint or nothing and never throws. Only `newUser === true`
-counts. The host adds the hint to the connect offer, and only for the `default` state. `Connect.tsx` then swaps `lead`
-for that state.
-
-Everything else stays: `approve` still creates an account and `approveAlternative` still signs in, so `data-approve`
-stays on the same button. The host still replaces the application's params before it calls the provider.
-
-Alternatives considered: a field in the transport handshake (a wire change, and the hint belongs to one connect); a
-provider option (the value is often known only after the provider is built).
-
-### D7. The connector takes a synchronous function
-
-`createGianoConnector({ provider, connectHint: () => ({ newUser: isNewUser }) })`, and the same option on `giano`. It is
-called at each connect, because the application often learns who the user is after it builds the connector. It is
-synchronous on purpose: waiting for a promise could lose the user's click, and the browser would block the popup. A
-promise is therefore an invalid value.
-
-The connector builds the params itself from a valid hint and sends no params otherwise, as today. An application that
-uses the raw provider sends the params directly.
-
 ## Risks / Trade-offs
 
 - **[The statement is the application's own text and may mislead]** → It is the main text only when the domain matches
@@ -156,16 +126,15 @@ uses the raw provider sends the params directly.
   before the R2 work is finished.
 - **[A BYO Wallet shows new wording]** A BYO Wallet that displays `wallet-kit` messages gets "account" where it had
   "wallet". → The changeset says so. Codes and reasons stay, so no logic breaks unless it compares message text.
-- **[An application sends the hint for a returning user]** → Signing in stays visible as the second action. A device
-  known to hold a passkey ignores the hint.
 
 ## Migration Plan
 
-Four stacked PRs, merged from the bottom: this proposal; R1 and R3; R2; R4. The last one archives the change. Each PR
-can be reverted alone, from the top. There is no data to migrate. The hint works once both the wallet and the
-application run versions that support it. Until then it is ignored.
+Three stacked PRs, merged from the bottom: this proposal; R1 and R3; R2. The last one archives the change. Each PR can
+be reverted alone, from the top. There is no data to migrate.
+
+G66 changes the same connect screen and the same `passkey-sign-in` requirements. Whichever change lands second updates
+its delta spec to the text the first one left.
 
 ## Open Questions
 
-- The tech lead confirms the hint format and the name `connectHint` before PR 4, because both are a public interface.
 - A real Portafino login message shows whether it follows EIP-4361 and has a statement. This does not block PRs 1 and 2.

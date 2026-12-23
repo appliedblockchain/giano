@@ -17,17 +17,14 @@ must not feel worse than the version those users have today.
   still be signed. Every other message keeps the current screen.
 - **A passkey name field that looks editable (R3).** The field on the screen shown after a passkey is created gets an
   edit icon and clearer input styling.
-- **A "this user is new" hint (R4).** An application may send `params: [{ newUser: true }]` with
-  `eth_requestAccounts`. On a device with no session and no known passkey, "Create a new account" then comes first and
-  is emphasised. Without the hint, signing in stays first. The connector gets an optional `connectHint` function.
 
-No breaking change. An application that sends no hint sees no difference in the order of the buttons.
+No breaking change. The order of the buttons on the connect screen does not change.
 
 Not in this change:
 
 - the passkey's name in the browser's list (G65);
 - the text of the demo, the BYO example and the consoles, and errors that only an application receives;
-- the Portafino change that sends the hint.
+- the connect screen for new users and the account chooser (G66, which replaces R4 of G64).
 
 ## Capabilities
 
@@ -38,8 +35,7 @@ Not in this change:
 
 ### Modified Capabilities
 
-- `passkey-sign-in`: the connect screen's labels say "account", and an application's hint may put creating an account
-  first on an unknown device.
+- `passkey-sign-in`: the connect screen's labels say "account".
 - `passkey-identification`: the signed-out view's label says "account", and the new passkey's name field is
   recognisable as editable.
 
@@ -47,12 +43,8 @@ Not in this change:
 
 - `services/wallet-web`: copy in all views, the sign screen, the connect screen, the created step and styles.
 - `@appliedblockchain/giano-wallet-kit`: the wording of the messages a wallet shows, which a BYO Wallet that displays
-  them also gets; a strict EIP-4361 parser and check, and the validated hint on the connect
-  offer. Minor, additive.
-- `@appliedblockchain/giano-connector`: the optional `connectHint` on `createGianoConnector` and `giano`. Minor,
-  additive.
+  them also gets; a strict EIP-4361 parser and check. Minor, additive.
 - E2E tests that find elements by a changed label, and documentation that quotes one.
 - `GLOSSARY.md`: each PR updates the terms it changes or adds.
-- Integration guides: `packages/connector/README.md`, `specs/DEVELOPER-GUIDE.md`, `specs/INTEGRATION.md`.
-- No wallet-api, contract, database or dependency change. The hint is an optional parameter: an older wallet ignores
-  it.
+- Integration guides: `specs/DEVELOPER-GUIDE.md`, `packages/wallet-kit/README.md`.
+- No wallet-api, contract, database or dependency change.

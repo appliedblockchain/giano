@@ -43,24 +43,7 @@
 - [ ] 2.5 Glossary: add Sign-In Message to `GLOSSARY.md` (D1). Verify that it matches the `sign-in-message` spec.
 - [ ] 2.6 Add a changeset: wallet-kit minor. Verify that the changeset check passes.
 
-## 3. New user hint (PR 4: R4)
-
-- [ ] 3.1 wallet-kit: read and validate the hint, and carry it on the `default` connect offer only (D6). Verify in
-      `host.test.ts`: a valid hint, each malformed shape, an unknown field, no effect with a session or a passkey mark,
-      and the provider still receiving only the user's choice.
-- [ ] 3.2 wallet-web: put "Create a new account" first and emphasised in `Connect.tsx` when the offer carries the hint.
-      Verify with E2E: the order with the hint, without it, with a malformed one and on a device with a passkey mark; and
-      signing in from the hinted screen creates no passkey.
-- [ ] 3.3 connector: add `connectHint` to `createGianoConnector` and `giano` (D7). Verify in `connector.test.ts`: called at
-      each connect, no params without a valid hint, and a function that throws or returns a promise.
-- [ ] 3.4 Document the hint and `connectHint` in `packages/connector/README.md`, `specs/DEVELOPER-GUIDE.md` and
-      `specs/INTEGRATION.md`, with when to send it. Verify that the examples typecheck against the connector.
-- [ ] 3.5 Glossary: add New User Hint to `GLOSSARY.md` (D1). Verify that it matches the `passkey-sign-in` spec.
-- [ ] 3.6 Add a changeset: connector and wallet-kit minor. Verify that the changeset check passes.
-
 ## Workflow follow-up
 
 - Before PR 3 is finished: check a real Portafino login message against the parser.
-- Before PR 4: the tech lead confirms the hint format and the `connectHint` name.
-- PR 4 archives this change and syncs its specs.
-- After the release: Portafino sends the hint for users without a passkey.
+- PR 3 archives this change and syncs its specs, after checking them against G66 if that landed first.
