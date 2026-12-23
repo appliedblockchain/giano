@@ -446,6 +446,38 @@ nothing (MC-11, MC-12).
   another (MC-65, MC-67, MC-69). See `specs/CHAIN-ADOPTION.md` for what serving a new chain
   involves.
 
+### The name of a new passkey (`passkeyUserName`)
+
+The user's password manager lists a new passkey under your brand (your tenant's `branding.name`).
+Give the provider a name the user recognises, such as their email, and the passkey a connect creates
+is named `<brand> · <name>`, for example "Portafino · maria@example.com":
+
+```ts
+let currentUser: { email: string } | undefined; // your application's own session
+
+const provider = createGianoWalletProvider({
+  walletUrl: 'https://wallet.yourapp.com',
+  chain: baseSepolia,
+  passkeyUserName: () => currentUser?.email, // read at each connect; a plain string works too
+});
+```
+
+- **Format.** The brand always comes first and your application cannot change it. The connect screen
+  shows the user the full name before they create the passkey.
+- **Rule.** 1 to 120 characters after trimming, without control, formatting or line separator
+  characters: the rule of an invite's label. An invalid name never fails a connect. The SDK leaves it
+  out and warns in the console without printing it, and the wallet checks it again.
+- **Fallback.** Without a valid name, the passkey is named after the brand alone. A passkey the user
+  adds later, from Manage or from another device, is too, because Giano does not store the name. A
+  passkey created from a member invite is named after the brand and the invite's label.
+- **Privacy.** An email you give here becomes visible in the user's password manager, which may sync
+  it or share it. Giano does not send it to wallet-api, store it or log it.
+- **Uniqueness.** Names are not unique. If a user creates two wallets with the same name, their
+  passkeys look the same, and the user may have to connect again with the other one.
+
+A wallet UI of your own must enable this: see the `appPasskeyNames` option in
+`packages/wallet-kit/README.md`.
+
 ### Batches: several calls, one approval (`wallet_sendCalls`)
 
 When several calls belong together, such as an ERC-20 `approve` followed by the call that spends
@@ -651,7 +683,8 @@ token, your app can also read the invite's state (`open`, `waiting`, `approved`,
 
 **Identity:** an approved member's passkey is a credential of the wallet's user, so `/v1/me`
 returns that user's `externalUserId` for every member. The member's passkey is named after your
-label, which is how members of one wallet are told apart.
+label, which is how members of one wallet are told apart. Their password manager shows it as
+`<brand> · <label>`, so an email in the label becomes visible there.
 
 **The risk you accept.** At level 1 the admin approves without the live fingerprint comparison of
 level 0. Whoever uses an invite link before the member, for example from a forwarded email or a
