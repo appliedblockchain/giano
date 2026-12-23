@@ -52,7 +52,7 @@ test("a returning user on a fresh browser signs in with the passkey they hold, t
 	}
 });
 
-test("a signed-out device that holds a passkey can still create a new wallet, through 'Create a new wallet'", async ({
+test("a signed-out device that holds a passkey can still create a new wallet, through 'Create a new account'", async ({
 	page,
 }) => {
 	const { address } = await connectWallet(page, tenant);

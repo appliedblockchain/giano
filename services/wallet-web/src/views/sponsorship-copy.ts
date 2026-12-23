@@ -47,9 +47,9 @@ const COPY: Record<SponsorshipRefusalReason, Copy> = {
 		retryable: false,
 	},
 	"wallet-management-not-sponsored": {
-		title: "Wallet changes are not covered",
+		title: "Account changes are not covered",
 		body:
-			"Changes to the wallet itself — adding or removing a passkey, or recovery — are covered by default, but this " +
+			"Changes to the account itself — adding or removing a passkey, or recovery — are covered by default, but this " +
 			"application has switched that off.",
 		action:
 			"Only the application’s team can turn this back on. Let them know you could not add a passkey.",
@@ -66,7 +66,7 @@ const COPY: Record<SponsorshipRefusalReason, Copy> = {
 		title: "This app has run out of fee credit",
 		body: "The application has no remaining balance to cover transaction fees.",
 		action:
-			"The application’s operators need to top it up. This is not a problem with your wallet.",
+			"The application’s operators need to top it up. This is not a problem with your account.",
 		retryable: true,
 	},
 	"tenant-in-deficit": {
@@ -76,21 +76,21 @@ const COPY: Record<SponsorshipRefusalReason, Copy> = {
 		retryable: true,
 	},
 	"not-your-wallet": {
-		title: "This transaction is not for your wallet",
-		body: "The transaction names a different wallet from the one you are signed in with.",
+		title: "This transaction is not for your account",
+		body: "The transaction names a different account from the one you are signed in with.",
 		action: "Try reconnecting the application.",
 		retryable: false,
 	},
 	"chain-or-entrypoint-mismatch": {
 		title: "This transaction is for a different network",
-		body: "The application asked to send this transaction on a network this wallet does not serve.",
+		body: "The application asked to send this transaction on a network that is not supported here.",
 		action:
 			"This is a mismatch in the application’s configuration; its developers need to correct it.",
 		retryable: false,
 	},
 	"sender-limit": {
 		title: "Too many transactions are waiting",
-		body: "This wallet already has as many fee-covered transactions in progress as can be covered at once.",
+		body: "This account already has as many fee-covered transactions in progress as can be covered at once.",
 		action:
 			"Wait for your pending transactions to finish, then try again. This is not a problem with the application’s balance.",
 		retryable: true,
@@ -143,14 +143,29 @@ const BATCH_COPY: Partial<Record<SponsorshipRefusalReason, Partial<Copy>>> = {
 		body: "The network fee for these calls together is above the limit this application covers per transaction.",
 	},
 	"not-your-wallet": {
-		title: "These calls are not for your wallet",
-		body: "The request names a different wallet from the one you are signed in with.",
+		title: "These calls are not for your account",
+		body: "The request names a different account from the one you are signed in with.",
 	},
 	"chain-or-entrypoint-mismatch": {
 		title: "These calls are for a different network",
-		body: "The application asked to send these calls on a network this wallet does not serve.",
+		body: "The application asked to send these calls on a network that is not supported here.",
 	},
 };
+
+/**
+ * Why one network of a change is not covered, in a few words, for its row in the progress list.
+ * Undefined when `code` is not a refusal reason.
+ *
+ * `sponsorship-disabled` stands for two causes that only the failed rule tells apart (see
+ * PAYMASTER_TENANT), and a row has no rules, so its text is true for both.
+ */
+export function refusalRowText(code: string | undefined): string | undefined {
+	if (code === "sponsorship-disabled")
+		return "the network fee is not covered here";
+	return code !== undefined && Object.hasOwn(COPY, code)
+		? COPY[code as SponsorshipRefusalReason].title
+		: undefined;
+}
 
 export function refusalCopy(
 	reason: SponsorshipRefusalReason,

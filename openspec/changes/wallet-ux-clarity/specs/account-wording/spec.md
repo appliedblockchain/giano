@@ -77,9 +77,39 @@ of the error, and SHALL write that text to the console with its code. The error 
 - **WHEN** an owner change fails on one network with an error from a service
 - **THEN** that network's row shows the Stock Wallet's own text, not the raw error
 
+#### Scenario: Two networks refuse sponsorship for different reasons
+- **WHEN** an owner change is refused on two networks, each for its own reason
+- **THEN** each network's row names its own reason
+
+#### Scenario: Sponsorship cannot be checked on a later network
+- **WHEN** an owner change is confirmed on one network and sponsorship cannot be checked on the next
+- **THEN** the second network's row says that the change was not applied there, and does not say that no passkey was used
+
+#### Scenario: A change that was sent but not confirmed
+- **WHEN** an owner change was sent on a network and its confirmation cannot be read
+- **THEN** that network's row says that the change was sent and may still apply, and to check the owner list before a retry
+
+#### Scenario: Too many open requests
+- **WHEN** a user starts to add a passkey and wallet-api answers 429 with the code `too-many-pending`
+- **THEN** the screen says that too many requests are open and that the user can cancel one or wait
+
 #### Scenario: A message a Giano package wrote for the user
 - **WHEN** an addition stops because its code was already used
 - **THEN** the screen shows that explanation, not the general text
+
+### Requirement: A setup or request error shows no technical text
+When its configuration cannot be loaded, the Stock Wallet SHALL say that the page is not set up correctly and that the
+user should contact the application's team. When an application sends a malformed transaction, the review SHALL explain
+that the application has to fix it. Neither screen SHALL show the raw text of the error, and both SHALL write it to the
+console.
+
+#### Scenario: The configuration cannot be loaded
+- **WHEN** the Stock Wallet opens and its configuration is missing or invalid
+- **THEN** the screen reads "This page is not set up correctly. Contact the application's team.", and the console has the raw text
+
+#### Scenario: A malformed transaction
+- **WHEN** an application sends a transaction that cannot be read
+- **THEN** the review explains that the application has to fix the request, shows no raw error, and the console has it
 
 ### Requirement: An external owner is an external address
 The Stock Wallet SHALL call an owner that is an Ethereum address, not a passkey, an "external address", and SHALL NOT

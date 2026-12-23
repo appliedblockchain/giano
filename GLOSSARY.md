@@ -179,8 +179,12 @@ _Avoid_: Logic contract, Singleton
 A link that lets a member add their Passkey to a user's Smart Account later, without both being online. The Passkey becomes an Owner only when the user approves it. A Platform Admin turns Member Invites on per Tenant.
 _Avoid_: Invitation, Pending addition (the wider code name)
 
+**External Address**:
+An Owner that is an Ethereum address, usually an EOA, not a Passkey. The Stock Wallet's action to add one reads "Add an external Ethereum address".
+_Avoid_: Ethereum account, Address (alone: the Smart Account has one too)
+
 **Owner**:
-A key that controls a Smart Account: a Passkey or an Ethereum address, usually an EOA. Each Served Chain holds its own authoritative list, and the lists can differ until a change reaches every chain.
+A key that controls a Smart Account: a Passkey or an External Address. Each Served Chain holds its own authoritative list, and the lists can differ until a change reaches every chain.
 _Avoid_: Signer, Key holder
 
 **Passkey**:
@@ -192,11 +196,11 @@ The WebAuthn relying party ID of a Tenant, equal to its Wallet Origin's host. Ch
 _Avoid_: Relying party, Domain
 
 **Smart Account**:
-The user's on-chain account: an upgradeable contract that its Owners control.
-_Avoid_: Wallet (too vague), Account (too vague), Contract wallet
+The user's on-chain account: an upgradeable contract that its Owners control. User-facing text in the Stock Wallet calls it an "account"; documentation, code comments and specs do not.
+_Avoid_: Wallet (too vague), Account (too vague, except in that text), Contract wallet
 
 **Wallet Management**:
-Viewing, naming, adding and removing a Smart Account's Owners, on the Wallet Origin. A dApp can only open it.
+Viewing, naming, adding and removing a Smart Account's Owners, on the Wallet Origin. A dApp can only open it. The Stock Wallet's screen is headed "Manage your account" when signed out.
 _Avoid_: Account settings, Key management
 
 **Wallet Session**:

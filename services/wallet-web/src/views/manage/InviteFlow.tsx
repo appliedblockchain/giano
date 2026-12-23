@@ -3,6 +3,7 @@ import type {
 	ManagementFlow,
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
+import { ServiceError } from "../service-error";
 import {
 	AppliedChainsNote,
 	addedFromLabel,
@@ -126,7 +127,7 @@ export function InviteFlow({
 	if (flow.step === "error") {
 		return (
 			<FlowShell title="The member could not be added">
-				<div className="error">{flow.message}</div>
+				<ServiceError message={flow.message} code={flow.code} />
 				<Done actions={actions} />
 			</FlowShell>
 		);
@@ -136,9 +137,9 @@ export function InviteFlow({
 		return (
 			<FlowShell title="Added, but not saved yet">
 				<p data-testid="manage-save-failed">
-					The member's passkey is now an owner of your wallet, but saving it to
-					your account failed, so they cannot sign in yet. Try again; nothing is
-					signed twice. You can also save it later from your list of passkeys.
+					The member's passkey is now an owner of your account, but saving it
+					failed, so they cannot sign in yet. Try again; nothing is signed
+					twice. You can also save it later from your list of passkeys.
 				</p>
 				<ChainProgressList progress={flow.chains} />
 				{/* Leaving is safe: the passkey list offers to save it later (as in the add flow). */}

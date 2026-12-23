@@ -42,10 +42,10 @@ export function SelfCallBlocked({
 					</span>
 				</div>
 				<div className="error" data-testid="self-call-blocked">
-					This application asked your wallet to change its own settings, or sent
-					a request the wallet cannot check. Such a change can add or remove the
-					passkeys that control your wallet, or replace its code. An application
-					cannot do this. Manage your wallet only from the wallet’s own
+					This application asked your account to change its own settings, or
+					sent a request that cannot be checked. Such a change can add or remove
+					the passkeys that control your account, or replace its code. An
+					application cannot do this. Manage your account only from its own
 					management screen.
 				</div>
 			</div>

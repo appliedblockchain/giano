@@ -103,7 +103,7 @@ function UserOperationCalls({
 	return (
 		<div data-testid="userop-calls">
 			<div className="error" data-testid="userop-warning">
-				Signing this user operation authorises your wallet to make{" "}
+				Signing this user operation authorises your account to make{" "}
 				{calls.length === 1 ? "the call" : `the ${calls.length} calls`} below.
 				The application receives the signature and can submit it. Only sign if
 				you expected exactly these calls.
@@ -271,7 +271,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 				{request.method === "eth_signUserOperation" ? null : (
 					<p>
 						Only sign if you trust this application. Signatures are replay-safe:
-						they bind to your wallet and chain.
+						they bind to your account and chain.
 					</p>
 				)}
 			</div>

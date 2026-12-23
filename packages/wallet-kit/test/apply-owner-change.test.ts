@@ -1,5 +1,9 @@
+import { SponsorshipRefusedError } from "@appliedblockchain/giano-wallet-core";
 import { describe, expect, it, vi } from "vitest";
-import { applyOwnerChange } from "../src/management/apply-owner-change";
+import {
+	applyOwnerChange,
+	OwnerChangeStopError,
+} from "../src/management/apply-owner-change";
 import type {
 	SponsorshipPreflight,
 	WalletRuntime,
@@ -154,5 +158,105 @@ describe("applyOwnerChange: sponsorship refusals", () => {
 		const outcome = await apply(set);
 
 		expect(outcome.refusal).toEqual(notOnThisChain);
+	});
+});
+
+describe("the code of each network's failure (D6)", () => {
+	const sponsored: SponsorshipPreflight = {
+		state: "sponsored",
+	} as SponsorshipPreflight;
+	const rowOf = async (
+		preflight: SponsorshipPreflight,
+		buildData: () => Promise<`0x${string}` | null> = async () => "0x00",
+	) => {
+		const { set } = runtimes({ 1: preflight, 2: preflight });
+		const { progress } = await applyOwnerChange({
+			runtimes: set,
+			walletAddress: WALLET,
+			label: "test",
+			buildData,
+			onProgress: () => undefined,
+		});
+		return progress[0];
+	};
+
+	it("carries one with raw text", async () => {
+		expect(
+			await rowOf({ state: "unavailable", message: "503" } as never),
+		).toMatchObject({
+			state: "failed",
+			detail: "sponsorship temporarily unavailable: 503",
+			code: "sponsorship-unavailable",
+		});
+		expect(await rowOf(switchedOff)).toMatchObject({
+			state: "refused",
+			code: "sponsorship-disabled",
+		});
+		const cases: [Error, string][] = [
+			[new TypeError("Failed to fetch"), "network"],
+			[new DOMException("not allowed", "NotAllowedError"), "cancelled"],
+			[Object.assign(new Error("refused"), { code: "paused" }), "paused"],
+		];
+		for (const [error, code] of cases) {
+			expect(await rowOf(sponsored, () => Promise.reject(error))).toMatchObject(
+				{ state: "failed", detail: error.message, code },
+			);
+		}
+	});
+
+	/** The row of chain 1 when one step of sending its operation fails. */
+	const rowWhenSending = async (failing: string, error: Error) => {
+		const { set } = runtimes({ 1: sponsored, 2: sponsored });
+		const request = vi.mocked(set.runtimeFor(1).provider.request);
+		const answer = request.getMockImplementation();
+		request.mockImplementation((async (call: { method: string }) => {
+			if (call.method === failing) throw error;
+			return answer?.(call as never);
+		}) as never);
+		return (await apply(set)).progress[0];
+	};
+
+	it("names a sponsorship refusal met when the operation is sent by its reason", async () => {
+		const row = await rowWhenSending(
+			"eth_sendTransaction",
+			new Error("could not send", {
+				cause: new SponsorshipRefusedError("no balance left", {
+					reason: "insufficient-balance",
+					code: -32007,
+				}),
+			}),
+		);
+		expect(row).toMatchObject({
+			state: "failed",
+			code: "insufficient-balance",
+		});
+		expect(row).not.toHaveProperty("userOpHash");
+	});
+
+	it("keeps the hash of an operation whose confirmation could not be read", async () => {
+		expect(
+			await rowWhenSending(
+				"waitForUserOperationReceipt",
+				new Error("timed out"),
+			),
+		).toMatchObject({
+			state: "failed",
+			code: "network",
+			userOpHash: "0xhash",
+		});
+	});
+
+	it("carries none with a message written for the user", async () => {
+		const stopped = await rowOf(sponsored, () =>
+			Promise.reject(new OwnerChangeStopError("removed since")),
+		);
+		expect(stopped).toMatchObject({ state: "failed", detail: "removed since" });
+		expect(stopped).not.toHaveProperty("code");
+		const skipped = await rowOf(sponsored, async () => null);
+		expect(skipped.state).toBe("skipped");
+		expect(skipped).not.toHaveProperty("code");
+		const ended = await rowOf({ state: "session-ended" });
+		expect(ended).toMatchObject({ state: "failed" });
+		expect(ended).not.toHaveProperty("code");
 	});
 });

@@ -180,11 +180,29 @@ to the message in the other places: the error step of the add, address, remove, 
 management state, and the detail of each network's progress. The code is present when the message is, or contains, raw
 text from a service, a network or the browser. It is absent when `wallet-kit` wrote the whole message for the user, such
 as "This pending addition was already used", and `wallet-web` then shows the message. The code is the service's own, or
-the kind of failure, as the join flow already derives it. The one new code is `sponsorship-unavailable`, for a check that
-fails before anything is signed: `wallet-kit` writes that message, but adds the raw text at its end. The code changes no
-message, so a BYO Wallet still gets the raw text, and existing codes do not change.
+the kind of failure, as the join flow already derives it. Two answers keep their specific code: `too-many-pending`, which
+wallet-api sends with a 429, and a sponsorship refusal, which gives its reason. The one new code is
+`sponsorship-unavailable`, for a check that fails before anything is signed: `wallet-kit` writes that message, but adds
+the raw text at its end. The code changes no message, so a BYO Wallet still gets the raw text, and existing codes do not
+change.
+
+A network's progress row has its own text in three cases, because a row can fail after the user signed, on that network
+or on another one:
+
+- **Refused sponsorship.** The row names its own network's reason, before the passkey prompt or when the operation is sent.
+  The notice above the list explains only one refusal, and networks can refuse for different reasons.
+- **`sponsorship-unavailable`.** The row says that the change was not applied on this network, and nothing about what was
+  sent or signed.
+- **Sent, but not confirmed.** The operation has a hash, but its confirmation could not be read. The row says that it may
+  still apply, and to check the owner list before a retry.
 
 The raw text goes to the console with its code. wallet-api does not change.
+
+Two other screens show raw text, and they follow the same rule without a code:
+
+- **Startup.** When the configuration cannot be loaded, `main.tsx` shows "This page is not set up correctly. Contact the
+  application's team."
+- **A malformed transaction.** `ReviewTransaction.tsx` keeps its explanation and stops adding the raw error below it.
 
 Alternative considered: rewording the messages in wallet-api and `wallet-core`. It would add wallet-api to this change,
 and the user would still see technical text.

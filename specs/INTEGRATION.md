@@ -541,7 +541,7 @@ and a batch costs more gas than any one of its calls. A batch above the cap is r
 
 **Publish a description for every contract a batch calls** (see "Transaction descriptions on the
 review screen" below). Each call is described on its own. One call the wallet cannot describe puts
-the "cannot explain" warning above the whole batch, naming the call, and shows its raw data.
+the "cannot be explained" warning above the whole batch, naming the call, and shows its raw data.
 
 **A reverted batch still costs gas**, which the tenant pays when it is sponsored, as for a single
 call.

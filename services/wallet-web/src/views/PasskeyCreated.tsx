@@ -2,7 +2,7 @@ import type {
 	PasskeyCreatedNotice,
 	PendingRequest,
 } from "@appliedblockchain/giano-wallet-kit";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addedFromLabel, storageLabel } from "./manage/shared";
 
 /** The registry's limit on a passkey's name. */
@@ -20,6 +20,7 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 	const [name, setName] = useState(() => suggestedName(notice));
 	const [saving, setSaving] = useState(false);
 	const [saveFailed, setSaveFailed] = useState(false);
+	const nameInput = useRef<HTMLInputElement>(null);
 
 	const storage = credential ? storageLabel(credential) : null;
 	const synced = credential?.storage?.synced ?? null;
@@ -65,35 +66,57 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card" data-testid="passkey-created">
-				<h2>Your wallet is ready</h2>
+				<h2>Your account is ready</h2>
 				<p>
-					Wallet <span className="url">{shortAddress}</span> is protected by a
+					Account <span className="url">{shortAddress}</span> is protected by a
 					passkey{provider ? ` saved in ${provider}` : ""}.
 				</p>
 				<label htmlFor="passkey-created-name" className="field-label">
 					Name this passkey
 				</label>
-				<input
-					id="passkey-created-name"
-					className="text-input"
-					value={name}
-					maxLength={MAX_NAME_LENGTH}
-					placeholder="For example: Work laptop"
-					onChange={(event) => {
-						setName(event.target.value);
-						setSaveFailed(false);
-					}}
-					disabled={saving}
-					data-testid="passkey-created-name"
-				/>
+				<div className="editable-field">
+					<input
+						ref={nameInput}
+						id="passkey-created-name"
+						className="text-input"
+						value={name}
+						maxLength={MAX_NAME_LENGTH}
+						placeholder="For example: Work laptop"
+						onChange={(event) => {
+							setName(event.target.value);
+							setSaveFailed(false);
+						}}
+						disabled={saving}
+						data-testid="passkey-created-name"
+					/>
+					<button
+						type="button"
+						className="edit-icon"
+						aria-label="Edit the name"
+						onClick={() => nameInput.current?.focus()}
+						disabled={saving}
+						data-testid="passkey-created-edit"
+					>
+						<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+							<path
+								d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							/>
+						</svg>
+					</button>
+				</div>
 				<p className="hint">
-					Shown in your wallet so you can tell your passkeys apart. You can
-					change it later in Manage wallet.
+					Shown in your list of passkeys so you can tell them apart. You can
+					change it later when you manage your account.
 				</p>
 				{saveFailed ? (
 					<div className="error" data-testid="passkey-created-error">
-						The name could not be saved. Your wallet works without it: continue,
-						and name the passkey later in Manage wallet.
+						The name could not be saved. Your account works without it:
+						continue, and name the passkey later when you manage your account.
 					</div>
 				) : null}
 			</div>
@@ -116,9 +139,9 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 					<h2>This passkey is not backed up</h2>
 					<p>
 						{storage ? `${storage}. ` : ""}It exists only in this browser or on
-						this device. If you lose it, you lose access to the wallet. Once you
-						are connected, add a backup passkey on another device or password
-						manager from Manage wallet.
+						this device. If you lose it, you lose access to the account. Once
+						you are connected, manage your account to add a backup passkey on
+						another device or in another password manager.
 					</p>
 				</div>
 			) : null}

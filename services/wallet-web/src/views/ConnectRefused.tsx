@@ -32,7 +32,7 @@ export function ConnectRefused({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card" data-testid="connect-refused">
-				<h2>This passkey can’t use the wallet on {request.chainName}</h2>
+				<h2>This passkey can’t use the account on {request.chainName}</h2>
 				<div className="kv">
 					<span className="k">Network</span>
 					<span className="v" data-testid="consent-chain">
@@ -40,17 +40,17 @@ export function ConnectRefused({ request }: { request: PendingRequest }) {
 					</span>
 				</div>
 				<p>
-					This passkey was added to the wallet on other networks, but it is not
-					an owner on {request.chainName}. An owner added while the wallet was
+					This passkey was added to the account on other networks, but it is not
+					an owner on {request.chainName}. An owner added while the account was
 					not yet set up on a network is never added there, and signing in again
 					will not change that.
 				</p>
 				<p data-testid="connect-refused-action">
-					To use it here, open “Manage wallet” on a device whose passkey already
+					To use it here, manage your account on a device whose passkey already
 					works on {request.chainName} (usually the one that created the
-					wallet). If the wallet has been used on {request.chainName}, it offers
-					to add the missing owners there. If it has not, make any transaction
-					on {request.chainName} from that device first.
+					account). If the account has been used on {request.chainName}, that
+					screen offers to add the missing owners there. If it has not, make any
+					transaction on {request.chainName} from that device first.
 				</p>
 				<p className="note">{notice.message}</p>
 			</div>

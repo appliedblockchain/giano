@@ -2,11 +2,12 @@ import type {
 	ManagementController,
 	ManagementFlow,
 } from "@appliedblockchain/giano-wallet-kit";
+import { useRawErrorLog } from "../service-error";
 import { FlowShell } from "./shared";
 
 /**
  * Renders the kit's `join` flow (openspec member-invites): a member opened an invite link, sets up
- * a passkey with no session, and waits for the wallet's admin to approve it. The passkey can do
+ * a passkey with no session, and waits for the account's admin to approve it. The passkey can do
  * nothing until then.
  */
 export function JoinFlow({
@@ -16,6 +17,8 @@ export function JoinFlow({
 	flow: Extract<ManagementFlow, { type: "join" }>;
 	actions: ManagementController;
 }) {
+	const failure = flow.step === "error" ? flow : null;
+	useRawErrorLog(failure?.message, failure?.code);
 	if (flow.step === "checking") {
 		return (
 			<FlowShell title="Checking your invite…">
@@ -29,9 +32,9 @@ export function JoinFlow({
 	if (flow.step === "ready" || flow.step === "creating") {
 		const creating = flow.step === "creating";
 		return (
-			<FlowShell title="You've been invited to a wallet">
+			<FlowShell title="You've been invited to an account">
 				<p data-testid="join-explanation">
-					Create a passkey on this device to join. The wallet's admin then
+					Create a passkey on this device to join. The account's admin then
 					approves it, and you can sign in with it.
 				</p>
 				<div className="actions">
@@ -81,7 +84,7 @@ export function JoinFlow({
 					// Storage could not be read, so which device set it up cannot be told.
 					<p>
 						A passkey was set up from this invite. If that was not you, tell the
-						wallet's admin not to approve it.
+						account's admin not to approve it.
 					</p>
 				)}
 				<div className="status" data-testid="join-waiting">
@@ -156,8 +159,8 @@ export function JoinFlow({
 					(code === "cancelled"
 						? "The passkey prompt was cancelled. Try again to create your passkey."
 						: retryable
-							? `The invite could not be checked right now. Try again in a moment. (${flow.step === "error" ? flow.message : ""})`
-							: "This invite link is not valid here. Ask the wallet's admin for a new one.")}
+							? "The invite could not be checked right now. Try again in a moment."
+							: "This invite link is not valid here. Ask the account's admin for a new one.")}
 			</p>
 			<div className="actions">
 				{retry ? (
@@ -181,18 +184,18 @@ export function JoinFlow({
 /** The final answers about an invite, by flow step or error code: none of them can be retried. */
 const JOIN_REFUSALS: Record<string, string> = {
 	declined:
-		"This invite was declined or cancelled by the wallet's admin. Ask them for a new one.",
+		"This invite was declined or cancelled by the account's admin. Ask them for a new one.",
 	"pending-declined":
-		"This invite was declined or cancelled by the wallet's admin. Ask them for a new one.",
-	expired: "This invite expired. Ask the wallet's admin for a new one.",
+		"This invite was declined or cancelled by the account's admin. Ask them for a new one.",
+	expired: "This invite expired. Ask the account's admin for a new one.",
 	"pending-expired":
-		"This invite expired. Ask the wallet's admin for a new one.",
+		"This invite expired. Ask the account's admin for a new one.",
 	"pending-consumed":
-		"This invite was already used. Ask the wallet's admin for a new one.",
+		"This invite was already used. Ask the account's admin for a new one.",
 	"pending-already-filled":
-		"Someone already used this invite to set up a passkey. If it was not you, tell the wallet's admin not to approve it.",
+		"Someone already used this invite to set up a passkey. If it was not you, tell the account's admin not to approve it.",
 	"invite-already-used":
-		"Someone already used this invite to set up a passkey. If it was not you, tell the wallet's admin not to approve it.",
+		"Someone already used this invite to set up a passkey. If it was not you, tell the account's admin not to approve it.",
 	"invite-unknown":
 		"This invite link is not valid here. Check that you opened the whole link, or ask for a new one.",
 	"pending-unknown":
@@ -200,5 +203,5 @@ const JOIN_REFUSALS: Record<string, string> = {
 	"invite-invalid":
 		"This invite link is not valid. Check that you opened the whole link, or ask for a new one.",
 	"invites-not-enabled":
-		"Member invites are turned off for this wallet. Ask the wallet's admin.",
+		"Member invites are turned off for this account. Ask the account's admin.",
 };

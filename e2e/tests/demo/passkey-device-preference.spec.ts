@@ -200,7 +200,7 @@ async function addAddress(
 		manage,
 		recorder,
 		"manage-address-approve",
-		"Adding the account…",
+		"Adding the external address…",
 		expectGuidance,
 	);
 }
@@ -339,7 +339,7 @@ test("prefer-mobile: hinted ceremonies with guidance; enrollment stays unhinted"
 	const address = await addAddress(manage, recorder, true);
 	await manage.getByTestId("manage-flow-done").click();
 	await manage
-		.locator("[data-testid=manage-owner-row]", { hasText: "Ethereum account" })
+		.locator("[data-testid=manage-owner-row]", { hasText: "External address" })
 		.getByTestId("manage-remove")
 		.click();
 	const removal = await checkApplying(

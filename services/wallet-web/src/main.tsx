@@ -21,7 +21,10 @@ loadWalletConfig({ production: import.meta.env.PROD })
 		);
 	})
 	.catch((error: Error) => {
+		console.error("[giano] the configuration could not be loaded", error);
 		root.render(
-			<div className="shell">Wallet misconfigured: {error.message}</div>,
+			<div className="shell">
+				This page is not set up correctly. Contact the application’s team.
+			</div>,
 		);
 	});

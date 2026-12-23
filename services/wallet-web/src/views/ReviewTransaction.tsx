@@ -287,13 +287,13 @@ export function ReviewTransaction({
 						{preflight?.state === "sponsored" ? (
 							<span data-testid="sponsorship-covered">
 								{batch
-									? "This application covers the network fee for these calls. Approving signs them all with your passkey, once, and submits them through the wallet service."
-									: "This application covers the network fee for this transaction. Approving signs it with your passkey and submits it through the wallet service."}
+									? "This application covers the network fee for these calls. Approving signs them all with your passkey, once, and submits them."
+									: "This application covers the network fee for this transaction. Approving signs it with your passkey and submits it."}
 							</span>
 						) : batch ? (
-							"Approving signs these calls with your passkey, once, and submits them through the wallet service."
+							"Approving signs these calls with your passkey, once, and submits them."
 						) : (
-							"Approving signs this transaction with your passkey and submits it through the wallet service."
+							"Approving signs this transaction with your passkey and submits it."
 						)}
 					</p>
 				) : null}
@@ -312,16 +312,15 @@ export function ReviewTransaction({
 					data-calls={unexplained.join(",")}
 				>
 					<h2>
-						This wallet cannot explain{" "}
-						{unexplained.length === 1 ? "call" : "calls"}{" "}
-						{positions(unexplained)}
+						{unexplained.length === 1 ? "Call" : "Calls"}{" "}
+						{positions(unexplained)} cannot be explained
 					</h2>
 					<p>
 						{unexplained.length === 1
 							? `Call ${unexplained[0]} of this request has no readable description.`
 							: `Calls ${positions(unexplained)} of this request have no readable description.`}{" "}
-						Approving approves every call together, including what the wallet
-						cannot explain.
+						Approving approves every call together, including what cannot be
+						explained.
 					</p>
 					<p>
 						Only approve if you trust the application and expected exactly these
@@ -363,11 +362,10 @@ export function ReviewTransaction({
 				<div className="card" data-testid="request-invalid">
 					<h2>This request is malformed</h2>
 					<p>
-						The application sent a transaction the wallet cannot read, so it
-						cannot be signed. Trying again will not help: the application has to
-						fix the request. Reject it to tell the application.
+						The application sent a transaction that cannot be read, so it cannot
+						be signed. Trying again will not help: the application has to fix
+						the request. Reject it to tell the application.
 					</p>
-					<p className="note">{invalid.message}</p>
 				</div>
 			) : null}
 
@@ -505,9 +503,9 @@ export function Described({
 
 			{generic ? (
 				<p className="note" data-testid="tx-generic-note">
-					The wallet read this as a standard token action because the call has
-					the shape of one. The application has not confirmed what this contract
-					is, so check the contract address before approving.
+					This is shown as a standard token action because the call has the
+					shape of one. The application has not confirmed what this contract is,
+					so check the contract address before approving.
 				</p>
 			) : null}
 
@@ -582,7 +580,7 @@ function Unknown({
 			data-testid="tx-unknown"
 			data-reason={description.reason}
 		>
-			<h2>This wallet cannot explain this transaction</h2>
+			<h2>This transaction cannot be explained</h2>
 			<p>{unknownCopy(description.reason)}</p>
 			<p>
 				Only approve it if you trust the application and expected exactly this
@@ -637,9 +635,9 @@ export function UnknownFacts({
 export function unknownCopy(reason: UnknownReason): string {
 	switch (reason) {
 		case "no-mapping":
-			return "The application has not published a description for this contract and function, so the wallet cannot tell you what it does.";
+			return "The application has not published a description for this contract and function, so what it does cannot be shown.";
 		case "decode-failed":
-			return "The call data does not fit any function the wallet knows for this contract. It may be malformed, or built for a different contract.";
+			return "The call data does not fit any known function of this contract. It may be malformed, or built for a different contract.";
 		case "contract-creation":
 			return "This transaction deploys a new contract rather than calling an existing one.";
 	}

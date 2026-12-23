@@ -281,9 +281,11 @@ export function createWalletApiInjection(
 			} catch {
 				// non-JSON error body
 			}
-			// The machine-readable code rides on the error, for callers that act on one reason.
+			// The machine-readable code rides on the error, for callers that act on one reason, and the
+			// HTTP status, for those that tell an outage or a rate limit from a refusal.
 			throw Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
 				code,
+				status: response.status,
 			});
 		}
 		return (await response.json()) as T;

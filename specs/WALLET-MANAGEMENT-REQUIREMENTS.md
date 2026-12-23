@@ -942,7 +942,7 @@ view**, alongside what BR-24 implies about erasure.
 | **Owner set** | What the account contract says may act on the wallet. The authoritative answer to "what controls this wallet" |
 | **Owner bytes** | An owner's on-chain encoding: 32 bytes for an ABI-encoded Ethereum address, 64 bytes for a P-256 public key. What owners are matched by |
 | **Credential** | A user's device-held passkey. One of the two kinds of owner |
-| **Externally-owned account** | An ordinary Ethereum account — a software or hardware wallet — usable as the other kind of owner (BR-15) |
+| **Externally-owned account** | An ordinary Ethereum account — a software or hardware wallet — usable as the other kind of owner (BR-15). The Stock Wallet's screens call it an "external address" |
 | **Registry** | The deployment's off-chain record of credentials, wallets and sessions. A cache and a name store, never authority (D1) |
 | **Binding** | Registering a new credential against a wallet address that already exists, instead of deriving an address from the new key (D2) |
 | **Pending addition** | A slot opened by the authorising device, carrying the tenant, user and target wallet from its session, into which a second device deposits a newly created public key. Inert until an existing credential signs for it. Single-use and short-lived |

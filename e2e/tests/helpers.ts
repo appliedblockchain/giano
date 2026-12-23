@@ -90,7 +90,7 @@ export function connectButton(popup: Page, tenant: Tenant) {
 }
 
 /**
- * Approves the connect screen, then closes the stock wallet's "Your wallet is ready" step when the
+ * Approves the connect screen, then closes the stock wallet's "Your account is ready" step when the
  * connect created a wallet (see {@link closePasskeyCreated}).
  */
 export async function approveConnect(
@@ -103,7 +103,7 @@ export async function approveConnect(
 }
 
 /**
- * When a connect creates a wallet, the stock wallet shows "Your wallet is ready" before the
+ * When a connect creates a wallet, the stock wallet shows "Your account is ready" before the
  * application hears back (openspec passkey-naming-ux). This closes it with Done, after typing
  * `passkeyName` when one is given. Returns at once, doing nothing, once the popup has closed or
  * shows a refusal instead: a connect that signed in shows no such step.

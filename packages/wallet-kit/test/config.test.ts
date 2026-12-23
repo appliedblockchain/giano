@@ -216,7 +216,7 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 	/** What the wallet uses when the tenant config does not load. */
 	const defaults = {
 		allowedDappOrigins: [],
-		branding: { name: "Giano Wallet" },
+		branding: { name: "Giano" },
 		rpId: globalThis.location?.hostname ?? "",
 	};
 

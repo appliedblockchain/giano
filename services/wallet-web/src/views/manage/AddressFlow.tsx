@@ -5,6 +5,7 @@ import type {
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
+import { ServiceError } from "../service-error";
 import {
 	ChainProgressList,
 	ChainsNotice,
@@ -22,9 +23,9 @@ const INPUT_ERROR_COPY: Record<AddressInputError, string> = {
 	"invalid-address":
 		"Not a valid Ethereum address (check the EIP-55 checksum).",
 	"not-checksummed":
-		"Enter the address in its checksummed (mixed-case) form, exactly as your wallet shows it.",
-	"own-wallet": "That is this wallet’s own address.",
-	"already-owner": "That account already controls this wallet.",
+		"Enter the address in its checksummed (mixed-case) form, exactly as the app or device that holds it shows it.",
+	"own-wallet": "That is this account’s own address.",
+	"already-owner": "That external address already controls this account.",
 };
 
 export function AddressFlow({
@@ -38,7 +39,7 @@ export function AddressFlow({
 }) {
 	if (flow.step === "preparing") {
 		return (
-			<FlowShell title="Add an Ethereum account">
+			<FlowShell title="Add an external Ethereum address">
 				<p>
 					<span className="spinner" /> Checking that this change is covered…
 				</p>
@@ -48,10 +49,10 @@ export function AddressFlow({
 
 	if (flow.step === "input") {
 		return (
-			<FlowShell title="Add an Ethereum account">
+			<FlowShell title="Add an external Ethereum address">
 				<p>
-					A software or hardware wallet you already hold can act on this wallet
-					as an owner.
+					An Ethereum address you control in another app or hardware device can
+					act on this account as an owner.
 				</p>
 				<input
 					value={flow.value}
@@ -93,7 +94,7 @@ export function AddressFlow({
 
 	if (flow.step === "confirm") {
 		return (
-			<FlowShell title="Review: add this account">
+			<FlowShell title="Review: add this external address">
 				{/* WM-25: full and unabbreviated. */}
 				<div
 					className="data-box"
@@ -104,10 +105,11 @@ export function AddressFlow({
 				</div>
 				{/* WM-26: what is granted, plainly. */}
 				<p data-testid="manage-address-grant-note">
-					This account gains <b>full and equal control</b> of your wallet — no
-					threshold, no limit. It can also act <b>directly on-chain</b>, outside
-					the app's relay: those transactions are not covered by the relay's
-					policy checks or its audit trail, and it pays its own gas for them.
+					This external address gains <b>full and equal control</b> of your
+					account — no threshold, no limit. It can also act{" "}
+					<b>directly on-chain</b>: those transactions are not covered by the
+					policy checks or the audit trail that apply here, and it pays its own
+					gas for them.
 				</p>
 				<label
 					style={{
@@ -140,7 +142,7 @@ export function AddressFlow({
 						disabled={!flow.acknowledged}
 						data-testid="manage-address-approve"
 					>
-						Add account
+						Add address
 					</button>
 				</div>
 			</FlowShell>
@@ -149,7 +151,7 @@ export function AddressFlow({
 
 	if (flow.step === "applying") {
 		return (
-			<FlowShell title="Adding the account…">
+			<FlowShell title="Adding the external address…">
 				<p>Confirm each network's passkey prompt. Progress per network:</p>
 				<PasskeyDeviceGuidance />
 				<ChainProgressList progress={flow.chains} />
@@ -162,9 +164,9 @@ export function AddressFlow({
 			<FlowShell
 				title={
 					flow.ok
-						? "Account added"
+						? "External address added"
 						: flow.appliedChainIds.length > 0
-							? "Account added — attention needed"
+							? "External address added — attention needed"
 							: "Nothing was added"
 				}
 			>
@@ -193,9 +195,11 @@ export function AddressFlow({
 	// flow.step === 'error'
 	return (
 		<FlowShell title="Something went wrong">
-			<div className="error" data-testid="manage-flow-error">
-				{flow.message}
-			</div>
+			<ServiceError
+				message={flow.message}
+				code={flow.code}
+				testId="manage-flow-error"
+			/>
 			<div className="actions">
 				<button type="button" onClick={() => actions.dismissFlow()}>
 					Back
