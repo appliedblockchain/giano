@@ -61,17 +61,32 @@ describe("what the device remembers about its passkeys", () => {
 });
 
 describe("passkeyName", () => {
-	it("names a passkey after the wallet it joins, shortened", () => {
-		expect(
-			passkeyName("Giano", "0xA34a51cFF899812e9B208Ad37f14A919f35F9227"),
-		).toBe("Giano · 0xA34a…9227");
-	});
+	const ADDRESS = "0xA34a51cFF899812e9B208Ad37f14A919f35F9227";
 
-	it("names a first passkey after the brand alone, when its wallet is not known yet", () => {
+	it("names a passkey after the brand alone, without a name for its user", () => {
 		expect(passkeyName("Giano")).toBe("Giano");
+		expect(passkeyName("Giano", undefined)).toBe("Giano");
 	});
 
-	it("ignores something that is not an address", () => {
-		expect(passkeyName("Giano", "not-an-address")).toBe("Giano");
+	it("puts the brand before the user's name, trimmed", () => {
+		expect(passkeyName("Portafino", " maria@example.com ")).toBe(
+			"Portafino · maria@example.com",
+		);
+	});
+
+	it.each([
+		["too long", "a".repeat(121)],
+		["only spaces", "  "],
+		["a right-to-left override", "Ma\u202Eria"],
+	])("falls back to the brand for an invalid name: %s", (_, name) => {
+		expect(passkeyName("Giano", name)).toBe("Giano");
+	});
+
+	it("gives the brand alone for a wallet address, as older callers pass it", () => {
+		expect(passkeyName("Giano", ADDRESS)).toBe("Giano");
+	});
+
+	it("still takes the deprecated third argument, and ignores it", () => {
+		expect(passkeyName("Giano", "Maria", new Date(0))).toBe("Giano · Maria");
 	});
 });

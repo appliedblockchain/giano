@@ -30,6 +30,7 @@ export function App({ config }: { config: WalletConfig }) {
 			config={config}
 			walletVersion={WALLET_VERSION}
 			nameNewPasskeys
+			appPasskeyNames
 		>
 			<Popup config={config} />
 		</WalletHostProvider>

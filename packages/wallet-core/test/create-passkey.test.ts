@@ -128,12 +128,38 @@ describe("depositPasskeyIntoPendingAddition", () => {
 			userName,
 		});
 
-		expect(userName).toHaveBeenCalledWith(wallet);
+		expect(userName).toHaveBeenCalledWith(wallet, null);
 		const user = (create.mock.calls[0][0] as CredentialCreationOptions)
 			.publicKey?.user;
 		expect(user?.name).toBe(`Giano · ${wallet}`);
 		expect(user?.displayName).toBe(`Giano · ${wallet}`);
 		expect(deposited.walletAddress).toBe(wallet);
+	});
+
+	it.each([
+		["a member invite's label", "Maria", "Giano · Maria"],
+		["null for a slot without a label", null, "Giano"],
+	])("gives the name function %s", async (_, label, expected) => {
+		const { api } = buildApi((key) => key);
+		vi.mocked(api.claimPendingAddition).mockResolvedValueOnce({
+			rpId: "localhost",
+			challenge: toBase64Url(new Uint8Array(32).fill(7)),
+			pendingAdditionId: "slot-1",
+			label,
+		});
+		const create = vi.spyOn(mock.authenticator, "create");
+
+		await depositPasskeyIntoPendingAddition({
+			api,
+			inviteToken: "INVITE-TOKEN",
+			userId: new Uint8Array(32).fill(1),
+			userName: (_wallet, claimedLabel) =>
+				claimedLabel ? `Giano · ${claimedLabel}` : "Giano",
+		});
+
+		const user = (create.mock.calls[0][0] as CredentialCreationOptions)
+			.publicKey?.user;
+		expect(user?.name).toBe(expected);
 	});
 
 	it("rejects a malformed key before it is deposited", async () => {

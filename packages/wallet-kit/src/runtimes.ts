@@ -274,11 +274,9 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		apiUrl: config.walletApiUrl,
 		passkeyDevicePreference: config.passkeyDevicePreference,
 		externalUserId,
-		// A first passkey's wallet is derived from its key afterwards, so it is created under the
-		// brand alone, then renamed after its wallet where the browser offers the Signal API.
+		// The name of a passkey whose connect carries none from the application (see the host's
+		// `appPasskeyNames`). No `walletName`: a passkey is never renamed after its wallet's address.
 		credentialName: () => passkeyName(config.branding.name),
-		walletName: (walletAddress) =>
-			passkeyName(config.branding.name, walletAddress),
 		onCredentialRegistered: (registered) => {
 			lastRegistration = registered;
 		},

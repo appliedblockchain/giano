@@ -217,8 +217,26 @@ type GianoProviderMethodsMap = Partial<{
 		>;
 	}>;
 
+/**
+ * What a wallet gives the provider with one `eth_requestAccounts` call, as the second argument of
+ * `request` and never in the params, which may be an application's own.
+ */
+export type GianoConnectOptions = {
+	/**
+	 * The full name of the passkey this connect may create, in place of the injection's
+	 * `getNameForCredential()`. The provider uses it as it is: the wallet puts its brand first,
+	 * checks an application's part of it, and shows it to the user before the connect.
+	 */
+	passkeyName?: string;
+};
+
+type GianoConnectRequestFn = (
+	args: { method: "eth_requestAccounts"; params?: unknown },
+	options?: GianoConnectOptions,
+) => Promise<Address[]>;
+
 export type GianoProvider = EIP1193Provider & {
-	request: EIP1193RequestFn<GianoProviderCustomMethods>;
+	request: GianoConnectRequestFn & EIP1193RequestFn<GianoProviderCustomMethods>;
 	getSmartAccount: () => SmartAccount<GianoSmartAccountImplementation> | null;
 };
 
@@ -840,7 +858,7 @@ export const createGianoProvider = (
 			selectChain(parseInt(chainIdHex, 16));
 			return null;
 		},
-		eth_requestAccounts: async (params?: unknown) => {
+		eth_requestAccounts: async (params?: unknown, options?: unknown) => {
 			// The wallet host passes the user's connect choice with this one call (see
 			// connectChoiceOf); a request with none gets the default.
 			const connectChoice = connectChoiceOf(params);
@@ -906,7 +924,9 @@ export const createGianoProvider = (
 				return [smartAccountAddress];
 			}
 
-			const credentialName = await injection.getNameForCredential();
+			const givenName = passkeyNameOf(options);
+			const credentialName =
+				givenName ?? (await injection.getNameForCredential());
 			const chainId = `0x${requireChain().id.toString(16)}`;
 			const residentKey =
 				credentialInfo.residentKey ?? DEFAULT_RESIDENT_KEY_REQUIREMENT;
@@ -952,7 +972,9 @@ export const createGianoProvider = (
 					}),
 				);
 
-				renameNewPasskey(userHandle, handlerCreatedAddress);
+				// A name the wallet gave is the one the user saw: it stays.
+				if (givenName === null)
+					renameNewPasskey(userHandle, handlerCreatedAddress);
 				emit("connect", { chainId });
 				emit("accountsChanged", [handlerCreatedAddress]);
 				return [handlerCreatedAddress];
@@ -983,7 +1005,7 @@ export const createGianoProvider = (
 			await injection.onCredentialKey(credential.raw.rawId, xyVector);
 
 			const smartAccountAddress = await created.getAddress();
-			renameNewPasskey(userHandle, smartAccountAddress);
+			if (givenName === null) renameNewPasskey(userHandle, smartAccountAddress);
 
 			emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
 			emit("accountsChanged", [smartAccountAddress]);
@@ -1172,7 +1194,7 @@ export const createGianoProvider = (
 
 	const provider: GianoProvider = {
 		getSmartAccount: () => smartAccount,
-		request: (async (args: EIP1193Parameters) => {
+		request: (async (args: EIP1193Parameters, options?: unknown) => {
 			const { method, params } = args;
 
 			if (!(method in methods)) {
@@ -1182,9 +1204,14 @@ export const createGianoProvider = (
 			}
 			try {
 				const handler = (
-					methods as Record<string, (params: unknown) => Promise<unknown>>
+					methods as Record<
+						string,
+						(params: unknown, options?: unknown) => Promise<unknown>
+					>
 				)[method];
-				const response = await handler(params);
+				const response = await (method === "eth_requestAccounts"
+					? handler(params, options)
+					: handler(params));
 				return response;
 			} catch (e) {
 				logger.error("provider request failed", e);
@@ -1234,5 +1261,17 @@ function connectChoiceOf(
 		connectChoice === "new" ||
 		connectChoice === "other-passkey"
 		? connectChoice
+		: null;
+}
+
+/**
+ * The passkey name of {@link GianoConnectOptions}, or null when the wallet gave none. Read from the
+ * second argument of `request` alone: a name in the params is an application's, and is ignored.
+ */
+function passkeyNameOf(options: unknown): string | null {
+	if (typeof options !== "object" || options === null) return null;
+	const { passkeyName } = options as { passkeyName?: unknown };
+	return typeof passkeyName === "string" && passkeyName !== ""
+		? passkeyName
 		: null;
 }

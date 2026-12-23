@@ -26,11 +26,13 @@ export type DepositPasskeyParameters = {
 	/** The WebAuthn user handle for the new credential (the caller packs it — see encodeUserId). */
 	userId: BufferSource;
 	/**
-	 * The name the authenticator shows for the passkey in its picker. A function gets the address
-	 * of the wallet being joined (undefined from a wallet-api that does not report it), so the
-	 * name can tell this wallet's passkey apart from others for the same site.
+	 * The name the authenticator shows for the passkey in its picker. A function gets what wallet-api
+	 * reported at claim: the address of the wallet being joined (undefined from a wallet-api that does
+	 * not report it), and a member invite's label (null for a device slot).
 	 */
-	userName: string | ((walletAddress: Hex | undefined) => string);
+	userName:
+		| string
+		| ((walletAddress: Hex | undefined, label: string | null) => string);
 };
 
 export type DepositedPasskey = {
@@ -67,7 +69,9 @@ export async function depositPasskeyIntoPendingAddition(
 			: { claimCode: claimCode ?? "" };
 	const claimed = await api.claimPendingAddition(route);
 	const name =
-		typeof userName === "function" ? userName(claimed.walletAddress) : userName;
+		typeof userName === "function"
+			? userName(claimed.walletAddress, claimed.label ?? null)
+			: userName;
 	const credential = await createWebAuthnCredential({
 		challenge: fromBase64Url(claimed.challenge),
 		user: { id: userId, name, displayName: name },

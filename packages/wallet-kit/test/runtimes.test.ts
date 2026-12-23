@@ -60,15 +60,12 @@ describe("createWalletRuntimes (WK-01…WK-03)", () => {
 		);
 	});
 
-	it("names a new passkey after its wallet, under the brand (openspec passkey-naming-ux)", async () => {
+	it("names a new passkey after the brand alone, and never renames it (openspec app-passkey-names)", async () => {
 		const runtimes = createWalletRuntimes(config);
 		const { injection } = runtimes.runtimeFor(31337);
 		expect(await injection.getNameForCredential()).toBe("Test Wallet");
-		expect(
-			await injection.getNameForWallet?.(
-				"0xA34a51cFF899812e9B208Ad37f14A919f35F9227",
-			),
-		).toBe("Test Wallet · 0xA34a…9227");
+		// Without it, the provider never calls the Signal API.
+		expect(injection.getNameForWallet).toBeUndefined();
 	});
 
 	it("hands over a registration once, then forgets it", async () => {

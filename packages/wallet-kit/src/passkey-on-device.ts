@@ -9,6 +9,8 @@
  * user can still choose "use a passkey I already have".
  */
 
+import { displayNameOf } from "@appliedblockchain/giano-wallet-transport";
+
 const KEY = "giano:passkey-on-device";
 /** Until when a passkey this device deposited into a pending addition may still be approved. */
 const JOINING_UNTIL_KEY = "giano:passkey-joining-until";
@@ -197,22 +199,18 @@ export function forgetPasskeyOnDevice(now: number = Date.now()): void {
 }
 
 /**
- * The name a new passkey shows in the browser's and the password manager's picker. Every passkey for
- * a wallet origin shares its relying party, so the name is what tells them apart: the wallet it
- * belongs to when that is known (a passkey added to an existing wallet), else the brand alone (a
- * first passkey, whose wallet is derived from its key afterwards). The wallet then renames a first
- * passkey after its wallet through the WebAuthn Signal API, where the browser offers it.
+ * The name a new passkey shows in the browser's and the password manager's picker:
+ * `<brand> · <name>`, or the brand alone without a valid name (openspec app-passkey-names). The brand
+ * always comes first, so a name the application gave can neither hide nor imitate it.
  *
+ * @param name - Who the passkey is for: the name the application gave for its user, or an invite's
+ *               label. Ignored when it breaks the rule of `displayNameOf`, and when it is an address,
+ *               which users do not recognise.
  * @param _now - Deprecated and ignored: the name no longer carries the day. Kept so a caller that
  *               passes it still compiles.
  */
-export function passkeyName(
-	brand: string,
-	walletAddress?: string,
-	_now?: Date,
-): string {
-	if (walletAddress && /^0x[0-9a-fA-F]{40}$/.test(walletAddress)) {
-		return `${brand} · ${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`;
-	}
-	return brand;
+export function passkeyName(brand: string, name?: string, _now?: Date): string {
+	const valid = displayNameOf(name);
+	if (valid === null || /^0x[0-9a-fA-F]{40}$/.test(valid)) return brand;
+	return `${brand} · ${valid}`;
 }
