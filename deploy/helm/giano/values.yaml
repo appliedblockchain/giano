@@ -85,7 +85,9 @@ walletApi:
   # paymaster-admin (GIANO_CONSOLE_DOMAIN), switch the signer in its Sponsorship signer tab: the
   # stored signer then comes first. A stored "Local key" still needs the same local key here. In a
   # TEE, set GIANO_KEY_CUSTODY=tee: this variable then always chooses the signer, and must hold a local
-  # key created inside the TEE.
+  # key created inside the TEE. The cluster's API server and etcd also hold this Secret. So put that key
+  # in it only when the whole cluster, control plane included, runs inside the TEE. This chart has no
+  # other way to pass the key to the pod.
   existingSecret: ""
   # The service account the wallet-api pods run as. Empty: the namespace's "default". This chart
   # creates no service account; create it, with the KMS role, before you set its name here.
@@ -118,6 +120,9 @@ bundler:
   # reads from it. Required when enabled. It must be a different Secret from
   # walletApi.existingSecret: the executor keys are funded. ALTO_EXECUTOR_PRIVATE_KEYS is refused
   # at boot — rename the key.
+  # In a self-hosted TEE install, create the executor keys inside the TEE (docs/key-ceremony.md). The
+  # cluster's API server and etcd also hold this Secret. So put those keys in it only when the whole
+  # cluster, control plane included, runs inside the TEE. This chart has no other way to pass them.
   # GIANO_DEV_MODE is deliberately not exposed: the chart targets real chains, so the bundler's
   # Anvil-key guard stays armed. Local devnets use docker compose, which sets it.
   existingSecret: ""
