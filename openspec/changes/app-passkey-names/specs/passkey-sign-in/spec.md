@@ -1,12 +1,18 @@
 # Spec Delta
 
+## RENAMED Requirements
+
+- FROM: `### Requirement: Passkeys are named so a picker can tell them apart`
+- TO: `### Requirement: A new passkey is named after the brand and, when known, its user`
+
 ## MODIFIED Requirements
 
-### Requirement: Passkeys are named so a picker can tell them apart
+### Requirement: A new passkey is named after the brand and, when known, its user
 A new passkey SHALL be named `<brand> · <name>` when a valid name is available for its user, else `<brand>` alone, where
 the brand is the tenant's `branding.name`. The name comes from the application for a passkey created by its connect, and
 from the invite's label for a passkey created from an invite. A passkey's name SHALL NOT contain the wallet's address or
-the date, and the wallet SHALL NOT rename a passkey after it is created.
+the date, and the wallet SHALL NOT rename a passkey after it is created. Names need not be unique: passkeys of two wallets
+of one user can have the same name.
 
 #### Scenario: First passkey with an app-provided name
 - **WHEN** the brand is "Portafino", the application provides "maria@example.com" and the user creates a wallet on connect

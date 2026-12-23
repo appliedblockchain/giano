@@ -99,8 +99,13 @@ again, and falls back to the brand.
 
 ## Risks / Trade-offs
 
-- [Two passkeys with no app-provided name look identical in the password manager] → The guide recommends that every
-  application provide a name. Manage still tells them apart by device, browser and provider.
+- [Two passkeys of one wallet with no app-provided name look identical in the password manager] → The guide recommends that
+  every application provide a name. After sign-in, Manage tells them apart by device, browser and provider.
+- [Passkeys of two wallets of one user can have the same name] → Accepted. Two first passkeys get the same name when the
+  application provides the same name both times. Passkeys added from Manage or by claim show the brand alone, whatever
+  their wallet. The user may pick the wrong wallet in the sign-in picker, and must then connect again with the other
+  passkey. G65 removes the address on purpose, and the archived design of `passkey-naming-ux` rejected the date and a
+  counter. A distinguishing part can be a later change.
 - [One user's first passkey carries their email, and one added later shows the brand alone] → Accepted with D7. Storing the
   name can be a later change.
 - [An email is visible in the password manager, which may sync or be shared] → The guide says so. The application decides

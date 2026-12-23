@@ -24,10 +24,14 @@ prefix and the name on the connect screen address its reason, a misleading name 
 
 No breaking change. Existing passkeys keep their names.
 
+Accepted cost: without the address, the passkeys of two wallets of one user can have the same name. The user may then pick
+the wrong wallet when signing in, and must connect again with the other passkey.
+
 Not in this change:
 
 - storing the app-provided name in wallet-api or in the browser;
 - renaming existing passkeys;
+- a part of the name that tells two wallets of one user apart;
 - the name the user gives a passkey in Manage, which stays separate;
 - the words and layout of the connect screen (G64, G66), apart from the new name line.
 
