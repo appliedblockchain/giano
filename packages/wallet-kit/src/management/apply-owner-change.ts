@@ -43,10 +43,15 @@ export type ChainProgress = {
 	detail?: string;
 	/**
 	 * Present when `detail` is, or contains, raw text from a service, a network or the browser: the
-	 * service's own code, or the kind of failure (see {@link failureCode}). Absent when the kit wrote
-	 * the whole detail for the user, so a wallet can show that text as it is.
+	 * service's own code, the reason of a sponsorship refusal, or the kind of failure (see
+	 * {@link failureCode}). Absent when the kit wrote the whole detail for the user, so a wallet can
+	 * show that text as it is.
 	 */
 	code?: string;
+	/**
+	 * Set once the operation was sent. A `failed` row with a hash and a `code` was sent, but its
+	 * confirmation could not be read: it may still confirm.
+	 */
 	userOpHash?: string;
 };
 

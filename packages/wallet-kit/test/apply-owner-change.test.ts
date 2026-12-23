@@ -1,3 +1,4 @@
+import { SponsorshipRefusedError } from "@appliedblockchain/giano-wallet-core";
 import { describe, expect, it, vi } from "vitest";
 import {
 	applyOwnerChange,
@@ -201,6 +202,48 @@ describe("the code of each network's failure (D6)", () => {
 				{ state: "failed", detail: error.message, code },
 			);
 		}
+	});
+
+	/** The row of chain 1 when one step of sending its operation fails. */
+	const rowWhenSending = async (failing: string, error: Error) => {
+		const { set } = runtimes({ 1: sponsored, 2: sponsored });
+		const request = vi.mocked(set.runtimeFor(1).provider.request);
+		const answer = request.getMockImplementation();
+		request.mockImplementation((async (call: { method: string }) => {
+			if (call.method === failing) throw error;
+			return answer?.(call as never);
+		}) as never);
+		return (await apply(set)).progress[0];
+	};
+
+	it("names a sponsorship refusal met when the operation is sent by its reason", async () => {
+		const row = await rowWhenSending(
+			"eth_sendTransaction",
+			new Error("could not send", {
+				cause: new SponsorshipRefusedError("no balance left", {
+					reason: "insufficient-balance",
+					code: -32007,
+				}),
+			}),
+		);
+		expect(row).toMatchObject({
+			state: "failed",
+			code: "insufficient-balance",
+		});
+		expect(row).not.toHaveProperty("userOpHash");
+	});
+
+	it("keeps the hash of an operation whose confirmation could not be read", async () => {
+		expect(
+			await rowWhenSending(
+				"waitForUserOperationReceipt",
+				new Error("timed out"),
+			),
+		).toMatchObject({
+			state: "failed",
+			code: "network",
+			userOpHash: "0xhash",
+		});
 	});
 
 	it("carries none with a message written for the user", async () => {
