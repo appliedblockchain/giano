@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyOwnerChange } from "../src/management/apply-owner-change";
+import {
+	applyOwnerChange,
+	OwnerChangeStopError,
+} from "../src/management/apply-owner-change";
 import type {
 	SponsorshipPreflight,
 	WalletRuntime,
@@ -154,5 +157,63 @@ describe("applyOwnerChange: sponsorship refusals", () => {
 		const outcome = await apply(set);
 
 		expect(outcome.refusal).toEqual(notOnThisChain);
+	});
+});
+
+describe("the code of each network's failure (D6)", () => {
+	const sponsored: SponsorshipPreflight = {
+		state: "sponsored",
+	} as SponsorshipPreflight;
+	const rowOf = async (
+		preflight: SponsorshipPreflight,
+		buildData: () => Promise<`0x${string}` | null> = async () => "0x00",
+	) => {
+		const { set } = runtimes({ 1: preflight, 2: preflight });
+		const { progress } = await applyOwnerChange({
+			runtimes: set,
+			walletAddress: WALLET,
+			label: "test",
+			buildData,
+			onProgress: () => undefined,
+		});
+		return progress[0];
+	};
+
+	it("carries one with raw text", async () => {
+		expect(
+			await rowOf({ state: "unavailable", message: "503" } as never),
+		).toMatchObject({
+			state: "failed",
+			detail: "sponsorship temporarily unavailable: 503",
+			code: "sponsorship-unavailable",
+		});
+		expect(await rowOf(switchedOff)).toMatchObject({
+			state: "refused",
+			code: "sponsorship-disabled",
+		});
+		const cases: [Error, string][] = [
+			[new TypeError("Failed to fetch"), "network"],
+			[new DOMException("not allowed", "NotAllowedError"), "cancelled"],
+			[Object.assign(new Error("refused"), { code: "paused" }), "paused"],
+		];
+		for (const [error, code] of cases) {
+			expect(await rowOf(sponsored, () => Promise.reject(error))).toMatchObject(
+				{ state: "failed", detail: error.message, code },
+			);
+		}
+	});
+
+	it("carries none with a message written for the user", async () => {
+		const stopped = await rowOf(sponsored, () =>
+			Promise.reject(new OwnerChangeStopError("removed since")),
+		);
+		expect(stopped).toMatchObject({ state: "failed", detail: "removed since" });
+		expect(stopped).not.toHaveProperty("code");
+		const skipped = await rowOf(sponsored, async () => null);
+		expect(skipped.state).toBe("skipped");
+		expect(skipped).not.toHaveProperty("code");
+		const ended = await rowOf({ state: "session-ended" });
+		expect(ended).toMatchObject({ state: "failed" });
+		expect(ended).not.toHaveProperty("code");
 	});
 });

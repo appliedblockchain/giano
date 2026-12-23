@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem";
+import { failureCode, SPONSORSHIP_UNAVAILABLE } from "../failure-code";
 import type {
 	SponsorshipPreflight,
 	WalletRuntime,
@@ -40,6 +41,12 @@ export type ChainProgress = {
 	chainName: string;
 	state: ChainStepState;
 	detail?: string;
+	/**
+	 * Present when `detail` is, or contains, raw text from a service, a network or the browser: the
+	 * service's own code, or the kind of failure (see {@link failureCode}). Absent when the kit wrote
+	 * the whole detail for the user, so a wallet can show that text as it is.
+	 */
+	code?: string;
 	userOpHash?: string;
 };
 
@@ -93,6 +100,14 @@ export const isPaymasterTenantRefusal = (
 	refusal.ruleResults.some(
 		(rule) => rule.rule === "paymaster-tenant" && !rule.passed,
 	);
+
+/**
+ * Thrown by `buildData` to fail one chain with a message written for the user: its progress row
+ * carries no `code`.
+ */
+export class OwnerChangeStopError extends Error {
+	override name = "OwnerChangeStopError";
+}
 
 const log = (label: string, data: unknown) =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data);
@@ -213,7 +228,11 @@ export async function applyOwnerChange(
 				// settings replaces an earlier paymaster-tenant one, never the other way round.
 				if (!refusal || (!paymasterTenant && isPaymasterTenantRefusal(refusal)))
 					refusal = preflight;
-				update(chainId, { state: "refused", detail: preflight.message });
+				update(chainId, {
+					state: "refused",
+					detail: preflight.message,
+					code: preflight.reason,
+				});
 				log(`${label}: sponsorship refused`, {
 					chainId,
 					reason: preflight.reason,
@@ -235,6 +254,7 @@ export async function applyOwnerChange(
 				update(chainId, {
 					state: "failed",
 					detail: `the change could not be encoded: ${preflight.message}`,
+					code: SPONSORSHIP_UNAVAILABLE,
 				});
 				log(`${label}: change could not be encoded`, {
 					chainId,
@@ -246,6 +266,7 @@ export async function applyOwnerChange(
 				update(chainId, {
 					state: "failed",
 					detail: `sponsorship temporarily unavailable: ${preflight.message}`,
+					code: SPONSORSHIP_UNAVAILABLE,
 				});
 				log(`${label}: sponsorship unavailable`, {
 					chainId,
@@ -282,8 +303,14 @@ export async function applyOwnerChange(
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			update(chainId, { state: "failed", detail: message });
-			log(`${label}: failed`, { chainId, error: message });
+			const code =
+				error instanceof OwnerChangeStopError ? undefined : failureCode(error);
+			update(chainId, {
+				state: "failed",
+				detail: message,
+				...(code ? { code } : {}),
+			});
+			log(`${label}: failed`, { chainId, error: message, code });
 		}
 	}
 

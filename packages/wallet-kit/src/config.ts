@@ -101,7 +101,7 @@ export type ResolveWalletConfigOptions = {
  * top-level shorthand are accepted (MC-88); supplying both is an error, not a merge.
  *
  * The tenant settings get their defaults: no dApp, `defaultRpId` or the current hostname, and
- * the brand name "Giano Wallet". `loadWalletConfig` replaces them with the tenant's.
+ * the brand name "Giano". `loadWalletConfig` replaces them with the tenant's.
  */
 export function resolveWalletConfig({
 	raw,
@@ -136,7 +136,7 @@ export function resolveWalletConfig({
 		walletApiUrl,
 		allowedDappOrigins: [],
 		rpId: defaultRpId || globalThis.location?.hostname || "",
-		branding: { name: "Giano Wallet" },
+		branding: { name: "Giano" },
 	};
 }
 

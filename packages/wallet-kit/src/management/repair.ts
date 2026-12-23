@@ -66,8 +66,8 @@ export type RepairPlan = {
  * network from one that was removed there while its removal failed elsewhere, so the user confirms.
  */
 export const REPAIR_NOTICE: string =
-	"Each owner listed is added on the networks named, so it can act for the wallet there too, with " +
-	"full control. Only continue if every one of them should own this wallet. If you removed one of " +
+	"Each owner listed is added on the networks named, so it can act for the account there too, with " +
+	"full control. Only continue if every one of them should own this account. If you removed one of " +
 	"them and the removal did not reach every network, do not add it back: remove it again instead.";
 
 type ChainSet = { chainId: number; chainName: string; set: OwnerSet | null };

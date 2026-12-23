@@ -22,6 +22,7 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
+import { failureCode, SPONSORSHIP_UNAVAILABLE } from "../failure-code";
 import { inviteUrl, isInviteToken } from "../invites";
 import { pairingUrl } from "../pairing";
 import { isPasskeyPromptCancelled } from "../passkey-cancelled";
@@ -39,6 +40,7 @@ import {
 	applyOwnerChange,
 	type ChainProgress,
 	clearAccount,
+	OwnerChangeStopError,
 } from "./apply-owner-change";
 import {
 	type ManagementPreflight,
@@ -126,7 +128,7 @@ export type PendingInviteRow = {
 
 /** What the admin is told before approving a member: it is the whole of the decision. */
 export const INVITE_APPROVAL_WARNING: string =
-	"Approving makes this passkey an owner with full control of the wallet: it can sign anything and " +
+	"Approving makes this passkey an owner with full control of the account: it can sign anything and " +
 	"remove other owners. You were not shown its fingerprint live, so confirm it with the member by " +
 	"another channel before you approve.";
 
@@ -172,6 +174,12 @@ export type ManagementState = {
 	deployed: boolean;
 	busy: boolean;
 	error: string | null;
+	/**
+	 * Present with an `error` that is, or contains, raw text from a service, a network or the browser:
+	 * the service's own code, or the kind of failure ("cancelled", "rate-limited", "unavailable",
+	 * "network"). Absent when the kit wrote the whole `error` for the user.
+	 */
+	errorCode?: string;
 	/** What the session's tenant allows for member invites; null before load or from an older wallet-api. */
 	memberInvites: { enabled: boolean; ttlSeconds: number } | null;
 	/** The admin's member invites that are open or waiting for approval, newest first. */
@@ -247,7 +255,13 @@ export type ManagementFlow =
 	  }
 	| { type: "add"; step: "declined" }
 	| { type: "add"; step: "expired" }
-	| { type: "add"; step: "error"; message: string }
+	| {
+			type: "add";
+			step: "error";
+			message: string;
+			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
+			code?: string;
+	  }
 
 	// add an externally-owned account
 	| { type: "address"; step: "preparing" }
@@ -278,7 +292,13 @@ export type ManagementFlow =
 			appliedChainIds: number[];
 			refusal?: SponsorshipRefusal;
 	  }
-	| { type: "address"; step: "error"; message: string }
+	| {
+			type: "address";
+			step: "error";
+			message: string;
+			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
+			code?: string;
+	  }
 
 	// remove
 	| {
@@ -299,7 +319,13 @@ export type ManagementFlow =
 			appliedChainIds: number[];
 			refusal?: SponsorshipRefusal;
 	  }
-	| { type: "remove"; step: "error"; message: string }
+	| {
+			type: "remove";
+			step: "error";
+			message: string;
+			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
+			code?: string;
+	  }
 
 	// the new device claiming a code (needs no session — the code routes, WM-19)
 	| {
@@ -364,7 +390,13 @@ export type ManagementFlow =
 			refusal?: SponsorshipRefusal;
 	  }
 	| { type: "invite"; step: "declined" }
-	| { type: "invite"; step: "error"; message: string }
+	| {
+			type: "invite";
+			step: "error";
+			message: string;
+			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
+			code?: string;
+	  }
 
 	// a member joining from an invite link (needs no session — the token routes)
 	| { type: "join"; step: "checking" }
@@ -452,7 +484,13 @@ export type ManagementFlow =
 			results: RepairResult[];
 			refusal?: SponsorshipRefusal;
 	  }
-	| { type: "repair"; step: "error"; message: string };
+	| {
+			type: "repair";
+			step: "error";
+			message: string;
+			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
+			code?: string;
+	  };
 
 /** One owner of a repair, as it ended. */
 export type RepairResult = {
@@ -597,28 +635,11 @@ function flowNeedsNoSession(flow: ManagementFlow): boolean {
 	return flow.type === "claim" || flow.type === "join";
 }
 
-/** WM-26: what an added account is granted, stated plainly. Tenants may word their own. */
+/** WM-26: what an added external address is granted, stated plainly. Tenants may word their own. */
 const GRANT_NOTICE =
-	"This account gains full and equal control of your wallet — no threshold, no limit. " +
-	"It can also act directly on-chain, outside the app's relay: those transactions are not covered by the relay's " +
-	"policy checks or its audit trail, and it pays its own gas for them.";
-
-/**
- * The join flow's error code: wallet-api's own code when it answered with one, else what kind of
- * failure it was, so a wallet can offer "try again" for those that may pass: "cancelled" (the passkey
- * prompt), "rate-limited" (429), "unavailable" (5xx) and "network".
- */
-function joinErrorCode(err: unknown): string {
-	const { code, status } = (err ?? {}) as {
-		code?: unknown;
-		status?: unknown;
-	};
-	if (isPasskeyPromptCancelled(err)) return "cancelled";
-	if (status === 429) return "rate-limited";
-	if (typeof status === "number" && status >= 500) return "unavailable";
-	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
-	return "network";
-}
+	"This external address gains full and equal control of your account — no threshold, no limit. " +
+	"It can also act directly on-chain: those transactions are not covered by the policy checks or the " +
+	"audit trail that apply here, and it pays its own gas for them.";
 
 /**
  * The join error codes that are final answers about the invite: checking it again can only repeat
@@ -677,6 +698,8 @@ export function createManagementController({
 	let loadGeneration = 0;
 	let busy = false;
 	let error: string | null = null;
+	/** The code of `error`, when that is raw text. Every write to `error` sets both. */
+	let errorCode: string | undefined;
 	let notice: ManagementNotice | null = null;
 	let flow: ManagementFlow | null = null;
 	/** True once the active flow changed the wallet — dismissing it reloads the set. */
@@ -860,6 +883,7 @@ export function createManagementController({
 			deployed: readable.some((row) => row.set.deployed),
 			busy,
 			error,
+			...(errorCode ? { errorCode } : {}),
 			memberInvites: me?.tenant?.memberInvites ?? null,
 			pendingInvites: invites,
 			notice,
@@ -918,6 +942,7 @@ export function createManagementController({
 		pendingEndedSession = false;
 		resetToSignedOut();
 		error = null;
+		errorCode = undefined;
 		notice = "session-ended";
 		notify();
 	}
@@ -931,6 +956,7 @@ export function createManagementController({
 		const generation = ++loadGeneration;
 		loading = true;
 		error = null;
+		errorCode = undefined;
 		notify();
 		try {
 			const current = (await api.me()) as Me;
@@ -1008,7 +1034,8 @@ export function createManagementController({
 				resetToSignedOut();
 			} else {
 				error = message;
-				log("load failed", message);
+				errorCode = failureCode(err);
+				log("load failed", { code: errorCode, message });
 			}
 		} finally {
 			if (generation === loadGeneration) loading = false;
@@ -1024,6 +1051,7 @@ export function createManagementController({
 	async function attempt(action: () => Promise<void>): Promise<boolean> {
 		busy = true;
 		error = null;
+		errorCode = undefined;
 		notify();
 		try {
 			await action();
@@ -1032,7 +1060,8 @@ export function createManagementController({
 			// a refused session already moved the user to sign-in with its own notice
 			if (!isSessionEndedError(err)) {
 				error = (err as Error).message;
-				log("action failed", error);
+				errorCode = failureCode(err);
+				log("action failed", { code: errorCode, message: error });
 			}
 			return false;
 		} finally {
@@ -1047,13 +1076,24 @@ export function createManagementController({
 	 * served chain (WM-46). Null when the change can go on. A session that ended is not here: it
 	 * signs the user out (`endRefusedSession`).
 	 */
-	const preflightStop = (preflight: ManagementPreflight) =>
+	const preflightStop = (
+		preflight: ManagementPreflight,
+	): { message: string; code?: string } | null =>
 		preflight.state === "unavailable"
-			? `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`
+			? {
+					message: `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`,
+					code: SPONSORSHIP_UNAVAILABLE,
+				}
 			: preflight.state === "no-account"
-				? "This device could not load your wallet, so nothing was sent and no passkey was used. Sign out, sign in again, then retry."
+				? {
+						message:
+							"This device could not load your account, so nothing was sent and no passkey was used. Sign out, sign in again, then retry.",
+					}
 				: preflight.state === "not-deployed"
-					? "Your wallet is not deployed on any network yet, so the change could not apply anywhere. Nothing was sent and no passkey was used. Retry once the wallet has been deployed on a network."
+					? {
+							message:
+								"Your account is not deployed on any network yet, so the change could not apply anywhere. Nothing was sent and no passkey was used. Retry once the account has been deployed on a network.",
+						}
 					: null;
 
 	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlow => ({
@@ -1094,7 +1134,7 @@ export function createManagementController({
 				const stop = preflightStop(preflight);
 				if (stop) {
 					log(`add(${mode}): stopped before consent`, preflight);
-					setFlowIf(generation, { type: "add", step: "error", message: stop });
+					setFlowIf(generation, { type: "add", step: "error", ...stop });
 					return;
 				}
 				const slot = await api.openPendingAddition();
@@ -1165,8 +1205,12 @@ export function createManagementController({
 					type: "add",
 					step: "error",
 					message: (err as Error).message,
+					code: failureCode(err),
 				});
-				log(`add(${mode}): failed`, (err as Error).message);
+				log(`add(${mode}): failed`, {
+					code: failureCode(err),
+					message: (err as Error).message,
+				});
 			}
 		})();
 	}
@@ -1405,7 +1449,7 @@ export function createManagementController({
 				setFlowIf(generation, {
 					type: "address",
 					step: "error",
-					message: stop,
+					...stop,
 				});
 				return;
 			}
@@ -1579,7 +1623,7 @@ export function createManagementController({
 			const stop = preflightStop(preflight);
 			if (stop) {
 				log("repair: stopped before consent", preflight);
-				setFlowIf(generation, { type: "repair", step: "error", message: stop });
+				setFlowIf(generation, { type: "repair", step: "error", ...stop });
 				return;
 			}
 			toRepairConfirm(generation, plan);
@@ -1621,8 +1665,8 @@ export function createManagementController({
 		try {
 			rows = await api.listCredentials();
 		} catch {
-			throw new Error(
-				"the wallet's passkey list could not be checked, so this passkey was not added",
+			throw new OwnerChangeStopError(
+				"the account's list of passkeys could not be checked, so this passkey was not added",
 			);
 		}
 		const wanted = ownerBytes.toLowerCase();
@@ -1634,8 +1678,8 @@ export function createManagementController({
 				).toLowerCase() === wanted,
 		);
 		if (row?.removedAt)
-			throw new Error(
-				"this passkey was removed from the wallet after the plan was shown, so it is not added back",
+			throw new OwnerChangeStopError(
+				"this passkey was removed from the account after the plan was shown, so it is not added back",
 			);
 	}
 
@@ -1697,8 +1741,8 @@ export function createManagementController({
 						);
 					if (step.owner.kind === "address" && step.owner.address)
 						return encodeAddOwnerAddress(step.owner.address);
-					throw new Error(
-						"this owner's encoding is not one the wallet can add",
+					throw new OwnerChangeStopError(
+						"this owner's encoding is not supported, so it was not added",
 					);
 				},
 				onProgress: (rows) => {
@@ -1759,7 +1803,8 @@ export function createManagementController({
 		// that reaches `removeLastOwner`, and no flow is opened for it.
 		if (state.owners.length <= 1) {
 			error =
-				"the last remaining credential cannot be removed — that would lock the wallet forever; add another credential first";
+				"the last remaining credential cannot be removed — that would lock the account forever; add another credential first";
+			errorCode = undefined;
 			console.error(
 				"[giano-wallet-kit:manage] remove refused: last remaining owner (WM-28)",
 			);
@@ -1799,7 +1844,7 @@ export function createManagementController({
 					// Defence in depth for WM-28: the flow is never offered for the last owner, and
 					// the contract would revert with LastOwner anyway — refuse legibly instead of
 					// submitting a revert.
-					throw new Error(
+					throw new OwnerChangeStopError(
 						"this is the last owner on this chain — removal refused",
 					);
 				}
@@ -2154,7 +2199,7 @@ export function createManagementController({
 		}
 		const stop = preflightStop(preflight);
 		if (stop) {
-			setFlowIf(generation, { type: "invite", step: "error", message: stop });
+			setFlowIf(generation, { type: "invite", step: "error", ...stop });
 			return;
 		}
 		// The list may be old: read the invite again, and sign only for the key on screen, still
@@ -2243,7 +2288,7 @@ export function createManagementController({
 			if (isSessionEndedError(err)) return "session-ended";
 			const code = (err as { code?: unknown }).code;
 			if (code === "invites-not-enabled")
-				return "Member invites were turned off for this wallet. Nothing was added.";
+				return "Member invites were turned off for this account. Nothing was added.";
 			return "The invite could not be checked, so nothing was added. Try again.";
 		}
 	}
@@ -2321,7 +2366,7 @@ export function createManagementController({
 							step: "error",
 							code: "invite-already-used",
 							message:
-								"This invite link was already used to set up a passkey. If that was not you, tell your wallet's admin not to approve it.",
+								"This invite link was already used to set up a passkey. If that was not you, tell your account's admin not to approve it.",
 						});
 						return;
 					}
@@ -2454,7 +2499,7 @@ export function createManagementController({
 	}
 
 	function joinError(generation: number, inviteToken: string, err: unknown) {
-		const code = joinErrorCode(err);
+		const code = failureCode(err);
 		log("join: failed", { code, message: (err as Error).message });
 		setFlowIf(generation, {
 			type: "join",
