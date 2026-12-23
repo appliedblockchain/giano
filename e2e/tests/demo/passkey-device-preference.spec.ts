@@ -200,7 +200,7 @@ async function addAddress(
 		manage,
 		recorder,
 		"manage-address-approve",
-		"Adding the account…",
+		"Adding the external address…",
 		expectGuidance,
 	);
 }
