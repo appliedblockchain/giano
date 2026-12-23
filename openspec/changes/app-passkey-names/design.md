@@ -72,9 +72,10 @@ The provider's `request` gains an optional second argument, `{ passkeyName }`, w
 string, else `getNameForCredential()`. It never reads a name from the params. The name belongs to that one call, so a
 concurrent connect on another chain cannot read it. The injection interface does not change.
 
-The separation matters for a bring-your-own wallet that calls `createGianoProvider` without the wallet-kit host. Such a
-wallet may forward an application's params unchanged. The application still cannot set the name, because the params cannot
-carry it. A wallet that sets the argument itself must build the name with `passkeyName(brand, name)` and show it first.
+The separation matters for a bring-your-own wallet that calls `createGianoProvider` without the wallet-kit host. If such a
+wallet forwards an application's params, the application still cannot set the name, because the provider reads no name from
+them. The wallet must not forward them, though: the provider reads `connectChoice` from them, so an application could choose
+for the user. A wallet that sets the argument itself must build the name with `passkeyName(brand, name)` and show it first.
 The guide says so.
 
 Alternative: forward `[{ connectChoice, passkeyName }]`. Rejected: an application whose params are forwarded could set the
