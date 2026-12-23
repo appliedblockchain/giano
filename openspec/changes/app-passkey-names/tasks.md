@@ -45,7 +45,7 @@ All tasks go in one implementation PR.
       names match the exported types.
 - [x] 3.3 Add a changeset: minor for the connector, wallet-kit, wallet-core and wallet-transport. Verify that the changeset
       check passes.
-- [ ] 3.4 Create a passkey in a real Chrome with an app-provided name. Verify that the password manager shows
+- [x] 3.4 Create a passkey in a real Chrome with an app-provided name. Verify that the password manager shows
       `<brand> · <name>`.
 
 ## Workflow follow-up
