@@ -1,5 +1,13 @@
 # @appliedblockchain/giano-wallet-core
 
+## 9.7.0
+
+### Patch Changes
+
+- Updated dependencies [d9c427c]
+- Updated dependencies [82b41aa]
+  - @appliedblockchain/giano-contracts@9.7.0
+
 ## 9.6.0
 
 ### Patch Changes

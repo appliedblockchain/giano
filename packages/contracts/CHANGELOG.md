@@ -1,5 +1,26 @@
 # @appliedblockchain/giano-contracts
 
+## 9.7.0
+
+### Minor Changes
+
+- d9c427c: wallet-api no longer needs `SPONSORSHIP_SIGNER_KIND` (G61). The published packages have no code change for this. They are bumped because the packages and the container images share one version, and the images carry the changes below.
+
+  - **What changes.** The format of `SPONSORSHIP_SIGNER_KEY_REF` gives the kind of the signer: an AWS KMS key ARN, or a 32-byte hex private key. wallet-api ignores `SPONSORSHIP_SIGNER_KIND` and logs a warning at boot while it is set. When it says another kind than the key's format, the warning names both: check that the key is the one you want. You can remove it after every replica runs this version. An upgrade alone does not change the signer.
+  - **A missing key no longer stops wallet-api outside a TEE.** With no key and no stored signer, wallet-api starts, logs a warning, refuses sponsorship and answers 503 on `/readyz`. Set a key in the console (_Sponsorship signer_), or set `SPONSORSHIP_SIGNER_KEY_REF` and restart. In a TEE (`GIANO_KEY_CUSTODY=tee`), wallet-api still refuses to start with no key.
+  - **After the rollout, check that plain `/readyz` answers 200.** The Helm readiness probe skips the signer, so it does not show a forgotten key.
+  - **In a TEE,** check that `SPONSORSHIP_SIGNER_KEY_REF` is the key inside the TEE. A KMS key ARN is now accepted there without `SPONSORSHIP_SIGNER_KIND=hsm`, and that key is outside the TEE.
+  - **Rollback.** Earlier versions read `SPONSORSHIP_SIGNER_KIND`, with `local` as the default, and do not start when it does not match the key. Before every rollback, check the value that the wallet-api container will get, even if you never removed the variable. It must be `hsm` when the key is a KMS key ARN or there is no key, and `local` or unset when the key is a private key. A self-hosted install with no key and no stored KMS key must first set a key, or turn sponsorship off. See "Roll back to a version that reads `SPONSORSHIP_SIGNER_KIND`" in `docs/SPONSORSHIP-SIGNER-RUNBOOK.md`.
+
+- 82b41aa: A self-hosted install can switch the sponsorship signer in its own console (G61). The published packages have no code change for this. They are bumped because the packages and the container images share one version, and the images carry the changes below.
+
+  - **What changes.** A self-hosted install (`GIANO_ENVIRONMENT=reference`) that runs paymaster-admin (`GIANO_CONSOLE_DOMAIN`) can switch the signer in the _Sponsorship signer_ tab, with no restart. The stored signer comes first. With none stored, the environment's signer signs, as before. An upgrade alone does not change the signer.
+  - **Before the upgrade, in a TEE:** set `GIANO_KEY_CUSTODY=tee` in every install that runs in a TEE. The environment then still chooses the signer, and a switch is refused. Without it, a platform admin can switch to a key outside the TEE. If you set it after a switch, wallet-api signs with the environment's key again: first register that key on every paymaster.
+  - **Before the upgrade, in every self-hosted install:** check that `SELECT * FROM sponsorship_signer` returns no row. Earlier versions ignored a row that someone inserted by hand. This version signs with it.
+  - **Switch only when every replica runs this version.** Older replicas ignore the stored signer.
+  - **A stored "Local key" still needs the same local key in `SPONSORSHIP_SIGNER_KEY_REF`.** To replace that key, switch to a KMS key first. Otherwise wallet-api refuses sponsorship from the restart until an admin switches to the new local key.
+  - **Rollback after a switch.** Earlier versions sign with the environment's signer again in a self-hosted install, and do not start with `hsm` and no key. If the environment has a key, switch back to it first and keep it registered on the paymasters. If it has none, first set `SPONSORSHIP_SIGNER_KEY_REF` to the stored KMS key's ARN and `SPONSORSHIP_SIGNER_KIND=hsm`. The stored signer signs again after the next upgrade. Until then, keep it registered on every paymaster and usable by wallet-api: a KMS key with its permissions, or the same local key. See "Roll a Self-Hosted Deployment back" in `docs/SPONSORSHIP-SIGNER-RUNBOOK.md`.
+
 ## 9.6.0
 
 ### Minor Changes
