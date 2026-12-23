@@ -1,4 +1,5 @@
 export { TransportClient, type TransportClientOptions } from "./client";
+export { displayNameOf } from "./display-name";
 export {
 	HandshakeRefusedError,
 	isNotConnectedError,

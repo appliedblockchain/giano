@@ -38,8 +38,12 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 	return { ...(await original<object>()), TransportClient };
 });
 
-const { createGianoWalletProvider, GIANO_CAPABILITIES, TransportRpcError } =
-	await import("../src");
+const {
+	createGianoConnector,
+	createGianoWalletProvider,
+	GIANO_CAPABILITIES,
+	TransportRpcError,
+} = await import("../src");
 
 const chain = defineChain({
 	id: 31337,
@@ -82,7 +86,9 @@ const userOperationReceipt = (success: boolean) => ({
 	},
 });
 
-function build() {
+function build(
+	options: { passkeyUserName?: string | (() => string | undefined) } = {},
+) {
 	/** The chain's RPC node: nothing in this file may reach it. */
 	const readPath = vi.fn(async ({ method }: { method: string }) => {
 		throw new Error(`the read path was asked for ${method}`);
@@ -97,6 +103,7 @@ function build() {
 			setItem: (key, value) => void stored.set(key, value),
 			removeItem: (key) => void stored.delete(key),
 		},
+		...options,
 	});
 	return { provider, readPath };
 }
@@ -387,5 +394,104 @@ describe("the read path", () => {
 		);
 		expect(readPath).toHaveBeenCalledOnce();
 		expect(popup.events).toEqual([]);
+	});
+});
+
+describe("passkeyUserName (openspec app-passkey-names)", () => {
+	const connect = { method: "eth_requestAccounts" };
+	/** The params of each connect that reached the wallet. */
+	const sent = () =>
+		popup.requests
+			.filter(({ method }) => method === "eth_requestAccounts")
+			.map(({ params }) => params);
+	const warn = vi.spyOn(console, "warn");
+
+	beforeEach(() => {
+		warn.mockReset().mockImplementation(() => {});
+		popup.answer = async (method) =>
+			method === "eth_requestAccounts" ? [ACCOUNT] : HEX_CHAIN;
+	});
+
+	it("is sent with the connect, trimmed", async () => {
+		const { provider } = build({ passkeyUserName: " maria@example.com " });
+		await provider.request(connect);
+		expect(sent()).toEqual([[{ passkeyUserName: "maria@example.com" }]]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("keeps the application's other connect params", async () => {
+		const { provider } = build({ passkeyUserName: "Maria" });
+		await provider.request({ ...connect, params: [{ other: 1 }] });
+		expect(sent()).toEqual([[{ other: 1, passkeyUserName: "Maria" }]]);
+	});
+
+	it("is read at each connect when it is a function", async () => {
+		let user: string | undefined;
+		const { provider } = build({ passkeyUserName: () => user });
+		await provider.request(connect);
+		user = "Maria";
+		await provider.request(connect);
+		user = "Ana";
+		await provider.request(connect);
+		expect(sent()).toEqual([
+			undefined,
+			[{ passkeyUserName: "Maria" }],
+			[{ passkeyUserName: "Ana" }],
+		]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("changes nothing when it is not given", async () => {
+		const { provider } = build();
+		await provider.request(connect);
+		expect(sent()).toEqual([undefined]);
+	});
+
+	it.each([
+		["an invalid name", "maria\u202E@example.com"],
+		["a name that is too long", `maria${"a".repeat(120)}`],
+		[
+			"a function that throws",
+			() => {
+				throw new Error("no profile for maria@example.com");
+			},
+		],
+		["a promise", (async () => "maria") as never],
+	])(
+		"connects without %s, and warns without printing it",
+		async (_, passkeyUserName) => {
+			const { provider } = build({ passkeyUserName });
+			await expect(provider.request(connect)).resolves.toEqual([ACCOUNT]);
+			expect(sent()).toEqual([undefined]);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(JSON.stringify(warn.mock.calls)).not.toContain("maria");
+		},
+	);
+
+	it("connects without the name of an async function that rejects, and leaves no unhandled rejection", async () => {
+		// The browser prints an unhandled rejection with its error, which may contain the email.
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		try {
+			const { provider } = build({
+				passkeyUserName: (async () => {
+					throw new Error("no profile for maria@example.com");
+				}) as never,
+			});
+			await expect(provider.request(connect)).resolves.toEqual([ACCOUNT]);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off("unhandledRejection", unhandled);
+		}
+		expect(unhandled).not.toHaveBeenCalled();
+		expect(sent()).toEqual([undefined]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(warn.mock.calls)).not.toContain("maria");
+	});
+
+	it("is sent by the wagmi connector's connect", async () => {
+		const { provider } = build({ passkeyUserName: "Maria" });
+		await createGianoConnector({ provider })({} as never).connect();
+		expect(sent()).toEqual([[{ passkeyUserName: "Maria" }]]);
 	});
 });

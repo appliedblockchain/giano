@@ -462,6 +462,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(() => h.depositPasskey.mock.calls.length > 0);
+		expect(h.depositPasskey.mock.calls[0][0].userName).toBe("Test Wallet");
 		expect(h.events).toContain("preflight:31338");
 		expect(h.controller.flow?.type).not.toBe("refused");
 	});
@@ -1052,7 +1053,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		).toBe(ownerFingerprint(bytesB));
 	});
 
-	it("names the new passkey after the wallet it joins, shows that wallet, and marks the device as holding a passkey", async () => {
+	it("names the new passkey after the brand alone, shows the wallet it joins, and marks the device as holding a passkey", async () => {
 		localStorage.removeItem("giano:passkey-on-device");
 		const h = harness({ session: null });
 		h.controller.startClaimOnThisDevice();
@@ -1065,10 +1066,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		await settle(flowIs(h, "claim", "deposited"));
 
 		const { userName } = h.depositPasskey.mock.calls[0][0];
-		expect(typeof userName).toBe("function");
-		expect((userName as (wallet: Hex | undefined) => string)(WALLET)).toBe(
-			`Test Wallet · ${WALLET.slice(0, 6)}…${WALLET.slice(-4)}`,
-		);
+		expect(userName).toBe("Test Wallet");
 		expect(
 			(
 				h.controller.flow as Extract<
@@ -2467,6 +2465,15 @@ describe("member invites (openspec member-invites)", () => {
 		expect(h.depositPasskey.mock.calls[0][0]).toMatchObject({
 			inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
 		});
+		// The passkey is named after the label the admin gave, never after the wallet's address.
+		const userName = h.depositPasskey.mock.calls[0][0].userName as (
+			wallet: Hex | undefined,
+			label: string | null,
+		) => string;
+		expect(userName(WALLET, "Maria (maria@example.com)")).toBe(
+			"Test Wallet · Maria (maria@example.com)",
+		);
+		expect(userName(WALLET, null)).toBe("Test Wallet");
 		expect(h.controller.flow).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 			label: "Maria (maria@example.com)",

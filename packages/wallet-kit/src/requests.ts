@@ -88,10 +88,18 @@ export type PendingRequest = {
  * - `default`: nothing is known; approving signs in with this device's stored user's passkeys, or
  *   creates a wallet when it has none. The alternative signs in with a passkey the device holds.
  */
-export type ConnectOffer =
+export type ConnectOffer = (
 	| { primary: "session"; alternative: "other-passkey" }
 	| { primary: "held-passkey"; alternative: "new-wallet" }
-	| { primary: "default"; alternative: "held-passkey" };
+	| { primary: "default"; alternative: "held-passkey" }
+) & {
+	/**
+	 * The full name a new passkey gets, `<brand> · <name>`, when the application gave a valid name for
+	 * its user and one of the two actions creates a wallet. Only with the host option
+	 * `appPasskeyNames`: a wallet that enables it must show this name before the user chooses.
+	 */
+	newPasskeyName?: string;
+};
 
 /**
  * Why the wallet refused a request the user approved, for the 'refusal' screen.

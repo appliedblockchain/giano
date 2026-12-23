@@ -1,4 +1,5 @@
 import {
+	displayNameOf,
 	invalidParamsReason,
 	isNotConnectedError,
 	RPC_ERRORS,
@@ -20,6 +21,18 @@ export type CreateGianoWalletProviderParams = {
 	/** Persistence for session resume; defaults to localStorage. */
 	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 	sdkVersion?: string;
+	/**
+	 * Who the user is, in words they recognise, such as their email: a passkey the connect creates is
+	 * named `<wallet brand> · <passkeyUserName>` in the user's password manager. The wallet shows the
+	 * full name before the user creates the passkey, and Giano does not store it. A function is read
+	 * at each connect, for an application that creates the provider before it knows the user; it must
+	 * be synchronous.
+	 *
+	 * 1 to 120 characters after trimming, with no control, formatting or line separator characters.
+	 * An invalid name is left out with a console warning, and the connect continues: the passkey is
+	 * then named after the wallet's brand alone.
+	 */
+	passkeyUserName?: string | (() => string | undefined);
 };
 
 export type GianoWalletProvider = {
@@ -329,6 +342,44 @@ export function createGianoWalletProvider(
 		);
 	};
 
+	/**
+	 * The connect's params with the application's name for its user, when there is a valid one. The
+	 * warnings never print the name or the function's error, which may contain personal data.
+	 */
+	const withPasskeyUserName = (requestParams: unknown): unknown => {
+		let given: unknown;
+		try {
+			given =
+				typeof params.passkeyUserName === "function"
+					? params.passkeyUserName()
+					: params.passkeyUserName;
+		} catch {
+			console.warn(
+				"[giano] passkeyUserName threw an error; the connect continues without a name",
+			);
+			return requestParams;
+		}
+		if (given === undefined) return requestParams;
+		const passkeyUserName = displayNameOf(given);
+		if (passkeyUserName === null) {
+			// An async function's promise is not a name and is not awaited. Its rejection is dropped:
+			// unhandled, the browser would print the error.
+			Promise.resolve(given).catch(() => {});
+			console.warn(
+				"[giano] passkeyUserName is ignored: it must be a string of 1 to 120 characters with no control or formatting characters",
+			);
+			return requestParams;
+		}
+		const [first, ...rest] = Array.isArray(requestParams) ? requestParams : [];
+		return [
+			{
+				...(typeof first === "object" && first !== null ? first : {}),
+				passkeyUserName,
+			},
+			...rest,
+		];
+	};
+
 	const hexChainId = `0x${chain.id.toString(16)}`;
 
 	/**
@@ -487,7 +538,7 @@ export function createGianoWalletProvider(
 					try {
 						const accounts = await requestViaWallet<string[]>(
 							method,
-							requestParams,
+							withPasskeyUserName(requestParams),
 						);
 						const chainId = await requestViaWallet<string>(
 							"eth_chainId",

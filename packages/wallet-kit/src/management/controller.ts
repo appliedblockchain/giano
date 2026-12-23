@@ -1160,8 +1160,8 @@ export function createManagementController({
 						api,
 						claimCode: slot.claimCode,
 						userId,
-						// Named after the wallet it joins, so the picker tells it from the others.
-						userName: passkeyName(config.branding.name, wallet),
+						// The brand alone: Giano does not store the name the application gave for its user.
+						userName: passkeyName(config.branding.name),
 					});
 					log("add(this-device): credential created and deposited", {
 						fingerprint: deposited.fingerprint,
@@ -1944,9 +1944,7 @@ export function createManagementController({
 				api,
 				claimCode: code,
 				userId,
-				// Named after the wallet it joins, so the picker tells it from the others.
-				userName: (walletAddress) =>
-					passkeyName(config.branding.name, walletAddress),
+				userName: passkeyName(config.branding.name),
 			});
 			// This device now holds a passkey: once the other device approves it, the next connect
 			// signs in with it, even straight from the app (WM-33). If the other device declines it or
@@ -2412,8 +2410,9 @@ export function createManagementController({
 				api,
 				inviteToken,
 				userId,
-				userName: (walletAddress) =>
-					passkeyName(config.branding.name, walletAddress),
+				// Named after the label the admin gave the invite.
+				userName: (_walletAddress, label) =>
+					passkeyName(config.branding.name, label ?? undefined),
 			});
 			log("join: passkey created and waiting for approval", {
 				fingerprint: deposited.fingerprint,

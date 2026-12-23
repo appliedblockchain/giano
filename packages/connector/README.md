@@ -84,6 +84,37 @@ parameter was already required; there is no default chain anywhere.
 - The same passkey controls the **same smart-account address on every chain the wallet origin
   serves**; the account deploys lazily on each chain with its first transaction there.
 
+### Name the user's passkey
+
+The user's password manager shows a new passkey under your wallet's brand, for example "Portafino".
+Give the provider a name the user recognises, such as their email, and a passkey created by a
+connect is named `<brand> · <name>`: "Portafino · maria@example.com".
+
+```ts
+let currentUser: { email: string } | undefined; // your application's own session
+
+const provider = createGianoWalletProvider({
+  walletUrl: 'https://wallet.yourapp.com',
+  chain: baseSepolia,
+  passkeyUserName: () => currentUser?.email, // or a plain string
+});
+```
+
+- A function is read at each connect, so you can create the provider before the user signs in to
+  your application. It must be synchronous. Return `undefined` when you have no name.
+- The brand always comes first, and you cannot change it. The wallet shows the user the full name
+  before they create the passkey.
+- A name is 1 to 120 characters after trimming, with no control, formatting or line separator
+  characters. An invalid name never fails the connect: the SDK leaves it out and warns in the
+  console, without printing it.
+- Without a valid name, the passkey is named after the brand alone. So is a passkey that the user
+  adds later, because Giano does not store the name. A wallet that does not support the option, such
+  as an older one, ignores it.
+- **The name becomes visible in the user's password manager**, which may sync it to other devices or
+  share it with other people. Choose a name your user expects to see there.
+- The name is set when the passkey is created. It cannot be changed afterwards.
+- Provide a name for every user: two passkeys without one look the same in the password manager.
+
 ### Popup requirements
 
 - Call `connect()` / `eth_requestAccounts` from a **user gesture** (Safari blocks popups

@@ -31,6 +31,8 @@ const provider = createGianoWalletProvider({
 	walletUrl: process.env.WALLET_URL as string,
 	chain,
 	transport: http(process.env.RPC_URL as string),
+	// A test sets it on the page: who the user is, for the name of a new passkey.
+	passkeyUserName: () => window.giano.passkeyUserName,
 });
 
 // TWO providers over the SAME wallet URL, one per chain — the real mechanism (MC-10, MC-122):
@@ -58,6 +60,7 @@ declare global {
 			provider: typeof provider;
 			providerB: typeof providerB;
 			log: typeof log;
+			passkeyUserName?: string;
 		};
 	}
 }

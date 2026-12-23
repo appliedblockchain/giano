@@ -53,6 +53,49 @@ Keep every warning outside a collapsed section. The conditions are in the
 [developer guide](https://github.com/appliedblockchain/giano/blob/main/specs/DEVELOPER-GUIDE.md#sign-in-messages).
 The function does not verify the nonce, the times or the signature: the application's server does.
 
+## Name new passkeys after the user
+
+An application can give a name for its user with the connector's `passkeyUserName` option. The kit
+then names a passkey that the connect creates `<brand> · <name>`, where the brand is your
+`branding.name`. This is off by default, because the user must see the name before the passkey is
+created. To enable it:
+
+1. Show `request.connect.newPasskeyName` on your connect screen when it is set. It is the full name,
+   brand included. The kit sets it only when the application gave a valid name and one of the
+   screen's two actions creates a wallet.
+2. Then set `appPasskeyNames` on `WalletHostProvider`, or in the options of `createWalletHost`.
+
+```tsx
+import type { WalletConfig } from "@appliedblockchain/giano-wallet-kit";
+import { usePendingRequest, WalletHostProvider } from "@appliedblockchain/giano-wallet-kit/react";
+
+export function App({ config }: { config: WalletConfig }) {
+  return (
+    <WalletHostProvider config={config} walletVersion="1.0.0" appPasskeyNames>
+      <ConnectScreen />
+    </WalletHostProvider>
+  );
+}
+
+function ConnectScreen() {
+  const request = usePendingRequest();
+  if (request?.kind !== "connect") return null;
+  const name = request.connect?.newPasskeyName;
+  return (
+    <div>
+      {name ? <p>New passkey name: {name}</p> : null}
+      <button type="button" onClick={request.approve}>Continue</button>
+    </div>
+  );
+}
+```
+
+The kit checks the name again (1 to 120 characters, without control, formatting or line separator
+characters) and ignores an invalid one. It uses the name only when the user chose the action that
+creates a wallet, and never sends it to wallet-api, stores it or logs it. In every other case a new
+passkey is named after the brand alone, except one created from a member invite, which is named
+`<brand> · <invite label>`.
+
 ## Suggest using a phone
 
 Set `passkeyDevicePreference: "prefer-mobile"` in the raw wallet config passed to

@@ -183,6 +183,8 @@ test.describe("member invites (PS-3)", () => {
 			timeout: 30_000,
 		});
 		await expect(m.wallet.getByTestId("join-label")).toHaveText(LABEL);
+		// The brand, then the label the admin approved (openspec app-passkey-names).
+		expect(m.credentials[0].userName).toBe(`Giano E2E · ${LABEL}`);
 		const fingerprint =
 			(await m.wallet.getByTestId("join-fingerprint").textContent()) ?? "";
 		expect(fingerprint).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);

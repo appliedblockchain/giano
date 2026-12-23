@@ -8,6 +8,7 @@ import {
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
+	displayNameOf,
 	invalidParamsReason,
 	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
@@ -19,7 +20,7 @@ import {
 import type { WalletConfig } from "./config";
 import { type ConnectionGrants, createConnectionGrants } from "./grants";
 import { inviteUrl } from "./invites";
-import { hasPasskeyOnDevice } from "./passkey-on-device";
+import { hasPasskeyOnDevice, passkeyName } from "./passkey-on-device";
 import {
 	type ConnectOffer,
 	type ConsentDecision,
@@ -97,6 +98,13 @@ export type CreateWalletHostOptions = {
 	 * a wallet UI that does not render the 'created' kind connects as before.
 	 */
 	nameNewPasskeys?: boolean;
+	/**
+	 * Accepts the name an application gives for its user (the connector's `passkeyUserName`): a
+	 * passkey the connect creates is named `<brand> · <name>` (openspec app-passkey-names). Off by
+	 * default: enable it only when the wallet's connect screen shows `connect.newPasskeyName`, so the
+	 * user sees the name before the passkey is created.
+	 */
+	appPasskeyNames?: boolean;
 };
 
 type RequestContext = {
@@ -201,25 +209,26 @@ export function createHostNewPasskeys(
 }
 
 /**
- * What a label may not contain, as wallet-api refuses it: control characters (C0, DEL, C1), format
- * characters such as the bidi overrides, and the line and paragraph separators.
- */
-const LABEL_FORBIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-
-/**
- * The label of a `giano_inviteMember` request: `[{ label }]`, 1 to 120 characters of text with none
- * of LABEL_FORBIDDEN. Display only. Null when the params are anything else.
+ * The label of a `giano_inviteMember` request: `[{ label }]`, a valid display name (see
+ * displayNameOf). Display only. Null when the params are anything else.
  */
 function inviteLabelOf(params: unknown): string | null {
 	if (!Array.isArray(params) || params.length !== 1) return null;
 	const [first] = params as unknown[];
 	if (typeof first !== "object" || first === null) return null;
-	const { label } = first as { label?: unknown };
-	if (typeof label !== "string") return null;
-	const trimmed = label.trim();
-	if (trimmed.length < 1 || trimmed.length > 120) return null;
-	if (LABEL_FORBIDDEN.test(trimmed)) return null;
-	return trimmed;
+	return displayNameOf((first as { label?: unknown }).label);
+}
+
+/**
+ * The name an application gives for its user with a connect: `[{ passkeyUserName }]`. Undefined when
+ * there is none or it is not a valid display name, because an invalid name never fails a connect.
+ */
+function passkeyUserNameOf(params: unknown): string | undefined {
+	if (!Array.isArray(params)) return undefined;
+	const [first] = params as unknown[];
+	if (typeof first !== "object" || first === null) return undefined;
+	const { passkeyUserName } = first as { passkeyUserName?: unknown };
+	return displayNameOf(passkeyUserName) ?? undefined;
 }
 
 /**
@@ -233,6 +242,7 @@ export function createHostRequestHandler({
 	sendEvent,
 	invites,
 	newPasskeys,
+	appPasskeyBrand,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -243,6 +253,8 @@ export function createHostRequestHandler({
 	invites?: HostInvites;
 	/** wallet-api for the 'created' screen; without it, a connect that creates a wallet shows none. */
 	newPasskeys?: HostNewPasskeys;
+	/** The brand put before an application's name for its user; without it, such names are ignored. */
+	appPasskeyBrand?: string;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
@@ -541,7 +553,9 @@ export function createHostRequestHandler({
 					: undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const connect =
-			method === "eth_requestAccounts" ? connectOfferFor(runtime) : undefined;
+			method === "eth_requestAccounts"
+				? withNewPasskeyName(connectOfferFor(runtime), appPasskeyBrand, params)
+				: undefined;
 		let decision: ConsentDecision = "primary";
 		if (needsConsent) {
 			decision = await requests.requestConsent({
@@ -591,21 +605,26 @@ export function createHostRequestHandler({
 			// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
 			// application's own params for eth_requestAccounts are replaced, never passed on, so an
 			// application cannot choose for the user.
+			let newPasskeyName: string | undefined;
 			if (method === "eth_requestAccounts") {
-				forwarded = [
-					{
-						connectChoice: connect ? connectChoiceFor(connect, decision) : null,
-					},
-				];
+				const connectChoice = connect
+					? connectChoiceFor(connect, decision)
+					: null;
+				forwarded = [{ connectChoice }];
+				// Outside the params, which an application could write in a wallet without this host.
+				// Only for the action that creates a wallet, whose name the user saw.
+				if (connectChoice === "new") newPasskeyName = connect?.newPasskeyName;
 				// Only a registration made by this connect counts as its new passkey.
 				runtimes.takeRegistration?.();
 			}
 			let result: unknown;
 			try {
-				result = await runtime.provider.request({
-					method,
-					params: forwarded,
-				} as never);
+				result = await (newPasskeyName !== undefined
+					? runtime.provider.request(
+							{ method: "eth_requestAccounts", params: forwarded },
+							{ passkeyName: newPasskeyName },
+						)
+					: runtime.provider.request({ method, params: forwarded } as never));
 			} catch (error) {
 				const rpcError = toRpcError(error, runtime.injection.isWalletApiUrl);
 				// The user approved and signed in, and the wallet still cannot connect: the passkey is not
@@ -877,6 +896,7 @@ export function createWalletHost({
 	config,
 	walletVersion,
 	nameNewPasskeys = false,
+	appPasskeyNames = false,
 }: CreateWalletHostOptions): WalletHost {
 	const requests = createRequestStore();
 
@@ -890,6 +910,7 @@ export function createWalletHost({
 		...(nameNewPasskeys
 			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }
 			: {}),
+		...(appPasskeyNames ? { appPasskeyBrand: config.branding.name } : {}),
 	});
 
 	transport = new TransportHost({
@@ -923,6 +944,24 @@ function connectOfferFor(runtime: WalletRuntime): ConnectOffer {
 		return { primary: "held-passkey", alternative: "new-wallet" };
 	}
 	return { primary: "default", alternative: "held-passkey" };
+}
+
+/**
+ * The offer with the full name of a new passkey, when the wallet accepts applications' names, the
+ * application gave a valid one, and one of the offer's actions creates a wallet.
+ */
+function withNewPasskeyName(
+	offer: ConnectOffer,
+	brand: string | undefined,
+	params: unknown,
+): ConnectOffer {
+	if (brand === undefined) return offer;
+	const creates =
+		connectChoiceFor(offer, "primary") === "new" ||
+		connectChoiceFor(offer, "alternative") === "new";
+	if (!creates) return offer;
+	const newPasskeyName = passkeyName(brand, passkeyUserNameOf(params));
+	return newPasskeyName === brand ? offer : { ...offer, newPasskeyName };
 }
 
 /** The injection's connect choice for the button the user pressed. */

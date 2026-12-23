@@ -90,3 +90,52 @@ test("a signed-out device that holds a passkey can still create a new wallet, th
 	// The new wallet belongs to a new user: the old one already had a wallet.
 	expect(await storedUser()).not.toBe(userBefore);
 });
+
+test("an app gives a name for its user: the screen shows it, the new passkey gets it, and wallet-api never does", async ({
+	page,
+}) => {
+	const user = "maria@example.com";
+	await page.goto(tenant.dappUrl);
+	await page.evaluate((name) => {
+		(
+			window as unknown as { giano: { passkeyUserName?: string } }
+		).giano.passkeyUserName = name;
+	}, user);
+
+	// Every request to the wallet origin, which serves wallet-api under /api.
+	const walletOrigin = new URL(tenant.walletUrl).origin;
+	const apiRequests: string[] = [];
+	page.context().on("request", (request) => {
+		if (new URL(request.url()).origin === walletOrigin)
+			apiRequests.push(`${request.url()} ${request.postData() ?? ""}`);
+	});
+
+	const connect = await openWalletPopup(page, "#connect");
+	const { cdp } = await addVirtualAuthenticator(connect);
+	const created = trackResidentCredentials(cdp);
+	await expect(connect.getByTestId("connect-new-passkey-name")).toHaveText(
+		`Giano E2E · ${user}`,
+	);
+	await connect.getByTestId("connect-new-wallet").click();
+	await closePasskeyCreated(connect);
+	await expect
+		.poll(async () => (await connectedAddresses(page)).length, {
+			timeout: 90_000,
+		})
+		.toBe(1);
+	expect(created).toHaveLength(1);
+	expect(created[0].userName).toBe(`Giano E2E · ${user}`);
+	expect(apiRequests.some((request) => request.includes("/api/"))).toBe(true);
+	expect(apiRequests.filter((request) => request.includes("maria"))).toEqual(
+		[],
+	);
+
+	// Signed in now: the screen offers no action that creates an account, so it shows no name.
+	const again = await openWalletPopup(page, "#connect");
+	await expect(again.getByTestId("connect-other-passkey")).toBeVisible();
+	await expect(again.getByTestId("connect-new-passkey-name")).toHaveCount(0);
+	// Nor did the wallet keep it in its storage.
+	expect(
+		await again.evaluate(() => JSON.stringify({ ...localStorage })),
+	).not.toContain("maria");
+});

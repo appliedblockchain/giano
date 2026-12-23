@@ -111,6 +111,20 @@ export function Connect({ request }: { request: PendingRequest }) {
 						{request.chainName}
 					</span>
 				</div>
+				{/* The name the app gave for its user, after the wallet's brand: seen before it is used. */}
+				{request.connect?.newPasskeyName ? (
+					<div className="kv">
+						<span className="k">New passkey name</span>
+						{/* Breaks inside a long word too, such as an email: the whole name must be readable. */}
+						<span
+							className="v plain"
+							style={{ overflowWrap: "anywhere" }}
+							data-testid="connect-new-passkey-name"
+						>
+							{request.connect.newPasskeyName}
+						</span>
+					</div>
+				) : null}
 			</div>
 			<div className="choices">
 				{buttons.map(({ choice, onClick, approve }, index) => (

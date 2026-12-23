@@ -297,6 +297,26 @@ const publicClient = createPublicClient({ chain, transport: http(chain.rpcUrls.d
 | `walletApiPath` | `string` | `'/api'` | path under the wallet origin that proxies to wallet-api (nginx default) |
 | `storage` | `Pick<Storage,…>` | `localStorage` | session-resume persistence |
 | `sdkVersion` | `string` | `'1.0.0'` | sent in the transport handshake |
+| `passkeyUserName` | `string \| (() => string \| undefined)` | none | who the user is, such as their email: a passkey the connect creates is named `<brand> · <name>` |
+
+**`passkeyUserName`.** Pass a function when you create the provider before you know the user: it is
+read at each connect, and must be synchronous.
+
+```ts
+let currentUser: { email: string } | undefined; // your application's own session
+
+const namedProvider = createGianoWalletProvider({
+  walletUrl: 'https://wallet.yourapp.com',
+  chain,
+  passkeyUserName: () => currentUser?.email,
+});
+```
+
+A name is 1 to 120 characters after trimming, without control, formatting or line separator
+characters. An invalid name is left out with a console warning and the connect continues; the passkey
+is then named after the brand alone. The connect screen shows the user the full name first. An email
+you give becomes visible in the user's password manager, which may sync or share it.
+[`INTEGRATION.md`](./INTEGRATION.md) §9 has the full rules.
 
 **What runs where:** reads (`eth_call`, `eth_chainId`, …) are answered locally; `eth_accounts`
 answers from the cached session (no popup); wallet methods (`eth_requestAccounts`,
@@ -612,6 +632,18 @@ uses (`@appliedblockchain/giano-wallet-core` for the provider + wallet-api injec
 - the consent gate: `eth_requestAccounts` + every signing/tx method behind an explicit user
   approval screen that displays the pinned dApp origin, with the silent `giano_restoreAccount`
   session restore on fresh popups;
+- the connect choice: never forward the application's `eth_requestAccounts` params to the provider. It
+  reads `connectChoice` from them, so an application could choose how the user signs in. Replace them
+  with your own `[{ connectChoice }]`, set from the button the user pressed (`'existing'`, `'new'`,
+  `'other-passkey'`, or `null` for no choice), as the wallet-kit host does;
+- the name of a new passkey, if you accept one from the application (the connector's
+  `passkeyUserName`). The provider never reads a name from the connect params. With the wallet-kit
+  host, enable `appPasskeyNames` and show `connect.newPasskeyName` (see
+  `packages/wallet-kit/README.md`). A wallet that calls the provider directly must build the name with
+  wallet-kit's `passkeyName(brand, name)`, which puts the brand first and checks the application's
+  part, and show the result to the user **before** it passes it as the second argument:
+  `provider.request({ method: 'eth_requestAccounts', params: [{ connectChoice: 'new' }] }, { passkeyName })`.
+  Pass it only when the user chose to create a wallet. The provider uses it as it is, with no check;
 - the session lifecycle (G5): every client that sends the session passes the injection's
   `onUnauthorized`, so a `401` drops the token in one place; a `SessionEndedError` sends the user
   back to sign-in and answers a waiting dApp request with 4100, never 4001; offer sign-out
