@@ -195,6 +195,10 @@ _Avoid_: Credential (except in WebAuthn code), Biometric
 The WebAuthn relying party ID of a Tenant, equal to its Wallet Origin's host. Changing it orphans every Passkey made for it.
 _Avoid_: Relying party, Domain
 
+**Sign-In Message**:
+A message in the Sign-In with Ethereum (EIP-4361) format that a dApp asks the user to sign to log in. When it matches the dApp's origin, the Smart Account and the chain, the Stock Wallet shows its statement first and the full message on demand.
+_Avoid_: SIWE message, Login message
+
 **Smart Account**:
 The user's on-chain account: an upgradeable contract that its Owners control. User-facing text in the Stock Wallet calls it an "account"; documentation, code comments and specs do not.
 _Avoid_: Wallet (too vague), Account (too vague, except in that text), Contract wallet
