@@ -1,8 +1,11 @@
 import {
 	describePersonalMessage,
+	describeSignInMessage,
 	describeTypedData,
 	type PendingRequest,
 	type RequestCall,
+	type SignInMessageDifference,
+	type SignInMessageDisplay,
 	type TransactionDescription,
 } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect, useState } from "react";
@@ -31,6 +34,7 @@ function renderPayload(request: PendingRequest): {
 	hiddenCharacterWarning?: boolean;
 	permitWarning?: boolean;
 	unrenderable?: boolean;
+	signIn?: SignInMessageDisplay;
 } {
 	const params = (request.params as unknown[]) ?? [];
 	if (
@@ -77,7 +81,32 @@ function renderPayload(request: PendingRequest): {
 	if (typeof raw !== "string")
 		return { title: "Sign message", body: String(raw) };
 	const { body, rawHex } = describePersonalMessage(raw);
-	return { title: "Sign message", body, rawHexWarning: rawHex };
+	return {
+		title: "Sign message",
+		body,
+		rawHexWarning: rawHex,
+		signIn: describeSignInMessage({
+			message: body,
+			origin: request.dappOrigin,
+			address: request.runtime.provider.getSmartAccount()?.address,
+			chainId: request.chainId,
+		}),
+	};
+}
+
+/** The warning for one way in which a sign-in message does not match the request. */
+function signInWarning(
+	{ field, message, request: actual }: SignInMessageDifference,
+	chainName: string,
+): string {
+	switch (field) {
+		case "domain":
+			return `This message signs you in to ${message}, but the request comes from ${actual}. Another site may be trying to sign in as you. Only sign if you trust this application to do that.`;
+		case "address":
+			return `This message is for the account ${message}, but you are connected with ${actual}. Only sign if you expected that.`;
+		case "chain":
+			return `This message is for chain ${message}, but this session is connected to ${chainName} (chain ${actual}). Only sign if you meant to sign for that other chain.`;
+	}
 }
 
 /**
@@ -200,6 +229,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 		hiddenCharacterWarning,
 		permitWarning,
 		unrenderable,
+		signIn,
 	} = renderPayload(request);
 	// MC-82: where the typed-data domain carries its own chain and it differs from the
 	// session's, the mismatch is SHOWN rather than silently accepted. A warning, not a
@@ -246,9 +276,34 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						descriptions={descriptions}
 					/>
 				) : null}
-				<div className="data-box" data-testid="sign-payload">
-					{body}
-				</div>
+				{signIn?.kind === "mismatch"
+					? signIn.differences.map((difference) => (
+							<div
+								className="error"
+								key={difference.field}
+								data-testid={`sign-in-${difference.field}-warning`}
+							>
+								{signInWarning(difference, request.chainName)}
+							</div>
+						))
+					: null}
+				{signIn?.kind === "match" ? (
+					<>
+						<p className="intent" data-testid="sign-in-statement">
+							{signIn.mainText}
+						</p>
+						<details className="technical">
+							<summary>Show details</summary>
+							<div className="data-box" data-testid="sign-payload">
+								{body}
+							</div>
+						</details>
+					</>
+				) : (
+					<div className="data-box" data-testid="sign-payload">
+						{body}
+					</div>
+				)}
 				{rawHexWarning ? (
 					<div className="error" data-testid="raw-hex-warning">
 						This message cannot be shown safely as text, so it is shown as hex.
