@@ -77,6 +77,22 @@ of the error, and SHALL write that text to the console with its code. The error 
 - **WHEN** an owner change fails on one network with an error from a service
 - **THEN** that network's row shows the Stock Wallet's own text, not the raw error
 
+#### Scenario: Two networks refuse sponsorship for different reasons
+- **WHEN** an owner change is refused on two networks, each for its own reason
+- **THEN** each network's row names its own reason
+
+#### Scenario: Sponsorship cannot be checked on a later network
+- **WHEN** an owner change is confirmed on one network and sponsorship cannot be checked on the next
+- **THEN** the second network's row says that the change was not applied there, and does not say that no passkey was used
+
+#### Scenario: A change that was sent but not confirmed
+- **WHEN** an owner change was sent on a network and its confirmation cannot be read
+- **THEN** that network's row says that the change was sent and may still apply, and to check the owner list before a retry
+
+#### Scenario: Too many open requests
+- **WHEN** a user starts to add a passkey and wallet-api answers 429 with the code `too-many-pending`
+- **THEN** the screen says that too many requests are open and that the user can cancel one or wait
+
 #### Scenario: A message a Giano package wrote for the user
 - **WHEN** an addition stops because its code was already used
 - **THEN** the screen shows that explanation, not the general text

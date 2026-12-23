@@ -152,6 +152,21 @@ const BATCH_COPY: Partial<Record<SponsorshipRefusalReason, Partial<Copy>>> = {
 	},
 };
 
+/**
+ * Why one network of a change is not covered, in a few words, for its row in the progress list.
+ * Undefined when `code` is not a refusal reason.
+ *
+ * `sponsorship-disabled` stands for two causes that only the failed rule tells apart (see
+ * PAYMASTER_TENANT), and a row has no rules, so its text is true for both.
+ */
+export function refusalRowText(code: string | undefined): string | undefined {
+	if (code === "sponsorship-disabled")
+		return "the network fee is not covered here";
+	return code !== undefined && Object.hasOwn(COPY, code)
+		? COPY[code as SponsorshipRefusalReason].title
+		: undefined;
+}
+
 export function refusalCopy(
 	reason: SponsorshipRefusalReason,
 	ruleResults: readonly SponsorshipRuleResult[] = [],

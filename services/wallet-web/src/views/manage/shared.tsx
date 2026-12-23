@@ -9,7 +9,7 @@ import type {
 import type { ReactNode } from "react";
 import { renderSVG } from "uqr";
 import { serviceErrorText, useRawErrorLog } from "../service-error";
-import { refusalCopy } from "../sponsorship-copy";
+import { refusalCopy, refusalRowText } from "../sponsorship-copy";
 
 /** The WM-48/WM-49 copy: who can act on the refusal, keyed off the machine-readable reason. */
 export function RefusalNotice({
@@ -75,15 +75,32 @@ function describeProgress(row: ChainProgress): string {
 		case "skipped":
 			return row.detail ?? "skipped";
 		case "refused":
-			// Why, and who can act on it, is in the refusal notice above the list.
-			return "refused — the network fee is not covered here";
+			// The notice above the list explains one refusal in full, and the networks may refuse for
+			// different reasons, so each row names its own.
+			return `refused: ${refusalRowText(row.code) ?? "the network fee is not covered here"}`;
 		case "submitted":
 			return "submitted — waiting for confirmation…";
 		case "confirmed":
 			return "confirmed ✓";
 		case "failed":
-			return `failed: ${serviceErrorText(row.detail ?? "unknown error", row.code)}`;
+			return `failed: ${failureText(row)}`;
 	}
+}
+
+/**
+ * What a network's row says about its failure. The general texts are about a change that has not
+ * started, but a row can fail after the user signed, here or on another network.
+ */
+function failureText(row: ChainProgress): string {
+	// Sent, but its confirmation could not be read. A reverted operation has a hash and no code.
+	if (row.userOpHash && row.code)
+		return "The change was sent, but could not be confirmed. It may still apply: check the owner list before you try again.";
+	if (row.code === "sponsorship-unavailable")
+		return "Sponsorship could not be checked, so the change was not applied on this network.";
+	return (
+		refusalRowText(row.code) ??
+		serviceErrorText(row.detail ?? "unknown error", row.code)
+	);
 }
 
 /**
