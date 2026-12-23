@@ -26,6 +26,33 @@ The full wallet integration is described in
 and
 [`specs/WALLET-SDK-SPECS.md`](https://github.com/appliedblockchain/giano/blob/main/specs/WALLET-SDK-SPECS.md).
 
+## Show a sign-in message
+
+`describeSignInMessage` tells your sign screen how to show a `personal_sign` or `eth_sign` message that may be a Sign-In
+with Ethereum (EIP-4361) message. Give it the text that `describePersonalMessage` returns:
+
+```ts
+import { describePersonalMessage, describeSignInMessage } from "@appliedblockchain/giano-wallet-kit";
+
+const { body } = describePersonalMessage(message);
+const signIn = describeSignInMessage({
+  message: body,
+  origin: request.dappOrigin,
+  address: request.runtime.provider.getSmartAccount()?.address,
+  chainId: request.chainId,
+});
+```
+
+| `signIn.kind` | What to show |
+|---|---|
+| `"match"` | `mainText`, with the full message on demand |
+| `"mismatch"` | One warning for each of `differences` (`field`, `message`, `request`), and the full message |
+| `"other"` | The full message, as any other message |
+
+Keep every warning outside a collapsed section. The conditions are in the
+[developer guide](https://github.com/appliedblockchain/giano/blob/main/specs/DEVELOPER-GUIDE.md#sign-in-messages).
+The function does not verify the nonce, the times or the signature: the application's server does.
+
 ## Suggest using a phone
 
 Set `passkeyDevicePreference: "prefer-mobile"` in the raw wallet config passed to

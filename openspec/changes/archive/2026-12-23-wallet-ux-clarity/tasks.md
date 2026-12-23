@@ -54,27 +54,27 @@
 
 ## 2. Readable sign-in message (PR 3: R2)
 
-- [ ] 2.1 wallet-kit: add the strict EIP-4361 parser next to `personal-message.ts` (D2). Verify with unit tests: valid
+- [x] 2.1 wallet-kit: add the strict EIP-4361 parser next to `personal-message.ts` (D2). Verify with unit tests: valid
       messages with and without a statement and optional fields; a message with the same fields as Portafino's (statement,
       long hexadecimal nonce, `Expiration Time`, `Request ID`) and made-up values; and refusals for extra text before or after, missing,
       repeated or reordered fields, a wrong version, a malformed address or timestamp, CRLF line endings, a `urn:recap:`
       and a `URN:RECAP:` resource, a statement of only spaces or only U+2800, and a statement that contains a tab, U+2028,
       U+2029, U+00A0 or U+3000. A statement with accents and ASCII spaces is accepted, both in a message that
       matches and in one for another domain.
-- [ ] 2.2 wallet-kit: add the comparison with the origin, the connected account and the chain, and export the function and
+- [x] 2.2 wallet-kit: add the comparison with the origin, the connected account and the chain, and export the function and
       its result type (D3). Verify with unit tests: letter case, default port, subdomain, other port, other scheme,
       international name, user information in the domain, other address, other chain, several differences, unknown
       account, and no warning for an expired message. For the `URI`: the same host with a path, another port and another
       letter case match; another host, the application's host only in the user information, and a URI with no host are not
       eligible; and a message with another domain and another `URI` host still gives the domain difference.
-- [ ] 2.3 wallet-web: render the three results in `SignMessage.tsx`, with "Show details" and one warning per mismatch, and
+- [x] 2.3 wallet-web: render the three results in `SignMessage.tsx`, with "Show details" and one warning per mismatch, and
       all warnings outside the details (D4). Verify with E2E: a matching message shows the statement with the details
       collapsed; a message for another domain shows the warning and the full message and can be signed; a message
       whose `URI` names another host shows the full message with no warning; a plain message is unchanged.
-- [ ] 2.4 Document the sign-in view and its conditions in `specs/DEVELOPER-GUIDE.md`, and the new export in
+- [x] 2.4 Document the sign-in view and its conditions in `specs/DEVELOPER-GUIDE.md`, and the new export in
       `packages/wallet-kit/README.md`. Verify that the documented example message passes the parser's tests.
-- [ ] 2.5 Glossary: add Sign-In Message to `GLOSSARY.md` (D1). Verify that it matches the `sign-in-message` spec.
-- [ ] 2.6 Add a changeset: wallet-kit minor. Verify that the changeset check passes.
+- [x] 2.5 Glossary: add Sign-In Message to `GLOSSARY.md` (D1). Verify that it matches the `sign-in-message` spec.
+- [x] 2.6 Add a changeset: wallet-kit minor. Verify that the changeset check passes.
 
 ## Workflow follow-up
 

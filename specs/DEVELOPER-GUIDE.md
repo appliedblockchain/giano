@@ -367,6 +367,41 @@ const served = provider.supportedChainIds; // e.g. [84532, 11155111]
 (A complete, framework-free reference is `e2e/dapp/main.ts`; the full reference integration is
 `services/custom-example`.)
 
+#### Sign-in messages
+
+When your dApp asks `personal_sign` (or `eth_sign`) for a Sign-In with Ethereum (EIP-4361) message, the Stock Wallet
+shows its statement as the main text, and the full message under "Show details". For example, for
+`https://app.example.com` on chain 84532:
+
+<!-- sign-in-message-example -->
+```text
+app.example.com wants you to sign in with your Ethereum account:
+0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+
+Sign in to Example to continue
+
+URI: https://app.example.com/login
+Version: 1
+Chain ID: 84532
+Nonce: 32891756abcdef
+Issued At: 2026-12-01T10:00:00.000Z
+```
+
+The user sees the statement only when all of these are true:
+
+- **The format is exact.** The fields are those of EIP-4361, in its order, with LF line endings and nothing before or
+  after. The statement is one line. It may have accents, but its only blank character is the ASCII space.
+- **The domain is your dApp's origin**: the same host and port. A subdomain or a parent domain does not match. When the
+  message names a scheme, it is the origin's.
+- **The address is the connected account**, and **the chain id is the session's chain**.
+- **The `URI` is on your dApp's host.** Its scheme, port and path may differ.
+- **No resource grants capabilities** (`urn:recap:`).
+
+With no statement, the main text is "Sign in to `<domain>`". A message for another domain, address or chain shows a
+warning for each difference and the full message, and the user can still sign it. Any other message is shown in full.
+
+This changes only what the user sees. Your server still verifies the nonce, the times and the signature.
+
 ### 4.5 Error handling & popup requirements
 
 ```ts

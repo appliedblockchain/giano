@@ -248,6 +248,20 @@
 			"owner": "Rui Sereno",
 			"reason": "False positive. The line is test data: the example KMS key id from the AWS KMS documentation, used to check that the Sponsorship signer form refuses a bare key id. Rule generic-api-key flags it because the field name contains key and the id is a UUID. It is not a key of ours and gives access to nothing. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
 			"followUp": "Only PR #437 scans this commit. Remove the entry once #437 is merged."
+		},
+		{
+			"id": "AF-060",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "b9f716c746e69b1780e8b4ca4c6042184022e8a8:packages/wallet-kit/test/sign-in-message.test.ts:generic-api-key:307"
+			},
+			"severity": "informational",
+			"location": "packages/wallet-kit/test/sign-in-message.test.ts:307, commit b9f716c7 (PR #486).",
+			"accepted": "2026-12-23",
+			"expires": "2027-01-31",
+			"owner": "Rui Sereno",
+			"reason": "False positive. The line is test data: an example decentralized identifier (DID) of the key method, used to check that a sign-in message whose URI has no host gets the full view. Rule generic-api-key reads the method name as a key name and the identifier as the secret. An identifier of this method contains only a public key, so it gives access to nothing. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
+			"followUp": "Only PR #486 scans this commit. Remove the entry once #486 is merged."
 		}
 	]
 }
