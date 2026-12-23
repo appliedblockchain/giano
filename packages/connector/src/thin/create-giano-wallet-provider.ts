@@ -362,6 +362,9 @@ export function createGianoWalletProvider(
 		if (given === undefined) return requestParams;
 		const passkeyUserName = displayNameOf(given);
 		if (passkeyUserName === null) {
+			// An async function's promise is not a name and is not awaited. Its rejection is dropped:
+			// unhandled, the browser would print the error.
+			Promise.resolve(given).catch(() => {});
 			console.warn(
 				"[giano] passkeyUserName is ignored: it must be a string of 1 to 120 characters with no control or formatting characters",
 			);

@@ -468,6 +468,27 @@ describe("passkeyUserName (openspec app-passkey-names)", () => {
 		},
 	);
 
+	it("connects without the name of an async function that rejects, and leaves no unhandled rejection", async () => {
+		// The browser prints an unhandled rejection with its error, which may contain the email.
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		try {
+			const { provider } = build({
+				passkeyUserName: (async () => {
+					throw new Error("no profile for maria@example.com");
+				}) as never,
+			});
+			await expect(provider.request(connect)).resolves.toEqual([ACCOUNT]);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off("unhandledRejection", unhandled);
+		}
+		expect(unhandled).not.toHaveBeenCalled();
+		expect(sent()).toEqual([undefined]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(warn.mock.calls)).not.toContain("maria");
+	});
+
 	it("is sent by the wagmi connector's connect", async () => {
 		const { provider } = build({ passkeyUserName: "Maria" });
 		await createGianoConnector({ provider })({} as never).connect();
