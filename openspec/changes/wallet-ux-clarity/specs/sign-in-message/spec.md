@@ -7,8 +7,22 @@ agreeing to without losing any warning or any part of what they sign.
 
 ## ADDED Requirements
 
+### Requirement: A valid sign-in message may have any visible character in its statement
+A valid sign-in message SHALL follow the EIP-4361 format exactly, with one extension: its statement MAY contain any
+visible character, where the standard allows only some ASCII ones. The statement SHALL have at least one visible
+character, and the ASCII space SHALL be the only blank character in it. A message whose resources grant
+capabilities (`urn:recap:`, ignoring letter case) is not a valid sign-in message here.
+
+#### Scenario: A statement with accents that matches
+- **WHEN** an application asks to sign a matching sign-in message with the statement "Accedi per vedere la tua identità"
+- **THEN** that statement is the main text, and the full message is under "Show details", collapsed
+
+#### Scenario: A statement with accents for another domain
+- **WHEN** `https://evil.example` asks to sign a sign-in message for `app.example.com` whose statement has accents
+- **THEN** the warning about the domain is shown with the full message
+
 ### Requirement: A matching sign-in message shows its statement
-When a message to sign is a valid EIP-4361 message whose domain, address and chain match the request, and whose `URI`
+When a message to sign is a valid sign-in message whose domain, address and chain match the request, and whose `URI`
 names the application's host, the screen SHALL show the message's statement as the main text and the full message in a
 collapsed "Show details" section. When the message has no statement, the main text SHALL be "Sign in to `<domain>`".
 
@@ -46,7 +60,7 @@ the message names a scheme, it SHALL equal the origin's scheme.
 - **THEN** the domain does not match
 
 ### Requirement: A mismatch shows a warning and the full message
-When a valid EIP-4361 message names a domain, an address or a chain other than the application's origin, the connected
+When a valid sign-in message names a domain, an address or a chain other than the application's origin, the connected
 account or the session's chain, the screen SHALL show a warning for each difference, naming both values, and the full
 message outside any collapsed section. It SHALL NOT show the statement as the main text, and SHALL NOT block signing.
 
@@ -71,10 +85,9 @@ message outside any collapsed section. It SHALL NOT show the statement as the ma
 - **THEN** the statement is shown and no warning is added for the expiry
 
 ### Requirement: Any other message keeps the full view
-A message that does not follow the EIP-4361 format exactly SHALL be shown in full, as any other message. That includes
-a message with extra, missing, repeated or reordered fields, or with text before or after the format. A message whose
-statement has no visible character, or contains a blank character other than the ASCII space, SHALL also be shown in
-full. So SHALL a message whose resources grant capabilities (`urn:recap:`, ignoring letter case).
+A message that is not a valid sign-in message SHALL be shown in full, as any other message. That includes a message with
+extra, missing, repeated or reordered fields, with text before or after the format, with a statement that is blank or has
+a blank character other than the ASCII space, or with resources that grant capabilities.
 
 #### Scenario: Extra text after the format
 - **WHEN** a message follows the format and then adds a line of its own

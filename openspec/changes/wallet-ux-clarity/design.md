@@ -109,8 +109,9 @@ chain, and returns one of three results:
 
 The parser reads the whole message, line by line, in the order the standard gives, and fails on anything left over. The
 layout, field names, field order, version `1`, address, chain id, nonce and timestamps must be valid. The statement is
-one line. It may contain any visible character, although the standard allows only ASCII, because statements in Italian
-and other languages use accents. Most hidden characters never reach the parser, because such a message is already hex.
+one line. It may contain any visible character, although the standard allows only some ASCII ones, because statements in
+Italian and other languages use accents. Most hidden characters never reach the parser, because such a message is
+already hex.
 Blank characters do reach it, because `HIDDEN_CHARACTER` does not cover them. So the statement must have at least one
 visible character, and the ASCII space is the only blank it may contain. A tab, a line or paragraph separator (U+2028,
 U+2029), any other Unicode space (such as U+00A0 or U+3000) or the blank Braille pattern (U+2800) makes the message not

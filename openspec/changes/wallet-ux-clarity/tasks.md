@@ -56,7 +56,8 @@
       long hexadecimal nonce, `Expiration Time`, `Request ID`) and made-up values; and refusals for extra text before or after, missing,
       repeated or reordered fields, a wrong version, a malformed address or timestamp, CRLF line endings, a `urn:recap:`
       and a `URN:RECAP:` resource, a statement of only spaces or only U+2800, and a statement that contains a tab, U+2028,
-      U+2029, U+00A0 or U+3000. A statement with accents and ASCII spaces is accepted.
+      U+2029, U+00A0 or U+3000. A statement with accents and ASCII spaces is accepted, both in a message that
+      matches and in one for another domain.
 - [ ] 2.2 wallet-kit: add the comparison with the origin, the connected account and the chain, and export the function and
       its result type (D3). Verify with unit tests: letter case, default port, subdomain, other port, other scheme,
       international name, user information in the domain, other address, other chain, several differences, unknown
