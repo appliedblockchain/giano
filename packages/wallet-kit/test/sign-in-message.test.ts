@@ -181,6 +181,43 @@ describe("describeSignInMessage: the format", () => {
 		expect(show(build({ 3: statement }))).toEqual(OTHER);
 	});
 
+	it.each([
+		"https://bad@@app.example.com/login",
+		"https://app.example.com:not-a-port/path",
+		"https://app.example.com:443:443/",
+		"https://[::1/",
+		"https://::1]/",
+		"https://[]/",
+		"https://[1.2.3.4]/",
+		"https://[1::2::3]/",
+		"https://[::1]a/",
+		"https://[v1]/",
+		"https://app.example.com%2/",
+	])(
+		"refuses a malformed authority in the URI and in a resource (%s)",
+		(uri) => {
+			// Another domain, so that only a refused format gives the full view with no warning.
+			const request = { origin: "https://evil.example" };
+			expect(show(build({ 5: `URI: ${uri}` }), request)).toEqual(OTHER);
+			expect(show(build({}, "Resources:", `- ${uri}`))).toEqual(OTHER);
+		},
+	);
+
+	it.each([
+		"https://user:secret@example.com:8443/a",
+		"https://example.com:/",
+		"http://[::1]:3000/",
+		"http://[2001:db8::7]",
+		"http://[::ffff:192.0.2.1]/",
+		"http://[v1.fe80::a+en1]/",
+		"file:///etc/hosts",
+		"mailto:user@example.com",
+		"urn:example:a:b",
+		"myapp:/a//b",
+	])("accepts the resource %s", (uri) => {
+		expect(show(build({}, "Resources:", `- ${uri}`))).toEqual(matches());
+	});
+
 	// A pattern that backtracks takes many seconds here, so the test would time out.
 	it.each<[string, (uri: string) => string]>([
 		["URI", (uri) => build({ 5: `URI: ${uri}` })],
@@ -247,6 +284,35 @@ describe("describeSignInMessage: the comparison", () => {
 			differences: [{ field: "domain", message: domain, request: origin }],
 		});
 	});
+
+	it.each<[string, string, string, string]>([
+		[
+			"the default port of the application's scheme",
+			"https://app.example.com",
+			"http://app.example.com:443",
+			"http://app.example.com:443",
+		],
+		[
+			"an IPv6 address and port",
+			"https://app.example.com",
+			"http://[::1]:443",
+			"http://[::1]:443",
+		],
+		[
+			"an international name in its ASCII form",
+			"https://app.example.com",
+			"http://b\u00fccher.example:443",
+			"http://xn--bcher-kva.example:443",
+		],
+	])(
+		"names %s when the message has another scheme",
+		(_, origin, domain, message) => {
+			expect(show(withDomain(domain), { origin })).toEqual({
+				kind: "mismatch",
+				differences: [{ field: "domain", message, request: origin }],
+			});
+		},
+	);
 
 	it("ignores the letter case of the address", () => {
 		expect(show(build(), { address: ADDRESS.toLowerCase() })).toEqual(

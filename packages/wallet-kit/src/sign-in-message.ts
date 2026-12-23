@@ -40,12 +40,17 @@ type SignInMessage = {
 
 const HEADER_END = " wants you to sign in with your Ethereum account:";
 
-// RFC 3986 `pchar`, and a URI whose first group is its authority. The lookahead ends the authority
-// where the path, query or fragment starts, so a long malformed URI is refused in linear time.
-const PCHAR = "(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
+// RFC 3986: the characters of a registered name, of user information and of a path segment (`pchar`).
+const NAME_CHAR = "(?:[A-Za-z0-9\\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})";
+const USER_CHAR = `(?:${NAME_CHAR}|:)`;
+const PCHAR = `(?:${NAME_CHAR}|[:@])`;
 const PCHARS = new RegExp(`^${PCHAR}*$`);
+// The host may be an IPv6 address (second group, checked by `isUri`), an address of a later version or a name.
+const HOST = `(?:\\[(?:([0-9A-Fa-f:.]{2,45})|[vV][0-9A-Fa-f]+\\.(?:[A-Za-z0-9\\-._~!$&'()*+,;=:])+)\\]|${NAME_CHAR}*)`;
+// An RFC 3986 URI. Its first group is the host and port. Each part has one way to match, so a long
+// malformed URI is refused in linear time: only a URI with an authority may have `//` after the scheme.
 const URI = new RegExp(
-	`^[A-Za-z][A-Za-z0-9+.\\-]*:(?://((?:${PCHAR}|[[\\]])*)(?![^/?#]))?(?:${PCHAR}|/)*(?:\\?(?:${PCHAR}|[/?])*)?(?:#(?:${PCHAR}|[/?])*)?$`,
+	`^[A-Za-z][A-Za-z0-9+.\\-]*:(?://(?:${USER_CHAR}*@)?(${HOST}(?::[0-9]*)?)(?![^/?#])|(?!//))(?:${PCHAR}|/)*(?:\\?(?:${PCHAR}|[/?])*)?(?:#(?:${PCHAR}|[/?])*)?$`,
 );
 const DATE_TIME =
 	/^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
@@ -109,7 +114,7 @@ function parseSignInMessage(message: string): SignInMessage | null {
 	}
 	if (lines[next++] !== "") return null;
 
-	const uri = field("URI", (value) => URI.test(value));
+	const uri = field("URI", isUri);
 	if (uri === undefined) return null;
 	if (!field("Version", (value) => value === "1")) return null;
 	const chainId = field("Chain ID", (value) => /^[0-9]+$/.test(value));
@@ -124,7 +129,7 @@ function parseSignInMessage(message: string): SignInMessage | null {
 		next += 1;
 		for (; next < lines.length; next += 1) {
 			const line = lines[next] ?? "";
-			if (!line.startsWith("- ") || !URI.test(line.slice(2))) return null;
+			if (!line.startsWith("- ") || !isUri(line.slice(2))) return null;
 			// EIP-5573: the message grants capabilities, which must never be collapsed.
 			if (/^- urn:recap:/i.test(line)) return null;
 		}
@@ -142,6 +147,13 @@ function readUrl(value: string): URL | null {
 	}
 }
 
+function isUri(value: string): boolean {
+	const match = URI.exec(value);
+	if (!match) return false;
+	const ipv6 = match[2];
+	return ipv6 === undefined || readUrl(`http://[${ipv6}]`) !== null;
+}
+
 /** Reads a host and optional port with the URL parser, which normalises case, default port and international names. */
 function readHost(protocol: string, authority: string): URL | null {
 	const url = readUrl(`${protocol}//${authority}`);
@@ -150,9 +162,7 @@ function readHost(protocol: string, authority: string): URL | null {
 
 /** The normalised host name of a URI, or undefined when it has none. */
 function uriHostname(protocol: string, uri: string): string | undefined {
-	const authority = URI.exec(uri)?.[1];
-	// Without this, the URL parser would read the user information as part of the authority.
-	const host = authority?.slice(authority.lastIndexOf("@") + 1);
+	const host = URI.exec(uri)?.[1];
 	return host ? readHost(protocol, host)?.hostname : undefined;
 }
 
@@ -178,12 +188,16 @@ export function describeSignInMessage({
 	if (
 		domain.host !== app.host ||
 		(scheme !== undefined && `${scheme}:` !== app.protocol)
-	)
+	) {
+		// `domain` was read with the application's scheme, which drops that scheme's default port. A
+		// message with its own scheme may mean another port, so its port is shown as written.
+		const port = /:[0-9]+$/.exec(parsed.domain)?.[0] ?? "";
 		differences.push({
 			field: "domain",
-			message: scheme ? `${scheme}://${domain.host}` : domain.host,
+			message: scheme ? `${scheme}://${domain.hostname}${port}` : domain.host,
 			request: origin,
 		});
+	}
 	if (parsed.address.toLowerCase() !== address.toLowerCase())
 		differences.push({
 			field: "address",
