@@ -40,11 +40,12 @@ type SignInMessage = {
 
 const HEADER_END = " wants you to sign in with your Ethereum account:";
 
-// RFC 3986 `pchar`, and a URI whose first group is its authority.
+// RFC 3986 `pchar`, and a URI whose first group is its authority. The lookahead ends the authority
+// where the path, query or fragment starts, so a long malformed URI is refused in linear time.
 const PCHAR = "(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
 const PCHARS = new RegExp(`^${PCHAR}*$`);
 const URI = new RegExp(
-	`^[A-Za-z][A-Za-z0-9+.\\-]*:(?://((?:${PCHAR}|[[\\]])*))?(?:${PCHAR}|/)*(?:\\?(?:${PCHAR}|[/?])*)?(?:#(?:${PCHAR}|[/?])*)?$`,
+	`^[A-Za-z][A-Za-z0-9+.\\-]*:(?://((?:${PCHAR}|[[\\]])*)(?![^/?#]))?(?:${PCHAR}|/)*(?:\\?(?:${PCHAR}|[/?])*)?(?:#(?:${PCHAR}|[/?])*)?$`,
 );
 const DATE_TIME =
 	/^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
@@ -132,14 +133,19 @@ function parseSignInMessage(message: string): SignInMessage | null {
 	return { scheme, domain, address, statement, uri, chainId };
 }
 
-/** Reads a host and optional port with the URL parser, which normalises case, default port and international names. */
-function readHost(protocol: string, authority: string): URL | null {
+/** Reads a URL, or returns null. `URL.canParse` is missing from browsers that the wallet supports. */
+function readUrl(value: string): URL | null {
 	try {
-		const url = new URL(`${protocol}//${authority}`);
-		return url.host ? url : null;
+		return new URL(value);
 	} catch {
 		return null;
 	}
+}
+
+/** Reads a host and optional port with the URL parser, which normalises case, default port and international names. */
+function readHost(protocol: string, authority: string): URL | null {
+	const url = readUrl(`${protocol}//${authority}`);
+	return url?.host ? url : null;
 }
 
 /** The normalised host name of a URI, or undefined when it has none. */
@@ -162,8 +168,8 @@ export function describeSignInMessage({
 	chainId,
 }: SignInMessageRequest): SignInMessageDisplay {
 	const parsed = address ? parseSignInMessage(message) : null;
-	if (!parsed || !address || !URL.canParse(origin)) return { kind: "other" };
-	const app = new URL(origin);
+	const app = readUrl(origin);
+	if (!parsed || !address || !app) return { kind: "other" };
 	const domain = readHost(app.protocol, parsed.domain);
 	if (!domain) return { kind: "other" };
 
@@ -184,7 +190,8 @@ export function describeSignInMessage({
 			message: parsed.address,
 			request: address,
 		});
-	if (BigInt(parsed.chainId) !== BigInt(chainId))
+	// Compared as text: BigInt throws on a very long number in some browsers.
+	if (parsed.chainId.replace(/^0+(?=[0-9])/, "") !== String(chainId))
 		differences.push({
 			field: "chain",
 			message: parsed.chainId,

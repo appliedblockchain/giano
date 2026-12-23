@@ -1,5 +1,5 @@
 import { createSiweMessage, type SiweMessage } from "viem/siwe";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import guide from "../../../specs/DEVELOPER-GUIDE.md?raw";
 import { describePersonalMessage } from "../src/personal-message";
 import {
@@ -181,6 +181,14 @@ describe("describeSignInMessage: the format", () => {
 		expect(show(build({ 3: statement }))).toEqual(OTHER);
 	});
 
+	// A pattern that backtracks takes many seconds here, so the test would time out.
+	it.each<[string, (uri: string) => string]>([
+		["URI", (uri) => build({ 5: `URI: ${uri}` })],
+		["resource", (uri) => build({}, "Resources:", `- ${uri}`)],
+	])("refuses a very long malformed %s without delay", (_, message) => {
+		expect(show(message(`https://${"a".repeat(200_000)} `))).toEqual(OTHER);
+	});
+
 	it("refuses the hex shown for a message with hidden characters", () => {
 		const { body, rawHex } = describePersonalMessage(
 			build({ 3: "Sign\u202e in" }),
@@ -262,6 +270,10 @@ describe("describeSignInMessage: the comparison", () => {
 		});
 	});
 
+	it("ignores leading zeros in the chain id", () => {
+		expect(show(build({ 7: "Chain ID: 0084532" }))).toEqual(matches());
+	});
+
 	it("reports every difference", () => {
 		const result = show(build(), {
 			origin: "https://evil.example",
@@ -315,6 +327,38 @@ describe("describeSignInMessage: the comparison", () => {
 		expect(show(build(), { origin: "https://evil.example" })).toMatchObject({
 			kind: "mismatch",
 			differences: [{ field: "domain" }],
+		});
+	});
+});
+
+describe("describeSignInMessage: browser limits", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("reads the origin in a browser without URL.canParse", () => {
+		vi.stubGlobal(
+			"URL",
+			class extends URL {
+				static override canParse = undefined as never;
+			},
+		);
+		expect(show(build())).toEqual(matches());
+	});
+
+	it("uses the full view when the origin is not a URL", () => {
+		expect(show(build(), { origin: "null" })).toEqual(OTHER);
+	});
+
+	it("reports a chain id that is too long for BigInt", () => {
+		// Safari throws this for about 320,000 digits. Node.js accepts far more.
+		vi.stubGlobal("BigInt", () => {
+			throw new RangeError("Out of memory: BigInt is too big");
+		});
+		const long = "9".repeat(320_000);
+		expect(show(build({ 7: `Chain ID: ${long}` }))).toEqual({
+			kind: "mismatch",
+			differences: [{ field: "chain", message: long, request: "84532" }],
 		});
 	});
 });
