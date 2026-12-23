@@ -19,7 +19,8 @@ PR 2, wallet-api and docs:
 - In a TEE install, `POST /v1/platform/sponsorship-signer/check` answers 409 `environment-chooses-signer` for every key, as
   the switch does.
 - `docs/key-ceremony.md` gives the general rule. The sponsorship signer and the bundler executor keys of a TEE install are
-  created inside the TEE, and never leave it unencrypted.
+  created inside the TEE, and never leave it unencrypted. They need no ABIP-8 ceremony.
+- `specs/DEVELOPER-GUIDE.md` gives a TEE install its own steps to rotate the sponsorship signer, inside the TEE.
 
 PR 3, paymaster-admin:
 
@@ -40,7 +41,7 @@ None.
 
 - `sponsorship-signer`: a TEE install refuses to start with a KMS key.
 - `platform-console-sponsorship-signer`: the key check is refused in a TEE install, and the console disables the form.
-- `production-key-ceremony`: the general rule for the service keys of a TEE install.
+- `production-key-ceremony`: the general rule for the service keys of a TEE install, and their exception from the ceremony.
 
 ## Impact
 

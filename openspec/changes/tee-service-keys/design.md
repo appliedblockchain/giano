@@ -65,6 +65,15 @@ Alternative: refuse only KMS keys. Rejected: it adds a second rule, for a check 
 | Bootstrap Key / role admin | No | It holds authority over the contracts and stays with its holder outside. |
 | Platform admins' keys | No | Each admin holds a wallet. |
 
+A key that the rule covers does not come from an ABIP-8 ceremony, in the `production` class too. The operator creates it
+inside the TEE, so there is no DevOps ceremony, clean VM, secret store or ceremony record for it. The specs state this
+exception. Every other in-scope key still needs a ceremony, and so does a production bundler executor outside a TEE.
+
+The key rotation of `specs/DEVELOPER-GUIDE.md` ("Rotate the signing key", "With the environment") needs its own steps for a
+TEE install. Today it accepts a KMS key ARN, and it runs `verify:authorisation`, which reads the raw private key from the
+shell. In a TEE install, the operator creates the new key inside the TEE. The script runs only inside the TEE. Outside it,
+the operator checks the registration with the key's public address.
+
 ### D4. Three stacked PRs
 
 PR 1 holds only this OpenSpec change. PR 2 holds D1, D2, D3 and the docs. PR 3 disables the form in paymaster-admin, and
