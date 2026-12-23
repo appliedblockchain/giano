@@ -117,7 +117,7 @@ wallet-api answers with the `allowedDappOrigins`, `branding` and `rpId` of the t
 page's host, and these are the only source of the three values. When the host is no tenant (404),
 or the request fails in any other way (a network error, more than 5 seconds, another status, a body
 of another shape), the loader logs a warning and keeps the defaults: no dApp, the page's host name
-as `rpId`, and the brand name "Giano Wallet". wallet-api resolves the tenant by the request's
+as `rpId`, and the brand name "Giano". wallet-api resolves the tenant by the request's
 `Host`, so `walletApiUrl` must be on the wallet's own origin. One wallet-web container can
 therefore serve several tenant hosts, each with its own values.
 
@@ -182,7 +182,7 @@ const deployed = await runtime.isAccountDeployed('0x1234…')   // true, false, 
 ### 3.1 Transaction descriptions
 
 `describeTransaction` is what the review screen renders **before** it offers approval: the
-application's own explanation of the call, or an honest "cannot explain". The runtime fetches the
+application's own explanation of the call, or an honest "cannot be explained". The runtime fetches the
 tenant's transaction display mappings from wallet-api (`GET /v1/tx-mappings?chainId=`, tenant by
 Origin, cached 60 s, stale-on-failure), merges them with the library's built-in generic ERC-20 /
 ERC-721 mappings, resolves token symbols and decimals through its own chain client (bounded, cached),
@@ -230,7 +230,7 @@ descriptions.
 const descriptions = await pending.runtime.describeCalls(pending.calls ?? [])
 // descriptions[i] describes pending.calls[i]
 const unknown = descriptions.flatMap((d, i) => (d.kind === 'unknown' ? [i + 1] : []))
-if (unknown.length > 0) warnAboveTheBatch(unknown)   // "cannot explain call 2", before any approve control
+if (unknown.length > 0) warnAboveTheBatch(unknown)   // "Call 2 cannot be explained", before any approve control
 ```
 
 What a wallet UI owes the user for a batch, and what the stock wallet does:
@@ -238,7 +238,7 @@ What a wallet UI owes the user for a batch, and what the stock wallet does:
 - show the number of calls, then each call in order with its own description;
 - show the network, the requesting origin, the sponsorship status and the approve control once;
 - show the total native value when any call carries value;
-- when any call is `unknown`, show the "cannot explain" warning above the batch, naming each
+- when any call is `unknown`, show the "cannot be explained" warning above the batch, naming each
   unknown call by its position, and show that call's raw data;
 - render no approve control until every description has settled and the pre-flight has answered
   for the whole batch (§6).
@@ -312,7 +312,7 @@ host.start()
 host.requests.subscribe((pending) => {
   if (!pending) return renderIdle()
   switch (pending.kind) {
-    case 'connect':     return renderConnect(pending)      // "Connect your wallet" → pending.approve()
+    case 'connect':     return renderConnect(pending)      // "Connect your account" → pending.approve()
     case 'transaction': return renderReview(pending)       // describeCalls(pending.calls) (§3.1) + sponsorship pre-flight (§6)
     case 'sign':        return renderSign(pending)         // show the payload
     case 'manage':      return renderManagement(pending)   // mount the management controller (§5)
@@ -504,7 +504,10 @@ interface PendingInviteRow {
 
 The **flow** is where a client renders each step. Every step carries exactly the data the screen
 needs — the client compares nothing itself. Every flow but `refused` also has an
-`{ step: 'error'; message: string }` step (`claim` and `join` add `code` and a `retry`), and each
+`{ step: 'error'; message: string; code?: string }` step (`claim` and `join` always have the `code`, and
+add a `retry`). The optional `code` is present when `message` is, or contains, raw text from a service,
+a network or the browser, so a wallet can show its own text instead; `ManagementState.errorCode` and
+`ChainProgress.code` do the same for `error` and `detail`. Each
 `done` step carries `appliedChainIds: number[]` and, when a chain refused sponsorship,
 `refusal?: SponsorshipRefusal`:
 
@@ -597,7 +600,7 @@ function renderManagement(pending: PendingRequest) {
 ```ts
 function renderOwnerList(state: ManagementState, mgmt: ManagementController) {
   for (const owner of state.owners) {
-    line(owner.name ?? (owner.kind === 'address' ? 'Ethereum account' : 'Passkey'),
+    line(owner.name ?? (owner.kind === 'address' ? 'External address' : 'Passkey'),
          owner.fingerprint, owner.isCurrent ? 'this session' : '')
     if (owner.credentialId) button('Rename', () => mgmt.rename(owner.credentialId!, promptName()))
     // the last remaining owner offers no remove button (WM-28)
@@ -605,7 +608,7 @@ function renderOwnerList(state: ManagementState, mgmt: ManagementController) {
   }
   button('Add a passkey on this device', () => mgmt.startAddThisDevice())
   button('Add a passkey on another device', () => mgmt.startAddSecondDevice())
-  button('Add an Ethereum account', () => mgmt.startAddAddress())
+  button('Add an external Ethereum address', () => mgmt.startAddAddress())
 }
 ```
 

@@ -559,7 +559,7 @@ isolation in the database, policy, quotas or credentials differs between them.
 In both topologies, each tenant's dApp allowlist, brand name and RP ID reach the stock wallet only
 from wallet-api's `GET /v1/tenant-config` (§5.5), so tenants that share one container each get their
 own values. On a host that is no tenant (a 404), or when the request fails, the wallet accepts no
-dApp, takes the host name as RP ID and shows "Giano Wallet". wallet-api refuses every ceremony on
+dApp, takes the host name as RP ID and shows "Giano". wallet-api refuses every ceremony on
 such a host anyway. wallet-api resolves the tenant by the request's `Host`, so this needs wallet-api
 on the wallet's own origin (`GIANO_WALLET_API_URL=/api`, the default). wallet-api does not yet
 enforce the allowlist server-side: the browser enforces it.
@@ -855,7 +855,7 @@ so a tenant writes one entry per contract, not per transaction.
 
 Without any mapping the wallet still describes native transfers, and calls whose selector matches a
 standard ERC-20 / ERC-721 function — flagged as *generic*, because a selector proves nothing about
-the contract. Anything else is shown as "this wallet cannot explain this transaction", with the
+the contract. Anything else is shown as "This transaction cannot be explained", with the
 selector, the contract and the raw data, and no guessed function name.
 
 **Publish a mapping** (per chain, per contract, full replace, validated on write):
