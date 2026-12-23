@@ -423,7 +423,7 @@ services:
       # image does not carry pino-pretty. What the deployment *is* — and therefore whether a
       # signing key may sit in an environment variable — is GIANO_DEPLOYMENT_CLASS.
       NODE_ENV: test
-      # `development` is what makes SPONSORSHIP_SIGNER_KIND=local legal below. `production`
+      # `development` is what makes the local signing key legal below. `production`
       # refuses it outright, and that guard is the point: the key authorises spending.
       GIANO_DEPLOYMENT_CLASS: development
       # The platform sign-in domain (paymaster.giano.localhost) and bootstrap platform admins:
@@ -446,7 +446,6 @@ services:
       # signer and both tenants' funded balances are baked into the devnet state; the RULES
       # go in at bring-up through the real admin API (see sponsorship-provisioner).
       SPONSORSHIP_ENABLED: "true"
-      SPONSORSHIP_SIGNER_KIND: local
       SPONSORSHIP_SIGNER_KEY_REF: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
       SPONSORSHIP_VALIDITY_SECONDS: "180"
       # Must be STRICTLY GREATER than the validity window; the config loader enforces it.

@@ -43,40 +43,40 @@ Groups 1 to 3 are PR 1. Groups 4 to 6 are PR 2, stacked on PR 1. Push and open e
 
 ## 4. PR 2: kind from the key's format
 
-- [ ] 4.1 Add one function that parses `SPONSORSHIP_SIGNER_KEY_REF` (design D2) and use it in `src/config.ts` and
+- [x] 4.1 Add one function that parses `SPONSORSHIP_SIGNER_KEY_REF` (design D2) and use it in `src/config.ts` and
       `src/app.ts`. Remove `SPONSORSHIP_SIGNER_KIND` from the schema. Keep the `production` refusal, now on the parsed kind,
       and name `SPONSORSHIP_SIGNER_KEY_REF` in the messages. Verify: tests for a key ARN, a hex key, an empty value, an
       alias ARN, a short hex key and a hex key with no `0x`, that a TEE install starts with a key ARN, and that no error
       message contains the value.
-- [ ] 4.2 Let the store take "no environment signer", and start with no key outside a TEE (design D3). Verify: tests that
+- [x] 4.2 Let the store take "no environment signer", and start with no key outside a TEE (design D3). Verify: tests that
       wallet-api starts with no key in `production` and in `reference`, `/readyz` answers 503, sponsorship is refused with
       `temporarily-unavailable`, a first switch then makes it work, and a TEE install with no key is refused.
-- [ ] 4.3 In `src/index.ts`, log one warning at boot when `SPONSORSHIP_SIGNER_KIND` has a value. Update the log messages in
+- [x] 4.3 In `src/index.ts`, log one warning at boot when `SPONSORSHIP_SIGNER_KIND` has a value. Update the log messages in
       the store that name the variable. Verify: tests for a set, an empty and an unset variable.
-- [ ] 4.4 Remove the variable from `openapi/generate.ts`, `test/setup.ts` and the other tests that set it, except the test of
+- [x] 4.4 Remove the variable from `openapi/generate.ts`, `test/setup.ts` and the other tests that set it, except the test of
       the warning. Verify: the wallet-api tests and typecheck pass, and the generated OpenAPI document does not change.
-- [ ] 4.5 Update the admin app's texts that name the variable in `src/lib/sponsorship-signer.ts`. Verify: the
+- [x] 4.5 Update the admin app's texts that name the variable in `src/lib/sponsorship-signer.ts`. Verify: the
       paymaster-admin tests and typecheck pass.
 
 ## 5. PR 2: deployment files, docs and release note
 
-- [ ] 5.1 Remove the variable from `docker-compose.{chain,e2e,infrastructure,infrastructure.aws}.yml`,
+- [x] 5.1 Remove the variable from `docker-compose.{chain,e2e,infrastructure,infrastructure.aws}.yml`,
       `infrastructure.aws.env.example` and `infra/iac/ecs_services.tf`, and update the comments there, in
       `docker-compose.reference.yml`, `values.yaml` and the wallet-api `Dockerfile`. Leave migration 0019 unchanged. Verify:
       `docker compose config` works for each changed compose file, and the Terraform CI check passes.
-- [ ] 5.2 Update `DEVELOPER-GUIDE.md`, `PAYMASTER-SPECS.md`, `INFRASTRUCTURE.md` (§10.4, the variables table and the
+- [x] 5.2 Update `DEVELOPER-GUIDE.md`, `PAYMASTER-SPECS.md`, `INFRASTRUCTURE.md` (§10.4, the variables table and the
       production steps), `SPONSORSHIP-SIGNER-RUNBOOK.md`, `key-ceremony.md` and the wallet-api README. In the runbook's
       rollback section, say to set the variable again before a rollback to an image that needs it: the kind of the key, or
       `hsm` with no key. Say to check plain `/readyz` after a rollout, because the Helm readiness probe skips the signer.
       Verify: `git grep SPONSORSHIP_SIGNER_KIND` finds only `openspec/`, migration 0019, the changelogs, the rollback notes, the
       warning and its test.
-- [ ] 5.3 Add a changeset with the release note: the variable is ignored and can be removed, a missing key no longer stops
+- [x] 5.3 Add a changeset with the release note: the variable is ignored and can be removed, a missing key no longer stops
       the start outside a TEE, "check plain `/readyz` after the rollout", and the rollback note. The changeset names the same
       package as in task 3.2. Verify: `pnpm changeset status` lists that package for a bump.
 
 ## 6. PR 2: integration check
 
-- [ ] 6.1 Check PR 2 as a whole. Verify: `pnpm lint` passes, so do the tests and typecheck of wallet-api and
+- [x] 6.1 Check PR 2 as a whole. Verify: `pnpm lint` passes, so do the tests and typecheck of wallet-api and
       paymaster-admin, and the E2E suite passes with the changed compose files, locally or on GitHub with the label
       `ci:full`.
 

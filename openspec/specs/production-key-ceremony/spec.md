@@ -96,12 +96,14 @@ paths SHALL NOT put a Canonical Deployer in a client's Kubernetes secret or `.en
   Applied Blockchain development team, and it does not ask for the key
 
 ### Requirement: Production-class signing never uses an in-process key
-In a `production` deployment class, wallet-api SHALL continue to refuse `SPONSORSHIP_SIGNER_KIND=local`, except inside a TEE (`GIANO_KEY_CUSTODY=tee`, next requirement). The ABIP-8
+In a `production` deployment class with sponsorship enabled, wallet-api SHALL continue to refuse a local key in
+`SPONSORSHIP_SIGNER_KEY_REF`, except inside a TEE (`GIANO_KEY_CUSTODY=tee`, next requirement). The ABIP-8
 runbook SHALL state that the production sponsorship signer is created inside the HSM or KMS, or imported there by
 DevOps from a ceremony, and is never exported.
 
 #### Scenario: Local signer refused in production
-- **WHEN** wallet-api boots with `GIANO_DEPLOYMENT_CLASS=production` and `SPONSORSHIP_SIGNER_KIND=local`, and `GIANO_KEY_CUSTODY` is unset or empty
+- **WHEN** wallet-api boots with sponsorship enabled, `GIANO_DEPLOYMENT_CLASS=production` and a 32-byte hex key in
+  `SPONSORSHIP_SIGNER_KEY_REF`, and `GIANO_KEY_CUSTODY` is unset or empty
 - **THEN** it refuses to start
 
 ### Requirement: Key-handling instructions point to the ceremony
@@ -145,10 +147,10 @@ key, print it, or write it to a deployment record or any other file.
 - **THEN** neither the console output nor the deployment record contains the key
 
 ### Requirement: A measured TEE may hold the production sponsorship key
-With `GIANO_KEY_CUSTODY=tee` and `GIANO_ENVIRONMENT=reference`, a `production` wallet-api SHALL accept `SPONSORSHIP_SIGNER_KIND=local`. The value states that wallet-api runs inside a measured trusted execution environment, where the operator creates the key and passes it to wallet-api, so the key never leaves it unencrypted. wallet-api does not create the key. An empty value SHALL count as unset. Any other value, and `tee` on any other environment, SHALL be refused.
+With `GIANO_KEY_CUSTODY=tee` and `GIANO_ENVIRONMENT=reference`, a `production` wallet-api SHALL accept a local key in `SPONSORSHIP_SIGNER_KEY_REF`. The value states that wallet-api runs inside a measured trusted execution environment, where the operator creates the key and passes it to wallet-api, so the key never leaves it unencrypted. wallet-api does not create the key. An empty value SHALL count as unset. Any other value, and `tee` on any other environment, SHALL be refused.
 
 #### Scenario: Local signer inside a TEE
-- **WHEN** wallet-api boots with `GIANO_ENVIRONMENT=reference`, `GIANO_DEPLOYMENT_CLASS=production`, `SPONSORSHIP_SIGNER_KIND=local` and `GIANO_KEY_CUSTODY=tee`
+- **WHEN** wallet-api boots with `GIANO_ENVIRONMENT=reference`, `GIANO_DEPLOYMENT_CLASS=production`, a 32-byte hex key in `SPONSORSHIP_SIGNER_KEY_REF` and `GIANO_KEY_CUSTODY=tee`
 - **THEN** it starts and signs sponsorships with the local key
 
 #### Scenario: TEE custody on one of Giano's own environments

@@ -279,7 +279,7 @@ services:
       # key may sit in an environment variable — is GIANO_DEPLOYMENT_CLASS, below.
       NODE_ENV: test
       # A devnet with a committed, worthless signing key. `loadConfig` refuses
-      # SPONSORSHIP_SIGNER_KIND=local when this says `production`, and that guard is the point: the
+      # a private key in SPONSORSHIP_SIGNER_KEY_REF when this says `production`, and that guard is the point: the
       # key authorises spending against customer funds.
       GIANO_DEPLOYMENT_CLASS: development
       # The platform sign-in domain (paymaster.localhost) and bootstrap platform admins come from here:
@@ -302,9 +302,8 @@ services:
       # fixture that cannot fail. All of it is pre-baked into the devnet state
       # (e2e/devnet/generate-state.mjs); the rules go in at bring-up through the real admin API.
       SPONSORSHIP_ENABLED: "true"
-      # `local` is refused when GIANO_DEPLOYMENT_CLASS=production. This stack is a devnet, and the
+      # A local key is refused when GIANO_DEPLOYMENT_CLASS=production. This stack is a devnet, and the
       # key is anvil's — deterministic, worthless, and committed on purpose.
-      SPONSORSHIP_SIGNER_KIND: local
       SPONSORSHIP_SIGNER_KEY_REF: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
       SPONSORSHIP_VALIDITY_SECONDS: "180"
       SPONSORSHIP_RESERVATION_TTL_SECONDS: "300"

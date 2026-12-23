@@ -19,7 +19,7 @@ COPY services/wallet-api/package.json services/wallet-api/package.json
 RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-wallet-api...
 COPY packages/contracts packages/contracts
 COPY packages/tx-describe packages/tx-describe
-# the AWS KMS sponsorship signer (SPONSORSHIP_SIGNER_KIND=hsm), a private workspace package.
+# the AWS KMS sponsorship signer, a private workspace package.
 COPY packages/evm-hsm packages/evm-hsm
 COPY services/wallet-api services/wallet-api
 # the shared release version /v1/version reports, inlined by the build (src/release-version.ts).

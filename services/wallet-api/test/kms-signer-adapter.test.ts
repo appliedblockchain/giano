@@ -311,10 +311,9 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 			...extra,
 		}) as NodeJS.ProcessEnv;
 
-	it("builds the app for hsm with no adapter passed: the AWS KMS adapter is the default", async () => {
+	it("builds the app for a key ARN with no adapter passed: the AWS KMS adapter is the default", async () => {
 		const config = loadConfig(
 			env({
-				SPONSORSHIP_SIGNER_KIND: "hsm",
 				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 			}),
 		);
@@ -332,7 +331,6 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 	it("lets the environment choose the signer only in a TEE, also in a self-hosted install with a console", async () => {
 		const reference = {
 			GIANO_ENVIRONMENT: "reference",
-			SPONSORSHIP_SIGNER_KIND: "local",
 			SPONSORSHIP_SIGNER_KEY_REF: KEY,
 		};
 		for (const [extra, environmentChooses] of [
@@ -361,7 +359,7 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 		}
 	});
 
-	it("accepts hsm with no key ARN in every environment outside a TEE, and refuses it in a TEE", () => {
+	it("starts with no key in every environment outside a TEE, and refuses it in a TEE", () => {
 		for (const environment of [
 			"test",
 			"reference",
@@ -369,45 +367,14 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 			"local-sepolia",
 		])
 			expect(() =>
-				loadConfig(
-					env({
-						SPONSORSHIP_SIGNER_KIND: "hsm",
-						GIANO_ENVIRONMENT: environment,
-					}),
-				),
+				loadConfig(env({ GIANO_ENVIRONMENT: environment })),
 			).not.toThrow();
 		expect(() =>
 			loadConfig(
-				env({
-					SPONSORSHIP_SIGNER_KIND: "hsm",
-					GIANO_ENVIRONMENT: "reference",
-					GIANO_KEY_CUSTODY: "tee",
-				}),
+				env({ GIANO_ENVIRONMENT: "reference", GIANO_KEY_CUSTODY: "tee" }),
 			),
 		).toThrow(
 			/SPONSORSHIP_SIGNER_KEY_REF: required .* in a TEE, only the environment can give the key/,
 		);
-		// When it is set, it is still checked as a key ARN.
-		expect(() =>
-			loadConfig(
-				env({
-					SPONSORSHIP_SIGNER_KIND: "hsm",
-					SPONSORSHIP_SIGNER_KEY_REF:
-						"arn:aws:kms:eu-west-2:111122223333:alias/giano-sponsorship-signer-1",
-				}),
-			),
-		).toThrow(/must be a KMS key ARN/);
-		// A local signer still needs its key, also in a self-hosted install.
-		for (const environment of ["test", "reference"])
-			expect(() =>
-				loadConfig(
-					env({
-						SPONSORSHIP_SIGNER_KIND: "local",
-						GIANO_ENVIRONMENT: environment,
-					}),
-				),
-			).toThrow(
-				/SPONSORSHIP_SIGNER_KEY_REF: required when SPONSORSHIP_ENABLED=true/,
-			);
 	});
 });

@@ -67,7 +67,7 @@ services:
       # that happened to be permissive is exactly how such a key reaches production.
       GIANO_DEPLOYMENT_CLASS: ${GIANO_DEPLOYMENT_CLASS:-production}
       # `tee` only when wallet-api runs inside a measured trusted execution environment, and you create
-      # the sponsorship key inside it: it lets a production deployment use SPONSORSHIP_SIGNER_KIND=local.
+      # the sponsorship key inside it: it lets a production deployment use a local key.
       # wallet-api does not create the key. Never set it on an ordinary host. Always set it in a TEE:
       # the environment then chooses the sponsorship signer, and no admin can switch to a key outside
       # the TEE.

@@ -36,7 +36,6 @@ describe("an hsm (AWS KMS) sponsorship signer", () => {
 	beforeAll(async () => {
 		ctx = await startSponsorshipStack(
 			{
-				SPONSORSHIP_SIGNER_KIND: "hsm",
 				SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
 				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 			},

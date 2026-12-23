@@ -27,6 +27,7 @@ import {
 	createPaymasterWatcher,
 	type PaymasterWatcher,
 } from "./services/paymaster-watcher.js";
+import { ignoredSignerKindWarning } from "./services/signer-key-ref.js";
 import { createLedgerService } from "./services/sponsorship-ledger.js";
 import { reconcileAllLegacyRules } from "./services/sponsorship-rule-store.js";
 
@@ -53,10 +54,13 @@ if (tenantCount === 0) {
 	);
 }
 
-// The sponsorship signer is the row in the database, or with no row the one SPONSORSHIP_SIGNER_KIND and
-// SPONSORSHIP_SIGNER_KEY_REF name (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS
+// The sponsorship signer is the row in the database, or with no row the one that
+// SPONSORSHIP_SIGNER_KEY_REF names (openspec hsm-signing-keys, design D3). buildApp signs with an AWS KMS
 // key through its default adapter, for the key ARN the active signer names.
 const app = await buildApp({ config, db });
+// For one release, a set SPONSORSHIP_SIGNER_KIND logs a warning; it has no other effect.
+const signerKindWarning = ignoredSignerKindWarning(process.env);
+if (signerKindWarning) app.log.warn(signerKindWarning);
 // Says which signer signs, and warns when the environment names another than the stored one. Writes
 // nothing.
 await app.sponsorshipSigner?.logAtBoot();

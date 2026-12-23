@@ -316,7 +316,7 @@ export default async function platformSponsorshipSignerRoutes(
 				return reply.code(409).send({
 					error: "environment-chooses-signer",
 					message:
-						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KIND and SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
+						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
 				});
 			// 1. The version.
 			const version = ifMatchVersion(request);

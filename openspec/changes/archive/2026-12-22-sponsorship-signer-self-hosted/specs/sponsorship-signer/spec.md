@@ -23,6 +23,8 @@ any other value SHALL refuse the start with a message that names the variable an
 ### Requirement: SPONSORSHIP_SIGNER_KIND has no effect
 `SPONSORSHIP_SIGNER_KIND` SHALL NOT change which key signs or whether wallet-api starts. While wallet-api still recognises
 the variable, it SHALL log one warning at boot when the variable has a value, saying that it is ignored and can be removed.
+When the variable says `hsm` or `local` and the key's format gives the other kind, that warning SHALL also name both kinds
+and say which key is the environment's signer. The warning SHALL NOT show the key or an unknown value of the variable.
 
 #### Scenario: Variable still set after the upgrade
 - **WHEN** wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and a KMS key ARN in `SPONSORSHIP_SIGNER_KEY_REF`
@@ -30,7 +32,8 @@ the variable, it SHALL log one warning at boot when the variable has a value, sa
 
 #### Scenario: Variable and key format differ
 - **WHEN** a `testnet` wallet-api starts with `SPONSORSHIP_SIGNER_KIND=hsm` and a 32-byte hex key
-- **THEN** its environment's signer is the local key, and it logs the same warning
+- **THEN** its environment's signer is the local key, and it logs one warning that `SPONSORSHIP_SIGNER_KIND` is ignored, that
+  it says `hsm`, and that the key is a local key, without the key's value
 
 ### Requirement: In a TEE install the environment chooses the signer
 With `GIANO_KEY_CUSTODY=tee`, each wallet-api replica SHALL sign with the key from its own environment, and SHALL NOT use

@@ -35,11 +35,10 @@ module "svc-wallet-api" {
     # The init container below runs the migrations; the API never does (§9.6).
     RUN_MIGRATIONS      = "false"
     SPONSORSHIP_ENABLED = "true"
-    # The signer before the first switch (openspec hsm-signing-keys D3). wallet-api signs with
-    # this kind and SPONSORSHIP_SIGNER_KEY_REF until a platform admin stores a signer in
-    # paymaster-admin's Sponsorship signer tab. The stored signer then comes first, and a change
-    # here no longer switches the key. The KMS keys a platform admin can switch to are in kms.tf.
-    SPONSORSHIP_SIGNER_KIND   = "local"
+    # The signer before the first switch is SPONSORSHIP_SIGNER_KEY_REF, in secret_arns below (openspec
+    # hsm-signing-keys D3). wallet-api signs with it until a platform admin stores a signer in
+    # paymaster-admin's Sponsorship signer tab. The stored signer then comes first, and a change to
+    # the variable no longer switches the key. The KMS keys a platform admin can switch to are in kms.tf.
     PAYMASTER_WATCHER_ENABLED = "true"
     LOG_LEVEL                 = "info"
     # The ALB and the wallet UI's nginx both connect from inside the VPC, so trusting the VPC
