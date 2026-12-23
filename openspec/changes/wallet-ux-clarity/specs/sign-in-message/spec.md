@@ -73,7 +73,8 @@ message outside any collapsed section. It SHALL NOT show the statement as the ma
 ### Requirement: Any other message keeps the full view
 A message that does not follow the EIP-4361 format exactly SHALL be shown in full, as any other message. That includes
 a message with extra, missing, repeated or reordered fields, or with text before or after the format. A message whose
-resources grant capabilities (`urn:recap:`) SHALL also be shown in full.
+statement has no visible character, or contains a blank character other than the ASCII space, SHALL also be shown in
+full. So SHALL a message whose resources grant capabilities (`urn:recap:`, ignoring letter case).
 
 #### Scenario: Extra text after the format
 - **WHEN** a message follows the format and then adds a line of its own
@@ -84,8 +85,16 @@ resources grant capabilities (`urn:recap:`) SHALL also be shown in full.
 - **THEN** the screen shows "hello" as before
 
 #### Scenario: A message that grants capabilities
-- **WHEN** a sign-in message lists a `urn:recap:` resource
+- **WHEN** a sign-in message lists a `urn:recap:` resource, in any letter case, such as `URN:ReCap:`
 - **THEN** the full message is shown, not collapsed
+
+#### Scenario: A blank statement
+- **WHEN** the statement of a sign-in message holds only spaces or other blank characters
+- **THEN** the full message is shown, not collapsed
+
+#### Scenario: A line separator in the statement
+- **WHEN** the statement of a sign-in message contains a Unicode line or paragraph separator
+- **THEN** the full message is shown and the statement is not used as the main text
 
 ### Requirement: Warnings are never collapsed
 Every warning on the sign screen SHALL be visible without opening "Show details".

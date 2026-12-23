@@ -34,10 +34,20 @@ See proposal.md for the motivation. The facts below come from reading the code.
 | The action that adds one | Add an external Ethereum address |
 
 "Address" alone is not enough for the owner, because Manage also shows the Smart Account's own "Address". This applies
-to `Manage.tsx` with its repair notes, `AddressFlow.tsx`, `RemoveFlow.tsx` and `RepairFlow.tsx`. Titles and buttons in
+to `Manage.tsx` (the list, the signed-out introduction, the last-owner note and the repair notes), `AddressFlow.tsx`,
+`RemoveFlow.tsx` and `RepairFlow.tsx`, and to the grant notice in `wallet-kit`'s management controller. Many of these
+strings say only "account", not "Ethereum account", so a search for the old term does not find them. Titles and buttons in
 the add flow follow: "Review: add this external address", "Add address", "External address added". Text that means someone else's wallet
 ("a software or hardware wallet you already hold") is reworded too, for example "an Ethereum address you control in
 another app or hardware device".
+
+"Account" has no third meaning. `AddFlow.tsx` and `InviteFlow.tsx` say "saving it to your account failed" for the user's
+record in wallet-api. They drop those words: "but saving it failed".
+
+Some texts send the user to the management screen by quoting "Manage wallet" (`PasskeyCreated.tsx`, `ConnectRefused.tsx`,
+`manage/shared.tsx`, `ClaimFlow.tsx`). That is the label of a button in the demo, and each application chooses its own.
+These texts describe the action and quote no label, for example "To use it here, manage your account on a device whose
+passkey already works on this network". The demo's button does not change.
 
 The messages that Giano packages write and the Stock Wallet shows follow the same terms. Most come from `wallet-kit`: the
 management controller, the repair notes and the refusal notice. Rewording them in the package was chosen over
@@ -79,13 +89,18 @@ chain, and returns one of three results:
 The parser reads the whole message, line by line, in the order the standard gives, and fails on anything left over. The
 layout, field names, field order, version `1`, address, chain id, nonce and timestamps must be valid. The statement is
 one line. It may contain any visible character, although the standard allows only ASCII, because statements in Italian
-and other languages use accents. Hidden characters never reach the parser, because such a message is already hex.
+and other languages use accents. Most hidden characters never reach the parser, because such a message is already hex.
+Blank characters do reach it, because `HIDDEN_CHARACTER` does not cover them. So the statement must have at least one
+visible character, and the ASCII space is the only blank it may contain. A tab, a line or paragraph separator (U+2028,
+U+2029), any other Unicode space (such as U+00A0 or U+3000) or the blank Braille pattern (U+2800) makes the message not
+eligible. Otherwise a site could show an empty main text and leave the real content collapsed.
 
 Alternative considered: viem's `parseSiweMessage`. It is lenient: it accepts extra text, which the collapsed view would
 then hide from the user. Unit tests may use viem's `createSiweMessage` to produce valid input.
 
 A message with a `urn:recap:` resource (EIP-5573) grants capabilities, so it is not eligible: a collapsed view would
-hide what is granted. Other resources are allowed and stay in the details.
+hide what is granted. The check ignores letter case, because the scheme and the namespace of a URN do. Other resources
+are allowed and stay in the details.
 
 ### D3. Comparison rules
 
