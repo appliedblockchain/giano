@@ -115,7 +115,12 @@ export function Connect({ request }: { request: PendingRequest }) {
 				{request.connect?.newPasskeyName ? (
 					<div className="kv">
 						<span className="k">New passkey name</span>
-						<span className="v plain" data-testid="connect-new-passkey-name">
+						{/* Breaks inside a long word too, such as an email: the whole name must be readable. */}
+						<span
+							className="v plain"
+							style={{ overflowWrap: "anywhere" }}
+							data-testid="connect-new-passkey-name"
+						>
 							{request.connect.newPasskeyName}
 						</span>
 					</div>
