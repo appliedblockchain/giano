@@ -38,7 +38,8 @@ the date, and the wallet SHALL NOT rename a passkey after it is created.
 ### Requirement: The user sees an app-provided passkey name before creation
 When an application provides a valid name and the connect screen offers creating a wallet, the screen SHALL show the full
 name the passkey will get before the user chooses. The wallet SHALL use an app-provided name only when its screen showed
-it. A wallet host SHALL ignore app-provided names unless the wallet enables them.
+it. A wallet host SHALL ignore app-provided names unless the wallet enables them. The wallet-core provider SHALL NOT take
+a passkey's name from the params of a connect request.
 
 #### Scenario: The name is shown
 - **WHEN** a device without a session opens a connect with the name "maria@example.com" in the stock wallet
@@ -51,6 +52,11 @@ it. A wallet host SHALL ignore app-provided names unless the wallet enables them
 #### Scenario: A bring-your-own wallet that did not enable it
 - **WHEN** an application provides a name to a wallet whose host did not enable app-provided names
 - **THEN** a passkey created by the connect is named after the brand alone
+
+#### Scenario: A bring-your-own wallet that forwards the application's params
+- **WHEN** a wallet without the wallet-kit host forwards an application's connect params that contain a passkey name to the
+  wallet-core provider
+- **THEN** the provider ignores that name, and a new passkey gets the name that the wallet's own injection gives
 
 ### Requirement: An invalid app-provided name never blocks a connect
 A name SHALL be a string of 1 to 120 characters after trimming, without control, formatting or line separator

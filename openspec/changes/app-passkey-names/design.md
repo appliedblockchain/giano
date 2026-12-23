@@ -65,19 +65,28 @@ does not accept. The connector warns in the console, without the name, so the de
 
 Alternative: refuse with -32602, as `inviteMember` does. Rejected for the reason above.
 
-### D5. The host passes the name with the connect choice
+### D5. The host passes the name outside the connect params
 
-The host forwards `[{ connectChoice, passkeyName }]`, with the full name. The provider uses `passkeyName` when it is there, else
-`getNameForCredential()`. The name belongs to that one call, so a concurrent connect on another chain cannot read it. The
-injection interface does not change.
+The provider's `request` gains an optional second argument, `{ passkeyName }`, with the full name. The host sets it on the
+`eth_requestAccounts` call. The params stay `[{ connectChoice }]`. The provider uses `passkeyName` when it is a non-empty
+string, else `getNameForCredential()`. It never reads a name from the params. The name belongs to that one call, so a
+concurrent connect on another chain cannot read it. The injection interface does not change.
+
+The separation matters for a bring-your-own wallet that calls `createGianoProvider` without the wallet-kit host. Such a
+wallet may forward an application's params unchanged. The application still cannot set the name, because the params cannot
+carry it. A wallet that sets the argument itself must build the name with `passkeyName(brand, name)` and show it first.
+The guide says so.
+
+Alternative: forward `[{ connectChoice, passkeyName }]`. Rejected: an application whose params are forwarded could set the
+whole name, without the brand, the character rule or the connect screen.
 
 ### D6. No rename after creation
 
 wallet-kit stops passing `walletName`, so nothing calls the Signal API. The optional `getNameForWallet`, `walletName` and
 `signalPasskeyName` stay in wallet-core, because they are published and a bring-your-own wallet may use them.
 
-`passkeyName(brand, name?)` is also published. A caller that still passes a wallet address as the second argument gets the
-brand alone.
+`passkeyName(brand, name?, _now?)` is also published. The deprecated third parameter stays, still ignored, so a caller that
+passes it compiles. A caller that still passes a wallet address as the second argument gets the brand alone.
 
 ### D7. Giano stores nothing; invites reuse their label
 

@@ -46,7 +46,8 @@ None.
 - `@appliedblockchain/giano-connector`: a new optional provider option. Minor.
 - `@appliedblockchain/giano-wallet-kit`: the naming rule, validation, a new field on the connect request and a host
   option. Minor.
-- `@appliedblockchain/giano-wallet-core`: the connect call accepts the name from the wallet host. Minor.
+- `@appliedblockchain/giano-wallet-core`: the provider's `request` accepts the name from the wallet host, as a separate
+  argument and never from the connect params. Minor.
 - `@appliedblockchain/giano-wallet-transport`: exports the shared name check. Minor.
 - `services/wallet-web`: one line on the connect screen.
 - Docs: `specs/INTEGRATION.md`, `specs/DEVELOPER-GUIDE.md`, `packages/connector/README.md`,

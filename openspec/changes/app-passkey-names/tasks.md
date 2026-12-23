@@ -7,16 +7,17 @@ All tasks go in one implementation PR.
 - [ ] 1.1 wallet-transport: export one function that trims and checks a display name (D4), and use it for the invite label in
       `packages/wallet-kit/src/host.ts`. Verify with unit tests: 1, 120 and 121 characters, only spaces, a control character,
       U+202E, U+200B, U+2028, a non-string, and accents accepted. The existing invite tests pass unchanged.
-- [ ] 1.2 wallet-kit: change `passkeyName` to `(brand, name?)` (D6). Verify with unit tests: brand alone, brand and name, an
-      invalid name, and a wallet address as the second argument gives the brand alone.
+- [ ] 1.2 wallet-kit: change `passkeyName` to `(brand, name?, _now?)`, with the deprecated third parameter kept (D6). Verify with
+      unit tests: brand alone, brand and name, an invalid name, a wallet address as the second argument gives the brand
+      alone, and a call with three arguments still compiles.
 - [ ] 1.3 wallet-kit: stop passing `walletName` in `runtimes.ts`, and use the brand alone for an addition on this device and a
       claim in `management/controller.ts` (D6, D7). Verify with unit tests that no name contains an address and that the
       Signal API is not called.
 - [ ] 1.4 wallet-core: pass the claimed label to the `userName` function in `create-passkey.ts`, and use it for an invite in
       `management/controller.ts` (D7). Verify with unit tests: a label, a null label, and an existing one-argument function.
-- [ ] 1.5 wallet-core: read `passkeyName` from the connect params in `provider.ts`, next to `connectChoice` (D5). Verify with
-      unit tests: the name is used, a missing one falls back to `getNameForCredential()`, and two concurrent connects keep
-      their own names.
+- [ ] 1.5 wallet-core: accept `{ passkeyName }` as a second argument of the provider's `request` in `provider.ts` (D5). Verify
+      with unit tests: the name is used, a missing, empty or non-string one falls back to `getNameForCredential()`, a
+      `passkeyName` or `passkeyUserName` in the connect params is ignored, and two concurrent connects keep their own names.
 
 ## 2. App-provided name
 
@@ -39,7 +40,9 @@ All tasks go in one implementation PR.
       format, the rule, the fallback, and that an email becomes visible in the user's password manager. Verify that the
       examples type-check against the built package.
 - [ ] 3.2 Document `appPasskeyNames` and `connect.newPasskeyName` for a bring-your-own wallet in `packages/wallet-kit/README.md`.
-      Verify that the option and field names match the exported types.
+      In `specs/DEVELOPER-GUIDE.md` §5.5b, say that a wallet that calls the provider directly must build the name with
+      `passkeyName` and show it before it sets the `passkeyName` argument (D5). Verify that the option, field and argument
+      names match the exported types.
 - [ ] 3.3 Add a changeset: minor for the connector, wallet-kit, wallet-core and wallet-transport. Verify that the changeset
       check passes.
 - [ ] 3.4 Create a passkey in a real Chrome with an app-provided name. Verify that the password manager shows
