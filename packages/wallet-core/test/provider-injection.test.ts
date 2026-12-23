@@ -651,6 +651,34 @@ describe("createWalletApiInjection", () => {
 		);
 	});
 
+	it("carries the HTTP status next to the service's code, also when the body is not JSON", async () => {
+		const failWith = (status: number, json: () => Promise<unknown>) =>
+			createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "u",
+				fetch: (async () => ({ ok: false, status, json })) as never,
+			})
+				.getCredentialInfo()
+				.catch((error: unknown) => error);
+
+		expect(
+			await failWith(500, async () => ({ error: "internal" })),
+		).toMatchObject({
+			message: "wallet-api /v1/webauthn/options failed: internal",
+			code: "internal",
+			status: 500,
+		});
+		expect(
+			await failWith(502, async () => {
+				throw new SyntaxError("not JSON");
+			}),
+		).toMatchObject({
+			message: "wallet-api /v1/webauthn/options failed: 502",
+			code: undefined,
+			status: 502,
+		});
+	});
+
 	it("requires a session for authenticated calls and clears it on logout", async () => {
 		const fetchImpl = vi.fn(
 			async () =>

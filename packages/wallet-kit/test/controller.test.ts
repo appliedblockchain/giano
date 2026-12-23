@@ -1874,20 +1874,20 @@ describe("the leftovers from the first review", () => {
 	});
 
 	it("carries a code next to a raw error of the management state (D6)", async () => {
+		/** What wallet-core's injection throws when wallet-api refuses a sign-in. */
+		const signInError = (status: number, code?: string) =>
+			Object.assign(
+				new Error(
+					`wallet-api /v1/webauthn/authentication/verify failed: ${code ?? status}`,
+				),
+				{ code, status },
+			);
 		const cases: [Error, string][] = [
-			[
-				Object.assign(new Error("wallet-api /v1/me failed: removed"), {
-					code: "credential-removed",
-				}),
-				"credential-removed",
-			],
-			[
-				Object.assign(new Error("/v1/me failed with 500"), {
-					code: "500",
-					status: 500,
-				}),
-				"unavailable",
-			],
+			[signInError(403, "credential-removed"), "credential-removed"],
+			[signInError(500, "internal"), "unavailable"],
+			// A proxy's answer that is not JSON has no code.
+			[signInError(502), "unavailable"],
+			[signInError(429, "rate-limited"), "rate-limited"],
 			[new TypeError("Failed to fetch"), "network"],
 			[new DOMException("not allowed", "NotAllowedError"), "cancelled"],
 		];
