@@ -366,7 +366,6 @@ export function ReviewTransaction({
 						be signed. Trying again will not help: the application has to fix
 						the request. Reject it to tell the application.
 					</p>
-					<p className="note">{invalid.message}</p>
 				</div>
 			) : null}
 
