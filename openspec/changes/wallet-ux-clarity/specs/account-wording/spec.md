@@ -81,6 +81,20 @@ of the error, and SHALL write that text to the console with its code. The error 
 - **WHEN** an addition stops because its code was already used
 - **THEN** the screen shows that explanation, not the general text
 
+### Requirement: A setup or request error shows no technical text
+When its configuration cannot be loaded, the Stock Wallet SHALL say that the page is not set up correctly and that the
+user should contact the application's team. When an application sends a malformed transaction, the review SHALL explain
+that the application has to fix it. Neither screen SHALL show the raw text of the error, and both SHALL write it to the
+console.
+
+#### Scenario: The configuration cannot be loaded
+- **WHEN** the Stock Wallet opens and its configuration is missing or invalid
+- **THEN** the screen reads "This page is not set up correctly. Contact the application's team.", and the console has the raw text
+
+#### Scenario: A malformed transaction
+- **WHEN** an application sends a transaction that cannot be read
+- **THEN** the review explains that the application has to fix the request, shows no raw error, and the console has it
+
 ### Requirement: An external owner is an external address
 The Stock Wallet SHALL call an owner that is an Ethereum address, not a passkey, an "external address", and SHALL NOT
 call it an "account". The action that adds one SHALL read "Add an external Ethereum address". The same term SHALL be

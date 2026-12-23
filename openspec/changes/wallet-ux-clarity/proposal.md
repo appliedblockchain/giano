@@ -35,7 +35,7 @@ Not in this change:
 ### New Capabilities
 
 - `account-wording`: the words the Stock Wallet uses for the Smart Account and for an external address that owns it, how
-  it avoids naming itself, and how it shows a service error.
+  it avoids naming itself, and how it shows a service, setup or request error.
 - `sign-in-message`: how the Stock Wallet shows a Sign-In with Ethereum message, and what it warns about.
 
 ### Modified Capabilities
@@ -43,6 +43,8 @@ Not in this change:
 - `passkey-sign-in`: the connect screen's labels say "account".
 - `passkey-identification`: the signed-out view's label says "account", and the new passkey's name field is
   recognisable as editable.
+- `wallet-transaction-review`: the warning says that a transaction or call "cannot be explained", without naming the
+  wallet.
 - `wallet-tenant-config`: the brand name used when the tenant's settings cannot be loaded is "Giano".
 
 ## Impact

@@ -2,7 +2,7 @@
 
 ## 1. Account wording and passkey name field (PR 2: R1, R3)
 
-- [ ] 1.1 wallet-web: list each user-facing "wallet" in `index.html`, `App.tsx`, `main.tsx` and every file under
+- [x] 1.1 wallet-web: list each user-facing "wallet" in `index.html`, `App.tsx`, `main.tsx` and every file under
       `src/views`, and classify it: the user's account, the app or a service, or someone else's wallet. Then write
       "account", a sentence that needs no name, or a description, and remove "· secure wallet" from the header. Keep test
       ids and identifiers (D1). Verify with a case-insensitive search for "wallet" in `services/wallet-web`: only
@@ -30,7 +30,7 @@
 - [ ] 1.7 wallet-web: add the edit icon button and the clearer input styling to `PasskeyCreated.tsx` and `styles.css`
       (D5). Verify in `e2e/tests/demo/passkey-created.spec.ts`: the icon is visible with a prefilled name, and using it
       focuses the field.
-- [ ] 1.8 wallet-kit, and any other package whose messages `wallet-web` shows: use the same terms in those messages,
+- [x] 1.8 wallet-kit, and any other package whose messages `wallet-web` shows: use the same terms in those messages,
       keeping codes, reasons and developer-only errors (D1). That includes the grant notice in the management controller,
       where "this account" means the external address. Classify each "wallet" as in 1.1.
       Find the messages from each place `wallet-web` renders one. Verify that the packages' unit tests pass with the new
@@ -48,6 +48,9 @@
 - [x] 1.12 Add a changeset: wallet-kit minor, and patch for any other package changed in 1.8. It tells BYO Wallets about
       the new wording, the optional error code and the default brand name "Giano", which also names new passkeys created
       with it. Verify that the changeset check passes.
+- [x] 1.13 wallet-web: show the general setup text in `main.tsx` when the configuration cannot be loaded, and remove the
+      raw error from the malformed request card in `ReviewTransaction.tsx`; both raw texts go to the console (D6). Verify
+      by reading that neither file renders an error's message, and with the type check.
 
 ## 2. Readable sign-in message (PR 3: R2)
 

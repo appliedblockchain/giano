@@ -186,6 +186,12 @@ message, so a BYO Wallet still gets the raw text, and existing codes do not chan
 
 The raw text goes to the console with its code. wallet-api does not change.
 
+Two other screens show raw text, and they follow the same rule without a code:
+
+- **Startup.** When the configuration cannot be loaded, `main.tsx` shows "This page is not set up correctly. Contact the
+  application's team."
+- **A malformed transaction.** `ReviewTransaction.tsx` keeps its explanation and stops adding the raw error below it.
+
 Alternative considered: rewording the messages in wallet-api and `wallet-core`. It would add wallet-api to this change,
 and the user would still see technical text.
 
