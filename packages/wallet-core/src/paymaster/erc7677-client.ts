@@ -3,7 +3,7 @@ import { serializeUserOperationFields, toHexChainId } from "../encoding";
 import { GianoEntryPointAddress } from "../giano-entry-point";
 import { GianoError } from "../giano-error";
 import { defaultGianoLogger, type GianoLogger } from "../logger";
-import { SessionEndedError } from "../provider-injection/wallet-api/session-ended-error";
+import { endSessionIfRefused } from "../wallet-api/http";
 import {
 	isSponsorshipRefusalReason,
 	REFUSAL_CODE_TO_REASON,
@@ -209,10 +209,7 @@ export function createErc7677PaymasterClient(
 		if (response.status === 401 && sessionEndpoint) {
 			// wallet-api refused the session: idle, expired or revoked, and no retry brings it back,
 			// so it ends here rather than reading as a refusal the user could act on (G5).
-			if (options.getSessionToken() === token) {
-				options.onUnauthorized?.(token);
-				throw new SessionEndedError();
-			}
+			endSessionIfRefused(token, options);
 			// A sign-in replaced it while this was in flight: the new session carries on, and a
 			// retry sends it. Retryable, as the management API's `session-replaced` is.
 			throw new SponsorshipRefusedError(
