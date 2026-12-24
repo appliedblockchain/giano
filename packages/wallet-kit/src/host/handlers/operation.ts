@@ -77,13 +77,13 @@ export async function handleOperation(
 				: undefined);
 	if (needsConsent) refuseWhileConnectOpens();
 	if (needsConsent) {
-		await requests.requestConsent({
-			kind: TRANSACTION_METHODS.has(method) ? "transaction" : "sign",
-			method,
-			params,
-			...(calls ? { calls } : {}),
-			...screenOf(runtime, context.dappOrigin),
-		});
+		const screen = { method, params, ...screenOf(runtime, context.dappOrigin) };
+		await requests.requestConsent(
+			TRANSACTION_METHODS.has(method)
+				? // Both transaction methods carry calls: one, or every call of the batch.
+					{ ...screen, kind: "transaction", calls: calls ?? [] }
+				: { ...screen, kind: "sign", ...(calls ? { calls } : {}) },
+		);
 	}
 	let forwarded = params;
 	if (needsConsent) {

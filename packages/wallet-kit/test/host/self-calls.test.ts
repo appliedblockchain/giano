@@ -257,7 +257,7 @@ describe("self-calls from the application", () => {
 		const call = handler("giano_signUserOperation", [operation], context);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
 		// The consent screen shows what the dApp sent.
-		expect(requests.current?.params).toEqual([operation]);
+		expect(pendingOf(requests, "sign").params).toEqual([operation]);
 		pendingOf(requests).approve();
 		await expect(call).resolves.toBe("result:giano_signUserOperation");
 		// The provider gets the sender, so it refuses if its account changes before it signs.
@@ -287,7 +287,7 @@ describe("self-calls from the application", () => {
 		);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
 		expect(requests.current).toMatchObject({ kind: "sign" });
-		expect(requests.current?.calls).toEqual([
+		expect(pendingOf(requests, "sign").calls).toEqual([
 			{ to: DAPP_CONTRACT, value: "0x0", data: "0x1234" },
 			{ to: OTHER, value: "0x5", data: "0x" },
 		]);

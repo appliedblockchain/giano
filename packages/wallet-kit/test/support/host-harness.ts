@@ -3,7 +3,11 @@ import { type Address, encodeFunctionData, type Hex } from "viem";
 import { type Mock, vi } from "vitest";
 import { createConnectionGrants } from "../../src/grants";
 import { createHostRequestHandler, type HostInvites } from "../../src/host";
-import { createRequestStore } from "../../src/requests";
+import {
+	createRequestStore,
+	SCREEN_KINDS,
+	type ScreenKind,
+} from "../../src/requests";
 import { chainIdentity, fakeRuntime, fakeRuntimes } from "./fake-runtime";
 
 export const ACCOUNT: Address = "0x1111111111111111111111111111111111111111";
@@ -106,6 +110,10 @@ export function hostRuntime(
 
 export const DAPP = "https://app.test";
 
+/** Every screen but the ones named: what a wallet UI that does not render those declares. */
+export const screensWithout = (...missing: ScreenKind[]): ScreenKind[] =>
+	SCREEN_KINDS.filter((kind) => !missing.includes(kind));
+
 export function harness(
 	chainId = 31337,
 	options: FakeOptions & {
@@ -115,15 +123,15 @@ export function harness(
 		invites?: HostInvites;
 		/** Set when the wallet accepts applications' passkey names (openspec app-passkey-names). */
 		appPasskeyBrand?: string;
-		/** True when the wallet has a screen for pending members (openspec pending-members-screen). */
-		pendingMembers?: boolean;
+		/** The screens the wallet UI renders; all of them when omitted. */
+		screens?: readonly ScreenKind[];
 	} = {},
 ) {
 	const {
 		connected = true,
 		invites,
 		appPasskeyBrand,
-		pendingMembers,
+		screens,
 		...runtimeOptions
 	} = options;
 	const { runtime, calls, setAccount, emit } = hostRuntime(
@@ -149,7 +157,7 @@ export function harness(
 		sendEvent,
 		invites,
 		appPasskeyBrand,
-		pendingMembers,
+		...(screens ? { screens } : {}),
 	});
 	const context = { dappOrigin: DAPP, chainId };
 	return {

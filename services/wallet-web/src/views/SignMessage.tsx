@@ -2,7 +2,7 @@ import {
 	describePersonalMessage,
 	describeSignInMessage,
 	describeTypedData,
-	type PendingRequest,
+	type PendingSign,
 	type RequestCall,
 	type SignInMessageDifference,
 	type SignInMessageDisplay,
@@ -25,7 +25,7 @@ function toChainId(value: unknown): number | undefined {
 	return undefined;
 }
 
-function renderPayload(request: PendingRequest): {
+function renderPayload(request: PendingSign): {
 	title: string;
 	body: string;
 	domainChainId?: number;
@@ -120,7 +120,7 @@ function UserOperationCalls({
 	calls,
 	descriptions,
 }: {
-	request: PendingRequest;
+	request: PendingSign;
 	calls: readonly RequestCall[];
 	descriptions: readonly TransactionDescription[] | null;
 }) {
@@ -172,7 +172,7 @@ function UserOperationCalls({
  * screen gets them. Null while they are pending, and for any other request.
  */
 function useCallDescriptions(
-	request: PendingRequest,
+	request: PendingSign,
 ): TransactionDescription[] | null {
 	// a blocked self-call is never shown, so there is nothing to describe
 	const calls =
@@ -202,7 +202,7 @@ function useCallDescriptions(
 	return review?.descriptions ?? null;
 }
 
-export function SignMessage({ request }: { request: PendingRequest }) {
+export function SignMessage({ request }: { request: PendingSign }) {
 	const descriptions = useCallDescriptions(request);
 	// A user operation that makes the account call itself is never signable here. The host
 	// refuses it before consent; this blocks it as a second layer.

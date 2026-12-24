@@ -1,5 +1,9 @@
 import type { TransactionDescription } from "@appliedblockchain/giano-tx-describe";
-import type { PendingRequest, RequestCall } from "./requests";
+import type { PendingSign, PendingTransaction, RequestCall } from "./requests";
+
+/** A pending request that can make calls: a 'transaction', or the 'sign' of a user operation. */
+export type ReviewableRequest = PendingTransaction | PendingSign;
+
 import type { SponsorshipPreflight } from "./runtimes";
 import { checkSelfCall } from "./self-calls";
 
@@ -79,17 +83,14 @@ export type TransactionReview = {
 };
 
 /**
- * The calls of a request. The host puts them on the request (one for eth_sendTransaction, every
- * call of a wallet_sendCalls batch, the calls of a user operation to sign). A 'transaction' from a
- * host from before that field existed carries a single transaction in `params`.
+ * The calls of a request, as the host put them on it: one for eth_sendTransaction, every call of
+ * a wallet_sendCalls batch, the calls of a user operation to sign. None for a signature that
+ * makes no calls.
  */
-export function reviewCalls(pending: PendingRequest): readonly RequestCall[] {
-	if (pending.calls) return pending.calls;
-	if (pending.kind !== "transaction") return [];
-	const [tx] = (pending.params as
-		| [{ to?: `0x${string}`; value?: `0x${string}`; data?: `0x${string}` }]
-		| undefined) ?? [{}];
-	return [{ to: tx?.to, value: tx?.value ?? "0x0", data: tx?.data ?? "0x" }];
+export function reviewCalls(
+	pending: ReviewableRequest,
+): readonly RequestCall[] {
+	return pending.calls ?? [];
 }
 
 /** What a view shows for a call whose description failed: unknown, with the raw request. */
@@ -113,7 +114,7 @@ export function undescribed(
 }
 
 /** Whether the request makes the account call itself, or its calls cannot be checked. */
-function selfCallBlocked(pending: PendingRequest): boolean {
+function selfCallBlocked(pending: ReviewableRequest): boolean {
 	const account = pending.runtime.provider.getSmartAccount();
 	// No account means the host refuses the request after consent anyway.
 	return (
@@ -141,7 +142,9 @@ export function reviewStatus(
 }
 
 /** The state a review starts from, before the runtime has answered anything. */
-export function reviewAtStart(pending: PendingRequest): TransactionReviewState {
+export function reviewAtStart(
+	pending: ReviewableRequest,
+): TransactionReviewState {
 	return {
 		status: selfCallBlocked(pending) ? "blocked" : "preparing",
 		calls: reviewCalls(pending),
@@ -158,7 +161,7 @@ export function reviewAtStart(pending: PendingRequest): TransactionReviewState {
  * touched: the gate only says whether a view may offer them.
  */
 export function createTransactionReview(
-	pending: PendingRequest,
+	pending: ReviewableRequest,
 	options: TransactionReviewOptions = {},
 ): TransactionReview {
 	const sponsorship = options.sponsorship ?? pending.kind === "transaction";

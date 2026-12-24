@@ -26,74 +26,190 @@ export type RequestCall = {
 	data: `0x${string}`;
 };
 
-/** A dApp request awaiting user consent in the popup UI. */
-export type PendingRequest = {
-	/**
-	 * 'manage' opens the wallet-management view (WM-54); it resolves when the user closes it.
-	 * 'invite' asks the signed-in admin to invite a member (giano_inviteMember, openspec
-	 * member-invites); its params are `{ label }`, display text from the application.
-	 * 'refusal' is not a request for consent: it tells the user why the wallet refused a request
-	 * they already approved, before the application hears of it. Its params are a
-	 * {@link RefusalNotice}; approve and reject both just close it.
-	 * 'created' is not a request for consent either: a connect created a new wallet, and the user may
-	 * name its passkey before the application hears back (openspec passkey-naming-ux). Its params
-	 * are a {@link PasskeyCreatedNotice}; approve and reject both just close it. It has no
-	 * alternative: it never opens the management view while the application's connect waits.
-	 * 'pending-members' shows the member invites waiting for this user's approval
-	 * (giano_reviewPendingMembers, openspec pending-members-screen); like 'manage', approve closes it.
-	 * 'account-mismatch' follows a connect whose account is not the one the application expected
-	 * (openspec account-selection-on-connect), before the application hears back. Its params are an
-	 * {@link AccountMismatchNotice}; approve tries another passkey, approveAlternative connects the
-	 * account anyway, and reject cancels the connect.
-	 */
-	kind:
-		| "connect"
-		| "transaction"
-		| "sign"
-		| "manage"
-		| "invite"
-		| "refusal"
-		| "created"
-		| "account-mismatch"
-		| "pending-members";
+/**
+ * The kinds of request a wallet UI can render, one screen each. A UI gives `createWalletHost` the
+ * ones it renders (`screens`), and the host raises a pending request for those only.
+ * - `connect`: the application asks to connect (`eth_requestAccounts`).
+ * - `transaction`: a request that carries calls to review (`eth_sendTransaction`, `wallet_sendCalls`).
+ * - `sign`: any other request the user must approve (a message, typed data, a user operation).
+ * - `manage`: the wallet-management view (WM-54).
+ * - `invite`: the signed-in admin invites a member (`giano_inviteMember`, openspec member-invites).
+ * - `refusal`: tells the user why the wallet refused a connect they approved, before the
+ *   application hears of it.
+ * - `created`: a connect created a new wallet, and the user may name its passkey before the
+ *   application hears back (openspec passkey-naming-ux).
+ * - `account-mismatch`: a connect gave another account than the application expected (openspec
+ *   account-selection-on-connect).
+ * - `pending-members`: the member invites waiting for this user's approval
+ *   (`giano_reviewPendingMembers`, openspec pending-members-screen).
+ */
+export const SCREEN_KINDS = [
+	"connect",
+	"transaction",
+	"sign",
+	"manage",
+	"invite",
+	"refusal",
+	"created",
+	"account-mismatch",
+	"pending-members",
+] as const;
+
+/** One of {@link SCREEN_KINDS}. */
+export type ScreenKind = (typeof SCREEN_KINDS)[number];
+
+/** What every pending request carries, whatever its kind. */
+export type PendingRequestBase = {
 	method: string;
-	/** The request's parameters, as the application sent them. */
-	params: unknown;
-	/**
-	 * For 'transaction', and for the 'sign' of an `giano_signUserOperation`: the calls the request
-	 * makes, in order. One entry for `eth_sendTransaction`, every call of the batch for
-	 * `wallet_sendCalls`, and the calls of a user operation's execute / executeBatch callData. A
-	 * view renders this one shape for every method: a single transaction is a batch of one. An
-	 * approved `wallet_sendCalls` is submitted with exactly these calls.
-	 */
-	calls?: readonly RequestCall[];
 	dappOrigin: string;
 	/** The chain this session negotiated — named on every consent screen (MC-80, MC-81). */
 	chainId: number;
 	chainName: string;
 	/** The per-chain runtime serving this session (sponsorship pre-flight and all). */
 	runtime: WalletRuntime;
-	/**
-	 * For 'connect' only: what approving signs in with when there is no session, and the other
-	 * choice the screen may offer. See {@link ConnectOffer}.
-	 */
-	connect?: ConnectOffer;
-	approve: () => void;
-	/** For a 'connect' whose offer has an alternative: approves with that choice instead. */
-	approveAlternative?: () => void;
-	/**
-	 * For a 'connect' with a session, only with the host option `accountSelection`: creates a new
-	 * account, separate from the one signed in. Without a session, creating one is already the
-	 * primary or the alternative action.
-	 */
-	approveNewAccount?: () => void;
-	reject: () => void;
-	/**
-	 * Answers the dApp that the wallet session ended (EIP-1193 4100), not that the user refused
-	 * (4001): wallet-api refused the session while the request was on screen (G5).
-	 */
-	sessionEnded: () => void;
 };
+
+/** Approving and refusing, the two answers of a request for consent. */
+type ConsentActions = {
+	approve: () => void;
+	/** Answers the application EIP-1193 4001, always (WK-09). */
+	reject: () => void;
+};
+
+/** The one action of a request that asks nothing: it ends when the user closes it. */
+type NoticeActions = {
+	close: () => void;
+};
+
+/** The application asks to connect. */
+export type PendingConnect = PendingRequestBase &
+	ConsentActions & {
+		kind: "connect";
+		/** What approving signs in with when there is no session, and the other choices. */
+		offer: ConnectOffer;
+		/** Approves with the offer's alternative instead. */
+		approveAlternative?: () => void;
+		/**
+		 * With a session, on a host that declared the `account-mismatch` screen: creates a new
+		 * account, separate from the one signed in. Without a session, creating one is already the
+		 * primary or the alternative action.
+		 */
+		approveNewAccount?: () => void;
+	};
+
+/**
+ * A connect gave another account than the application expected, before the application hears
+ * back: `approve` tries another passkey, `approveAlternative` connects the account anyway, and
+ * `reject` cancels the connect.
+ */
+export type PendingAccountMismatch = PendingRequestBase &
+	ConsentActions & {
+		kind: "account-mismatch";
+		notice: AccountMismatchNotice;
+		approveAlternative: () => void;
+	};
+
+/** A request that makes calls. An approved `wallet_sendCalls` is submitted with exactly these calls. */
+export type PendingTransaction = PendingRequestBase &
+	ConsentActions & {
+		kind: "transaction";
+		/**
+		 * The calls the request makes, in order: one for `eth_sendTransaction`, every call of the
+		 * batch for `wallet_sendCalls`. A view renders this one shape for every method: a single
+		 * transaction is a batch of one.
+		 */
+		calls: readonly RequestCall[];
+		/** The request's parameters, as the application sent them. */
+		params: unknown;
+		/**
+		 * Answers the application that the wallet session ended (EIP-1193 4100), not that the user
+		 * refused (4001): wallet-api refused the session while the request was on screen (G5).
+		 */
+		sessionEnded: () => void;
+	};
+
+/** A request for a signature. */
+export type PendingSign = PendingRequestBase &
+	ConsentActions & {
+		kind: "sign";
+		/** The request's parameters, as the application sent them. */
+		params: unknown;
+		/**
+		 * For a `giano_signUserOperation`: the calls of the operation's execute / executeBatch
+		 * callData. The signature goes back to the application, which can submit it, so the user
+		 * must see these, not raw JSON.
+		 */
+		calls?: readonly RequestCall[];
+	};
+
+/** The signed-in admin is asked to invite a member. */
+export type PendingInvite = PendingRequestBase &
+	ConsentActions & {
+		kind: "invite";
+		/** Display text from the application: who the invite is for. */
+		label: string;
+	};
+
+/** Why the wallet refused a connect the user approved. */
+export type PendingRefusal = PendingRequestBase &
+	NoticeActions & {
+		kind: "refusal";
+		notice: RefusalNotice;
+	};
+
+/** A connect created a new wallet; the user may name its passkey. */
+export type PendingCreated = PendingRequestBase &
+	NoticeActions & {
+		kind: "created";
+		notice: PasskeyCreatedNotice;
+	};
+
+/** The wallet-management view. The application's request resolves when the user closes it. */
+export type PendingManage = PendingRequestBase &
+	NoticeActions & {
+		kind: "manage";
+	};
+
+/** The member invites waiting for approval. Like `manage`, it resolves when the user closes it. */
+export type PendingMembersReview = PendingRequestBase &
+	NoticeActions & {
+		kind: "pending-members";
+	};
+
+/**
+ * A request of the application awaiting the user in the wallet UI: a union on `kind`. Each member
+ * carries its own payload under a typed field, and only the actions it has: a request for consent
+ * has `approve` and `reject`, a notice has `close`.
+ */
+export type PendingRequest =
+	| PendingConnect
+	| PendingAccountMismatch
+	| PendingTransaction
+	| PendingSign
+	| PendingInvite
+	| PendingRefusal
+	| PendingCreated
+	| PendingManage
+	| PendingMembersReview;
+
+/** The member of {@link PendingRequest} of one kind. */
+export type PendingRequestOf<K extends ScreenKind> = Extract<
+	PendingRequest,
+	{ kind: K }
+>;
+
+/** A pending request without its actions: what the host gives the store. */
+export type ConsentInput = {
+	[K in ScreenKind]: Omit<
+		PendingRequestOf<K>,
+		| "approve"
+		| "approveAlternative"
+		| "approveNewAccount"
+		| "reject"
+		| "sessionEnded"
+		| "close"
+	>;
+}[ScreenKind];
 
 /**
  * How a connect signs in, so the screen can label its buttons.
@@ -117,8 +233,8 @@ export type ConnectOffer = (
 	 */
 	newPasskeyName?: string;
 	/**
-	 * How the screen helps the user reach the right account. Only with the host option
-	 * `accountSelection`. It never restricts the actions: every one of them stays available.
+	 * How the screen helps the user reach the right account. Only on a host that declared the
+	 * `account-mismatch` screen. It never restricts the actions: every one of them stays available.
 	 */
 	selection?: AccountSelection;
 };
@@ -207,17 +323,12 @@ export function createRequestStore() {
 			listener(current);
 			return () => listeners.delete(listener);
 		},
-		/** Resolves with the user's decision; the caller performs the actual request. */
-		requestConsent(
-			input: Omit<
-				PendingRequest,
-				| "approve"
-				| "approveAlternative"
-				| "approveNewAccount"
-				| "reject"
-				| "sessionEnded"
-			>,
-		): Promise<ConsentDecision> {
+		/**
+		 * Puts a request on screen and resolves with the user's decision; the caller performs the
+		 * actual request. A notice resolves once it is closed. Each kind gets its own actions and no
+		 * other.
+		 */
+		requestConsent(input: ConsentInput): Promise<ConsentDecision> {
 			if (current) {
 				return Promise.reject(
 					new TransportRpcError(
@@ -232,42 +343,51 @@ export function createRequestStore() {
 					notify();
 					resolve(decision);
 				};
-				const hasAlternative =
-					input.connect !== undefined || input.kind === "account-mismatch";
-				const hasNewAccount =
-					input.connect?.primary === "session" &&
-					input.connect.selection !== undefined;
-				current = {
-					...input,
-					approve: () => decide("primary"),
-					...(hasAlternative
-						? { approveAlternative: () => decide("alternative") }
-						: {}),
-					...(hasNewAccount
-						? { approveNewAccount: () => decide("new-account") }
-						: {}),
-					reject: () => {
-						current = null;
-						notify();
-						// A refusal is EIP-1193 4001, always (WK-09).
-						reject(
-							new TransportRpcError(
-								RPC_ERRORS.USER_REJECTED,
-								"User rejected the request",
-							),
-						);
-					},
-					sessionEnded: () => {
-						current = null;
-						notify();
-						reject(
-							new TransportRpcError(
-								RPC_ERRORS.UNAUTHORIZED,
-								"Wallet session ended — sign in again",
-							),
-						);
-					},
+				const refuse = (code: number, message: string) => {
+					current = null;
+					notify();
+					reject(new TransportRpcError(code, message));
 				};
+				const consent = {
+					approve: () => decide("primary"),
+					// A refusal is EIP-1193 4001, always (WK-09).
+					reject: () =>
+						refuse(RPC_ERRORS.USER_REJECTED, "User rejected the request"),
+				};
+				const approveAlternative = () => decide("alternative");
+				switch (input.kind) {
+					case "connect":
+						current = {
+							...input,
+							...consent,
+							approveAlternative,
+							...(input.offer.primary === "session" &&
+							input.offer.selection !== undefined
+								? { approveNewAccount: () => decide("new-account") }
+								: {}),
+						};
+						break;
+					case "account-mismatch":
+						current = { ...input, ...consent, approveAlternative };
+						break;
+					case "transaction":
+						current = {
+							...input,
+							...consent,
+							sessionEnded: () =>
+								refuse(
+									RPC_ERRORS.UNAUTHORIZED,
+									"Wallet session ended — sign in again",
+								),
+						};
+						break;
+					case "sign":
+					case "invite":
+						current = { ...input, ...consent };
+						break;
+					default:
+						current = { ...input, close: () => decide("primary") };
+				}
 				notify();
 			});
 		},

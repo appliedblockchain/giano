@@ -12,49 +12,147 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import { describe, expect, it } from "vitest";
 import {
+	type ConnectOffer,
 	createRequestStore,
 	type PendingRequest,
+	SCREEN_KINDS,
 	toRpcError,
 } from "../src/requests";
 import type { WalletRuntime } from "../src/runtimes";
 import { pendingOf } from "./helpers";
 
-const input = (
-	overrides: Partial<Omit<PendingRequest, "approve" | "reject">> = {},
-) => ({
-	kind: "connect" as const,
-	method: "eth_requestAccounts",
-	params: undefined,
+const screen = {
 	dappOrigin: "https://app.test",
 	chainId: 31337,
 	chainName: "Devnet",
 	runtime: {} as WalletRuntime,
-	...overrides,
+};
+
+/** A connect, as the host gives it to the store. */
+const connect = (
+	offer: ConnectOffer = { primary: "default", alternative: "held-passkey" },
+) => ({
+	kind: "connect" as const,
+	method: "eth_requestAccounts",
+	offer,
+	...screen,
 });
 
+/** A transaction of one call. */
+const transaction = () => ({
+	kind: "transaction" as const,
+	method: "eth_sendTransaction",
+	params: [{ to: TO }],
+	calls: [{ to: TO, value: "0x0", data: "0x" }] as const,
+	...screen,
+});
+
+const TO = "0x1111111111111111111111111111111111111111" as const;
+
+/** The actions a pending request has: its function-valued fields. */
+const actionsOf = (pending: PendingRequest | null) =>
+	Object.entries(pending ?? {})
+		.filter(([, value]) => typeof value === "function")
+		.map(([name]) => name)
+		.sort();
+
 describe("the single-slot consent queue (WK-10)", () => {
-	it("offers a second button only for a connect with an alternative, and says which was pressed", async () => {
+	it("gives a connect its alternative, and says which button was pressed", async () => {
 		const store = createRequestStore();
-		const plain = store.requestConsent(input());
-		expect(store.current?.approveAlternative).toBeUndefined();
+		const plain = store.requestConsent(connect());
+		expect(pendingOf(store, "connect").approveAlternative).toBeDefined();
 		pendingOf(store).approve();
 		await expect(plain).resolves.toBe("primary");
 
-		const session = store.requestConsent(
-			input({ connect: { primary: "session", alternative: "other-passkey" } }),
-		);
-		expect(store.current?.approveAlternative).toBeDefined();
-		pendingOf(store).approve();
-		await expect(session).resolves.toBe("primary");
-
 		const choice = store.requestConsent(
-			input({
-				connect: { primary: "held-passkey", alternative: "new-wallet" },
-			}),
+			connect({ primary: "held-passkey", alternative: "new-wallet" }),
 		);
-		pendingOf(store).approveAlternative?.();
+		pendingOf(store, "connect").approveAlternative?.();
 		await expect(choice).resolves.toBe("alternative");
 		expect(store.current).toBeNull();
+	});
+
+	it("offers a new account only for a connect with a session and account selection", async () => {
+		const store = createRequestStore();
+		const selection = {
+			account: null,
+			differentAccount: false,
+			prompt: null,
+			lead: null,
+		};
+		const without = store.requestConsent(
+			connect({ primary: "session", alternative: "other-passkey" }),
+		);
+		expect(pendingOf(store, "connect").approveNewAccount).toBeUndefined();
+		pendingOf(store).approve();
+		await without;
+
+		const signedOut = store.requestConsent(
+			connect({ primary: "default", alternative: "held-passkey", selection }),
+		);
+		expect(pendingOf(store, "connect").approveNewAccount).toBeUndefined();
+		pendingOf(store).approve();
+		await signedOut;
+
+		const offered = store.requestConsent(
+			connect({ primary: "session", alternative: "other-passkey", selection }),
+		);
+		pendingOf(store, "connect").approveNewAccount?.();
+		await expect(offered).resolves.toBe("new-account");
+	});
+
+	it("gives each kind the actions it has, and no other (design D7)", async () => {
+		const store = createRequestStore();
+		const notice = { reason: "not-an-owner-on-chain", message: "no" } as const;
+		const created = {
+			walletAddress: TO,
+			credentialId: "c",
+			credential: null,
+			rename: async () => true,
+		};
+		const mismatch = {
+			expected: TO,
+			account: { address: TO, credential: null },
+		};
+		const cases = [
+			[connect(), ["approve", "approveAlternative", "reject"]],
+			[
+				{ kind: "account-mismatch", method: "m", notice: mismatch, ...screen },
+				["approve", "approveAlternative", "reject"],
+			],
+			[transaction(), ["approve", "reject", "sessionEnded"]],
+			[
+				{ kind: "sign", method: "personal_sign", params: ["0x"], ...screen },
+				["approve", "reject"],
+			],
+			[
+				{
+					kind: "invite",
+					method: "giano_inviteMember",
+					label: "Ana",
+					...screen,
+				},
+				["approve", "reject"],
+			],
+			[{ kind: "refusal", method: "m", notice, ...screen }, ["close"]],
+			[{ kind: "created", method: "m", notice: created, ...screen }, ["close"]],
+			[{ kind: "manage", method: "m", ...screen }, ["close"]],
+			[{ kind: "pending-members", method: "m", ...screen }, ["close"]],
+		] as const;
+		// Every kind is covered.
+		expect(cases.map(([input]) => input.kind).sort()).toEqual(
+			[...SCREEN_KINDS].sort(),
+		);
+		for (const [input, actions] of cases) {
+			const consent = store.requestConsent(input);
+			// `rename` is the created notice's own, not an action of the request.
+			expect(actionsOf(store.current), input.kind).toEqual([...actions]);
+			const pending = store.current;
+			if (pending && "close" in pending) pending.close();
+			else pendingOf(store).approve();
+			await expect(consent, input.kind).resolves.toBe("primary");
+			expect(store.current).toBeNull();
+		}
 	});
 
 	it("exposes the pending request as subscribable state and resolves on approve", async () => {
@@ -62,7 +160,7 @@ describe("the single-slot consent queue (WK-10)", () => {
 		const seen: (PendingRequest | null)[] = [];
 		store.subscribe((pending) => seen.push(pending));
 
-		const consent = store.requestConsent(input());
+		const consent = store.requestConsent(connect());
 		expect(store.current?.kind).toBe("connect");
 		expect(store.current?.chainName).toBe("Devnet");
 
@@ -78,52 +176,45 @@ describe("the single-slot consent queue (WK-10)", () => {
 
 	it("carries the calls of a transaction request, and leaves params as the application sent them", async () => {
 		const store = createRequestStore();
-		const single = [{ to: "0x1111111111111111111111111111111111111111" }];
-		const sent = store.requestConsent(
-			input({
-				kind: "transaction",
-				method: "eth_sendTransaction",
-				params: single,
-				calls: [
-					{ to: single[0].to as `0x${string}`, value: "0x0", data: "0x" },
-				],
-			}),
-		);
-		expect(store.current?.params).toBe(single);
-		expect(store.current?.calls).toEqual([
-			{ to: single[0].to, value: "0x0", data: "0x" },
+		const single = [{ to: TO }];
+		const sent = store.requestConsent({
+			...transaction(),
+			params: single,
+		});
+		expect(pendingOf(store, "transaction").params).toBe(single);
+		expect(pendingOf(store, "transaction").calls).toEqual([
+			{ to: TO, value: "0x0", data: "0x" },
 		]);
 		pendingOf(store).approve();
 		await sent;
 
 		const calls = [
-			{ to: single[0].to as `0x${string}`, value: "0x0", data: "0x095ea7b3" },
-			{ to: single[0].to as `0x${string}`, value: "0x5", data: "0x" },
+			{ to: TO, value: "0x0", data: "0x095ea7b3" },
+			{ to: TO, value: "0x5", data: "0x" },
 		] as const;
 		const batch = [{ version: "2.0.0", chainId: "0x7a69", calls }];
-		const batched = store.requestConsent(
-			input({
-				kind: "transaction",
-				method: "wallet_sendCalls",
-				params: batch,
-				calls,
-			}),
-		);
-		expect(store.current?.params).toBe(batch);
-		expect(store.current?.calls).toEqual(calls);
+		const batched = store.requestConsent({
+			...transaction(),
+			method: "wallet_sendCalls",
+			params: batch,
+			calls,
+		});
+		expect(pendingOf(store, "transaction").params).toBe(batch);
+		expect(pendingOf(store, "transaction").calls).toEqual(calls);
 		pendingOf(store).approve();
 		await batched;
 
 		// Other kinds carry none.
-		const connect = store.requestConsent(input());
-		expect(store.current?.calls).toBeUndefined();
+		const connected = store.requestConsent(connect());
+		expect(store.current).not.toHaveProperty("calls");
+		expect(store.current).not.toHaveProperty("params");
 		pendingOf(store).approve();
-		await connect;
+		await connected;
 	});
 
 	it("maps a rejection to EIP-1193 4001 (WK-09)", async () => {
 		const store = createRequestStore();
-		const consent = store.requestConsent(input());
+		const consent = store.requestConsent(connect());
 		pendingOf(store).reject();
 		await expect(consent).rejects.toMatchObject({
 			code: RPC_ERRORS.USER_REJECTED,
@@ -132,8 +223,8 @@ describe("the single-slot consent queue (WK-10)", () => {
 
 	it("answers a request whose session ended with 4100, not 4001 (G5)", async () => {
 		const store = createRequestStore();
-		const consent = store.requestConsent(input({ kind: "transaction" }));
-		pendingOf(store).sessionEnded();
+		const consent = store.requestConsent(transaction());
+		pendingOf(store, "transaction").sessionEnded();
 		await expect(consent).rejects.toMatchObject({
 			code: RPC_ERRORS.UNAUTHORIZED,
 		});
@@ -142,12 +233,8 @@ describe("the single-slot consent queue (WK-10)", () => {
 
 	it("refuses a second request while one is pending, rather than queueing silently", async () => {
 		const store = createRequestStore();
-		const first = store.requestConsent(input());
-		await expect(
-			store.requestConsent(
-				input({ method: "eth_sendTransaction", kind: "transaction" }),
-			),
-		).rejects.toMatchObject({
+		const first = store.requestConsent(connect());
+		await expect(store.requestConsent(transaction())).rejects.toMatchObject({
 			code: RPC_ERRORS.INTERNAL,
 		});
 		pendingOf(store).approve();

@@ -20,7 +20,7 @@ describe("how a connect signs in", () => {
 			session: "tok",
 		});
 		const call = handler("eth_requestAccounts", [], context);
-		expect(requests.current?.connect).toEqual({
+		expect(pendingOf(requests, "connect").offer).toEqual({
 			primary: "session",
 			alternative: "other-passkey",
 		});
@@ -34,8 +34,8 @@ describe("how a connect signs in", () => {
 			session: "tok",
 		});
 		const call = handler("eth_requestAccounts", [], context);
-		expect(requests.current?.approveAlternative).toBeDefined();
-		requests.current?.approveAlternative?.();
+		expect(pendingOf(requests, "connect").approveAlternative).toBeDefined();
+		pendingOf(requests, "connect").approveAlternative?.();
 		await call;
 		expect(choicesSent(calls)).toEqual(["other-passkey"]);
 	});
@@ -46,7 +46,7 @@ describe("how a connect signs in", () => {
 			session: "tok",
 		});
 		const call = handler("eth_requestAccounts", [], context);
-		expect(requests.current?.connect).toEqual({
+		expect(pendingOf(requests, "connect").offer).toEqual({
 			primary: "session",
 			alternative: "other-passkey",
 		});
@@ -59,7 +59,7 @@ describe("how a connect signs in", () => {
 		localStorage.setItem(FLAG, "1");
 		const { handler, requests, context, calls } = harness();
 		const call = handler("eth_requestAccounts", [], context);
-		expect(requests.current?.connect).toEqual({
+		expect(pendingOf(requests, "connect").offer).toEqual({
 			primary: "held-passkey",
 			alternative: "new-wallet",
 		});
@@ -72,7 +72,7 @@ describe("how a connect signs in", () => {
 		localStorage.setItem(FLAG, "1");
 		const { handler, requests, context, calls } = harness();
 		const call = handler("eth_requestAccounts", [], context);
-		pendingOf(requests).approveAlternative?.();
+		pendingOf(requests, "connect").approveAlternative?.();
 		await call;
 		expect(choicesSent(calls)).toEqual(["new"]);
 	});
@@ -80,11 +80,11 @@ describe("how a connect signs in", () => {
 	it("on a device that never signed in here, keeps the default and offers a held passkey as the alternative", async () => {
 		const { handler, requests, context, calls } = harness();
 		const call = handler("eth_requestAccounts", [], context);
-		expect(requests.current?.connect).toEqual({
+		expect(pendingOf(requests, "connect").offer).toEqual({
 			primary: "default",
 			alternative: "held-passkey",
 		});
-		pendingOf(requests).approveAlternative?.();
+		pendingOf(requests, "connect").approveAlternative?.();
 		await call;
 		expect(choicesSent(calls)).toEqual(["existing"]);
 	});
@@ -127,7 +127,10 @@ describe("how a connect signs in", () => {
 		const { handler, requests, context, calls } = harness();
 		const call = handler("personal_sign", ["0x68690a", "0xabc"], context);
 		await Promise.resolve();
-		expect(requests.current?.connect).toBeUndefined();
+		expect(pendingOf(requests, "sign")).not.toHaveProperty("offer");
+		expect(pendingOf(requests, "sign")).not.toHaveProperty(
+			"approveAlternative",
+		);
 		pendingOf(requests).approve();
 		await call;
 		expect(choicesSent(calls)).toEqual([]);

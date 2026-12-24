@@ -24,10 +24,11 @@ import {
 	type ManagementFlow,
 	type ManagementState,
 } from "./management/controller";
-import type { PendingRequest } from "./requests";
+import type { PendingRequest, ScreenKind } from "./requests";
 import { createWalletRuntimes, type WalletRuntimes } from "./runtimes";
 import {
 	createTransactionReview,
+	type ReviewableRequest,
 	reviewAtStart,
 	type TransactionReview,
 	type TransactionReviewOptions,
@@ -45,16 +46,22 @@ const WalletKitContext = createContext<WalletKitContextValue | null>(null);
 export type WalletHostProviderProps = {
 	config: WalletConfig;
 	walletVersion: string;
-	/** See {@link CreateWalletHostOptions.nameNewPasskeys}. Off by default. */
-	nameNewPasskeys?: boolean;
+	/**
+	 * The request kinds this UI renders: see {@link CreateWalletHostOptions.screens}. Required. Read
+	 * by value, so an array written inline does not rebuild the host at each render.
+	 */
+	screens: readonly ScreenKind[];
 	/** See {@link CreateWalletHostOptions.appPasskeyNames}. Off by default. */
 	appPasskeyNames?: boolean;
-	/** See {@link CreateWalletHostOptions.accountSelection}. Off by default. */
-	accountSelection?: boolean;
-	/** See {@link CreateWalletHostOptions.pendingMembers}. Off by default. */
-	pendingMembers?: boolean;
 	children: ReactNode;
 };
+
+/** Whether two `screens` values name the same kinds. A value that is no array equals only itself. */
+function sameScreens(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (!Array.isArray(a) || !Array.isArray(b)) return false;
+	return a.length === b.length && a.every((kind, index) => kind === b[index]);
+}
 
 /**
  * Builds the runtimes and the host once, starts the transport for the component's
@@ -63,35 +70,27 @@ export type WalletHostProviderProps = {
 export function WalletHostProvider({
 	config,
 	walletVersion,
-	nameNewPasskeys = false,
+	screens,
 	appPasskeyNames = false,
-	accountSelection = false,
-	pendingMembers = false,
 	children,
 }: WalletHostProviderProps): FunctionComponentElement<
 	ProviderProps<WalletKitContextValue | null>
 > {
 	const runtimes = useMemo(() => createWalletRuntimes(config), [config]);
+	// The same kinds in a new array are the same screens: the host is rebuilt only when they change.
+	const declared = useRef(screens);
+	if (!sameScreens(declared.current, screens)) declared.current = screens;
+	const stableScreens = declared.current;
 	const host = useMemo(
 		() =>
 			createWalletHost({
 				runtimes,
 				config,
 				walletVersion,
-				nameNewPasskeys,
+				screens: stableScreens,
 				appPasskeyNames,
-				accountSelection,
-				pendingMembers,
 			}),
-		[
-			runtimes,
-			config,
-			walletVersion,
-			nameNewPasskeys,
-			appPasskeyNames,
-			accountSelection,
-			pendingMembers,
-		],
+		[runtimes, config, walletVersion, stableScreens, appPasskeyNames],
 	);
 
 	useEffect(() => {
@@ -169,15 +168,15 @@ export type UseTransactionReviewResult = TransactionReviewState & {
  * The options are read when a review starts: a callback passed later is used from the next one.
  */
 export function useTransactionReview(
-	request: PendingRequest,
+	request: ReviewableRequest,
 	options?: TransactionReviewOptions,
 ): UseTransactionReviewResult;
 export function useTransactionReview(
-	request: PendingRequest | null,
+	request: ReviewableRequest | null,
 	options?: TransactionReviewOptions,
 ): UseTransactionReviewResult | null;
 export function useTransactionReview(
-	request: PendingRequest | null,
+	request: ReviewableRequest | null,
 	options?: TransactionReviewOptions,
 ): UseTransactionReviewResult | null {
 	const [state, setState] = useState<TransactionReviewState | null>(() =>

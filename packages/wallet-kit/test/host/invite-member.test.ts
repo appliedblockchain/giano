@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { pendingOf } from "../helpers";
 import { harness } from "../support/host-harness";
 
 describe("giano_inviteMember (openspec member-invites)", () => {
@@ -24,11 +25,11 @@ describe("giano_inviteMember (openspec member-invites)", () => {
 			context,
 		);
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("invite"));
-		expect(requests.current?.params).toEqual({
-			label: "Maria (maria@example.com)",
-		});
+		expect(pendingOf(requests, "invite").label).toBe(
+			"Maria (maria@example.com)",
+		);
 		expect(invites.open).not.toHaveBeenCalled();
-		requests.current?.approve();
+		pendingOf(requests, "invite").approve();
 		await expect(call).resolves.toEqual({
 			inviteUrl: `https://wallet.example/#invite=${TOKEN}`,
 			expiresAt: "2026-01-08T00:00:00Z",
@@ -61,7 +62,7 @@ describe("giano_inviteMember (openspec member-invites)", () => {
 		});
 		const call = handler("giano_inviteMember", [{ label: "Maria" }], context);
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("invite"));
-		requests.current?.reject();
+		pendingOf(requests, "invite").reject();
 		await expect(call).rejects.toMatchObject({ code: 4001 });
 		expect(invites.open).not.toHaveBeenCalled();
 	});

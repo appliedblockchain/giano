@@ -8,7 +8,7 @@ import {
 	WALLET_TRANSACTION_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { ConnectionGrants } from "../grants";
-import type { RequestStore } from "../requests";
+import type { RequestStore, ScreenKind } from "../requests";
 import type { WalletRuntime, WalletRuntimes } from "../runtimes";
 import type {
 	HostAccounts,
@@ -55,6 +55,23 @@ export function isServedMethod(method: string): boolean {
 	);
 }
 
+/**
+ * The screen a method needs before it does anything: the kind of the pending request it raises
+ * first. Null for a method that raises none of its own (a read, a method with no consent). The
+ * notices a connect can end on (`refusal`, `created`, `account-mismatch`) are not here: without
+ * their screen the connect skips them, it is not refused. Given the name AFTER
+ * `canonicalWalletMethod`.
+ */
+export function screenOfMethod(method: string): ScreenKind | null {
+	if (method === "eth_requestAccounts") return "connect";
+	if (method === "giano_openWalletManagement") return "manage";
+	if (method === "giano_reviewPendingMembers") return "pending-members";
+	if (method === "giano_inviteMember") return "invite";
+	if (TRANSACTION_METHODS.has(method)) return "transaction";
+	if (CONSENT_METHODS.has(method)) return "sign";
+	return null;
+}
+
 /** What the transport gives with each request. */
 export type RequestContext = {
 	dappOrigin: string;
@@ -86,8 +103,12 @@ export type HostContext = {
 	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
 	 */
 	readonly sessionRefused?: HostSessionRefused;
-	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
-	readonly pendingMembers: boolean;
+	/**
+	 * The request kinds the wallet UI renders. A pending request is raised for these only: a method
+	 * whose screen is missing is refused (4200) before anything else, and a notice whose screen is
+	 * missing is skipped.
+	 */
+	readonly screens: ReadonlySet<ScreenKind>;
 
 	/**
 	 * True while a connect reads who is signed in, before its screen. The screen is already the

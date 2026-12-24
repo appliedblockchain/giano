@@ -6,7 +6,7 @@ import {
 	TransportRpcError,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { ConnectionGrants } from "../grants";
-import type { RequestStore } from "../requests";
+import { type RequestStore, SCREEN_KINDS, type ScreenKind } from "../requests";
 import type { WalletRuntime, WalletRuntimes } from "../runtimes";
 import {
 	ACCOUNT_METHODS,
@@ -14,17 +14,19 @@ import {
 	INTERNAL_METHODS,
 	isServedMethod,
 	type RequestContext,
+	screenOfMethod,
 } from "./context";
 import { handleConnect } from "./handlers/connect";
 import { handleInvite } from "./handlers/invite";
 import { handleManage } from "./handlers/manage";
 import { handleOperation } from "./handlers/operation";
 import { handleSignOutHandle } from "./handlers/sign-out";
-import type {
-	HostAccounts,
-	HostInvites,
-	HostNewPasskeys,
-	HostSessionRefused,
+import {
+	type HostAccounts,
+	type HostInvites,
+	type HostNewPasskeys,
+	type HostSessionRefused,
+	INVITES_NOT_ENABLED_REASON,
 } from "./wallet-api-adapters";
 
 /** Provider events relayed to the dApp. */
@@ -33,6 +35,32 @@ const RELAYED_EVENTS = [
 	"chainChanged",
 	"disconnect",
 ] as const;
+
+/** What an application is told (4200) when the wallet UI has no screen for its request. */
+function noScreen(
+	screen: ScreenKind,
+	method: string,
+): { message: string; data?: unknown } {
+	switch (screen) {
+		case "manage":
+			return { message: "this wallet has no management screen" };
+		case "pending-members":
+			return {
+				message:
+					"this wallet has no screen for pending members; use giano_openWalletManagement",
+			};
+		case "invite":
+			// The reason an application already reads for a wallet without invites.
+			return {
+				message: "this wallet does not support member invites",
+				data: { reason: INVITES_NOT_ENABLED_REASON },
+			};
+		default:
+			return {
+				message: `${method} is not supported by this wallet: its UI has no '${screen}' screen`,
+			};
+	}
+}
 
 /** Answers one request of the application: what the transport calls for each. */
 export type HostRequestHandler = (
@@ -59,7 +87,7 @@ export function createHostRequestHandler({
 	appPasskeyBrand,
 	accounts,
 	sessionRefused,
-	pendingMembers = false,
+	screens: declaredScreens = SCREEN_KINDS,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -79,9 +107,15 @@ export function createHostRequestHandler({
 	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
 	 */
 	sessionRefused?: HostSessionRefused;
-	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
-	pendingMembers?: boolean;
+	/**
+	 * The request kinds the wallet UI renders (see `createWalletHost`, which requires them). All of
+	 * them when omitted, which only the kit's own tests do. A kind needs its screen AND what it
+	 * reads from wallet-api: `created` needs `newPasskeys`, `account-mismatch` needs `accounts`,
+	 * `invite` needs `invites`.
+	 */
+	screens?: Iterable<ScreenKind>;
 }): HostRequestHandler {
+	const screens: ReadonlySet<ScreenKind> = new Set(declaredScreens);
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
 	let sessionOrigin: string | null = null;
@@ -103,11 +137,12 @@ export function createHostRequestHandler({
 		requests,
 		grants,
 		invites,
-		newPasskeys,
+		// A notice without its screen is skipped: the host then never reads what it would show.
+		newPasskeys: screens.has("created") ? newPasskeys : undefined,
 		appPasskeyBrand,
-		accounts,
+		accounts: screens.has("account-mismatch") ? accounts : undefined,
 		sessionRefused,
-		pendingMembers,
+		screens,
 		openingConnect: false,
 		checkingAccount: false,
 		// WK-34: refuses an account method from an origin with no grant. The 4100 carries a marker
@@ -198,6 +233,19 @@ export function createHostRequestHandler({
 				throw new TransportRpcError(
 					RPC_ERRORS.UNSUPPORTED_METHOD,
 					`${method} is not supported by this wallet`,
+				);
+			}
+
+			// B9: a method whose screen the wallet UI does not render is refused here, with the other
+			// guards and before any of them can raise a request the UI would show as something else.
+			// Synchronous: it adds no step between a check and the provider call.
+			const screen = screenOfMethod(method);
+			if (screen && !screens.has(screen)) {
+				const { message, data } = noScreen(screen, method);
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					message,
+					data,
 				);
 			}
 

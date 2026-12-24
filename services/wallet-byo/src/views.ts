@@ -1,7 +1,7 @@
 import {
 	describePersonalMessage,
-	type PendingRequest,
-	type RefusalNotice,
+	type PendingRequestOf,
+	type PendingTransaction,
 	type RequestCall,
 	type SponsorshipPreflight,
 	type SponsorshipRefusalReason,
@@ -152,7 +152,7 @@ function callSummary(
  * the user knows the whole confirmation covers something unexplained.
  */
 function transactionSummary(
-	pending: PendingRequest,
+	pending: PendingTransaction,
 	descriptions: TransactionDescription[] | null,
 ): HTMLElement[] {
 	if (descriptions === null) {
@@ -164,7 +164,7 @@ function transactionSummary(
 			),
 		];
 	}
-	const calls = pending.calls ?? [];
+	const { calls } = pending;
 	if (descriptions.length <= 1) {
 		const [description] = descriptions;
 		return description ? callSummary(calls[0], description, "") : [];
@@ -300,9 +300,18 @@ function sponsorshipNotice(
 	);
 }
 
+/**
+ * The requests this wallet has a screen for. Its host is created with the same kinds (and
+ * 'manage', which `main` gives its own view), so no other kind is ever raised: a request this
+ * file cannot explain never falls through to the signature screen.
+ */
+export type RenderedRequest = PendingRequestOf<
+	"connect" | "transaction" | "sign" | "refusal"
+>;
+
 export function render(
 	root: HTMLElement,
-	pending: PendingRequest | null,
+	pending: RenderedRequest | null,
 	busy: boolean,
 	/**
 	 * The kit's review of a transaction request: one description per call (null until they have all
@@ -328,26 +337,10 @@ export function render(
 		return;
 	}
 
-	const buttons = (approveLabel: string, approveTestId: string) =>
-		el(
-			"div",
-			{ className: "row" },
-			el("button", {
-				className: "secondary",
-				textContent: "Decline",
-				onclick: () => pending.reject(),
-			}),
-			el("button", {
-				textContent: approveLabel,
-				dataset: { testid: approveTestId },
-				onclick: () => pending.approve(),
-			}),
-		);
-
 	// Not a request for consent: the wallet already refused what the user approved, and says why
-	// before the app hears of it. Without this branch it would fall through to the signature screen.
+	// before the app hears of it. Its only action is to close.
 	if (pending.kind === "refusal") {
-		const notice = pending.params as RefusalNotice;
+		const { notice } = pending;
 		root.append(
 			el("h2", { dataset: { testid: "byo-refusal" } }, "Could not connect"),
 			originBadge(pending.dappOrigin),
@@ -364,15 +357,31 @@ export function render(
 				el("button", {
 					textContent: "Close",
 					dataset: { testid: "byo-refusal-close" },
-					onclick: () => pending.approve(),
+					onclick: () => pending.close(),
 				}),
 			),
 		);
 		return;
 	}
 
+	const buttons = (approveLabel: string, approveTestId: string) =>
+		el(
+			"div",
+			{ className: "row" },
+			el("button", {
+				className: "secondary",
+				textContent: "Decline",
+				onclick: () => pending.reject(),
+			}),
+			el("button", {
+				textContent: approveLabel,
+				dataset: { testid: approveTestId },
+				onclick: () => pending.approve(),
+			}),
+		);
+
 	if (pending.kind === "connect") {
-		const offer = pending.connect?.primary;
+		const offer = pending.offer.primary;
 		root.append(
 			el("h2", {}, "Connection request"),
 			originBadge(pending.dappOrigin),

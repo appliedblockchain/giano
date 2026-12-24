@@ -35,7 +35,10 @@ describe("the former method names (B7)", () => {
 					? {
 							kind: requests.current.kind,
 							method: requests.current.method,
-							calls: requests.current.calls,
+							calls:
+								"calls" in requests.current
+									? requests.current.calls
+									: undefined,
 						}
 					: null;
 				if (requests.current) pendingOf(requests).approve();

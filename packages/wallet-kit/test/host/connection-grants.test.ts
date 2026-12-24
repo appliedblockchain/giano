@@ -264,7 +264,7 @@ describe("connection grants (WK-34)", () => {
 		// Sign in from the management view: the provider emits the address.
 		emit("accountsChanged", ["0xabc"]);
 		emit("chainChanged", "0x7a69");
-		pendingOf(requests).approve();
+		pendingOf(requests, "manage").close();
 		await expect(call).resolves.toBeNull();
 		expect(sendEvent).not.toHaveBeenCalledWith(
 			"accountsChanged",
