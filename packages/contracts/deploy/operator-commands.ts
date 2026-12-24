@@ -37,8 +37,8 @@ export function operatorInputProblems(
 	if (command === "provision") {
 		let operator: string | undefined;
 		try {
-			// Untrimmed: provision:paymaster passes the key to ethers as written. ethers takes it with
-			// or without 0x, and refuses a stray space. viem needs the 0x, so it is added here.
+			// Untrimmed, as provision:paymaster reads it (scripts/format.ts accountFromKey): with or
+			// without 0x, and a stray space is refused. viem needs the 0x, so it is added here.
 			const key = env[KEY_ENV.roleAdmin] ?? "";
 			const hex = key.startsWith("0x") ? key : `0x${key}`;
 			operator = privateKeyToAccount(hex as `0x${string}`).address;

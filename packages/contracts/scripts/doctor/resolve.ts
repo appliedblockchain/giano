@@ -1,6 +1,6 @@
 /** What doctor is pointed at: its flags, the deployment they and the registry name, the chain
  * profile, and the connection. */
-import { getAddress, isAddress, JsonRpcProvider } from "ethers";
+import { createPublicClient, http, type PublicClient } from "viem";
 import {
 	ENTRYPOINT_V09_ADDRESS,
 	type GianoDeployment,
@@ -13,6 +13,7 @@ import {
 	loadProfile,
 } from "../../deploy/profiles";
 import { proxyDeployBlock } from "../../erc1967";
+import { errorLine, getAddress, isAddress } from "../format";
 
 import { report, section, setRpcInUse } from "./report";
 
@@ -47,7 +48,7 @@ export function requireAddress(
 			`${name} is required and must be a 0x-prefixed 20-byte address (got: ${value ?? "unset"})`,
 		);
 	}
-	return getAddress(value) as `0x${string}`;
+	return getAddress(value);
 }
 
 /**
@@ -153,19 +154,19 @@ export function expectedChain(
 export async function connect(
 	flags: Record<string, string>,
 	profile?: ChainProfile,
-): Promise<{ provider: JsonRpcProvider; chainId: number }> {
+): Promise<{ client: PublicClient; chainId: number }> {
 	const rpc = flags.rpc ?? process.env.RPC_URL;
 	if (!rpc) throw new Error("--rpc <url> is required (or set RPC_URL)");
 	const expectedChainId = expectedChain(flags, profile);
 
-	const provider = new JsonRpcProvider(rpc);
+	const client = createPublicClient({ transport: http(rpc) }) as PublicClient;
 	setRpcInUse(rpc);
 	section(`Giano doctor — ${redactRpcUrl(rpc)}`);
 	let onChainId: number;
 	try {
-		onChainId = Number((await provider.getNetwork()).chainId);
+		onChainId = await client.getChainId();
 	} catch (error) {
-		report("fail", "RPC reachable", (error as Error).message);
+		report("fail", "RPC reachable", errorLine(error));
 		throw new Error("cannot reach the RPC endpoint");
 	}
 	report("ok", "RPC reachable");
@@ -184,15 +185,12 @@ export async function connect(
 			);
 	}
 	// A rehearsal's stand-in deployer is the Canonical Deployer only on an anvil fork.
-	const rehearsal = await activateRehearsal({
-		request: ({ method, params }: { method: string; params?: unknown }) =>
-			provider.send(method, (params as unknown[] | undefined) ?? []),
-	});
+	const rehearsal = await activateRehearsal(client);
 	if (rehearsal)
 		report(
 			"info",
 			"rehearsal",
 			`anvil fork; stand-in deployer ${rehearsal} answers for the canonical deployer`,
 		);
-	return { provider, chainId: expectedChainId };
+	return { client, chainId: expectedChainId };
 }

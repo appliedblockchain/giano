@@ -125,7 +125,7 @@ async function main(): Promise<void> {
 		}
 		let address: Address;
 		try {
-			// ethers, which the workflows use, also takes a key without 0x.
+			// The workflows also take a key without 0x (scripts/format.ts accountFromKey).
 			const hex = key.startsWith("0x") ? key : `0x${key}`;
 			address = privateKeyToAccount(hex as `0x${string}`).address;
 		} catch {

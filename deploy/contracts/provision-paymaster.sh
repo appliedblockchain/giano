@@ -66,8 +66,10 @@ UNSTAKE_DELAY="${UNSTAKE_DELAY:-86400}"
 
 # With both the signer's address and its key set, they must agree: provisioning registers the
 # address while wallet-api signs with the key, and a mismatch fails every sponsorship silently.
+# A key is taken with or without 0x, an address too; an address in mixed case must carry a valid
+# checksum.
 DERIVED="$(pnpm --filter @appliedblockchain/giano-contracts exec node -e \
-  "let a,k,d; try { const {Wallet,getAddress}=require('ethers');const e=process.env;d=new Wallet(e.ROLE_ADMIN_PRIVATE_KEY).address;a=e.SPONSORSHIP_SIGNER_ADDRESS?getAddress(e.SPONSORSHIP_SIGNER_ADDRESS):undefined;k=e.SPONSORSHIP_SIGNER_KEY?new Wallet(e.SPONSORSHIP_SIGNER_KEY).address:undefined } catch { console.error('Invalid operator key, sponsorship signer address/key, or missing dependencies.'); process.exit(1) } if (a&&k&&a!==k) { console.error('ERROR: SPONSORSHIP_SIGNER_ADDRESS '+a+' is not the address of SPONSORSHIP_SIGNER_KEY ('+k+'). wallet-api would sign with a key the paymaster does not accept. Set only the address, or make them match.'); process.exit(1) } console.log(d+' '+(a??k))")"
+  "let a,k,d; try { const {getAddress}=require('viem');const {privateKeyToAccount}=require('viem/accounts');const e=process.env;const key=v=>privateKeyToAccount(/^0x/.test(v)?v:'0x'+v).address;const addr=v=>{const m=/^(?:0x)?([0-9a-fA-F]{40})$/.exec(v);if(!m)throw 0;const c=getAddress('0x'+m[1].toLowerCase());if(/[a-f]/.test(m[1])&&/[A-F]/.test(m[1])&&c.slice(2)!==m[1])throw 0;return c};d=key(e.ROLE_ADMIN_PRIVATE_KEY);a=e.SPONSORSHIP_SIGNER_ADDRESS?addr(e.SPONSORSHIP_SIGNER_ADDRESS):undefined;k=e.SPONSORSHIP_SIGNER_KEY?key(e.SPONSORSHIP_SIGNER_KEY):undefined } catch { console.error('Invalid operator key, sponsorship signer address/key, or missing dependencies.'); process.exit(1) } if (a&&k&&a!==k) { console.error('ERROR: SPONSORSHIP_SIGNER_ADDRESS '+a+' is not the address of SPONSORSHIP_SIGNER_KEY ('+k+'). wallet-api would sign with a key the paymaster does not accept. Set only the address, or make them match.'); process.exit(1) } console.log(d+' '+(a??k))")"
 DEPLOYER_ADDR="${DERIVED%% *}"
 SIGNER_ADDR="${DERIVED##* }"
 

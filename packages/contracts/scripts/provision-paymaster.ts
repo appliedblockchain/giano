@@ -37,19 +37,7 @@
  * `--grant-all-to` grants every role to one address instead. That is a development convenience and
  * the script says so loudly: it collapses the separation D13 exists to create.
  */
-import {
-	Contract,
-	FetchRequest,
-	formatEther,
-	getAddress,
-	isAddress,
-	JsonRpcProvider,
-	Network,
-	NonceManager,
-	parseEther,
-	toUtf8String,
-	Wallet,
-} from "ethers";
+import { type Address, type Hex, TransactionReceiptNotFoundError } from "viem";
 import { getGianoDeployment } from "../addresses";
 import { LOCAL_CHAIN_IDS } from "../chains";
 import { flaggedRpcUrls, redactRpcUrls } from "../deploy/config";
@@ -60,9 +48,18 @@ import {
 	provisioningIsMainnet,
 	unstakeDelaySeconds,
 } from "../deploy/provision-rules";
-import { signatureHeaders } from "../deploy/signed-rpc";
+import { chainSession, openChain, walletFor } from "../deploy/session";
 import { gianoPaymasterAbi, iEntryPointAbi } from "../generated";
+import { waitForReceipt } from "../receipt";
 import { toTenantId } from "../tenant-id";
+import {
+	accountFromKey,
+	errorLine,
+	formatEther,
+	getAddress,
+	isAddress,
+	parseEther,
+} from "./format";
 
 /**
  * Anvil's first account. Deterministic, funded on every local chain (LOCAL_CHAIN_IDS), and never
@@ -89,7 +86,7 @@ type Args = {
 };
 
 /**
- * `text` without the RPC URLs this run may use. ethers and the fetch layer can quote the request
+ * `text` without the RPC URLs this run may use. viem and the fetch layer can quote the request
  * URL in an error, and a Silent Data URL carries a write token (G48).
  */
 function redact(text: string): string {
@@ -98,6 +95,9 @@ function redact(text: string): string {
 		process.env.RPC_URL,
 	]);
 }
+
+/** How often a local chain is asked for a receipt it did not have at once. */
+const LOCAL_POLLING_MS = 100;
 
 /**
  * The gas a plan budgets for each transaction it would send. A grant, a revoke, addSigner and
@@ -140,42 +140,6 @@ function ether(what: string, value: string): bigint {
 	}
 }
 
-/**
- * A provider that signs every request the way a Silent Data RPC verifies it, with the scheme in
- * deploy/signed-rpc.ts. One request per body, so each carries its own signature.
- */
-function signedProvider(
-	rpcUrl: string,
-	chainId: number,
-	key: string,
-): JsonRpcProvider {
-	const signer = new Wallet(key);
-	const request = new FetchRequest(rpcUrl);
-	request.preflightFunc = async (req) => {
-		const headers = await signatureHeaders(
-			chainId,
-			req.body ? toUtf8String(req.body) : null,
-			(message) => signer.signMessage(message),
-		);
-		for (const [name, value] of Object.entries(headers))
-			req.setHeader(name, value);
-		return req;
-	};
-	return new JsonRpcProvider(request, Network.from(chainId), {
-		staticNetwork: true,
-		batchMaxCount: 1,
-		cacheTimeout: NO_REQUEST_CACHE,
-	});
-}
-
-/**
- * ethers caches the result of an identical request for 250 ms by default. This script reads a
- * role or a balance, changes it, and reads it again, and on a fast node the second read can fall
- * inside that window and return the old value. So every request goes to the node. The nonces do
- * not depend on this: NonceManager counts them (see main).
- */
-const NO_REQUEST_CACHE = -1;
-
 function log(message: string): void {
 	console.log(message);
 }
@@ -202,10 +166,12 @@ function tenantIdToBytes16(id: string): `0x${string}` {
 type TenantSpec = {
 	id: `0x${string}`;
 	raw: string;
-	withdrawAddress: string;
+	withdrawAddress: Address;
 	slug: string;
 	fundEth: string;
 };
+
+type RoleName = (typeof ROLE_FLAGS)[keyof typeof ROLE_FLAGS];
 
 function parseTenant(spec: string): TenantSpec {
 	const [rawId, withdrawAddress, slug, fundEth] = spec.split(":");
@@ -233,10 +199,8 @@ async function main(): Promise<void> {
 	const { flags, repeated } = parseArgs(process.argv.slice(2));
 
 	const rpcUrl = flags.rpc ?? process.env.RPC_URL ?? "http://localhost:8545";
-	let provider = new JsonRpcProvider(rpcUrl, undefined, {
-		cacheTimeout: NO_REQUEST_CACHE,
-	});
-	const chainId = Number((await provider.getNetwork()).chainId);
+	// The chain id read is never signed: a request signature covers the chain id.
+	const { chainId } = await openChain(rpcUrl);
 
 	let registryAddress: string | undefined;
 	try {
@@ -270,32 +234,106 @@ async function main(): Promise<void> {
 				? "--signed-rpc needs ROLE_ADMIN_PRIVATE_KEY to sign with"
 				: "ROLE_ADMIN_PRIVATE_KEY is required outside a local devnet",
 		);
-	if (flags["signed-rpc"]) provider = signedProvider(rpcUrl, chainId, key);
-	const wallet = new Wallet(key, provider);
-	// Reads the pending nonce once, then counts each transaction it sends. A load-balanced RPC can
-	// answer the next nonce read from a node that has not yet seen the last receipt, and that read
-	// would return a nonce already used. Every transaction this script sends goes through `signer`.
-	const signer = new NonceManager(wallet);
-
-	const paymaster = new Contract(
-		getAddress(paymasterAddress),
-		gianoPaymasterAbi,
-		signer,
+	const wallet = accountFromKey(key);
+	// With --signed-rpc every request from here on is signed the way a Silent Data RPC verifies it
+	// (deploy/signed-rpc.ts). One request per body, so each carries its own signature, and no
+	// request is answered from a cache: this script reads a role or a balance, changes it, and
+	// reads it again.
+	const session = chainSession(
+		rpcUrl,
+		chainId,
+		flags["signed-rpc"] ? { signer: wallet } : {},
 	);
-	const entryPointAddress: string = await paymaster.entryPoint();
-	const entryPoint = new Contract(entryPointAddress, iEntryPointAbi, provider);
+	const client = session.publicClient;
+	const walletClient = walletFor(session, wallet);
+
+	// The pending nonce is read once, then each transaction this script sends is counted. A
+	// load-balanced RPC can answer the next nonce read from a node that has not yet seen the last
+	// receipt, and that read would return a nonce already used. The count moves before the
+	// transaction is sent, so one that failed before it was sent leaves it one ahead: `resetNonce`.
+	let nextNonce: number | undefined;
+	const takeNonce = async (): Promise<number> => {
+		nextNonce ??= await client.getTransactionCount({
+			address: wallet.address,
+			blockTag: "pending",
+		});
+		return nextNonce++;
+	};
+	const resetNonce = () => {
+		nextNonce = undefined;
+	};
+	/**
+	 * Waits for a transaction this script sent; one that reverted is an error. The receipt is asked
+	 * for at once, before any wait: a chain that mines on arrival (anvil, the devnet) already has
+	 * it, and viem's wait alone would sleep one polling interval per transaction.
+	 */
+	const mined = async (hash: Hex): Promise<void> => {
+		const receipt =
+			(await client.getTransactionReceipt({ hash }).catch((error: unknown) => {
+				if (error instanceof TransactionReceiptNotFoundError) return undefined;
+				throw error;
+			})) ??
+			(await waitForReceipt(client, {
+				hash,
+				...(session.local ? { pollingInterval: LOCAL_POLLING_MS } : {}),
+			}));
+		if (receipt.status === "reverted")
+			throw new Error(`transaction ${hash} reverted`);
+	};
+
+	// Calls of the paymaster carry this key's address as `from`, as its transactions do.
+	const paymaster = {
+		address: getAddress(paymasterAddress),
+		abi: gianoPaymasterAbi,
+		account: wallet.address,
+	} as const;
+	const hasRole = (role: Hex, holder: string): Promise<boolean> =>
+		client.readContract({
+			...paymaster,
+			functionName: "hasRole",
+			args: [role, getAddress(holder)],
+		});
+	const roleId = (functionName: RoleName | "ROLE_ADMIN"): Promise<Hex> =>
+		client.readContract({ ...paymaster, functionName });
+	const grantRole = async (role: Hex, holder: string): Promise<Hex> =>
+		walletClient.writeContract({
+			...paymaster,
+			account: wallet,
+			functionName: "grantRole",
+			args: [role, getAddress(holder)],
+			nonce: await takeNonce(),
+		});
+	const entryPoint = {
+		address: await client.readContract({
+			...paymaster,
+			functionName: "entryPoint",
+		}),
+		abi: iEntryPointAbi,
+	} as const;
+	const depositInfo = () =>
+		client.readContract({
+			...entryPoint,
+			functionName: "getDepositInfo",
+			args: [paymaster.address],
+		});
+	const tenantRecord = (id: Hex) =>
+		client.readContract({
+			...paymaster,
+			functionName: "getTenant",
+			args: [id],
+		});
 
 	log(
 		`Provisioning paymaster ${getAddress(paymasterAddress)} on chain ${chainId}`,
 	);
 	log(`  role admin signer: ${wallet.address}`);
 
-	const roleAdminRole: string = await paymaster.ROLE_ADMIN();
-	if (!(await paymaster.hasRole(roleAdminRole, wallet.address))) {
+	const roleAdminRole = await roleId("ROLE_ADMIN");
+	if (!(await hasRole(roleAdminRole, wallet.address))) {
 		// After the hand-off (contracts:handoff) the timelock holds ROLE_ADMIN and this bootstrap
 		// script has nothing left to do: say so rather than reading as a misconfiguration.
 		const timelock = process.env.PAYMASTER_TIMELOCK?.trim();
-		if (timelock && (await paymaster.hasRole(roleAdminRole, timelock)))
+		if (timelock && (await hasRole(roleAdminRole, timelock)))
 			throw new Error(
 				`ROLE_ADMIN on ${paymasterAddress} is held by the timelock ${getAddress(timelock)}: the roles were handed off, so this bootstrap provisioning no longer applies. ` +
 					"Role changes now go through timelock proposals (docs/PAYMASTER-TIMELOCK-RUNBOOK.md §3); register and fund tenants with the TENANT_ADMIN_ROLE key through the giano-paymaster CLI or paymaster-admin.",
@@ -376,7 +414,7 @@ async function main(): Promise<void> {
 	 */
 	const send = async (
 		action: string,
-		transaction: () => Promise<{ wait: () => Promise<unknown> }>,
+		transaction: () => Promise<Hex>,
 		value = 0n,
 	): Promise<boolean> => {
 		if (plan) {
@@ -385,13 +423,13 @@ async function main(): Promise<void> {
 			log(`  → would ${action}`);
 			return false;
 		}
-		await (await transaction()).wait();
+		await mined(await transaction());
 		return true;
 	};
 
 	/** Grants `roleName` to `holder` unless it already holds it. */
-	const grant = async (roleName: string, holder: string) => {
-		const role: string = await paymaster[roleName]();
+	const grant = async (roleName: RoleName, holder: string) => {
+		const role = await roleId(roleName);
 		// In a plan, this key holds a run role it would take earlier in the run, though the chain does
 		// not show it yet. The run sends that grant once.
 		const takenInPlan =
@@ -399,13 +437,13 @@ async function main(): Promise<void> {
 			RUN_ROLES.some(
 				(flag) => ROLE_FLAGS[flag] === roleName && plannedRunRoles.has(flag),
 			);
-		if (takenInPlan || (await paymaster.hasRole(role, holder))) {
+		if (takenInPlan || (await hasRole(role, holder))) {
 			log(`  • ${roleName} already held by ${getAddress(holder)}`);
 			return;
 		}
 		if (
 			await send(`grant ${roleName} to ${getAddress(holder)}`, () =>
-				paymaster.grantRole(role, getAddress(holder)),
+				grantRole(role, holder),
 			)
 		)
 			log(`  ✓ granted ${roleName} to ${getAddress(holder)}`);
@@ -424,17 +462,20 @@ async function main(): Promise<void> {
 	const releaseRunRoles = async () => {
 		for (const flag of RUN_ROLES) {
 			if (keeps(flag)) continue;
-			const role: string = await paymaster[ROLE_FLAGS[flag]]();
-			if (
-				!plannedRunRoles.has(flag) &&
-				!(await paymaster.hasRole(role, wallet.address))
-			)
+			const role = await roleId(ROLE_FLAGS[flag]);
+			if (!plannedRunRoles.has(flag) && !(await hasRole(role, wallet.address)))
 				continue;
 			const holder = flags[`role-holder-${flag}`];
 			const heldBy = holder ? ` (held by ${getAddress(holder)})` : "";
 			if (
-				await send(`give up ${ROLE_FLAGS[flag]}${heldBy}`, () =>
-					paymaster.revokeRole(role, wallet.address),
+				await send(`give up ${ROLE_FLAGS[flag]}${heldBy}`, async () =>
+					walletClient.writeContract({
+						...paymaster,
+						account: wallet,
+						functionName: "revokeRole",
+						args: [role, wallet.address],
+						nonce: await takeNonce(),
+					}),
 				)
 			)
 				log(`  ✓ gave up ${ROLE_FLAGS[flag]}${heldBy}`);
@@ -457,11 +498,11 @@ async function main(): Promise<void> {
 			];
 			for (const flag of needs) {
 				const roleName = ROLE_FLAGS[flag];
-				const role: string = await paymaster[roleName]();
-				if (await paymaster.hasRole(role, wallet.address)) continue;
+				const role = await roleId(roleName);
+				if (await hasRole(role, wallet.address)) continue;
 				if (
 					await send(`take ${roleName} for this provisioning run`, () =>
-						paymaster.grantRole(role, wallet.address),
+						grantRole(role, wallet.address),
 					)
 				)
 					log(`  ✓ holds ${roleName} for this provisioning run`);
@@ -475,13 +516,25 @@ async function main(): Promise<void> {
 			...new Set((repeated.signer ?? []).map((s) => getAddress(s))),
 		];
 		for (const signer of signers) {
-			if (await paymaster.isSigner(signer)) {
+			if (
+				await client.readContract({
+					...paymaster,
+					functionName: "isSigner",
+					args: [signer],
+				})
+			) {
 				log(`  • signer already authorised: ${signer}`);
 				continue;
 			}
 			if (
-				await send(`authorise sponsorship signer ${signer}`, () =>
-					paymaster.addSigner(signer),
+				await send(`authorise sponsorship signer ${signer}`, async () =>
+					walletClient.writeContract({
+						...paymaster,
+						account: wallet,
+						functionName: "addSigner",
+						args: [signer],
+						nonce: await takeNonce(),
+					}),
 				)
 			)
 				log(`  ✓ authorised sponsorship signer ${signer}`);
@@ -489,13 +542,21 @@ async function main(): Promise<void> {
 
 		// --- stake -------------------------------------------------------------------------------
 		if (stakeWei !== undefined) {
-			const info = await entryPoint.getDepositInfo(paymasterAddress);
+			const info = await depositInfo();
 			if (info.staked && info.stake >= stakeWei) {
 				log(`  • already staked: ${formatEther(info.stake)} ETH`);
 			} else if (
 				await send(
 					`stake ${stakeEth} ETH with a ${unstakeDelay}s unstake delay`,
-					() => paymaster.addStake(unstakeDelay, { value: stakeWei }),
+					async () =>
+						walletClient.writeContract({
+							...paymaster,
+							account: wallet,
+							functionName: "addStake",
+							args: [unstakeDelay],
+							value: stakeWei,
+							nonce: await takeNonce(),
+						}),
 					stakeWei,
 				)
 			) {
@@ -505,16 +566,18 @@ async function main(): Promise<void> {
 
 		// --- tenants -----------------------------------------------------------------------------
 		for (const tenant of tenants) {
-			const existing = await paymaster.getTenant(tenant.id);
+			const existing = await tenantRecord(tenant.id);
 			if (!existing.registered) {
 				const registration = `tenant ${tenant.slug} (${tenant.raw}) withdrawing to ${tenant.withdrawAddress}`;
 				if (
-					await send(`register ${registration}`, () =>
-						paymaster.registerTenant(
-							tenant.id,
-							tenant.withdrawAddress,
-							tenant.slug,
-						),
+					await send(`register ${registration}`, async () =>
+						walletClient.writeContract({
+							...paymaster,
+							account: wallet,
+							functionName: "registerTenant",
+							args: [tenant.id, tenant.withdrawAddress, tenant.slug],
+							nonce: await takeNonce(),
+						}),
 					)
 				)
 					log(`  ✓ registered ${registration}`);
@@ -527,7 +590,15 @@ async function main(): Promise<void> {
 				if (
 					await send(
 						`fund ${tenant.slug} with ${tenant.fundEth} ETH`,
-						() => paymaster.depositFor(tenant.id, { value }),
+						async () =>
+							walletClient.writeContract({
+								...paymaster,
+								account: wallet,
+								functionName: "depositFor",
+								args: [tenant.id],
+								value,
+								nonce: await takeNonce(),
+							}),
 						value,
 					)
 				)
@@ -562,12 +633,12 @@ async function main(): Promise<void> {
 			log(
 				"    Rerun with the same arguments to resume: completed steps are skipped.",
 			);
-			// NonceManager counts a transaction before sending it. One that failed before it was sent,
-			// for example on gas estimation, leaves the count one ahead, so read it again from the node.
-			signer.reset();
+			// A transaction is counted before it is sent. One that failed before it was sent, for
+			// example on gas estimation, leaves the count one ahead, so read it again from the node.
+			resetNonce();
 			await releaseRunRoles().catch((releaseError: unknown) =>
 				console.error(
-					`  ✗ could not give up the run's roles either (${redact((releaseError as Error).message)}). This key may still hold ${RUN_ROLES.map((f) => ROLE_FLAGS[f]).join(", ")}: a rerun gives them up.`,
+					`  ✗ could not give up the run's roles either (${redact(errorLine(releaseError))}). This key may still hold ${RUN_ROLES.map((f) => ROLE_FLAGS[f]).join(", ")}: a rerun gives them up.`,
 				),
 			);
 		}
@@ -578,8 +649,9 @@ async function main(): Promise<void> {
 	if (plan) {
 		// The run spends the ETH its transactions carry, plus gas. A key that holds less fails part-way
 		// through the run, after the transactions before it went out (S8).
-		const balance = await provider.getBalance(wallet.address);
-		const { gasPrice } = await provider.getFeeData();
+		const balance = await client.getBalance({ address: wallet.address });
+		// Null when the node does not answer eth_gasPrice: the plan then leaves gas out and says so.
+		const gasPrice = await client.getGasPrice().catch(() => null);
 		const gas =
 			BigInt(planned) *
 			PLAN_GAS_PER_TRANSACTION *
@@ -609,27 +681,37 @@ async function main(): Promise<void> {
 	log("Verifying:");
 	const failures: string[] = [];
 
-	const info = await entryPoint.getDepositInfo(paymasterAddress);
+	const info = await depositInfo();
 	if (!info.staked)
 		failures.push(
 			"paymaster is not staked — bundlers will reject its operations",
 		);
 	else log(`  ✓ staked: ${formatEther(info.stake)} ETH`);
 
-	const deposit: bigint = await entryPoint.balanceOf(paymasterAddress);
+	const deposit = await client.readContract({
+		...entryPoint,
+		functionName: "balanceOf",
+		args: [paymaster.address],
+	});
 	if (deposit === 0n)
 		failures.push("EntryPoint deposit is empty — nothing can be sponsored");
 	else log(`  ✓ deposit: ${formatEther(deposit)} ETH`);
 
-	const signers: string[] = await paymaster.getSigners();
+	const signers = await client.readContract({
+		...paymaster,
+		functionName: "getSigners",
+	});
 	if (signers.length === 0)
 		failures.push("no authorised signing key — nothing can be authorised");
 	else log(`  ✓ signers: ${signers.map((s) => getAddress(s)).join(", ")}`);
 
-	let claims: bigint = await paymaster.treasury();
+	let claims = await client.readContract({
+		...paymaster,
+		functionName: "treasury",
+	});
 	let funded = false;
 	for (const tenant of tenants) {
-		const state = await paymaster.getTenant(tenant.id);
+		const state = await tenantRecord(tenant.id);
 		claims += state.balance;
 		if (state.balance > 0n) funded = true;
 		log(
@@ -645,7 +727,7 @@ async function main(): Promise<void> {
 		for (const flag of namedHolders) {
 			const roleName = ROLE_FLAGS[flag as keyof typeof ROLE_FLAGS];
 			const holder = getAddress(flags[`role-holder-${flag}`]);
-			if (await paymaster.hasRole(await paymaster[roleName](), holder))
+			if (await hasRole(await roleId(roleName), holder))
 				log(`  ✓ ${roleName}: ${holder}`);
 			else failures.push(`${roleName} is not held by ${holder}`);
 		}
@@ -655,7 +737,7 @@ async function main(): Promise<void> {
 			const roleName = ROLE_FLAGS[flag];
 			if (
 				!keeps(flag) &&
-				(await paymaster.hasRole(await paymaster[roleName](), wallet.address))
+				(await hasRole(await roleId(roleName), wallet.address))
 			)
 				failures.push(
 					`this bootstrap key still holds ${roleName}, which only its named holder should`,
@@ -684,6 +766,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-	console.error(`\n${redact((error as Error).message)}`);
+	console.error(`\n${redact(errorLine(error))}`);
 	process.exit(1);
 });

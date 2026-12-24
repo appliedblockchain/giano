@@ -1,12 +1,14 @@
 /** The production paymaster's checks: deployment completeness (R-24), the accounting invariant (R-34)
  * and the role topology (R-55). */
 import {
-	Contract,
-	formatEther,
-	getAddress,
-	type JsonRpcProvider,
-} from "ethers";
-import { createPublicClient, http } from "viem";
+	type Address,
+	BaseError,
+	ContractFunctionRevertedError,
+	ContractFunctionZeroDataError,
+	ExecutionRevertedError,
+	InternalRpcError,
+	type PublicClient,
+} from "viem";
 import { proxyImplementationWithSource } from "../../erc1967";
 import { gianoPaymasterAbi, iEntryPointAbi } from "../../generated";
 import {
@@ -14,8 +16,9 @@ import {
 	PAYMASTER_MIN_STAKE_WEI as MIN_STAKE_WEI,
 } from "../../paymaster";
 import { type TenantIdHex, toTenantId, toTenantUuid } from "../../tenant-id";
+import { errorLine, formatEther, getAddress } from "../format";
 import { hasCode, inUse, reportReleaseCode } from "./contracts";
-import { report, rpcInUse, section } from "./report";
+import { report, section } from "./report";
 import type { ResolvedDeployment } from "./resolve";
 
 /** Tenants per `getTenants` page — the roster is read in pages so a large one cannot blow the call. */
@@ -37,8 +40,45 @@ export type TenantRow = {
  * Deployments that predate the enumerable roster expose no `tenantCount`, so the flag/env list
  * remains as the fallback rather than the primary source.
  */
+/**
+ * Whether a failed view call is the contract's own answer that the function does not exist: a
+ * revert (a proxy reverts with no data on a selector its implementation lacks) or a call that
+ * returned no data. Everything else is a failed read: an unreachable RPC, a timeout, a refusal by
+ * the node, a rate limit.
+ *
+ * viem also reads a JSON-RPC internal error (-32603) as a revert, as some nodes report reverts
+ * that way. A gateway reports its own failures with the same code, so that one counts as a revert
+ * only when its text says so. The paymaster SDK applies the same rule (its tenants.ts); this
+ * package does not import from it.
+ */
+export function isMissingFunctionError(error: unknown): boolean {
+	if (!(error instanceof BaseError)) return false;
+	if (
+		error.walk(
+			(cause) =>
+				cause instanceof ContractFunctionZeroDataError ||
+				cause instanceof ExecutionRevertedError,
+		)
+	)
+		return true;
+	const reverted = error.walk(
+		(cause) => cause instanceof ContractFunctionRevertedError,
+	);
+	if (!reverted) return false;
+	const root = error.walk() as {
+		code?: unknown;
+		details?: string;
+		message?: string;
+	};
+	return (
+		root.code !== InternalRpcError.code ||
+		/revert/i.test(root.details ?? root.message ?? "")
+	);
+}
+
 export async function readTenantRoster(
-	paymaster: Contract,
+	client: PublicClient,
+	address: Address,
 	flags: Record<string, string>,
 ): Promise<{ rows: TenantRow[]; source: "chain" | "flags" | "none" }> {
 	const toRow = (
@@ -57,8 +97,12 @@ export async function readTenantRoster(
 		deficit: record.deficit,
 	});
 
+	const paymaster = { address, abi: gianoPaymasterAbi } as const;
 	try {
-		const count: bigint = await paymaster.tenantCount();
+		const count = await client.readContract({
+			...paymaster,
+			functionName: "tenantCount",
+		});
 		const rows: TenantRow[] = [];
 		for (let start = 0n; start < count; start += BigInt(TENANT_PAGE_SIZE)) {
 			const remaining = count - start;
@@ -66,9 +110,11 @@ export async function readTenantRoster(
 				remaining < BigInt(TENANT_PAGE_SIZE)
 					? remaining
 					: BigInt(TENANT_PAGE_SIZE);
-			const page = await paymaster.getTenants(start, span);
-			const ids: string[] = page.ids ?? page[0];
-			const records = page.records ?? page[1];
+			const [ids, records] = await client.readContract({
+				...paymaster,
+				functionName: "getTenants",
+				args: [start, span],
+			});
 			ids.forEach((id, i) => {
 				rows.push(toRow(id, records[i]));
 			});
@@ -77,8 +123,7 @@ export async function readTenantRoster(
 	} catch (error) {
 		// Pre-roster deployment (no tenantCount: a revert, or no return data) — fall back to the ids
 		// the caller named. Any other failure of the read, such as an unreachable RPC, is thrown.
-		const code = (error as { code?: string }).code;
-		if (code !== "CALL_EXCEPTION" && code !== "BAD_DATA") throw error;
+		if (!isMissingFunctionError(error)) throw error;
 		const ids = (flags.tenants ?? process.env.PAYMASTER_TENANT_IDS ?? "")
 			.split(",")
 			.map((t) => t.trim())
@@ -86,7 +131,17 @@ export async function readTenantRoster(
 			.map(toTenantId);
 		if (ids.length === 0) return { rows: [], source: "none" };
 		const rows: TenantRow[] = [];
-		for (const id of ids) rows.push(toRow(id, await paymaster.getTenant(id)));
+		for (const id of ids)
+			rows.push(
+				toRow(
+					id,
+					await client.readContract({
+						...paymaster,
+						functionName: "getTenant",
+						args: [id],
+					}),
+				),
+			);
 		return { rows, source: "flags" };
 	}
 }
@@ -100,10 +155,10 @@ export async function readTenantRoster(
  * the states a pre-flight gate exists to catch.
  */
 export async function checkSponsorshipPaymaster(
-	provider: JsonRpcProvider,
-	address: `0x${string}` | undefined,
+	client: PublicClient,
+	address: Address | undefined,
 	deployment: ResolvedDeployment,
-	entryPoint: string,
+	entryPoint: Address,
 	flags: Record<string, string>,
 	chainId: number,
 ): Promise<void> {
@@ -134,24 +189,27 @@ export async function checkSponsorshipPaymaster(
 		return;
 	}
 
-	const pmHasCode = await hasCode(provider, address);
+	const pmHasCode = await hasCode(client, address);
 	report(
 		pmHasCode ? "ok" : "fail",
 		"sponsorship paymaster proxy deployed",
 		address,
 	);
 	if (!pmHasCode) return;
-	inUse.paymasterProxy = getAddress(address) as `0x${string}`;
-	await reportReleaseCode(provider, address, "ERC1967Proxy", "paymaster proxy");
+	inUse.paymasterProxy = getAddress(address);
+	await reportReleaseCode(client, address, "ERC1967Proxy", "paymaster proxy");
 
-	const paymaster = new Contract(address, gianoPaymasterAbi, provider);
-	const ep = new Contract(entryPoint, iEntryPointAbi, provider);
+	const paymaster = { address, abi: gianoPaymasterAbi } as const;
+	const ep = { address: entryPoint, abi: iEntryPointAbi } as const;
 
 	// --- bound to the EntryPoint everything else was checked against -------------------------
 	// A paymaster wired to a different EntryPoint passes every address and balance check on this
 	// list while sponsoring nothing this chain's wallets can use.
 	try {
-		const bound: string = await paymaster.entryPoint();
+		const bound = await client.readContract({
+			...paymaster,
+			functionName: "entryPoint",
+		});
 		const matches = getAddress(bound) === getAddress(entryPoint);
 		report(
 			matches ? "ok" : "fail",
@@ -161,7 +219,7 @@ export async function checkSponsorshipPaymaster(
 				: `${bound} — expected ${getAddress(entryPoint)}; this paymaster cannot sponsor operations on that EntryPoint`,
 		);
 	} catch (error) {
-		report("warn", "read paymaster.entryPoint()", (error as Error).message);
+		report("warn", "read paymaster.entryPoint()", errorLine(error));
 	}
 
 	// --- implementation matches the registry -------------------------------------------------
@@ -172,11 +230,9 @@ export async function checkSponsorshipPaymaster(
 		// other storage-read error (a timeout, a rate limit) is reported as it is.
 		const fromBlock = deployment.sponsorshipPaymasterDeployBlock;
 		const { implementation: impl, source } =
-			await proxyImplementationWithSource(
-				createPublicClient({ transport: http(rpcInUse()) }),
-				getAddress(address) as `0x${string}`,
-				{ fromBlock },
-			);
+			await proxyImplementationWithSource(client, getAddress(address), {
+				fromBlock,
+			});
 		// The code the proxy delegates to can emit an Upgraded event that names another address.
 		if (source === "logs")
 			report(
@@ -196,7 +252,7 @@ export async function checkSponsorshipPaymaster(
 			report("info", "implementation", impl);
 			inUse.paymasterImplementation = impl;
 			await reportReleaseCode(
-				provider,
+				client,
 				impl,
 				"GianoPaymaster",
 				"paymaster implementation",
@@ -215,15 +271,16 @@ export async function checkSponsorshipPaymaster(
 			);
 		}
 	} catch (error) {
-		report("warn", "read paymaster implementation", (error as Error).message);
+		report("warn", "read paymaster implementation", errorLine(error));
 	}
 
 	// --- stake and deposit (R-24) --------------------------------------------------------------
 	try {
-		const info = await ep.getDepositInfo(address);
-		const stake: bigint = info.stake ?? info[1];
-		const deposit: bigint = info.deposit ?? info[0];
-		const staked: boolean = info.staked ?? info[2];
+		const { stake, deposit, staked } = await client.readContract({
+			...ep,
+			functionName: "getDepositInfo",
+			args: [address],
+		});
 
 		report(
 			staked && stake >= MIN_STAKE_WEI ? "ok" : "fail",
@@ -243,14 +300,21 @@ export async function checkSponsorshipPaymaster(
 			`${formatEther(deposit)} ETH`,
 		);
 	} catch (error) {
-		report("fail", "read stake and deposit", (error as Error).message);
+		report("fail", "read stake and deposit", errorLine(error));
 	}
 
 	// --- the tenant roster and the accounting invariant (R-34) ---------------------------------
 	try {
-		const deposit: bigint = await ep.balanceOf(address);
-		const treasury: bigint = await paymaster.treasury();
-		const { rows, source } = await readTenantRoster(paymaster, flags);
+		const deposit = await client.readContract({
+			...ep,
+			functionName: "balanceOf",
+			args: [address],
+		});
+		const treasury = await client.readContract({
+			...paymaster,
+			functionName: "treasury",
+		});
+		const { rows, source } = await readTenantRoster(client, address, flags);
 
 		if (source === "none") {
 			report(
@@ -344,18 +408,28 @@ export async function checkSponsorshipPaymaster(
 		report(
 			"fail",
 			"read the tenant roster and accounting invariant",
-			(error as Error).message,
+			errorLine(error),
 		);
 	}
 
 	// --- roles (R-55) --------------------------------------------------------------------------
 	try {
-		const roleAdminRole: string = await paymaster.ROLE_ADMIN();
-		const upgraderRole: string = await paymaster.UPGRADER_ROLE();
+		const roleAdminRole = await client.readContract({
+			...paymaster,
+			functionName: "ROLE_ADMIN",
+		});
+		const upgraderRole = await client.readContract({
+			...paymaster,
+			functionName: "UPGRADER_ROLE",
+		});
 
-		const defaultAdminCount: bigint = await paymaster.getRoleMemberCount(
-			"0x0000000000000000000000000000000000000000000000000000000000000000",
-		);
+		const defaultAdminCount = await client.readContract({
+			...paymaster,
+			functionName: "getRoleMemberCount",
+			args: [
+				"0x0000000000000000000000000000000000000000000000000000000000000000",
+			],
+		});
 		report(
 			defaultAdminCount === 0n ? "ok" : "fail",
 			"no DEFAULT_ADMIN_ROLE holder",
@@ -373,10 +447,22 @@ export async function checkSponsorshipPaymaster(
 			["ROLE_ADMIN", roleAdminRole],
 			["UPGRADER_ROLE", upgraderRole],
 		] as const) {
-			const count: bigint = await paymaster.getRoleMemberCount(role);
+			const count = await client.readContract({
+				...paymaster,
+				functionName: "getRoleMemberCount",
+				args: [role],
+			});
 			const holders: string[] = [];
 			for (let i = 0n; i < count; i++)
-				holders.push(getAddress(await paymaster.getRoleMember(role, i)));
+				holders.push(
+					getAddress(
+						await client.readContract({
+							...paymaster,
+							functionName: "getRoleMember",
+							args: [role, i],
+						}),
+					),
+				);
 
 			if (count !== 1n) {
 				report(
@@ -409,7 +495,10 @@ export async function checkSponsorshipPaymaster(
 			}
 		}
 
-		const signers: string[] = await paymaster.getSigners();
+		const signers = await client.readContract({
+			...paymaster,
+			functionName: "getSigners",
+		});
 		const expectedSigners = (
 			flags.signers ??
 			process.env.SPONSORSHIP_SIGNERS ??
@@ -442,13 +531,16 @@ export async function checkSponsorshipPaymaster(
 			);
 		}
 
-		const paused: boolean = await paymaster.paused();
+		const paused = await client.readContract({
+			...paymaster,
+			functionName: "paused",
+		});
 		report(
 			paused ? "warn" : "ok",
 			"accepting new sponsorships",
 			paused ? "PAUSED — withdrawal still works" : "not paused",
 		);
 	} catch (error) {
-		report("fail", "read the role topology", (error as Error).message);
+		report("fail", "read the role topology", errorLine(error));
 	}
 }

@@ -286,7 +286,7 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 		new RegExp(`key of ${address}, not of ROLE_ADMIN ${other}`),
 	);
 
-	// provision:paymaster (ethers) takes a key without 0x, so this check takes it too.
+	// provision:paymaster takes a key without 0x, so this check takes it too.
 	assert.deepEqual(
 		operatorInputProblems(
 			"provision",
@@ -296,7 +296,7 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 		[],
 	);
 
-	// ethers refuses a stray space, so this check refuses it here, not later.
+	// provision:paymaster refuses a stray space, so this check refuses it here, not later.
 	assert.equal(
 		operatorInputProblems(
 			"provision",

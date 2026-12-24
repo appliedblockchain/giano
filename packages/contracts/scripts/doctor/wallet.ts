@@ -1,10 +1,11 @@
 /** `doctor wallet`: one wallet, by passkey or address. */
-import { Contract, concat, formatEther, getAddress, toBeHex } from "ethers";
+import { type Address, concat, type Hex, numberToHex } from "viem";
 import {
 	gianoSmartWalletFactoryAbi,
 	iEntryPointAbi,
 	multiOwnableAbi,
 } from "../../generated";
+import { errorLine, formatEther, getAddress } from "../format";
 import { hasCode } from "./contracts";
 import { report, section } from "./report";
 import {
@@ -15,12 +16,12 @@ import {
 } from "./resolve";
 
 export async function doctorWallet(flags: Record<string, string>) {
-	const { provider, chainId } = await connect(flags, selectedProfile(flags));
+	const { client, chainId } = await connect(flags, selectedProfile(flags));
 	const deployment = resolveDeployment(chainId, flags);
 	const entryPoint = requireAddress(deployment.entryPoint, "entryPoint");
 
 	section("Wallet");
-	let walletAddress: string;
+	let walletAddress: Address;
 	if (flags.address) {
 		walletAddress = requireAddress(flags.address, "address");
 		report("info", "target (given address)", walletAddress);
@@ -31,19 +32,16 @@ export async function doctorWallet(flags: Record<string, string>) {
 			throw new Error(
 				'--pubkey must be "<x>,<y>" (each a 32-byte hex or decimal value)',
 			);
-		const x = toBeHex(BigInt(xRaw), 32);
-		const y = toBeHex(BigInt(yRaw), 32);
+		const x = numberToHex(BigInt(xRaw), { size: 32 });
+		const y = numberToHex(BigInt(yRaw), { size: 32 });
 		const ownerBytes = concat([x, y]); // 64-byte x‖y — the WebAuthn owner encoding
 		const nonce = BigInt(flags.nonce ?? "0");
-		const factory = new Contract(
-			factoryAddr,
-			gianoSmartWalletFactoryAbi,
-			provider,
-		);
-		walletAddress = await factory.getFunction("getAddress")(
-			[ownerBytes],
-			nonce,
-		);
+		walletAddress = await client.readContract({
+			address: factoryAddr,
+			abi: gianoSmartWalletFactoryAbi,
+			functionName: "getAddress",
+			args: [[ownerBytes], nonce],
+		});
 		report(
 			"info",
 			"counterfactual address (factory.getAddress)",
@@ -53,7 +51,7 @@ export async function doctorWallet(flags: Record<string, string>) {
 		throw new Error("pass --address <0x..> or --pubkey <x>,<y>");
 	}
 
-	const deployed = await hasCode(provider, walletAddress);
+	const deployed = await hasCode(client, walletAddress);
 	report(
 		deployed ? "ok" : "info",
 		deployed ? "deployed on-chain" : "not yet deployed (counterfactual)",
@@ -61,26 +59,40 @@ export async function doctorWallet(flags: Record<string, string>) {
 	report(
 		"info",
 		"native balance",
-		`${formatEther(await provider.getBalance(walletAddress))} ETH`,
+		`${formatEther(await client.getBalance({ address: walletAddress }))} ETH`,
 	);
 
 	try {
-		const ep = new Contract(entryPoint, iEntryPointAbi, provider);
-		const nonce: bigint = await ep.getNonce(walletAddress, 0n);
+		const nonce = await client.readContract({
+			address: entryPoint,
+			abi: iEntryPointAbi,
+			functionName: "getNonce",
+			args: [walletAddress, 0n],
+		});
 		report("info", "EntryPoint nonce (key 0)", nonce.toString());
 	} catch (error) {
-		report("warn", "read EntryPoint nonce", (error as Error).message);
+		report("warn", "read EntryPoint nonce", errorLine(error));
 	}
 
 	if (deployed) {
 		section("Owners");
 		try {
-			const wallet = new Contract(walletAddress, multiOwnableAbi, provider);
-			const count: bigint = await wallet.ownerCount();
-			const next: bigint = await wallet.nextOwnerIndex();
+			const wallet = { address: walletAddress, abi: multiOwnableAbi } as const;
+			const count = await client.readContract({
+				...wallet,
+				functionName: "ownerCount",
+			});
+			const next = await client.readContract({
+				...wallet,
+				functionName: "nextOwnerIndex",
+			});
 			report("ok", "owner count", count.toString());
 			for (let i = 0n; i < next; i++) {
-				const owner: string = await wallet.ownerAtIndex(i);
+				const owner: Hex = await client.readContract({
+					...wallet,
+					functionName: "ownerAtIndex",
+					args: [i],
+				});
 				const bytes = (owner.length - 2) / 2;
 				if (bytes === 0) continue; // removed slot
 				if (bytes === 32) {
@@ -100,7 +112,7 @@ export async function doctorWallet(flags: Record<string, string>) {
 				}
 			}
 		} catch (error) {
-			report("warn", "read owners", (error as Error).message);
+			report("warn", "read owners", errorLine(error));
 		}
 	}
 }

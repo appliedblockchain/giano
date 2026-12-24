@@ -55,8 +55,9 @@
  *
  * Exits non-zero if any CRITICAL check fails, so it doubles as a CI / pre-flight gate.
  *
- * Uses ethers (already a dependency of this package), no build step required; the chain prerequisites
- * come from deploy/preflight.ts, the check the deploy tooling runs before signing.
+ * Reads the chain through viem, as the deploy tooling does, with no build step; what it prints is
+ * kept as it always was (scripts/format.ts). The chain prerequisites come from deploy/preflight.ts,
+ * the check the deploy tooling runs before signing.
  */
 import { flaggedRpcUrls, redactRpcUrls } from "../deploy/config";
 import { refuseFormerKeyName } from "../deploy/keys";
@@ -64,6 +65,7 @@ import { doctorChain } from "./doctor/chain";
 import { failed, rpcInUse } from "./doctor/report";
 import { parseArgs } from "./doctor/resolve";
 import { doctorWallet } from "./doctor/wallet";
+import { errorLine } from "./format";
 
 async function main() {
 	// Strip standalone `--` separators (pnpm forwards them through the run-script passthrough).
@@ -109,7 +111,7 @@ async function main() {
 void main().catch((error) => {
 	// The last line of defence: any RPC URL this run could have used, whatever threw.
 	console.error(
-		`doctor: ${redactRpcUrls((error as Error).message, [rpcInUse(), process.env.RPC_URL, ...flaggedRpcUrls(process.argv)])}`,
+		`doctor: ${redactRpcUrls(errorLine(error), [rpcInUse(), process.env.RPC_URL, ...flaggedRpcUrls(process.argv)])}`,
 	);
 	process.exit(1);
 });

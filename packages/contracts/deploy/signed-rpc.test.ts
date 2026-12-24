@@ -220,8 +220,11 @@ function provision(url: string, flags: string[], key = ROOT_KEY) {
 test("provision:paymaster --signed-rpc signs every request after the chain id read with ROLE_ADMIN_PRIVATE_KEY", async () => {
 	await withStubRpc(async (url, received) => {
 		await provision(url, ["--signed-rpc"]);
-		// ethers may read the chain id more than once before it switches to the signed provider.
-		const signed = received.filter(({ method }) => method !== "eth_chainId");
+		// One unsigned chain id read, the value every signature covers; then every request is signed,
+		// a later chain id read included.
+		assert.equal(received[0].method, "eth_chainId");
+		assert.equal(received[0].headers["x-signature"], undefined);
+		const signed = received.slice(1);
 		assert.ok(signed.length > 0);
 		for (const request of signed) {
 			assert.match(String(request.headers["x-timestamp"]), RFC_3339);
