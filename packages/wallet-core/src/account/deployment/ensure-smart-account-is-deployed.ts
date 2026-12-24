@@ -1,6 +1,6 @@
 import type { EIP1474Methods, PublicClient } from "viem";
 import type { SmartAccount } from "viem/account-abstraction";
-import type { ProviderRequestMethod } from "../../provider";
+import type { ProviderRequestMethod } from "../../provider/types";
 import {
 	SmartAccountDeploymentError,
 	WaitForSmartAccountDeploymentError,

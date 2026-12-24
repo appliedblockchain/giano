@@ -4,7 +4,7 @@ import {
 	resolvePasskeyDevicePreference,
 	withPasskeyDevicePreference,
 } from "../../passkey-device-preference";
-import type { ChainType } from "../../provider";
+import type { ChainType } from "../../provider/chain-type";
 import type { GianoProviderInjection } from "../injection";
 import type { XYVector } from "../types";
 import {
