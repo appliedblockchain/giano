@@ -5,7 +5,7 @@
   "config": {
     "deployments": [
       {
-        "name": "dev (Base Sepolia)",
+        "name": "Base Sepolia",
         "chainId": 84532,
         "rpcUrl": "/api/v1/platform/rpc/84532",
         "sponsorshipPaymaster": "0xabababababababababababababababababababab",

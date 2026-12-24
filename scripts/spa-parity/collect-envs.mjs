@@ -32,6 +32,9 @@ const PUBLISHED = {
 // A value of the right shape for a variable a compose file requires, so the fixture renders like a
 // real deployment would rather than tripping over a non-numeric chain id.
 function placeholder(name) {
+	// the backend chain document, which the AWS reference also hands to the console
+	if (name === "GIANO_CHAINS")
+		return `[{"chainId":84532,"name":"Base Sepolia","rpcUrl":"https://rpc-url.example/key","sponsorshipPaymaster":"0x${"ab".repeat(20)}","paymasterAdmin":{"refreshSeconds":15}}]`;
 	if (/(^|_)ID$/.test(name)) return "84532";
 	if (/ADDRESS$/.test(name)) return `0x${"ab".repeat(20)}`;
 	if (/URL$/.test(name))
