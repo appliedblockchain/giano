@@ -13,10 +13,9 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { ROOT } from "./lib/repo.mjs";
 
 // ABIP-6: 3 days is the floor; 7 is its SHOULD for projects handling financial transactions,
 // which a wallet is (openspec/changes/apply-abips design D3).

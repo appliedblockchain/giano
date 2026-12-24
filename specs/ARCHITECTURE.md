@@ -130,7 +130,7 @@ and Chain Adoption costs a redeploy, but not a second deployment.
 **The bundler is ours and is not a market.** No third party ever sees these operations; the
 Relay in `wallet-api` is the only thing standing between a signed UserOperation and submission.
 Removing the bundler in favour of direct `EntryPoint` submission has been analysed
-([`BUNDLERLESS-SUBMISSION-REPORT.md`](../BUNDLERLESS-SUBMISSION-REPORT.md)) and not done.
+([`BUNDLERLESS-SUBMISSION-REPORT.md`](../docs/reports/BUNDLERLESS-SUBMISSION-REPORT.md)) and not done.
 
 ---
 

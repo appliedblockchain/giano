@@ -31,14 +31,8 @@ jobs:
           fetch-depth: 0
       # anvil for the wallet-core SignatureWrapper wire-format test, which runs the SDK against the
       # released contract. The test is skipped without anvil locally, but fails without it in CI.
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: Lint and format check (Biome)
         # Read-only: fails on any formatting difference, lint error or lint warning. `pnpm format` fixes formatting
@@ -210,7 +204,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Ledger unit tests
-        run: node --test scripts/pr-ledger.test.mjs
+        run: node --test scripts/pr-ledger.test.mjs scripts/lib/exec.test.mjs
       - name: Hook unit tests
         run: node --test .claude/hooks/pr-pipeline.test.mjs
 
@@ -223,11 +217,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-node-pnpm
       # Root devDependencies only: the check needs the yaml parser, not the workspace packages.
       - run: pnpm install --frozen-lockfile --filter @appliedblockchain/giano
       - name: Local CI unit tests
@@ -240,11 +230,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build contracts TS surface
         run: pnpm --filter @appliedblockchain/giano-contracts build:ts
@@ -265,14 +251,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # anvil for the integration suite, at the version the repo pins everywhere else.
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build contracts TS surface (the chain document schema)
         run: pnpm --filter @appliedblockchain/giano-contracts build:ts
@@ -329,18 +309,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          # Pinned to the same Foundry release the repo pins everywhere else (the anvil
-          # image, e2e/devnet/with-pinned-anvil.mjs). "stable" drifting past it once moved
-          # test_gas_validation past its gas budget. Bump deliberately, in step with the anvil
-          # pin.
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: Recompile and regenerate ABIs
         working-directory: packages/contracts
@@ -362,18 +332,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          # Pinned to the same Foundry release the repo pins everywhere else (the anvil
-          # image, e2e/devnet/with-pinned-anvil.mjs). "stable" drifting past it once moved
-          # test_gas_validation past its gas budget. Bump deliberately, in step with the anvil
-          # pin.
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: forge test
         working-directory: packages/contracts
@@ -388,15 +348,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          # Same pin as the `forge` job.
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
       - name: Coverage of src/ meets the thresholds
         working-directory: packages/contracts
@@ -415,15 +368,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          # Same pin as the `forge` job.
-          version: v1.7.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-foundry
+      - uses: ./.github/actions/setup-node-pnpm
       # The remappings resolve @openzeppelin and @account-abstraction from node_modules.
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -626,11 +572,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
+      - uses: ./.github/actions/setup-node-pnpm
       # Root devDependencies only: the check needs the yaml parser, not the workspace packages.
       - run: pnpm install --frozen-lockfile --filter @appliedblockchain/giano
       - name: CI gate check unit tests

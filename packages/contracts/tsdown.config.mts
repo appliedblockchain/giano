@@ -1,19 +1,9 @@
 import { defineConfig } from "tsdown";
+import { libraryConfig } from "../../tsdown.base.mts";
 
-export default defineConfig({
-	entry: { index: "index.ts" },
-	format: ["esm", "cjs"],
-	platform: "node",
-	target: "es2022",
-	sourcemap: true,
-	clean: true,
-	tsconfig: "./tsconfig.build.json",
-	// The file names package.json `exports` names: .mjs/.d.mts for ESM, .js/.d.ts for CJS.
-	outExtensions: ({ format }) => ({
-		js: format === "es" ? ".mjs" : ".js",
-		dts: format === "es" ? ".d.mts" : ".d.ts",
+export default defineConfig(
+	libraryConfig({
+		entry: { index: "index.ts" },
+		tsconfig: "./tsconfig.build.json",
 	}),
-	// Declarations from each source file alone (isolatedDeclarations): no TypeScript compiler involved,
-	// so the build does not depend on its API. An export without explicit types fails the build.
-	dts: { generator: "oxc" },
-});
+);

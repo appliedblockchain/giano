@@ -1,3 +1,5 @@
+> **Historical report.** A point-in-time analysis from 2026-08-25, kept for reference. It does not describe the current system (the stack has since replaced Alto with the in-house bundler); see [`specs/ARCHITECTURE.md`](../../specs/ARCHITECTURE.md) for the current architecture.
+
 # Removing the bundler: direct `EntryPoint` submission from `wallet-api`
 
 **Repository:** `appliedblockchain/giano`

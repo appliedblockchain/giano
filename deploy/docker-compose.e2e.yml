@@ -16,6 +16,11 @@
 #   docker compose -f deploy/docker-compose.e2e.yml up --build
 name: giano-e2e
 
+# The devnet: chains A (anvil), B (anvil-b) and SD (anvil-sd behind sd-gateway), shared with the
+# local infrastructure stack.
+include:
+  - docker-compose.devnet.yml
+
 # The backend chain document (packages/contracts/chains.ts), read by wallet-api and the bundler
 # alike, so the two cannot disagree about a chain's RPC or EntryPoint. Identical canonical
 # contracts on every chain — verified at boot, not assumed (MC-48). The relay policy, including
@@ -61,89 +66,8 @@ x-giano-chains: &giano-chains |
 # implementation slot. That warning is expected here, as on dev.
 
 services:
-  # Chain A. The stack runs THREE chains by default (MC-116–MC-118): same canonical contracts
-  # at the same addresses on each, from the same state generator run once per chain, so
-  # multi-chain behaviour is exercised rather than reasoned about.
-  anvil:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31337",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    volumes:
-      - ../e2e/devnet/state.json:/devnet/state.json:ro
-    ports:
-      - "8545:8545"
-
-  # Chain B: a distinct chain id that cannot be confused with A (S10), started by default —
-  # the two-chain stack is what contributors and CI run, and the single-chain suite passes
-  # against it unmodified (MC-128).
-  anvil-b:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31338",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    volumes:
-      # v0.9 caches its EIP-712 chain ID/domain in runtime code. Generate each chain
-      # separately; the generator verifies that all Giano contract addresses still agree.
-      - ../e2e/devnet/state-31338.json:/devnet/state.json:ro
-    ports:
-      - "8546:8545"
-
-  # Chain SD, 31339 "Devnet SD (Silent Data)": an anvil node behind Silent Data's gateway.
-  # Silent Data's private token needs an RPC that enforces privacy, and anvil answers every read.
-  # The gateway is the published @appliedblockchain/silentdatarollup-custom-rpc package, pinned in
-  # services/silent-data-gateway and built into a local-only image. It refuses unsigned private
-  # reads, eth_getStorageAt and every anvil_* method. Chains A and B stay plain anvil, because the
-  # tests use those methods there.
-  #
-  # Every service reaches 31339 through the gateway (sd-gateway:8545, and rpc-sd.localhost from a
-  # browser). The node publishes 8547 (rpc-sd-node.localhost) only for `cast` and the e2e check that
-  # the gateway, not the node, refuses unsigned reads. The state tools never use it: each runs on
-  # its own pinned anvil (e2e/devnet/with-pinned-anvil.mjs).
-  anvil-sd:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31339",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    volumes:
-      - ../e2e/devnet/state-31339.json:/devnet/state.json:ro
-    ports:
-      - "8547:8545"
-
-  # The gateway listens on 8545 inside the network, like every other RPC here, and publishes 8548.
-  # The image's healthcheck sends eth_chainId through it, so it passes only when the gateway and
-  # the node both answer.
-  sd-gateway:
-    build:
-      context: ..
-      dockerfile: services/silent-data-gateway/Dockerfile
-    depends_on:
-      - anvil-sd
-    environment:
-      CUSTOM_RPC_PROXY_URL: http://anvil-sd:8545
-    ports:
-      - "8548:8545"
+  # The chains (anvil, anvil-b, anvil-sd, sd-gateway) come from docker-compose.devnet.yml, included
+  # above. The stack runs THREE chains by default (MC-116–MC-118).
 
   # Lends the demo port 80, so its URLs can omit a port without anything running as root.
   #

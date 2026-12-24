@@ -1,3 +1,5 @@
+> **Historical report.** A point-in-time analysis written before multi-chain support was implemented, kept for reference. It does not describe the current system; see [`specs/MULTICHAIN_REQUIREMENTS.md`](../../specs/MULTICHAIN_REQUIREMENTS.md) for what was built.
+
 # Multi-chain support in Giano — what it would take
 
 **Scope.** Today every Giano transaction lands on one chain, fixed by deployment configuration.
