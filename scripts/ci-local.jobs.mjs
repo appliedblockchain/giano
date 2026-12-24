@@ -92,6 +92,7 @@ const ROOT_INPUTS = [
 	"pnpm-lock.yaml",
 	"pnpm-workspace.yaml",
 	"tsconfig.base.json",
+	"tsdown.base.mts",
 	".nvmrc",
 ];
 
