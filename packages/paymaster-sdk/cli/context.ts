@@ -7,16 +7,18 @@ import {
 	type WriteResult,
 } from "../src/index";
 import type { Args } from "./args";
-import { emit, ok, out } from "./output";
+import type { Flag } from "./flags";
+import { emit, isJsonMode, ok, out } from "./output";
 
 export type Context = {
 	paymaster: GianoPaymasterClient;
-	/** Set by `--timelock` / GIANO_PAYMASTER_TIMELOCK. Timelocked commands then propose, not send. */
+	/** Set by `--timelock` / PAYMASTER_TIMELOCK. Timelocked commands then propose, not send. */
 	timelock?: GianoTimelockClient;
 	/** The signer, or the zero address when no key was supplied (reads and proposals). */
 	account: Address;
 	chainId: number;
 	isLocal: boolean;
+	/** `--yes` was passed. Nothing else answers the confirmation for the operator. */
 	assumeYes: boolean;
 	args: Args;
 };
@@ -24,10 +26,14 @@ export type Context = {
 export type Command = {
 	usage: string;
 	summary: string;
+	/** The command's own flags, beside the global ones. Any other flag is refused. */
+	flags?: readonly Flag[];
+	/** Flags the command used to take, each with what replaces it. */
+	formerFlags?: Readonly<Record<string, string>>;
 	/**
 	 * True when the command sends a transaction; those require a signer and a confirmation. A
 	 * function for a command whose subcommands differ (`timelock status` reads, `timelock execute`
-	 * sends).
+	 * sends): what it does is decided by its subcommand, never by how many arguments it has.
 	 */
 	writes?: boolean | ((args: Args) => boolean);
 	/**
@@ -39,17 +45,23 @@ export type Command = {
 };
 
 /**
- * Confirms a state-changing command.
+ * Confirms a state-changing command: `--yes`, or a yes at the prompt.
  *
- * Deliberately not skippable by a flag alone on a non-local chain without the operator seeing what
- * they are about to do: the prompt prints the chain, the paymaster and the signing account, which
- * is exactly the set of things people get wrong when they have several terminals open.
+ * Nothing else confirms. `--json` is a way to print, so a script that asks for JSON and forgets
+ * `--yes` is refused rather than taken to have agreed. The prompt prints the chain, the paymaster
+ * and the signing account, which is exactly the set of things people get wrong when they have
+ * several terminals open.
  */
 export async function confirm(
 	context: Context,
 	action: string,
 ): Promise<boolean> {
 	if (context.assumeYes) return true;
+	if (isJsonMode()) {
+		throw new PaymasterSdkError(
+			`refusing to ${action} with --json and no --yes: --json does not confirm a write. Pass --yes to send it.`,
+		);
+	}
 	if (!process.stdin.isTTY) {
 		throw new PaymasterSdkError(
 			`refusing to ${action} without a terminal to confirm at. Pass --yes if this is scripted.`,
