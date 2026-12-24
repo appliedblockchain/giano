@@ -200,12 +200,15 @@ pass; only the code checks catch it: step 5 (`code-not-release` at wallet-api bo
 no release's, and step 8's `implementation.entryPoint()` check (`implementation-entrypoint-mismatch`
 at boot) when it is an older release built for EntryPoint v0.7.
 
-## The single-chain (self-hosted) profile
+## The one-chain (self-hosted) profile
 
-A Self-Hosted Deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It
-never supplies `GIANO_CHAINS`, never sees a chain picker, never supplies a `chainId` on a backend
-request, and its operator needs no knowledge of the multi-chain shape (MC-90). Single-chain is
-the degenerate case of N, not a separate build or mode (MC-86, MC-87).
+A Self-Hosted Deployment with one chain configures a `GIANO_CHAINS` list of one entry (`chainId`,
+`name`, `rpcUrl`, and `walletApi.bundlerUrl` or `BUNDLER_BASE_URL`), and the same one-entry lists
+for wallet-web (`GIANO_CHAINS`) and the console (`GIANO_DEPLOYMENTS`). The scalar shorthand
+(`CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, wallet-web's `GIANO_CHAIN_ID`, the Helm scalars) was removed
+in 10.0.0: every component refuses to start while one of those variables is set, naming the field
+that replaces it. It never sees a chain picker. One chain is the degenerate case of N, not a
+separate build or mode (MC-86, MC-87).
 
 The things it **does** need, and which are easy to miss: **EntryPoint v0.9 and CreateX at their
 canonical addresses** (steps 1 and 2). A private chain will have neither; without EntryPoint the

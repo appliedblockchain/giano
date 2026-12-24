@@ -3009,10 +3009,11 @@ The table of seven services, their images and sizes is [§9.2](#92-the-services)
 
 ### 14.2 `wallet-api`
 
-`GIANO_CHAINS`, not single-chain shorthand — two chains are served, and the two shapes are mutually
-exclusive by design (`services/wallet-api/src/config.ts` `superRefine`). Supplying `GIANO_CHAINS`
-additionally rejects `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`
-and `SPONSORSHIP_PAYMASTER_ADDRESS` as shorthand-only.
+`GIANO_CHAINS` is the only chain configuration: one entry per chain served, two here. The
+single-chain shorthand was removed in 10.0.0, and wallet-api refuses to start while one of its
+variables is set (`CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`,
+`IMPLEMENTATION_ADDRESS`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS`), naming the
+`GIANO_CHAINS` field that replaces it.
 
 | Variable | Value | Source |
 |---|---|---|
@@ -3092,8 +3093,8 @@ paymaster on that chain reach its bundler path, and platform admins edit it in t
 policy tab. A `walletApi.policy` value here overrides the stored one field by field. Because the whole array — including the two embedded
 `rpcUrl`s — is one hand-authored secret rather than something Terraform composes from literals plus
 references, `entryPoint`/`factory`/`sponsorshipPaymaster` are typed here directly rather than left to
-default from the contracts registry the way a single-chain shorthand deployment would; getting one
-wrong here is a drift risk the shorthand shape does not have, and worth double-checking against
+default from the contracts registry; getting one
+wrong here is a drift risk, and worth double-checking against
 each chain's entry in the contracts registry (`getGianoDeployment(chainId)`, `addresses.ts`) when
 this secret is authored or updated.
 
@@ -3156,11 +3157,12 @@ leaks beyond the team.
 
 ### 14.3 `wallet-web`
 
-`GIANO_CHAINS` again, not single-chain shorthand — same two chains as `wallet-api`
+`GIANO_CHAINS` again — the same two chains as `wallet-api`
 ([§14.2](#142-wallet-api)), but a **different schema**: wallet-kit's `WalletChainConfig` has
 `factoryAddress`/`sponsorship` where `wallet-api` has `factory`/`sponsorshipPaymaster`/`policy`. Same
-env var name, incompatible shape, enforced twice (the entrypoint exits 1 if both shapes are given,
-and the SPA refuses to load). The browser talks to neither node nor bundler for either chain: chain
+env var name, incompatible shape. It is the only chain configuration: the entrypoint exits 1 while a
+removed single-chain variable (`GIANO_CHAIN_ID`, `GIANO_SPONSORSHIP_MODE`, …) is set, naming the
+field that replaces it. The browser talks to neither node nor bundler for either chain: chain
 reads go through `wallet-api`'s `/api/v1/rpc/:chainId` relay (tenant-bound, read-only allowlist) and
 bundler calls through `/api/v1/bundler/:chainId` (session-bound, submissions through the same policy
 pipeline as `POST /v1/userops`). Both keyed RPC URLs and the bundler stay private to `wallet-api`,
@@ -3170,7 +3172,7 @@ and this task proxies nothing but `/api` and `/.well-known/webauthn`.
 |---|---|
 | `GIANO_CHAINS` | both chain descriptors, below — a **literal**, not a secret: neither entry carries a key |
 | `GIANO_WALLET_API_UPSTREAM` | `http://wallet-api.giano-dev.local:8080` |
-| `GIANO_SPONSORSHIP_MODE` | `service` (the default when no `GIANO_PAYMASTER_ADDRESS` is set) |
+| `GIANO_SPONSORSHIP_MODE` | **must stay unset** — removed in 10.0.0; the mode is each entry's `sponsorship` |
 | `GIANO_CSP_CONNECT_SRC` | **unset** — everything the SPA dials is same-origin |
 
 The `GIANO_CHAINS` array:
@@ -3253,7 +3255,7 @@ Blocked on [§16.5](#165-a-deployable-byo-wallet-reference).
 | `RPC_UPSTREAM` | **does not exist** — chain reads for both chains go through wallet-api's `/api/v1/rpc/<chainId>` relay over the `/api` proxy |
 | `BUNDLER_UPSTREAM` | **does not exist** — there is no bundler proxy for either chain; the SPA uses `/api/v1/bundler/<chainId>` ([R11](#19-risks-and-open-items), closed) |
 | `CHAINS` | a JSON array of `{ chainId, name }`, the chains wallet-web serves: `84532` `Base Sepolia` (`var.chain_name`), `11155111` `Ethereum Sepolia` (`var.chain_b_name`), and on `dev` each Silent Data chain from `var.silent_data_chains` (iron-kestrel, `19874`) |
-| `CHAIN_ID`, `CHAIN_NAME`, `CHAIN_B_ID`, `CHAIN_B_NAME` | unset — the older two-chain form; the fixture refuses it set together with `CHAINS` (`services/wallet-byo/chains.mjs`) |
+| `CHAIN_ID`, `CHAIN_NAME`, `CHAIN_B_ID`, `CHAIN_B_NAME` | **must stay unset** — the removed two-chain form; the fixture refuses to start while one is set (`services/wallet-byo/chains.mjs`) |
 | `FACTORY_ADDRESS` | the factory from the contracts registry, `getGianoDeployment(chainId).factory` ([§13](#13-chain-prerequisites), the same testnet address on both chains), **required** — unlike `wallet-api`/`wallet-web`, this SPA has no contracts-registry dependency and passes the value straight to `createGianoProvider`; `serve.mjs` refuses to start without it |
 | `SPONSORSHIP_MODE` | `service` — the real sponsorship path, through `/api/v1/paymaster` |
 | `PAYMASTER_ADDRESS` | unset; `service` mode does not use the permissive fixture |
@@ -3283,10 +3285,10 @@ remembered against chain id plus paymaster address rather than against the label
 whole of what the console can reach — an operator switches between environments someone
 deliberately configured and cannot point it at an arbitrary chain by typing into it.
 
-The container takes the list two ways (`docker/entrypoint.sh`): `GIANO_DEPLOYMENTS`, a JSON array,
-or the `GIANO_CHAIN_ID` / `GIANO_RPC_URL` / … shorthand it wraps into a one-element array. This
-deployment uses the array, so **the shorthand variables are not set and would be ignored if they
-were** — per-chain values live in the descriptors instead.
+The container takes the list one way (`docker/entrypoint.sh`): `GIANO_DEPLOYMENTS`, a JSON array.
+The `GIANO_CHAIN_ID` / `GIANO_RPC_URL` / … shorthand was removed in 10.0.0, so **those variables
+must stay unset: the container refuses to start while one is set** — per-chain values live in the
+descriptors instead.
 
 **The array is `chains`** — the very secret `wallet-api` and the bundler read as `GIANO_CHAINS`
 ([§14.2](#142-wallet-api)), handed over unchanged. A chain list authored twice is a chain list that

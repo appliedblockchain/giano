@@ -549,11 +549,10 @@ Full schema in `services/wallet-api/src/config.ts`. Required and notable vars:
 | Var | Required | Notes |
 | --- | --- | --- |
 | `DATABASE_URL` | ✓ | Postgres DSN (secret) |
-| `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` | ✓ | chain wiring (one chain for all tenants) |
-| `GIANO_CHAINS`, `BUNDLER_BASE_URL` | instead of the three above | several chains: the backend chain document the bundler reads too (shared fields, then a `walletApi` section with `factory`, `policy`, `bundlerUrl`); each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set. Mutually exclusive with the shorthand |
-| `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS` | conditional | default from the registry; **required when `CHAIN_ID` is not in the registry** |
-| `IMPLEMENTATION_ADDRESS` | optional | the wallet implementation the factory must clone; default from the registry. Unset outside the registry: the comparison is skipped with a warning |
-| `USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | — | relay policy **overrides**: each chain's policy lives in the database and is edited in the console (*Relay policy*); a variable set here overrides that field (gas as integers, fees in wei). Each tenant's `policy` jsonb applies on top |
+| `GIANO_CHAINS` | ✓ | the chains served: the backend chain document the bundler reads too (`packages/contracts/chains.ts`), a JSON array with one entry per chain. Shared fields (`chainId`, `name`, `rpcUrl`, optional `entryPoint`, `sponsorshipPaymaster`), then a `walletApi` section with `factory`, `implementation`, `policy`, `bundlerUrl`. A deployment with one chain lists one entry. `entryPoint`, `walletApi.factory` and `walletApi.implementation` default from the registry; **`entryPoint` and `walletApi.factory` are required when the chain is not in the registry** |
+| `BUNDLER_BASE_URL` | conditional | each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` is set |
+| `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`, `IMPLEMENTATION_ADDRESS`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | removed | the single-chain shorthand, removed in 10.0.0. wallet-api refuses to start while one is set, naming the `GIANO_CHAINS` field that replaces it (`chainId`, `rpcUrl`, `walletApi.bundlerUrl`, `entryPoint`, `walletApi.factory`, `walletApi.implementation`, `walletApi.policy.allowedTargets`, `walletApi.policy.allowedPaymasters`) |
+| `USEROP_MAX_*` | — | relay policy **overrides**, for every chain: each chain's policy lives in the database and is edited in the console (*Relay policy*); a variable set here overrides that field (gas as integers, fees in wei). Each tenant's `policy` jsonb applies on top |
 | `USEROP_RATE_LIMIT_PER_MINUTE` | — | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS`, `SESSION_TTL_SECONDS`, `CEREMONY_RATE_LIMIT_PER_MINUTE` | — | TTLs / rate limit |
 | `METRICS_BEARER_TOKEN` | conditional | bearer token for `GET /metrics`, at least 16 characters; **required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production`** |
@@ -587,12 +586,20 @@ one set per tenant, because the wallet host is that tenant's RP ID).
 wallet-web's nginx serves the SPA + `GET /config.json` and same-origin-proxies `/api` and
 `/.well-known/webauthn` → wallet-api — and nothing else. Chain reads go through wallet-api's
 `/api/v1/rpc/<chainId>` relay and bundler calls through `/api/v1/bundler/<chainId>`, so the wallet
-origin holds no node or bundler URL. Env: `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`,
-`GIANO_FACTORY_ADDRESS` / `GIANO_PAYMASTER_ADDRESS` (default from the registry),
-`GIANO_NATIVE_CURRENCY_SYMBOL` / `GIANO_NATIVE_CURRENCY_DECIMALS` (what `value` is denominated in on
-this chain, named on the review screen; default `ETH` / `18` — in the `GIANO_CHAINS` shape set
-`nativeCurrency: { symbol, decimals }` on the descriptor instead). `GIANO_RPC_URL` /
-`GIANO_BUNDLER_URL` exist only to dial a node or bundler directly in development.
+origin holds no node or bundler URL. Env: `GIANO_WALLET_API_UPSTREAM` and `GIANO_CHAINS`, a JSON
+array of wallet chain descriptors, one entry per chain: `chainId`, and optionally `name`,
+`factoryAddress` and `testPaymasterAddress` (default from the registry), `sponsorship`
+(`service` | `test-paymaster` | `off`), `paymasterServiceUrl`, and `nativeCurrency: { symbol,
+decimals }` (what `value` is denominated in on this chain, named on the review screen; default
+`ETH` / `18`). An entry's `rpcUrl` / `bundlerUrl` exist only to dial a node or bundler directly in
+development; their origins then go in `GIANO_CSP_CONNECT_SRC`. A deployment with one chain lists one
+entry.
+
+The single-chain variables (`GIANO_CHAIN_ID`, `GIANO_RPC_URL`, `GIANO_BUNDLER_URL`,
+`GIANO_FACTORY_ADDRESS`, `GIANO_PAYMASTER_ADDRESS`, `GIANO_SPONSORSHIP_MODE`,
+`GIANO_PAYMASTER_SERVICE_URL`, `GIANO_NATIVE_CURRENCY_SYMBOL` / `_DECIMALS`) were removed in 10.0.0.
+The container refuses to start while one is set, naming the field of a `GIANO_CHAINS` entry that
+replaces it.
 
 No variable sets the dApp allowlist, the RP ID or the brand name. The wallet reads them from
 wallet-api's `GET /v1/tenant-config` (as `/api/v1/tenant-config`), for the tenant that owns the
@@ -766,8 +773,8 @@ registration are deliberately **not** here. They are on-chain state, changed thr
 roles — which is what makes them auditable by a tenant rather than something they have to take
 Giano's word for.
 
-`wallet-web` takes `GIANO_SPONSORSHIP_MODE` (`service` | `test-paymaster` | `off`) and
-`GIANO_PAYMASTER_SERVICE_URL`. `GIANO_PAYMASTER_ADDRESS` keeps its old meaning: the permissive
+`wallet-web` takes the mode per chain, in its `GIANO_CHAINS` entry: `sponsorship` (`service` |
+`test-paymaster` | `off`) and `paymasterServiceUrl`. `testPaymasterAddress` names the permissive
 paymaster, dev path only.
 
 #### Who holds what (and why it is split)
@@ -927,7 +934,11 @@ the upgrade controls. Anything stronger would be a claim the architecture does n
   optional secrets (the migrations Job reads only its `DATABASE_URL`); `bundler.existingSecret`, a separate Secret, holds
   `BUNDLER_EXECUTOR_PRIVATE_KEYS` if the bundler is enabled (`ALTO_EXECUTOR_PRIVATE_KEYS` is refused
   at boot). The deployer Job gets no Secret. The in-chart bundler reads the same chain list as
-  wallet-api (`config.chains`, or the single-chain scalars as a one-entry document). `serviceMonitor.enabled=true` for Prometheus scraping.
+  wallet-api: `config.chains`, which is required, with one entry per chain. The scalar values
+  (`config.chainId`, `rpcUrl`, `bundlerUrl`, `entryPointAddress`, `factoryAddress`,
+  `paymasterAddress`) were removed in 10.0.0, and the chart fails to render while one is set, naming
+  its replacement. wallet-web's list is `walletWeb.chains`, or derived from `config.chains`; the
+  deployer Job verifies the entry named by `deployer.chainId`, or the first. `serviceMonitor.enabled=true` for Prometheus scraping.
 
 ### 5.8 Transaction display mappings (what users read before they sign)
 
