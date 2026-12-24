@@ -2,7 +2,9 @@ import { bytesToHex, type Hex, hexToBytes, isHex } from "viem";
 import { GianoError } from "../giano-error";
 
 /** Thrown when a key is not an uncompressed P-256 public key in a shape `parseP256PublicKey` accepts. */
-export class InvalidP256PublicKeyError extends GianoError {}
+export class InvalidP256PublicKeyError extends GianoError {
+	override readonly name: string = "InvalidP256PublicKeyError";
+}
 
 /** The affine coordinates of a P-256 public key, as the account contract stores them. */
 export type P256Coordinates = { x: Hex; y: Hex };

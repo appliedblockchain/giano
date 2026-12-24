@@ -78,6 +78,7 @@ export type SponsorshipRuleResult = {
 };
 
 export class SponsorshipRefusedError extends GianoError {
+	override readonly name: string = "SponsorshipRefusedError";
 	readonly reason: SponsorshipRefusalReason;
 	readonly code: number;
 	readonly retryable: boolean;

@@ -4,7 +4,8 @@ import {
 	resolvePasskeyDevicePreference,
 	withPasskeyDevicePreference,
 } from "../../passkey-device-preference";
-import type { ChainType } from "../../provider";
+import type { ChainType } from "../../provider/chain-type";
+import { createWalletApiHttp } from "../../wallet-api/http";
 import type { GianoProviderInjection } from "../injection";
 import type { XYVector } from "../types";
 import {
@@ -14,10 +15,7 @@ import {
 	serializeUserOperation,
 	toBase64Url,
 } from "./serialization";
-import {
-	SessionEndedError,
-	type SessionEndReason,
-} from "./session-ended-error";
+import type { SessionEndReason } from "./session-ended-error";
 
 export type CreateWalletApiInjectionOptions = {
 	passkeyDevicePreference?: PasskeyDevicePreference;
@@ -238,61 +236,37 @@ export function createWalletApiInjection(
 		}
 	};
 
-	async function api<T>(
-		path: string,
-		init: RequestInit & { auth?: boolean } = {},
-	): Promise<T> {
-		// Only declare JSON when there IS a body: Fastify refuses an empty body that claims to be
-		// JSON (400), which is how the bodyless logout calls used to fail without anyone noticing.
-		const headers: Record<string, string> = {
-			...(init.body !== undefined
-				? { "content-type": "application/json" }
-				: {}),
-			...(init.headers as Record<string, string> | undefined),
-		};
-		const sent = sessionToken;
-		if (init.auth) {
-			if (!sent)
-				throw new Error(
+	const http = createWalletApiHttp({
+		baseUrl: apiUrl,
+		fetch: fetchImpl,
+		// The session ends through `unauthorized`: given the refused token, it ends the session only
+		// if that token is still the one in use, then tells the listeners why (G5).
+		session: {
+			getSessionToken: () => sessionToken,
+			onUnauthorized: unauthorized,
+		},
+		toError: (failure) => {
+			const { path } = failure;
+			if (failure.kind === "no-session")
+				return new Error(
 					`wallet-api: ${path} requires a session — sign in first`,
 				);
-			headers.authorization = `Bearer ${sent}`;
-		}
-		const response = await fetchImpl(`${base}${path}`, { ...init, headers });
-		if (response.status === 401 && init.auth) {
 			// A sign-in replaced the session while this was in flight: the old token's refusal says
 			// nothing about the new one, which carries on.
-			if (sent !== sessionToken)
-				throw new Error(
+			if (failure.kind === "session-replaced")
+				return new Error(
 					`wallet-api: ${path} was sent with a session that has since been replaced; try again`,
 				);
-			// wallet-api refused the session: it is idle, expired, capped out or revoked, and no
-			// retry brings it back. Drop it so the next request asks for a sign-in (G5).
-			endSession("unauthorized");
-			throw new SessionEndedError();
-		}
-		if (!response.ok) {
-			let message = `${response.status}`;
-			let code: string | undefined;
-			try {
-				const body = (await response.json()) as {
-					message?: string;
-					error?: string;
-				};
-				message = body.message ?? body.error ?? message;
-				code = body.error;
-			} catch {
-				// non-JSON error body
-			}
+			const message = failure.message ?? failure.error ?? `${failure.status}`;
 			// The machine-readable code rides on the error, for callers that act on one reason, and the
 			// HTTP status, for those that tell an outage or a rate limit from a refusal.
-			throw Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
-				code,
-				status: response.status,
+			return Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
+				code: failure.error,
+				status: failure.status,
 			});
-		}
-		return (await response.json()) as T;
-	}
+		},
+	});
+	const api = http.request;
 
 	/**
 	 * wallet-api's sign-in check. A passkey it does not know is reported to `onUnknownCredential`
@@ -331,9 +305,7 @@ export function createWalletApiInjection(
 		const token = sessionToken;
 		if (!token) return null;
 		try {
-			const response = await fetchImpl(`${base}/v1/me`, {
-				headers: { authorization: `Bearer ${token}` },
-			});
+			const response = await http.sendWithToken("/v1/me", token);
 			if (response.status === 401) return null;
 			if (!response.ok) return "unknown";
 			const me = (await response.json()) as {
@@ -440,11 +412,12 @@ export function createWalletApiInjection(
 			// Its answer is ignored: a 401 means the session had already ended there (removing the
 			// passkey in use revokes it, WM-30), which is no reason to report the logout as a session
 			// wallet-api refused.
-			const revoked = fetchImpl(`${base}/v1/sessions/logout`, {
-				method: "POST",
-				headers: { authorization: `Bearer ${token}` },
-				keepalive: true,
-			}).catch(() => undefined);
+			const revoked = http
+				.sendWithToken("/v1/sessions/logout", token, {
+					method: "POST",
+					keepalive: true,
+				})
+				.catch(() => undefined);
 			endSession("logout");
 			await revoked;
 		},
@@ -619,11 +592,12 @@ export function createWalletApiInjection(
 				// The sign-in's own session names a wallet the provider never connected: revoke it
 				// on the server too, so the token can't be reused, and put the previous one back.
 				if (replacement !== null && replacement !== token) {
-					void fetchImpl(`${base}/v1/sessions/logout`, {
-						method: "POST",
-						headers: { authorization: `Bearer ${replacement}` },
-						keepalive: true,
-					}).catch(() => undefined);
+					void http
+						.sendWithToken("/v1/sessions/logout", replacement, {
+							method: "POST",
+							keepalive: true,
+						})
+						.catch(() => undefined);
 				}
 				setSession(token);
 				if (externalUserId !== userId) {

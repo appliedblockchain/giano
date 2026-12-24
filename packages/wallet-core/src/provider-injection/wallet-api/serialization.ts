@@ -1,4 +1,8 @@
 import type { Hex } from "viem";
+import {
+	serializeUserOperationFields,
+	type UserOperationFields,
+} from "../../encoding";
 
 // The Buffer fallbacks below only run where btoa/atob are missing (Node before 16). This package
 // targets the browser and does not pull in @types/node, so declare just the shape used here.
@@ -135,11 +139,6 @@ export function serializeAuthenticationCredential(
 	};
 }
 
-const toHexQuantity = (
-	value: bigint | number | string | undefined,
-): Hex | undefined =>
-	value === undefined ? undefined : (`0x${BigInt(value).toString(16)}` as Hex);
-
 /**
  * Converts a signed viem user operation (bigint fields) into the JSON-RPC hex encoding
  * the wallet-api accepts. Non-userop fields (like the legacy `account` envelope the
@@ -148,43 +147,7 @@ const toHexQuantity = (
 export function serializeUserOperation(
 	signedUserOp: Record<string, unknown>,
 ): SerializedUserOperation {
-	const op = signedUserOp as {
-		sender: string;
-		nonce: bigint | string;
-		callData: Hex;
-		callGasLimit: bigint | string;
-		verificationGasLimit: bigint | string;
-		preVerificationGas: bigint | string;
-		maxFeePerGas: bigint | string;
-		maxPriorityFeePerGas: bigint | string;
-		signature: Hex;
-		factory?: string;
-		factoryData?: Hex;
-		paymaster?: string;
-		paymasterVerificationGasLimit?: bigint | string;
-		paymasterPostOpGasLimit?: bigint | string;
-		paymasterData?: Hex;
-	};
-	return {
-		sender: op.sender,
-		nonce: toHexQuantity(op.nonce as bigint),
-		callData: op.callData,
-		callGasLimit: toHexQuantity(op.callGasLimit as bigint),
-		verificationGasLimit: toHexQuantity(op.verificationGasLimit as bigint),
-		preVerificationGas: toHexQuantity(op.preVerificationGas as bigint),
-		maxFeePerGas: toHexQuantity(op.maxFeePerGas as bigint),
-		maxPriorityFeePerGas: toHexQuantity(op.maxPriorityFeePerGas as bigint),
-		signature: op.signature,
-		...(op.factory ? { factory: op.factory, factoryData: op.factoryData } : {}),
-		...(op.paymaster
-			? {
-					paymaster: op.paymaster,
-					paymasterData: op.paymasterData,
-					paymasterVerificationGasLimit: toHexQuantity(
-						op.paymasterVerificationGasLimit,
-					),
-					paymasterPostOpGasLimit: toHexQuantity(op.paymasterPostOpGasLimit),
-				}
-			: {}),
-	};
+	return serializeUserOperationFields(signedUserOp as UserOperationFields, {
+		signed: true,
+	}) as SerializedUserOperation;
 }
