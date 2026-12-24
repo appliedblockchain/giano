@@ -17,6 +17,8 @@ import { ensureAccount } from "../src/management/apply-owner-change";
 import {
 	CLAIM_EXPIRED_GRACE_MS,
 	createManagementController,
+	INVITE_APPROVAL_WARNING,
+	INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
 	type ManagementFlow,
 	type OwnerRow,
 } from "../src/management/controller";
@@ -78,6 +80,11 @@ function harness({
 	invites = [] as MemberInvite[],
 	walletOrigin = "https://wallet.example",
 	inviteStates = ["open"] as MemberInviteState[],
+	/** What /v1/me says of the fingerprint check, and what the invite's status tells the member. */
+	fingerprintCheck = { tenant: {}, member: true } as {
+		tenant: { fingerprintCheck?: boolean };
+		member: boolean;
+	},
 	/** Runs wallet-core's real deposit, so its passkey ceremony reaches navigator.credentials. */
 	realDeposit = false,
 } = {}) {
@@ -204,13 +211,20 @@ function harness({
 			({ chainId, name: `Chain ${chainId}` }) as never,
 	};
 
+	const inviteStatus = vi.fn(async () =>
+		inviteStates.length > 1 ? inviteStates.shift() : inviteStates[0],
+	);
 	const api = {
 		me: vi.fn(async () => ({
 			externalUserId: "user",
 			walletAddress: WALLET,
 			credentialId: "cred-a",
 			tenant: {
-				memberInvites: { enabled: invitesEnabled, ttlSeconds: 604800 },
+				memberInvites: {
+					enabled: invitesEnabled,
+					ttlSeconds: 604800,
+					...fingerprintCheck.tenant,
+				},
 			},
 		})),
 		listInvites: vi.fn(async () => invites),
@@ -222,9 +236,12 @@ function harness({
 				expiresAt: "2026-01-08T00:00:00Z",
 			};
 		}),
-		inviteStatus: vi.fn(async () =>
-			inviteStates.length > 1 ? inviteStates.shift() : inviteStates[0],
-		),
+		inviteStatus,
+		readInvite: vi.fn(async (..._token: unknown[]) => ({
+			state: await inviteStatus(),
+			// Read at each call, so a test can change it while the member waits.
+			fingerprintCheck: fingerprintCheck.member,
+		})),
 		listCredentials: vi.fn(async () => credentials),
 		renameCredential: vi.fn(async () => ({ ok: true, name: "renamed" })),
 		markCredentialRemoved: vi.fn(async () => {
@@ -2421,6 +2438,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		const confirm = h.controller.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
@@ -2438,6 +2456,237 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 		expect((h.controller.flow as { ok: boolean }).ok).toBe(true);
+	});
+
+	it.each([
+		[{}, true], // a wallet-api from before the option
+		[{ fingerprintCheck: true }, true],
+		[{ fingerprintCheck: false }, false],
+	])(
+		"asks the admin to compare the fingerprint unless the tenant skips it: %j",
+		async (tenant, checked) => {
+			const h = harness({
+				invitesEnabled: true,
+				invites: [filledInvite],
+				fingerprintCheck: { tenant, member: true },
+			});
+			await h.controller.load();
+			h.controller.startApproveInvite("invite-1");
+			await settle(flowIs(h, "invite", "confirm"));
+			const confirm = h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>;
+			expect(confirm.fingerprintCheck).toBe(checked);
+			// Full control is said either way; the fingerprint only when it is shown.
+			expect(confirm.warning).toMatch(/full control/);
+			expect(/fingerprint/.test(confirm.warning)).toBe(checked);
+		},
+	);
+
+	it("still needs the admin's passkey on-chain when the tenant skips the fingerprint check", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+			fingerprintCheck: { tenant: { fingerprintCheck: false }, member: false },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.events.indexOf("receipt:31337")).toBeGreaterThan(-1);
+		expect(h.events.indexOf("registry:bind")).toBeGreaterThan(
+			h.events.indexOf("receipt:31337"),
+		);
+	});
+
+	it.each([
+		[true, false],
+		[false, true],
+	])(
+		"opens the review with the setting of now, as the member's screen has it: %s at load, then %s",
+		async (atLoad, now) => {
+			const fingerprintCheck = {
+				tenant: { fingerprintCheck: atLoad },
+				member: atLoad,
+			};
+			const h = harness({
+				invitesEnabled: true,
+				invites: [filledInvite],
+				fingerprintCheck,
+			});
+			await h.controller.load();
+			fingerprintCheck.tenant.fingerprintCheck = now;
+			h.controller.startApproveInvite("invite-1");
+			// Nothing to compare, or to approve, until the setting is known.
+			expect(h.controller.flow).toEqual({ type: "invite", step: "preparing" });
+			await settle(flowIs(h, "invite", "confirm"));
+			expect(h.controller.flow).toMatchObject({
+				fingerprintCheck: now,
+				warning: now
+					? INVITE_APPROVAL_WARNING
+					: INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
+			});
+		},
+	);
+
+	it("asks for the comparison when the setting cannot be read as the review opens", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			fingerprintCheck: { tenant: { fingerprintCheck: false }, member: false },
+		});
+		await h.controller.load();
+		(h.api.me as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("offline"),
+		);
+		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
+		expect(h.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+			fingerprintCheck: true,
+			warning: INVITE_APPROVAL_WARNING,
+		});
+	});
+
+	it("does not open the review after the admin left while the setting was read", async () => {
+		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		h.controller.dismissFlow();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(h.controller.flow).toBeNull();
+	});
+
+	it("asks for the comparison before signing when the check was turned on after the review opened", async () => {
+		const fingerprintCheck = {
+			tenant: { fingerprintCheck: false },
+			member: false,
+		};
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+			fingerprintCheck,
+		});
+		type Confirm = Extract<ManagementFlow, { type: "invite"; step: "confirm" }>;
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
+		const stale = h.controller.flow as Confirm;
+		expect(stale.fingerprintCheck).toBe(false);
+		// The review stays open while a platform admin turns the check on.
+		fingerprintCheck.tenant.fingerprintCheck = true;
+		stale.approve();
+		await settle(flowIs(h, "invite", "confirm"));
+		const review = h.controller.flow as Confirm;
+		expect(review).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+			fingerprintCheck: true,
+			warning: INVITE_APPROVAL_WARNING,
+		});
+		// A late press on the first review does not approve the second.
+		stale.approve();
+		expect(h.controller.flow).toBe(review);
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+
+		review.approve();
+		await settle(flowIs(h, "invite", "done"));
+		expect(h.api.completePendingAddition).toHaveBeenCalledTimes(1);
+	});
+
+	it("adds nothing when the check was skipped and the setting cannot be read again", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			invites: [filledInvite],
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+			fingerprintCheck: { tenant: { fingerprintCheck: false }, member: false },
+		});
+		await h.controller.load();
+		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
+		(h.api.me as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error("offline"),
+		);
+		(
+			h.controller.flow as Extract<
+				ManagementFlow,
+				{ type: "invite"; step: "confirm" }
+			>
+		).approve();
+		await settle(flowIs(h, "invite", "error"));
+		expect(h.controller.flow).toMatchObject({
+			message: expect.stringMatching(/nothing was added/),
+		});
+		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
+		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
+	});
+
+	it("tells the member's screen whether to show the fingerprint, and follows a change while they wait", async () => {
+		clearDevice();
+		const fingerprintCheck = { tenant: {}, member: false };
+		const h = harness({
+			session: null,
+			inviteStates: ["open", "waiting"],
+			fingerprintCheck,
+		});
+		h.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(h, "join", "ready"));
+		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		await settle(flowIs(h, "join", "waiting"));
+		expect(h.controller.flow).toMatchObject({ fingerprintCheck: false });
+
+		// A platform admin turns the check on: the admin is now asked to compare, so the member needs it.
+		fingerprintCheck.member = true;
+		await settle(
+			() =>
+				(h.controller.flow as { fingerprintCheck?: boolean })
+					.fingerprintCheck === true,
+		);
+		expect(h.controller.flow).toMatchObject({
+			step: "waiting",
+			fingerprint: ownerFingerprint(bytesB),
+		});
+		h.controller.dismissFlow();
+
+		// Opened again on this device, the link says the same.
+		fingerprintCheck.member = false;
+		const back = harness({
+			session: null,
+			inviteStates: ["waiting"],
+			fingerprintCheck,
+		});
+		back.controller.joinFromInvite(TOKEN);
+		await settle(flowIs(back, "join", "waiting"));
+		expect(back.controller.flow).toMatchObject({ fingerprintCheck: false });
+		back.controller.dismissFlow();
+	});
+
+	it("keeps the fingerprint comparison when adding a device, whatever the invites skip", async () => {
+		const h = harness({
+			invitesEnabled: true,
+			chains: { 31337: { deployed: true, owners: [bytesA] } },
+			fingerprintCheck: { tenant: { fingerprintCheck: false }, member: false },
+		});
+		(h.api.getPendingAddition as ReturnType<typeof vi.fn>).mockResolvedValue({
+			id: "slot-1",
+			status: "filled",
+			expiresAt: "2026-01-01T00:05:00Z",
+			publicKey: keyB,
+		});
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "confirm-fingerprint"));
+		expect(h.controller.flow).toMatchObject({
+			fingerprint: ownerFingerprint(bytesB),
+		});
 	});
 
 	it("approves when the first chain refuses but another sponsors, as the add flows do", async () => {
@@ -2459,6 +2708,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		(
 			h.controller.flow as Extract<
 				ManagementFlow,
@@ -2477,6 +2727,7 @@ describe("member invites (openspec member-invites)", () => {
 		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		(
 			h.controller.flow as Extract<
 				ManagementFlow,
@@ -2622,6 +2873,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		const confirm = h.controller.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
@@ -2644,6 +2896,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		const confirm = h.controller.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
@@ -2663,6 +2916,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		const confirm = h.controller.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
@@ -2770,6 +3024,7 @@ describe("member invites (openspec member-invites)", () => {
 			publicKey: keyB,
 		});
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		(
 			h.controller.flow as Extract<
 				ManagementFlow,
@@ -2790,6 +3045,7 @@ describe("member invites (openspec member-invites)", () => {
 			h.api.declinePendingAddition as ReturnType<typeof vi.fn>
 		).mockRejectedValueOnce(new Error("network"));
 		h.controller.startApproveInvite("invite-1");
+		await settle(flowIs(h, "invite", "confirm"));
 		(
 			h.controller.flow as Extract<
 				ManagementFlow,

@@ -435,7 +435,9 @@ interface ManagementController {
 
   // ── member invites (openspec member-invites; refused unless the tenant turned them on) ──
   createInvite(label: string): Promise<{ inviteUrl: string; expiresAt: string }>
-  startApproveInvite(id: string): void          // a waiting invite, with its fingerprint and the warning
+  startApproveInvite(id: string): void          // a waiting invite, with the warning and, when the flow's
+                                                // fingerprintCheck is true, its fingerprint; `preparing`
+                                                // until the tenant's setting is read
   cancelInvite(id: string): Promise<boolean>    // an unused invite, or refuse one waiting
   joinFromInvite(inviteToken: string): void     // the member's side, from the link's token
 
@@ -463,7 +465,7 @@ interface ManagementState {
   busy: boolean
   error: string | null
   /** What the session's tenant allows; null before load or from an older wallet-api. */
-  memberInvites: { enabled: boolean; ttlSeconds: number } | null
+  memberInvites: { enabled: boolean; ttlSeconds: number; fingerprintCheck?: boolean } | null
   /** The admin's invites that are open or waiting for approval, newest first. */
   pendingInvites: PendingInviteRow[]
   /** Why the user is signed out, when there is something to say (G5). Cleared on the next sign-in. */

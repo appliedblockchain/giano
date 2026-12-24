@@ -1288,7 +1288,8 @@ export default async function walletManagementRoutes(
 
 	/**
 	 * Where a member's invite stands, for their join screen (openspec member-invites). The token is
-	 * the only credential, so this says nothing but the state: no owners, no label, no other key.
+	 * the only credential, so this says nothing but the state, and whether the tenant has the member
+	 * read their fingerprint to the admin: no owners, no label, no other key.
 	 * A POST, so the token travels in the body and never in a URL a log could keep.
 	 */
 	app.post(
@@ -1308,6 +1309,8 @@ export default async function walletManagementRoutes(
 							"declined",
 							"expired",
 						]),
+						/** False: the join screen shows no fingerprint (openspec invite-fingerprint-option). */
+						fingerprintCheck: z.boolean(),
 					}),
 					403: errorResponseSchema,
 					404: errorResponseSchema,
@@ -1329,7 +1332,11 @@ export default async function walletManagementRoutes(
 					expired: "expired",
 				} as const
 			)[slot.status];
-			return { status };
+			return {
+				status,
+				fingerprintCheck: memberInvitesOf(tenant.memberInvites)
+					.fingerprintCheck,
+			};
 		},
 	);
 

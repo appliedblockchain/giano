@@ -32,7 +32,12 @@ export type PlatformTenant = {
 	 * Security level 1 for adding a passkey (openspec member-invites). Absent from a wallet-api that
 	 * predates it, which means off.
 	 */
-	memberInvites?: { enabled: boolean; ttlSeconds: number };
+	memberInvites?: {
+		enabled: boolean;
+		ttlSeconds: number;
+		/** Absent from a wallet-api that predates the option, which means the check is on. */
+		fingerprintCheck?: boolean;
+	};
 	createdAt: string;
 	updatedAt: string;
 	statusChangedAt: string | null;

@@ -4280,11 +4280,15 @@
                             },
                             "ttlSeconds": {
                               "type": "number"
+                            },
+                            "fingerprintCheck": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "enabled",
-                            "ttlSeconds"
+                            "ttlSeconds",
+                            "fingerprintCheck"
                           ],
                           "additionalProperties": false
                         }
@@ -6146,10 +6150,14 @@
                         "declined",
                         "expired"
                       ]
+                    },
+                    "fingerprintCheck": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "status"
+                    "status",
+                    "fingerprintCheck"
                   ],
                   "additionalProperties": false
                 }
@@ -7847,11 +7855,15 @@
                               },
                               "ttlSeconds": {
                                 "type": "number"
+                              },
+                              "fingerprintCheck": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
                               "enabled",
-                              "ttlSeconds"
+                              "ttlSeconds",
+                              "fingerprintCheck"
                             ],
                             "additionalProperties": false
                           },
@@ -8255,7 +8267,8 @@
                   "memberInvites": {
                     "default": {
                       "enabled": false,
-                      "ttlSeconds": 604800
+                      "ttlSeconds": 604800,
+                      "fingerprintCheck": true
                     },
                     "type": "object",
                     "properties": {
@@ -8267,6 +8280,10 @@
                         "type": "integer",
                         "minimum": 3600,
                         "maximum": 2592000
+                      },
+                      "fingerprintCheck": {
+                        "default": true,
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -8390,11 +8407,15 @@
                             },
                             "ttlSeconds": {
                               "type": "number"
+                            },
+                            "fingerprintCheck": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "enabled",
-                            "ttlSeconds"
+                            "ttlSeconds",
+                            "fingerprintCheck"
                           ],
                           "additionalProperties": false
                         },
@@ -8734,11 +8755,15 @@
                             },
                             "ttlSeconds": {
                               "type": "number"
+                            },
+                            "fingerprintCheck": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "enabled",
-                            "ttlSeconds"
+                            "ttlSeconds",
+                            "fingerprintCheck"
                           ],
                           "additionalProperties": false
                         },
@@ -9206,6 +9231,9 @@
                         "type": "integer",
                         "minimum": 3600,
                         "maximum": 2592000
+                      },
+                      "fingerprintCheck": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -9316,11 +9344,15 @@
                         },
                         "ttlSeconds": {
                           "type": "number"
+                        },
+                        "fingerprintCheck": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "enabled",
-                        "ttlSeconds"
+                        "ttlSeconds",
+                        "fingerprintCheck"
                       ],
                       "additionalProperties": false
                     },
@@ -9836,11 +9868,15 @@
                         },
                         "ttlSeconds": {
                           "type": "number"
+                        },
+                        "fingerprintCheck": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "enabled",
-                        "ttlSeconds"
+                        "ttlSeconds",
+                        "fingerprintCheck"
                       ],
                       "additionalProperties": false
                     },
@@ -10147,11 +10183,15 @@
                         },
                         "ttlSeconds": {
                           "type": "number"
+                        },
+                        "fingerprintCheck": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "enabled",
-                        "ttlSeconds"
+                        "ttlSeconds",
+                        "fingerprintCheck"
                       ],
                       "additionalProperties": false
                     },

@@ -76,6 +76,7 @@ export {
 	createManagementController,
 	FINAL_JOIN_CODES,
 	INVITE_APPROVAL_WARNING,
+	INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
 	type ManagementChainStatus,
 	type ManagementController,
 	type ManagementFlow,

@@ -61,6 +61,10 @@ requirement below. At level 1, and only for a member invite:
   them by another channel is advised, not enforced: the admin can approve without a live
   comparison. This is the residual risk the tenant accepts: whoever uses an invite link before the
   member puts their passkey in front of the admin, and becomes an owner if the admin approves it.
+  A platform admin can also turn the fingerprint off for a tenant's invites
+  (`memberInvites.fingerprintCheck: false`, openspec `invite-fingerprint-option`). Neither side then sees
+  it, so the admin has no means to notice another person's passkey, and the tenant relies on its own
+  delivery of the links alone. Level 0 keeps its comparison whatever this option says.
 - **WM-39, WM-40.** `giano_inviteMember` takes a display-only label from the application and returns
   the invite link to it, so the application can deliver it. It is a request of its own: opening the
   management interface still accepts nothing and returns nothing, and the application never learns

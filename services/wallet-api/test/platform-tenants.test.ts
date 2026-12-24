@@ -395,7 +395,7 @@ describe("member invites (openspec member-invites)", () => {
 		expect(
 			(read.json() as { tenant: { memberInvites: unknown } }).tenant
 				.memberInvites,
-		).toEqual({ enabled: false, ttlSeconds: 604800 });
+		).toEqual({ enabled: false, ttlSeconds: 604800, fingerprintCheck: true });
 	});
 
 	it("a platform admin turns them on with If-Match, and the history records it", async () => {
@@ -408,6 +408,7 @@ describe("member invites (openspec member-invites)", () => {
 		expect((res.json() as { memberInvites: unknown }).memberInvites).toEqual({
 			enabled: true,
 			ttlSeconds: 604800,
+			fingerprintCheck: true,
 		});
 		const history = await historyOf(tenant.id);
 		expect(history.at(-1)?.action).toBe("update");
@@ -429,7 +430,78 @@ describe("member invites (openspec member-invites)", () => {
 		expect((off.json() as { memberInvites: unknown }).memberInvites).toEqual({
 			enabled: false,
 			ttlSeconds: 86400,
+			fingerprintCheck: true,
 		});
+	});
+
+	it("turns the fingerprint check off only when asked, keeps it off over other changes, and records it", async () => {
+		const { tenant } = await createTenant();
+		let version = tenant.version;
+		const patch = async (memberInvites: Record<string, unknown>) => {
+			const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+				payload: { memberInvites },
+				headers: { "if-match": `"${version}"` },
+			});
+			expect(res.statusCode, res.body).toBe(200);
+			const body = res.json() as {
+				version: number;
+				memberInvites: Record<string, unknown>;
+			};
+			version = body.version;
+			return body.memberInvites;
+		};
+		expect(await patch({ enabled: true })).toMatchObject({
+			fingerprintCheck: true,
+		});
+		expect(await patch({ fingerprintCheck: false })).toEqual({
+			enabled: true,
+			ttlSeconds: 604800,
+			fingerprintCheck: false,
+		});
+		expect((await historyOf(tenant.id)).at(-1)?.action).toBe("update");
+		await patch({ enabled: false });
+		expect(await patch({ enabled: true })).toMatchObject({
+			fingerprintCheck: false,
+		});
+		expect(await patch({ fingerprintCheck: true })).toMatchObject({
+			fingerprintCheck: true,
+		});
+	});
+
+	it("stores the fingerprint check only when it is off, so a rollback leaves other tenants' invites on", async () => {
+		const { tenant } = await createTenant();
+		let version = tenant.version;
+		const storedAfter = async (payload: Record<string, unknown>) => {
+			const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+				payload,
+				headers: { "if-match": `"${version}"` },
+			});
+			expect(res.statusCode, res.body).toBe(200);
+			version = (res.json() as { version: number }).version;
+			const [row] = await ctx.db
+				.select({ memberInvites: tenants.memberInvites })
+				.from(tenants)
+				.where(eq(tenants.id, tenant.id));
+			return row.memberInvites;
+		};
+		const on = { enabled: true, ttlSeconds: 604800 };
+		expect(await storedAfter({ memberInvites: { enabled: true } })).toEqual(on);
+		expect(await storedAfter({ rpName: "Renamed" })).toEqual(on);
+		expect(
+			await storedAfter({ memberInvites: { fingerprintCheck: false } }),
+		).toEqual({ ...on, fingerprintCheck: false });
+		expect(
+			await storedAfter({ memberInvites: { fingerprintCheck: true } }),
+		).toEqual(on);
+	});
+
+	it("refuses a fingerprint check that is not true or false", async () => {
+		const { tenant } = await createTenant();
+		const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+			payload: { memberInvites: { fingerprintCheck: "off" } },
+			headers: { "if-match": `"${tenant.version}"` },
+		});
+		expect(res.statusCode).toBe(400);
 	});
 
 	it("refuses a lifetime outside one hour to thirty days", async () => {

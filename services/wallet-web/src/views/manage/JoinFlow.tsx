@@ -66,7 +66,9 @@ export function JoinFlow({
 						</span>
 					</div>
 				) : null}
-				{flow.fingerprint ? (
+				{flow.fingerprint && !flow.fingerprintCheck ? (
+					<p>Your passkey is ready. There is nothing else for you to do.</p>
+				) : flow.fingerprint ? (
 					<>
 						<p>
 							If the admin asks, read them this fingerprint. It identifies the

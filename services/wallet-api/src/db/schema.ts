@@ -46,7 +46,12 @@ export const tenants = pgTable(
 		 * admins; off unless one turns it on.
 		 */
 		memberInvites: jsonb("member_invites")
-			.$type<{ enabled: boolean; ttlSeconds?: number }>()
+			.$type<{
+				enabled: boolean;
+				ttlSeconds?: number;
+				/** Absent means on (openspec invite-fingerprint-option). */
+				fingerprintCheck?: boolean;
+			}>()
 			.notNull()
 			.default({ enabled: false }),
 		/** Only an active tenant resolves; deleted is a terminal tombstone (platform admin-tenant-lifecycle). */

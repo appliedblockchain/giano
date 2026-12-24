@@ -71,7 +71,15 @@ export type MemberInviteState =
 
 /** What the session's tenant allows (openspec member-invites). */
 export type TenantCapabilities = {
-	memberInvites: { enabled: boolean; ttlSeconds: number };
+	memberInvites: {
+		enabled: boolean;
+		ttlSeconds: number;
+		/**
+		 * False when the tenant skips the fingerprint comparison on member invites (openspec
+		 * invite-fingerprint-option). Absent from a wallet-api that predates it, which means true.
+		 */
+		fingerprintCheck?: boolean;
+	};
 };
 
 /**
@@ -213,6 +221,13 @@ export type WalletManagementApi = {
 	listInvites: () => Promise<MemberInvite[]>;
 	/** Where an invite stands, for the member's join screen. Needs no session: the token is enough. */
 	inviteStatus: (inviteToken: string) => Promise<MemberInviteState>;
+	/**
+	 * The same, with whether the member's screen shows the fingerprint for the admin to compare
+	 * (openspec invite-fingerprint-option). True from a wallet-api that does not say.
+	 */
+	readInvite: (
+		inviteToken: string,
+	) => Promise<{ state: MemberInviteState; fingerprintCheck: boolean }>;
 	recordOwnerEvent: (body: {
 		action: "owner-added" | "owner-removed" | "owner-change-refused";
 		ownerKind: "address" | "passkey";
@@ -279,6 +294,17 @@ export function createWalletManagementApi(
 		}
 		return (await response.json()) as T;
 	}
+
+	const readInvite = async (inviteToken: string) => {
+		const { status, fingerprintCheck } = await api<{
+			status: MemberInviteState;
+			fingerprintCheck?: boolean;
+		}>("/v1/wallet/pending-additions/invite/status", {
+			method: "POST",
+			body: JSON.stringify({ inviteToken }),
+		});
+		return { state: status, fingerprintCheck: fingerprintCheck !== false };
+	};
 
 	return {
 		me: () =>
@@ -414,12 +440,9 @@ export function createWalletManagementApi(
 			).invites,
 
 		inviteStatus: async (inviteToken: string) =>
-			(
-				await api<{ status: MemberInviteState }>(
-					"/v1/wallet/pending-additions/invite/status",
-					{ method: "POST", body: JSON.stringify({ inviteToken }) },
-				)
-			).status,
+			(await readInvite(inviteToken)).state,
+
+		readInvite,
 
 		// ── Audit for owner changes the registry has no row for (WM-50) ──
 

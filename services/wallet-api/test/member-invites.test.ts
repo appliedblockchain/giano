@@ -180,8 +180,37 @@ describe("the tenant switch", () => {
 		expect(
 			(me.json() as { tenant: { memberInvites: unknown } }).tenant
 				.memberInvites,
-		).toEqual({ enabled: true, ttlSeconds: 604800 });
+		).toEqual({ enabled: true, ttlSeconds: 604800, fingerprintCheck: true });
 	});
+
+	it.each([
+		// A tenant stored before the option exists has the check on.
+		[{ enabled: true, ttlSeconds: 604800 }, true],
+		[{ enabled: true, ttlSeconds: 604800, fingerprintCheck: true }, true],
+		[{ enabled: true, ttlSeconds: 604800, fingerprintCheck: false }, false],
+	])(
+		"tells the admin's wallet and the member's screen whether to show the fingerprint: %j",
+		async (stored, fingerprintCheck) => {
+			await setInvites(stored);
+			const admin = await registerAdmin();
+			const me = await ctx.app.inject({
+				method: "GET",
+				url: "/v1/me",
+				headers: authed(admin.session.token),
+			});
+			expect(me.json()).toMatchObject({
+				tenant: { memberInvites: { fingerprintCheck } },
+			});
+			const { inviteToken } = await invite(admin.session.token);
+			const res = await ctx.app.inject({
+				method: "POST",
+				url: "/v1/wallet/pending-additions/invite/status",
+				headers: { origin: ORIGIN },
+				payload: { inviteToken },
+			});
+			expect(res.json()).toEqual({ status: "open", fingerprintCheck });
+		},
+	);
 
 	it("still opens a level-0 device slot with no body", async () => {
 		const admin = await registerAdmin();

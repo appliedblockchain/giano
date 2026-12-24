@@ -11,6 +11,13 @@ import {
 	Textarea,
 } from "@chakra-ui/react";
 import { useEffect, useRef, useState } from "react";
+import {
+	hasFingerprintOption,
+	INVITE_HOURS,
+	type InviteForm,
+	invitesPatch,
+	inviteTtlSeconds,
+} from "../lib/member-invites";
 import type { PlatformTenant } from "../lib/platform-api";
 import {
 	formToPolicy,
@@ -28,7 +35,7 @@ import {
 	parseJsonObject,
 } from "./shared";
 
-type Form = {
+type Form = InviteForm & {
 	rpName: string;
 	expectedOrigins: string;
 	allowedDappOrigins: string;
@@ -36,13 +43,7 @@ type Form = {
 	openRegistration: boolean;
 	policy: PolicyForm;
 	branding: string;
-	memberInvites: boolean;
-	/** How long a member invite lives, in whole hours, as typed. */
-	inviteHours: string;
 };
-
-/** wallet-api's bounds on an invite's life (openspec member-invites): one hour to thirty days. */
-const INVITE_HOURS = { min: 1, max: 30 * 24, default: 7 * 24 };
 
 const toForm = (tenant: PlatformTenant): Form => ({
 	rpName: tenant.rpName,
@@ -61,19 +62,8 @@ const toForm = (tenant: PlatformTenant): Form => ({
 			(tenant.memberInvites?.ttlSeconds ?? INVITE_HOURS.default * 3600) / 3600,
 		),
 	),
+	inviteFingerprintCheck: tenant.memberInvites?.fingerprintCheck ?? true,
 });
-
-/** The typed lifetime in seconds, or null when it is not a whole number of hours within the bounds. */
-function inviteTtlSeconds(hours: string): number | null {
-	const value = Number(hours);
-	if (
-		!Number.isInteger(value) ||
-		value < INVITE_HOURS.min ||
-		value > INVITE_HOURS.max
-	)
-		return null;
-	return value * 3600;
-}
 
 /** A lifetime in hours, also in days when it is a whole number of them: "168 hours (7 days)". */
 function hoursHint(seconds: number | null): string | null {
@@ -156,28 +146,8 @@ export function EditTenantDialog({
 	// The lifetime matters only while invites are on: off, nothing in it blocks Save.
 	const inviteTtl = inviteTtlSeconds(form.inviteHours);
 	const inviteTtlInvalid = form.memberInvites && inviteTtl === null;
-	/**
-	 * The invite switch is the security setting: it is sent only when changed from what the form
-	 * opened with, so a save after a 412 never undoes another admin's change to it without the
-	 * platform admin touching it. A wallet-api from before invites never sees the field either.
-	 */
-	const invitesPatch = () => {
-		const start = opened.current?.form;
-		const enabledChanged = form.memberInvites !== start?.memberInvites;
-		const ttlChanged =
-			form.memberInvites &&
-			inviteTtl !== null &&
-			inviteTtl !== inviteTtlSeconds(start?.inviteHours ?? "");
-		if (!enabledChanged && !ttlChanged) return {};
-		return {
-			memberInvites: {
-				enabled: form.memberInvites,
-				...(form.memberInvites && inviteTtl !== null
-					? { ttlSeconds: inviteTtl }
-					: {}),
-			},
-		};
-	};
+	// Not offered for a wallet-api from before the option, which would refuse the field.
+	const fingerprintOption = hasFingerprintOption(tenant);
 	const save = async () => {
 		if (!branding.ok || inviteTtlInvalid) return;
 		const result = await act((api) =>
@@ -189,7 +159,9 @@ export function EditTenantDialog({
 				openRegistration: form.openRegistration,
 				policy: formToPolicy(form.policy),
 				branding: branding.value,
-				...invitesPatch(),
+				...invitesPatch(form, opened.current?.form ?? toForm(tenant), {
+					fingerprintOption,
+				}),
 			}),
 		);
 		if (!result) return;
@@ -333,6 +305,40 @@ export function EditTenantDialog({
 													: fieldError("memberInvites")}
 											</Field.ErrorText>
 										</Field.Root>
+									)}
+									{form.memberInvites && fingerprintOption && (
+										<>
+											<Checkbox.Root
+												checked={form.inviteFingerprintCheck}
+												onCheckedChange={(event) =>
+													setForm({
+														...form,
+														inviteFingerprintCheck: event.checked === true,
+													})
+												}
+												data-testid="edit-invite-fingerprint-check"
+											>
+												<Checkbox.HiddenInput />
+												<Checkbox.Control />
+												<Checkbox.Label>
+													Fingerprint check on member invites
+												</Checkbox.Label>
+											</Checkbox.Root>
+											<Text
+												fontSize="sm"
+												color={
+													form.inviteFingerprintCheck ? "fg.muted" : "red.fg"
+												}
+												data-testid="edit-invite-fingerprint-risk"
+											>
+												The member and the admin compare a fingerprint of the
+												passkey. Without it, nothing on the admin's screen shows
+												that someone else used the link first, and approving
+												that passkey gives it full control of the wallet. Turn
+												it off only for a tenant that trusts how it delivers its
+												links.
+											</Text>
+										</>
 									)}
 								</Stack>
 								<PolicyFields
