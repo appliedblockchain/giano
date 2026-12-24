@@ -22,6 +22,13 @@ export const IMAGES = {
 	"custom-example": "services/custom-example",
 };
 
+// The name each image is published under (ghcr.io/appliedblockchain/giano-<name>).
+const PUBLISHED = {
+	"wallet-web": "wallet-web",
+	"paymaster-admin": "paymaster-admin",
+	"custom-example": "example",
+};
+
 // A value of the right shape for a variable a compose file requires, so the fixture renders like a
 // real deployment would rather than tripping over a non-numeric chain id.
 function placeholder(name) {
@@ -57,16 +64,27 @@ function composeServices(file) {
 	throw new Error(`${file}: too many required variables`);
 }
 
+// Overrides that only make sense on top of another file (`-f base -f override`); alone they are
+// not a compose project and `docker compose config` refuses them. They start no SPA of their own.
+const OVERRIDES = new Set([
+	"docker-compose.e2e.ci.yml",
+	"docker-compose.rehearsal.yml",
+]);
+
 function fromCompose() {
 	const cases = [];
-	const files = readdirSync(join(ROOT, "deploy")).filter((f) =>
-		/^docker-compose\..*\.yml$/.test(f),
+	const files = readdirSync(join(ROOT, "deploy")).filter(
+		(f) => /^docker-compose\..*\.yml$/.test(f) && !OVERRIDES.has(f),
 	);
 	for (const file of files) {
 		const services = composeServices(join("deploy", file));
 		for (const [svc, def] of Object.entries(services)) {
+			// built from source (the local stacks) or pulled by name (the reference deployment)
 			const df = def.build?.dockerfile ?? "";
-			const image = Object.keys(IMAGES).find((k) => df.startsWith(IMAGES[k]));
+			const pulled = (def.image ?? "").match(/\/giano-([a-z-]+):/)?.[1];
+			const image = Object.keys(IMAGES).find(
+				(k) => df.startsWith(IMAGES[k]) || PUBLISHED[k] === pulled,
+			);
 			if (!image) continue;
 			const env = Object.fromEntries(
 				Object.entries(def.environment ?? {}).filter(([, v]) => v !== null),
@@ -147,6 +165,27 @@ const edge = [
 			GIANO_CHAIN_ID: "8453",
 			GIANO_RPC_URL: "https://base.example/v2/SECRETKEY",
 			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000bb",
+		},
+	},
+	// a per-minute proxy rate gets a two-second burst; a low one keeps a burst of at least one
+	{
+		image: "paymaster-admin",
+		name: "single-keyed-rpc-per-minute",
+		env: {
+			GIANO_CHAIN_ID: "8453",
+			GIANO_RPC_URL: "https://base.example/v2/SECRETKEY",
+			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000bb",
+			GIANO_RPC_PROXY_RATE: "600r/m",
+		},
+	},
+	{
+		image: "paymaster-admin",
+		name: "single-keyed-rpc-low-per-minute",
+		env: {
+			GIANO_CHAIN_ID: "8453",
+			GIANO_RPC_URL: "https://base.example/v2/SECRETKEY",
+			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000bb",
+			GIANO_RPC_PROXY_RATE: "60r/m",
 		},
 	},
 	{

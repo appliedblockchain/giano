@@ -1,9 +1,9 @@
 {
-  "rev": "9172ad10773152cce891ccd9cb1c843e80b3cd33",
+  "rev": "main",
   "exit": 0,
   "stderr": "",
   "config": {
-    "chainId": 11155111,
+    "chainId": 84532,
     "rpcUrl": "",
     "bundlerUrl": "",
     "walletApiUrl": "/api",

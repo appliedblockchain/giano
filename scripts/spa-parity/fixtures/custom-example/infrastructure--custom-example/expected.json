@@ -5,7 +5,7 @@
   "config": {
     "walletUrl": "http://wallet.stock.giano.localhost",
     "otherWalletUrl": "http://wallet.byo.giano.localhost",
-    "appLabel": "tenant stock — the stock wallet UI",
+    "appLabel": "tenant stock — the Stock Wallet",
     "chains": [
       {
         "chainId": 31337,
