@@ -16,7 +16,10 @@ export const helpCommand = (commands: Record<string, Command>): Command => ({
 		out("\x1b[1mgiano-paymaster\x1b[0m — manage a Giano sponsorship paymaster");
 		out();
 		out(
-			"  Reads need only --rpc. Writes need --private-key, and ask before they send.",
+			"  Reads need only --rpc. Writes need --private-key, and are sent with --yes or a yes at the",
+		);
+		out(
+			"  prompt: --json does not confirm one. A flag that is not listed here is refused.",
 		);
 		out();
 		out("\x1b[1mCommands\x1b[0m");

@@ -136,8 +136,6 @@ function paymasterCall(
 			return 3_000_000_000_000_000_000n;
 		case "tenantCount":
 			return BigInt(TENANTS.length);
-		case "getTenantIds":
-			return TENANTS.map((each) => each.id);
 		case "getTenants":
 			return [
 				TENANTS.map((each) => each.id),

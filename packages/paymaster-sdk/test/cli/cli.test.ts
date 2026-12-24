@@ -132,8 +132,8 @@ describe.concurrent("giano-paymaster reads", () => {
 		signers: ["signers"],
 		roles: ["roles"],
 		"roles of an account": ["roles", ANVIL_ACCOUNT],
-		stake: ["stake"],
-		treasury: ["treasury"],
+		stake: ["stake", "show"],
+		treasury: ["treasury", "show"],
 		history: ["history"],
 		"history for a tenant": [
 			"history",
@@ -195,7 +195,7 @@ describe.concurrent("giano-paymaster reads", () => {
 			env: {
 				RPC_URL: "<rpc>",
 				SPONSORSHIP_PAYMASTER_ADDRESS: PAYMASTER,
-				GIANO_PAYMASTER_TIMELOCK: TIMELOCK,
+				PAYMASTER_TIMELOCK: TIMELOCK,
 			},
 		});
 		expect(fromEnv.code).toBe(0);
@@ -212,7 +212,7 @@ describe.concurrent("giano-paymaster reads", () => {
 			delays,
 		]);
 		const fromEnv = await cli(["health", "--timelock", TIMELOCK], {
-			env: { GIANO_PAYMASTER_TIMELOCK_DELAYS: delays },
+			env: { PAYMASTER_TIMELOCK_DELAYS: delays },
 		});
 		expect({ code: fromEnv.code, text: fromEnv.stdout }).toEqual({
 			code: flagged.code,
@@ -228,19 +228,45 @@ describe.concurrent("giano-paymaster reads", () => {
 		expect(result.code).toBe(0);
 		expect(result.stdout).toMatchSnapshot();
 	});
+
+	// These two were marked as writes whatever their arguments, so showing either asked for a key
+	// on a chain that is not local. A subcommand now says which it is.
+	for (const [name, args] of [
+		["stake show", ["stake", "show"]],
+		["treasury show", ["treasury", "show"]],
+	] as const) {
+		it(`${name} needs no key on a chain that is not local, and prints what it prints locally`, async ({
+			expect,
+		}) => {
+			const local = await cli(args);
+			const remote = await cli(args, { chain: { chainId: 1 } });
+			expect(remote.sent).toEqual([]);
+			expect({ code: remote.code, stderr: remote.stderr }).toEqual({
+				code: 0,
+				stderr: "",
+			});
+			expect(remote.stdout).toBe(local.stdout);
+		});
+	}
 });
 
 describe.concurrent("giano-paymaster proposals (--timelock)", () => {
 	const proposals: Record<string, string[]> = {
-		"set-fee <eth>": ["set-fee", "0.001"],
-		"set-fee <tenant> <eth>": ["set-fee", ACME, "0.002"],
-		"set-fee <tenant> --clear": ["set-fee", ACME, "--clear"],
+		"set-fee default <eth>": ["set-fee", "default", "0.001"],
+		"set-fee tenant <tenant> <eth>": ["set-fee", "tenant", ACME, "0.002"],
+		"set-fee clear <tenant>": ["set-fee", "clear", ACME],
 		"set-withdraw-address": ["set-withdraw-address", ACME, WITHDRAW_ADDRESS],
 		grant: ["grant", "pauser_role", WITHDRAW_ADDRESS],
 		revoke: ["revoke", "PAUSER_ROLE", WITHDRAW_ADDRESS],
 		upgrade: ["upgrade", IMPLEMENTATION],
 		"upgrade --call": ["upgrade", IMPLEMENTATION, "--call", "0x1234"],
-		"set-fee with a longer delay": ["set-fee", "0.001", "--delay", "2d"],
+		"set-fee with a longer delay": [
+			"set-fee",
+			"default",
+			"0.001",
+			"--delay",
+			"2d",
+		],
 	};
 
 	for (const [name, args] of Object.entries(proposals)) {
@@ -281,6 +307,7 @@ describe.concurrent("giano-paymaster proposals (--timelock)", () => {
 		try {
 			const result = await cli([
 				"set-fee",
+				"default",
 				"0.001",
 				"--timelock",
 				TIMELOCK,
@@ -298,8 +325,20 @@ describe.concurrent("giano-paymaster proposals (--timelock)", () => {
 	});
 
 	it("proposes with a random salt when none is given", async ({ expect }) => {
-		const first = await cli(["set-fee", "0.001", "--timelock", TIMELOCK]);
-		const second = await cli(["set-fee", "0.001", "--timelock", TIMELOCK]);
+		const first = await cli([
+			"set-fee",
+			"default",
+			"0.001",
+			"--timelock",
+			TIMELOCK,
+		]);
+		const second = await cli([
+			"set-fee",
+			"default",
+			"0.001",
+			"--timelock",
+			TIMELOCK,
+		]);
 		const id = (text: string) =>
 			/Timelock proposal (0x[0-9a-f]{64})/.exec(text);
 		expect(id(first.stdout)?.[1]).toBeDefined();
@@ -320,10 +359,15 @@ describe.concurrent("giano-paymaster writes", () => {
 		unpause: ["unpause"],
 		"set-post-op-gas": ["set-post-op-gas", "70000"],
 		"set-penalty-bps": ["set-penalty-bps", "1500"],
-		"stake <eth> <delay>": ["stake", "1", "86400"],
+		"stake add <eth> <delay>": ["stake", "add", "1", "86400"],
 		"unlock-stake": ["unlock-stake"],
 		"withdraw-stake": ["withdraw-stake", WITHDRAW_ADDRESS],
-		"treasury <to> <eth>": ["treasury", WITHDRAW_ADDRESS, "0.001"],
+		"treasury withdraw <to> <eth>": [
+			"treasury",
+			"withdraw",
+			WITHDRAW_ADDRESS,
+			"0.001",
+		],
 	};
 
 	for (const [name, args] of Object.entries(writes)) {
@@ -341,19 +385,43 @@ describe.concurrent("giano-paymaster writes", () => {
 		});
 	}
 
-	it("pause --json: confirms without asking and prints the receipt as JSON", async ({
+	it("pause --json --yes: sends, and prints the receipt as JSON", async ({
 		expect,
 	}) => {
-		const result = await cli(["pause", "--json"]);
+		const result = await cli(["pause", "--json", "--yes"]);
 		expect(result.code).toBe(0);
 		expect(result.sent).toHaveLength(1);
 		expect(result.stdout).toMatchSnapshot();
 	});
 
+	it("pause --json without --yes: sends nothing and says --yes is needed", async ({
+		expect,
+	}) => {
+		const result = await cli(["pause", "--json"]);
+		expect(result.code).toBe(1);
+		expect(result.sent).toEqual([]);
+		expect(result.methods).not.toContain("eth_sendRawTransaction");
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("--yes");
+		expect(result.stderr).toMatchSnapshot();
+	});
+
+	it("does not take the word after --yes for its value", async ({ expect }) => {
+		// A flag that takes no value used to swallow the next word, here the subcommand's amount.
+		const plain = await cli(["stake", "add", "1", "86400", "--yes"]);
+		const first = await cli(["stake", "add", "--yes", "1", "86400"]);
+		expect(first.code).toBe(0);
+		expect(first.sent).toHaveLength(1);
+		expect({ text: first.stdout, sent: first.sent }).toEqual({
+			text: plain.stdout,
+			sent: plain.sent,
+		});
+	});
+
 	const direct: Record<string, string[]> = {
-		"set-fee <eth>": ["set-fee", "0.001"],
-		"set-fee <tenant> <eth>": ["set-fee", ACME, "0.002"],
-		"set-fee <tenant> --clear": ["set-fee", ACME, "--clear"],
+		"set-fee default <eth>": ["set-fee", "default", "0.001"],
+		"set-fee tenant <tenant> <eth>": ["set-fee", "tenant", ACME, "0.002"],
+		"set-fee clear <tenant>": ["set-fee", "clear", ACME],
 		"set-withdraw-address": ["set-withdraw-address", ACME, WITHDRAW_ADDRESS],
 		grant: ["grant", "PAUSER_ROLE", WITHDRAW_ADDRESS],
 		revoke: ["revoke", "PAUSER_ROLE", WITHDRAW_ADDRESS],
@@ -375,7 +443,7 @@ describe.concurrent("giano-paymaster writes", () => {
 		});
 	}
 
-	it("signs with --private-key, PAYMASTER_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY alike", async ({
+	it("signs with --private-key or PAYMASTER_PRIVATE_KEY alike", async ({
 		expect,
 	}) => {
 		const local = await cli(["pause", "--yes"]);
@@ -383,14 +451,22 @@ describe.concurrent("giano-paymaster writes", () => {
 		const paymasterKey = await cli(["pause", "--yes"], {
 			env: { PAYMASTER_PRIVATE_KEY: ANVIL_KEY },
 		});
-		const deployerKey = await cli(["pause", "--yes"], {
-			env: { DEPLOYER_PRIVATE_KEY: ANVIL_KEY },
-		});
-		for (const run of [flag, paymasterKey, deployerKey])
+		for (const run of [flag, paymasterKey])
 			expect({ text: run.stdout, sent: run.sent }).toEqual({
 				text: local.stdout,
 				sent: local.sent,
 			});
+	});
+
+	it("signs with PAYMASTER_PRIVATE_KEY on a chain that is not local", async ({
+		expect,
+	}) => {
+		const result = await cli(["pause", "--yes"], {
+			chain: { chainId: 1 },
+			env: { PAYMASTER_PRIVATE_KEY: ANVIL_KEY },
+		});
+		expect(result.code).toBe(0);
+		expect(result.sent).toHaveLength(1);
 	});
 
 	it("warns before signing with a raw key on a chain that is not local", async ({
@@ -408,7 +484,14 @@ describe.concurrent("giano-paymaster writes", () => {
 describe.concurrent("giano-paymaster refusals", () => {
 	const refusals: Record<
 		string,
-		{ args: string[]; chain?: ChainOptions; bare?: boolean }
+		{
+			args: string[];
+			chain?: ChainOptions;
+			env?: Record<string, string>;
+			bare?: boolean;
+			/** The refusal comes before any request: the chain hears nothing. */
+			silent?: boolean;
+		}
 	> = {
 		"an unknown command": { args: ["nope"], bare: true },
 		"a missing argument": { args: ["register", NEW_TENANT, "--yes"] },
@@ -421,7 +504,7 @@ describe.concurrent("giano-paymaster refusals", () => {
 			args: ["set-post-op-gas", "1.5", "--yes"],
 		},
 		"a penalty above the cap": { args: ["set-penalty-bps", "5001", "--yes"] },
-		"an unstake delay of zero": { args: ["stake", "1", "0", "--yes"] },
+		"an unstake delay of zero": { args: ["stake", "add", "1", "0", "--yes"] },
 		"set-fee with no argument": { args: ["set-fee", "--timelock", TIMELOCK] },
 		"a tenant that is not registered": { args: ["tenant", NEW_TENANT] },
 		"tenant with no id": { args: ["tenant"] },
@@ -432,7 +515,15 @@ describe.concurrent("giano-paymaster refusals", () => {
 			args: ["status", "--timelock", "0x12"],
 		},
 		"a --salt that is not 32 bytes": {
-			args: ["set-fee", "0.001", "--timelock", TIMELOCK, "--salt", "0x12"],
+			args: [
+				"set-fee",
+				"default",
+				"0.001",
+				"--timelock",
+				TIMELOCK,
+				"--salt",
+				"0x12",
+			],
 		},
 		"a --call that is not calldata": {
 			args: [
@@ -464,31 +555,109 @@ describe.concurrent("giano-paymaster refusals", () => {
 			chain: { chainId: 1 },
 		},
 		"a timelocked write with no key and no timelock on a chain that is not local":
-			{ args: ["set-fee", "0.001", "--yes"], chain: { chainId: 1 } },
+			{ args: ["set-fee", "default", "0.001", "--yes"], chain: { chainId: 1 } },
 		"a timelocked write the key has no role for": {
-			args: ["set-fee", "0.001", "--yes"],
+			args: ["set-fee", "default", "0.001", "--yes"],
 		},
-		// Today `stake` and `treasury` are marked as writes whatever their arguments, so showing
-		// either asks for a key on a chain that is not local (suspected defect D6). Pinned as it is.
-		"stake with no arguments and no key on a chain that is not local": {
-			args: ["stake"],
+		// The forms that read or wrote by how many arguments they had: each names what replaced it.
+		"the former `stake` (now `stake show`)": { args: ["stake"] },
+		"the former `stake <eth> <delay>` (now `stake add`)": {
+			args: ["stake", "0.5", "86400", "--yes"],
+		},
+		"the former `treasury` (now `treasury show`)": { args: ["treasury"] },
+		"the former `treasury <to> <eth>` (now `treasury withdraw`)": {
+			args: ["treasury", WITHDRAW_ADDRESS, "0.001", "--yes"],
+		},
+		"the former `set-fee <eth>` (now `set-fee default`)": {
+			args: ["set-fee", "0.001", "--timelock", TIMELOCK],
+		},
+		"the former `set-fee <tenant> <eth>` (now `set-fee tenant`)": {
+			args: ["set-fee", ACME, "0.002", "--timelock", TIMELOCK],
+		},
+		"the former `set-fee <tenant> --clear` (now `set-fee clear`)": {
+			args: ["set-fee", ACME, "--clear", "--timelock", TIMELOCK],
+			silent: true,
+		},
+		"set-fee tenant with no fee": {
+			args: ["set-fee", "tenant", ACME, "--timelock", TIMELOCK],
+		},
+		"set-fee clear with no tenant": {
+			args: ["set-fee", "clear", "--timelock", TIMELOCK],
+		},
+		"stake add with no amount": { args: ["stake", "add", "--yes"] },
+		"treasury withdraw with no key on a chain that is not local": {
+			args: ["treasury", "withdraw", WITHDRAW_ADDRESS, "0.001", "--yes"],
 			chain: { chainId: 1 },
 		},
-		"treasury with no arguments and no key on a chain that is not local": {
-			args: ["treasury"],
+		"stake add with no key on a chain that is not local": {
+			args: ["stake", "add", "1", "86400", "--yes"],
 			chain: { chainId: 1 },
+		},
+		// Flags: one the command does not define is refused by name, before any request.
+		"a mistyped --yes on a write": { args: ["pause", "--yse"], silent: true },
+		"a flag no command defines": {
+			args: ["signers", "--frobnicate", "--colour", "never"],
+			silent: true,
+		},
+		"a flag of another command": {
+			args: ["pause", "--windows", "3", "--yes"],
+			silent: true,
+		},
+		"a proposal flag on a command that is not timelocked": {
+			args: ["pause", "--salt", SALT, "--yes"],
+			silent: true,
+		},
+		"a flag that needs a value and has none": {
+			args: ["history", "--windows"],
+			silent: true,
+		},
+		"a flag that needs a value and is followed by another flag": {
+			args: ["status", "--timelock", "--json"],
+			silent: true,
+		},
+		// Environment names that are no longer read stop the CLI, each naming its replacement.
+		"DEPLOYER_PRIVATE_KEY set, on a write": {
+			args: ["pause", "--yes"],
+			env: { DEPLOYER_PRIVATE_KEY: ANVIL_KEY },
+			silent: true,
+		},
+		"DEPLOYER_PRIVATE_KEY set, on a read": {
+			args: ["status"],
+			env: { DEPLOYER_PRIVATE_KEY: ANVIL_KEY },
+			silent: true,
+		},
+		"DEPLOYER_PRIVATE_KEY set beside PAYMASTER_PRIVATE_KEY": {
+			args: ["pause", "--yes"],
+			env: {
+				DEPLOYER_PRIVATE_KEY: ANVIL_KEY,
+				PAYMASTER_PRIVATE_KEY: ANVIL_KEY,
+			},
+			silent: true,
+		},
+		"GIANO_PAYMASTER_TIMELOCK set": {
+			args: ["health"],
+			env: { GIANO_PAYMASTER_TIMELOCK: TIMELOCK },
+			silent: true,
+		},
+		"GIANO_PAYMASTER_TIMELOCK_DELAYS set": {
+			args: ["health", "--timelock", TIMELOCK],
+			env: { GIANO_PAYMASTER_TIMELOCK_DELAYS: "minDelay=5m" },
+			silent: true,
 		},
 	};
 
-	for (const [name, { args, chain, bare }] of Object.entries(refusals)) {
+	for (const [name, { args, chain, env, bare, silent }] of Object.entries(
+		refusals,
+	)) {
 		it(`refuses ${name} with exit code 1 and sends nothing`, async ({
 			expect,
 		}) => {
 			const result = bare
-				? { ...(await runCli(args)), sent: [] }
-				: await cli(args, { chain });
+				? { ...(await runCli(args)), sent: [], methods: [] }
+				: await cli(args, { chain, env });
 			expect(result.code).toBe(1);
 			expect(result.sent).toEqual([]);
+			if (silent) expect(result.methods).toEqual([]);
 			expect({
 				stdout: result.stdout,
 				stderr: result.stderr,
@@ -503,15 +672,105 @@ describe.concurrent("giano-paymaster refusals", () => {
 		expect(result.stderr).toMatchSnapshot();
 	});
 
-	it("takes a flag with no value as set, and ignores one it does not know", async ({
+	it("names the flag it refuses, the former name it refuses and what replaces each", async ({
 		expect,
 	}) => {
-		// The parser is lenient today: an unknown flag is accepted and unused.
-		const plain = await cli(["signers"]);
-		const extra = await cli(["signers", "--frobnicate", "--colour", "never"]);
-		expect({ code: extra.code, text: extra.stdout }).toEqual({
-			code: plain.code,
-			text: plain.stdout,
+		const stderr = async (
+			args: string[],
+			env: Record<string, string> = {},
+		): Promise<string> => (await cli(args, { env })).stderr;
+		expect(await stderr(["pause", "--yse"])).toContain("--yse");
+		expect(await stderr(["stake", "0.5", "86400"])).toContain("stake add");
+		expect(await stderr(["stake"])).toContain("stake show");
+		expect(await stderr(["treasury"])).toContain("treasury show");
+		expect(await stderr(["treasury", WITHDRAW_ADDRESS, "1"])).toContain(
+			"treasury withdraw",
+		);
+		expect(await stderr(["set-fee", "0.001"])).toContain("set-fee default");
+		expect(await stderr(["set-fee", ACME, "0.002"])).toContain(
+			"set-fee tenant",
+		);
+		expect(await stderr(["set-fee", ACME, "--clear"])).toContain(
+			"set-fee clear",
+		);
+		expect(
+			await stderr(["status"], { DEPLOYER_PRIVATE_KEY: ANVIL_KEY }),
+		).toContain("PAYMASTER_PRIVATE_KEY");
+		expect(
+			await stderr(["status"], { GIANO_PAYMASTER_TIMELOCK: TIMELOCK }),
+		).toContain("PAYMASTER_TIMELOCK");
+	});
+
+	it("still prints help when a former environment name is set", async ({
+		expect,
+	}) => {
+		const help = await runCli(["help"]);
+		const withFormer = await runCli(["help"], {
+			DEPLOYER_PRIVATE_KEY: ANVIL_KEY,
 		});
+		expect(withFormer).toEqual(help);
+	});
+});
+
+describe.concurrent("the walkthrough (demo/cli.ts) keeps its own flags", () => {
+	const demo = (args: readonly string[], env: Record<string, string> = {}) =>
+		runCli(args, env, "demo/cli.ts");
+
+	it("parses every flag it defines, which the operator CLI does not have", async ({
+		expect,
+	}) => {
+		// --list answers before anything is connected, so no chain is needed to see the flags parse.
+		const result = await demo([
+			"--list",
+			"--step",
+			"tenants",
+			"--write",
+			"--read-only",
+			"--rpc",
+			"http://127.0.0.1:1",
+			"--paymaster",
+			PAYMASTER,
+			"--private-key",
+			ANVIL_KEY,
+		]);
+		expect({ code: result.code, stderr: result.stderr }).toEqual({
+			code: 0,
+			stderr: "",
+		});
+		expect(result.stdout).toContain("Steps:");
+		expect(result.stdout).toContain("tenants");
+		// after pnpm's leading --, as `pnpm paymaster:demo -- --list` passes it
+		expect((await demo(["--", "--list"])).stdout).toBe(result.stdout);
+	});
+
+	it("does not take the word after a flag with no value for its value", async ({
+		expect,
+	}) => {
+		// `--list tenants` used to read as list=tenants; a boolean flag takes nothing.
+		const result = await demo(["--list", "tenants"]);
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("Steps:");
+	});
+
+	it("refuses a flag it does not define, the operator CLI's included", async ({
+		expect,
+	}) => {
+		for (const flag of ["--yes", "--json", "--timelock", "--frobnicate"]) {
+			const result = await demo(["--list", flag]);
+			expect(result.code).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(result.stderr).toContain(`unknown flag ${flag}`);
+		}
+	});
+
+	it("stops on the former key name, naming PAYMASTER_PRIVATE_KEY", async ({
+		expect,
+	}) => {
+		const result = await demo(["--rpc", "http://127.0.0.1:1"], {
+			DEPLOYER_PRIVATE_KEY: ANVIL_KEY,
+		});
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("DEPLOYER_PRIVATE_KEY");
+		expect(result.stderr).toContain("PAYMASTER_PRIVATE_KEY");
 	});
 });

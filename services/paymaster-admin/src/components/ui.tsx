@@ -329,21 +329,36 @@ const CopyTrigger = chakra("button", {
 
 /**
  * One label and its value in a horizontal `DataList`. `labelWidth` is the label column's least
- * width, the same for every row of one list.
+ * width, the same for every row of one list. `mono` is for a value that is data to read exactly,
+ * such as a list of addresses: fixed width, line breaks kept, broken anywhere to fit.
  */
 export function Fact({
 	label,
 	labelWidth = "36",
+	testId,
+	mono = false,
 	children,
 }: {
 	label: string;
 	labelWidth?: string;
+	/** The row's `data-testid`. */
+	testId?: string;
+	mono?: boolean;
 	children: ReactNode;
 }) {
 	return (
-		<DataList.Item>
+		<DataList.Item data-testid={testId}>
 			<DataList.ItemLabel minW={labelWidth}>{label}</DataList.ItemLabel>
-			<DataList.ItemValue>
+			<DataList.ItemValue
+				{...(mono
+					? {
+							fontFamily: "mono",
+							fontSize: "xs",
+							whiteSpace: "pre-wrap",
+							wordBreak: "break-all",
+						}
+					: undefined)}
+			>
 				{/* Lets a long address wrap at phone width instead of overflowing. */}
 				<Box minW="0">{children}</Box>
 			</DataList.ItemValue>

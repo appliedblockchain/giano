@@ -1,4 +1,20 @@
-import { type Hex, keccak256, toBytes } from "viem";
+import { gianoPaymasterAbi } from "@appliedblockchain/giano-contracts";
+import {
+	createPublicClient,
+	custom,
+	decodeFunctionData,
+	encodeAbiParameters,
+	encodeEventTopics,
+	encodeFunctionResult,
+	type Hex,
+	HttpRequestError,
+	keccak256,
+	pad,
+	RpcRequestError,
+	TimeoutError,
+	toBytes,
+	toHex,
+} from "viem";
 import { describe, expect, it } from "vitest";
 import {
 	GianoPaymasterClient,
@@ -231,5 +247,195 @@ describe("listTenants", () => {
 		).listTenants();
 
 		expect(calls).toHaveLength(0);
+	});
+});
+
+describe("the roster on a real transport", () => {
+	const ACME = tenantId("acme");
+	const record = {
+		registered: true,
+		enabled: true,
+		hasFeeOverride: false,
+		withdrawAddress: ADDRESS,
+		balance: 5n,
+		deficit: 0n,
+		feeWeiOverride: 0n,
+	};
+	const rpcError = (error: { code: number; message: string; data?: Hex }) =>
+		new RpcRequestError({
+			body: {},
+			error,
+			url: "http://rpc.test",
+		});
+
+	/**
+	 * A viem client over a transport that answers like a node, so the errors the SDK classifies are
+	 * the ones viem really builds. `tenantCount` and `getTenants` answer as the test says; the
+	 * registration log of one tenant and its record are always there.
+	 */
+	function chain(answers: { tenantCount: () => Hex; getTenants?: () => Hex }) {
+		const requests: string[] = [];
+		const result = (functionName: string, value: unknown) =>
+			encodeFunctionResult({
+				abi: gianoPaymasterAbi,
+				functionName,
+				result: value,
+			} as never);
+		const client = createPublicClient({
+			transport: custom(
+				{
+					request: async ({ method, params }) => {
+						if (method === "eth_blockNumber") return toHex(HEAD);
+						if (method === "eth_getLogs") {
+							requests.push(method);
+							return [
+								{
+									address: ADDRESS,
+									topics: encodeEventTopics({
+										abi: gianoPaymasterAbi,
+										eventName: "TenantRegistered",
+										args: { tenantId: ACME, withdrawAddress: ADDRESS },
+									}),
+									data: encodeAbiParameters([{ type: "string" }], ["acme"]),
+									blockNumber: toHex(HEAD - 5n),
+									blockHash: pad("0xb10c", { size: 32 }),
+									transactionHash: pad("0x01", { size: 32 }),
+									transactionIndex: "0x0",
+									logIndex: "0x0",
+									removed: false,
+								},
+							];
+						}
+						if (method !== "eth_call")
+							throw new Error(`unexpected request ${method}`);
+						const [{ data }] = params as [{ data: Hex }];
+						const { functionName } = decodeFunctionData({
+							abi: gianoPaymasterAbi,
+							data,
+						});
+						requests.push(functionName);
+						switch (functionName) {
+							case "defaultFeeWei":
+								return result(functionName, 7n);
+							case "tenantCount":
+								return answers.tenantCount();
+							case "getTenants":
+								return (
+									answers.getTenants?.() ??
+									result(functionName, [[ACME], [record]])
+								);
+							case "getTenant":
+								return result(functionName, record);
+							default:
+								throw new Error(`unexpected call ${functionName}`);
+						}
+					},
+				},
+				{ retryCount: 0 },
+			),
+		});
+		return {
+			requests,
+			paymaster: new GianoPaymasterClient({
+				address: ADDRESS,
+				publicClient: client as PaymasterPublicClient,
+			}),
+		};
+	}
+
+	/** The ways a node says "this proxy's implementation has no tenantCount". */
+	const NO_ROSTER: Record<string, () => Hex> = {
+		"a revert with no data (anvil, code 3)": () => {
+			throw rpcError({ code: 3, message: "execution reverted", data: "0x" });
+		},
+		"a revert with no data (geth, code -32000)": () => {
+			throw rpcError({ code: -32000, message: "execution reverted" });
+		},
+		"a revert reported as an internal error (code -32603)": () => {
+			throw rpcError({
+				code: -32603,
+				message: "Transaction reverted without a reason",
+			});
+		},
+		"no return data": () => "0x",
+	};
+
+	for (const [name, tenantCount] of Object.entries(NO_ROSTER)) {
+		it(`rebuilds the roster from logs on a proxy that predates it: ${name}`, async () => {
+			const { paymaster, requests } = chain({ tenantCount });
+			expect(await paymaster.hasOnChainRoster()).toBe(false);
+
+			const tenants = await paymaster.listTenants();
+			expect(tenants.map((tenant) => tenant.id)).toEqual([ACME]);
+			expect(tenants[0]).toMatchObject({ balance: 5n, effectiveFeeWei: 7n });
+			// from the registration logs and one record read per id, never from getTenants
+			expect(requests).toContain("eth_getLogs");
+			expect(requests).toContain("getTenant");
+			expect(requests).not.toContain("getTenants");
+		});
+	}
+
+	/** Failures that say nothing about the roster. */
+	const READ_FAILED: Record<string, () => Hex> = {
+		"the RPC is unreachable": () => {
+			throw new HttpRequestError({
+				url: "http://rpc.test",
+				details: "fetch failed",
+			});
+		},
+		"the request timed out": () => {
+			throw new TimeoutError({ body: {}, url: "http://rpc.test" });
+		},
+		"the RPC is rate limited": () => {
+			throw rpcError({ code: -32005, message: "rate limit exceeded" });
+		},
+		"a gateway's internal error": () => {
+			throw rpcError({ code: -32603, message: "Internal error" });
+		},
+	};
+
+	for (const [name, tenantCount] of Object.entries(READ_FAILED)) {
+		it(`throws, and reads no logs, when ${name}`, async () => {
+			const { paymaster, requests } = chain({ tenantCount });
+			await expect(paymaster.hasOnChainRoster()).rejects.toThrow();
+			await expect(paymaster.listTenants()).rejects.toThrow();
+			await expect(
+				paymaster.listTenants({ withSlugs: true }),
+			).rejects.toThrow();
+			expect(requests).not.toContain("eth_getLogs");
+			expect(requests).not.toContain("getTenant");
+		});
+	}
+
+	it("reads the on-chain roster when there is one", async () => {
+		const { paymaster, requests } = chain({
+			tenantCount: () =>
+				encodeFunctionResult({
+					abi: gianoPaymasterAbi,
+					functionName: "tenantCount",
+					result: 1n,
+				}),
+		});
+		expect(await paymaster.hasOnChainRoster()).toBe(true);
+		expect((await paymaster.listTenants()).map((tenant) => tenant.id)).toEqual([
+			ACME,
+		]);
+		expect(requests).not.toContain("eth_getLogs");
+	});
+
+	it("throws when a page of the roster fails, rather than answer from logs", async () => {
+		const { paymaster, requests } = chain({
+			tenantCount: () =>
+				encodeFunctionResult({
+					abi: gianoPaymasterAbi,
+					functionName: "tenantCount",
+					result: 1n,
+				}),
+			getTenants: () => {
+				throw rpcError({ code: 3, message: "execution reverted", data: "0x" });
+			},
+		});
+		await expect(paymaster.listTenants()).rejects.toThrow();
+		expect(requests).not.toContain("eth_getLogs");
 	});
 });

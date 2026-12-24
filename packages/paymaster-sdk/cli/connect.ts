@@ -9,7 +9,8 @@ import {
 	http,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { GianoPaymasterClient } from "../src/index";
+import { GianoPaymasterClient, PaymasterSdkError } from "../src/index";
+import { FORMER_ENV, PAYMASTER_ENV } from "./flags";
 
 /**
  * The bootstrap the operator CLI and the SDK walkthrough (`demo/cli.ts`) share: an RPC endpoint to
@@ -26,6 +27,22 @@ export const ANVIL_KEY =
 
 /** Anvil's chain id: the one chain where {@link ANVIL_KEY} is a fallback. */
 export const LOCAL_CHAIN_ID = 31337;
+
+/**
+ * Stops when a variable that is no longer read holds a value, naming the one that replaced it.
+ * Called before anything is sent: a key under the former name would otherwise be passed over for
+ * anvil's, and a timelock under it would be checked as "no timelock configured".
+ */
+export function refuseFormerEnv(
+	env: Record<string, string | undefined> = process.env,
+): void {
+	for (const [former, current] of Object.entries(FORMER_ENV)) {
+		if (env[former])
+			throw new PaymasterSdkError(
+				`${former} is set, and is no longer read: set ${current} instead.`,
+			);
+	}
+}
 
 export type Connection = {
 	rpcUrl: string;
@@ -88,7 +105,7 @@ export function paymasterAt(
 	addressFlag: string | undefined,
 	walletClient: GianoPaymasterClient["walletClient"],
 ): Promise<GianoPaymasterClient> | GianoPaymasterClient {
-	const address = (addressFlag ?? process.env.SPONSORSHIP_PAYMASTER_ADDRESS) as
+	const address = (addressFlag ?? process.env[PAYMASTER_ENV]) as
 		| Address
 		| undefined;
 	return address
