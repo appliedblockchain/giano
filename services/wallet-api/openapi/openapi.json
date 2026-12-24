@@ -3520,31 +3520,31 @@
                           },
                           "nonce": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "callData": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]*$"
+                            "pattern": "^0x([0-9a-fA-F]{2})*$"
                           },
                           "callGasLimit": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "verificationGasLimit": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "preVerificationGas": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "maxFeePerGas": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "maxPriorityFeePerGas": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "factory": {
                             "type": "string",
@@ -3552,7 +3552,7 @@
                           },
                           "factoryData": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]*$"
+                            "pattern": "^0x([0-9a-fA-F]{2})*$"
                           },
                           "paymaster": {
                             "type": "string",
@@ -3560,19 +3560,19 @@
                           },
                           "paymasterVerificationGasLimit": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "paymasterPostOpGasLimit": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]+$"
+                            "pattern": "^0x[0-9a-fA-F]{1,64}$"
                           },
                           "paymasterData": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]*$"
+                            "pattern": "^0x([0-9a-fA-F]{2})*$"
                           },
                           "signature": {
                             "type": "string",
-                            "pattern": "^0x[0-9a-fA-F]*$"
+                            "pattern": "^0x([0-9a-fA-F]{2})*$"
                           }
                         },
                         "required": [
@@ -3587,7 +3587,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       }
                     ],
                     "items": {},
@@ -3639,15 +3639,15 @@
                         },
                         "paymasterData": {
                           "type": "string",
-                          "pattern": "^0x[0-9a-fA-F]*$"
+                          "pattern": "^0x([0-9a-fA-F]{2})*$"
                         },
                         "paymasterVerificationGasLimit": {
                           "type": "string",
-                          "pattern": "^0x[0-9a-fA-F]+$"
+                          "pattern": "^0x[0-9a-fA-F]{1,64}$"
                         },
                         "paymasterPostOpGasLimit": {
                           "type": "string",
-                          "pattern": "^0x[0-9a-fA-F]+$"
+                          "pattern": "^0x[0-9a-fA-F]{1,64}$"
                         }
                       },
                       "required": [
@@ -6416,35 +6416,35 @@
                       },
                       "nonce": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "callData": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]*$"
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
                       },
                       "callGasLimit": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "verificationGasLimit": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "preVerificationGas": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "maxFeePerGas": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "maxPriorityFeePerGas": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "signature": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]*$"
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
                       },
                       "factory": {
                         "type": "string",
@@ -6452,7 +6452,7 @@
                       },
                       "factoryData": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]*$"
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
                       },
                       "paymaster": {
                         "type": "string",
@@ -6460,15 +6460,15 @@
                       },
                       "paymasterVerificationGasLimit": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "paymasterPostOpGasLimit": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]+$"
+                        "pattern": "^0x[0-9a-fA-F]{1,64}$"
                       },
                       "paymasterData": {
                         "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]*$"
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
                       }
                     },
                     "required": [

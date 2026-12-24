@@ -252,6 +252,64 @@ describe("bundler relay (JSON-RPC)", () => {
 		).toBe(-32602);
 	});
 
+	describe("user-operation hex (B6)", () => {
+		it("refuses call data that is not whole bytes, naming the field, before the policy and the bundler", async () => {
+			const before = ctx.bundlerCalls.length;
+			const { status, body } = await rpc("eth_sendUserOperation", [
+				makeOp(40, { callData: "0xabc" }),
+				ENTRY_POINT,
+			]);
+			expect(status).toBe(200);
+			expect(body.error?.code).toBe(-32602);
+			expect(body.error?.message).toContain("callData");
+			expect(ctx.bundlerCalls.length).toBe(before);
+		});
+
+		it("refuses a quantity of more than 64 hex digits, naming the field", async () => {
+			const before = ctx.bundlerCalls.length;
+			const { body } = await rpc("eth_sendUserOperation", [
+				makeOp(41, { maxFeePerGas: `0x${"1".repeat(65)}` }),
+				ENTRY_POINT,
+			]);
+			expect(body.error?.code).toBe(-32602);
+			expect(body.error?.message).toContain("maxFeePerGas");
+			expect(ctx.bundlerCalls.length).toBe(before);
+		});
+
+		it("accepts a quantity of exactly 64 hex digits as well formed", async () => {
+			const { body } = await rpc("eth_estimateUserOperationGas", [
+				{
+					sender: walletAddress,
+					nonce: `0x${"f".repeat(64)}`,
+					callData: "0x",
+				},
+				ENTRY_POINT,
+			]);
+			expect(body.error?.code).not.toBe(-32602);
+		});
+
+		it("refuses odd-length data and an oversized quantity on estimation too", async () => {
+			const before = ctx.bundlerCalls.length;
+			const odd = await rpc("eth_estimateUserOperationGas", [
+				{ sender: walletAddress, nonce: "0x1", callData: "0x1" },
+				ENTRY_POINT,
+			]);
+			expect(odd.body.error?.code).toBe(-32602);
+			expect(odd.body.error?.message).toContain("callData");
+			const big = await rpc("eth_estimateUserOperationGas", [
+				{
+					sender: walletAddress,
+					nonce: `0x${"1".repeat(65)}`,
+					callData: "0x",
+				},
+				ENTRY_POINT,
+			]);
+			expect(big.body.error?.code).toBe(-32602);
+			expect(big.body.error?.message).toContain("nonce");
+			expect(ctx.bundlerCalls.length).toBe(before);
+		});
+	});
+
 	it("relays nothing it was not built for", async () => {
 		const { body } = await rpc("eth_sendRawTransaction", ["0x00"]);
 		expect(body.error?.code).toBe(-32601);

@@ -218,7 +218,7 @@ export default async function bundlerRelayRoutes(
 			if (!parsed.success)
 				return fail(
 					"invalid-params",
-					"eth_estimateUserOperationGas expects [userOperation, entryPoint]",
+					`eth_estimateUserOperationGas expects [userOperation, entryPoint]${invalidFields(parsed.error)}`,
 				);
 			const [op, entryPoint] = parsed.data;
 			const mismatch = entryPointMismatch(chain, entryPoint);
@@ -250,7 +250,7 @@ export default async function bundlerRelayRoutes(
 			if (!parsed.success)
 				return fail(
 					"invalid-params",
-					"eth_sendUserOperation expects [userOperation, entryPoint]",
+					`eth_sendUserOperation expects [userOperation, entryPoint]${invalidFields(parsed.error)}`,
 				);
 			const [op, entryPoint] = parsed.data;
 			const mismatch = entryPointMismatch(chain, entryPoint);
@@ -345,6 +345,22 @@ export default async function bundlerRelayRoutes(
 		{ preHandler: [app.requireSession, app.requireChain], schema },
 		handle,
 	);
+}
+
+/**
+ * The fields of `[userOperation, entryPoint]` that did not validate, as a suffix of the
+ * invalid-params message: `: callData: expected 0x-prefixed hex of whole bytes`. Empty when the
+ * parameters are not that pair at all.
+ */
+function invalidFields(error: z.ZodError): string {
+	const named = error.issues.flatMap((issue) => {
+		const [index, field] = issue.path;
+		if (index === 0 && typeof field === "string")
+			return [`${field}: ${issue.message}`];
+		if (index === 1) return [`entryPoint: ${issue.message}`];
+		return [];
+	});
+	return named.length > 0 ? `: ${named.join("; ")}` : "";
 }
 
 function entryPointMismatch(
