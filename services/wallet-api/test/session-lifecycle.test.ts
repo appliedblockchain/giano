@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createSessionService } from "../src/services/sessions.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import {
 	ADMIN,
 	ADMIN_KEY,
@@ -285,11 +286,10 @@ describe("configuration", () => {
 		GIANO_ENVIRONMENT: "test",
 		LOG_LEVEL: "error",
 		DATABASE_URL: "postgres://u:p@localhost:5432/x",
-		CHAIN_ID: "31337",
-		RPC_URL: "http://localhost:8545",
-		BUNDLER_URL: "http://localhost:4337",
-		ENTRYPOINT_ADDRESS: `0x${"1".repeat(40)}`,
-		FACTORY_ADDRESS: `0x${"2".repeat(40)}`,
+		...oneChainEnv({
+			entryPoint: `0x${"1".repeat(40)}`,
+			factory: `0x${"2".repeat(40)}`,
+		}),
 	} as NodeJS.ProcessEnv;
 
 	it("defaults to a one-hour idle timeout and ten live sessions per user", () => {

@@ -221,7 +221,7 @@ describe("resolveChainPolicy (design D2, D4)", () => {
 			overrides: {
 				allowedPaymasters: {
 					value: overridden,
-					source: "USEROP_ALLOWED_PAYMASTERS",
+					source: "GIANO_CHAINS",
 				},
 			},
 			production: true,
@@ -288,11 +288,10 @@ describe("the stored policy and the platform API", () => {
 		});
 
 	beforeAll(async () => {
-		// The single-chain stack overrides the paymaster allowlist from the env, so the API reports
-		// one overridden field.
-		ctx = await startTestStack({
-			...PLATFORM_ENV,
-			USEROP_ALLOWED_PAYMASTERS: PAYMASTER,
+		// The chain's GIANO_CHAINS entry sets the paymaster allowlist, so the API reports one
+		// overridden field.
+		ctx = await startTestStack(PLATFORM_ENV, {
+			policy: { allowedPaymasters: [PAYMASTER] },
 		});
 		token = await platformSignIn(ctx.app);
 	});
@@ -377,7 +376,7 @@ describe("the stored policy and the platform API", () => {
 		expect(chain.fields.allowedPaymasters).toEqual({
 			effective: [PAYMASTER.toLowerCase()],
 			source: "override",
-			overriddenBy: "USEROP_ALLOWED_PAYMASTERS",
+			overriddenBy: "GIANO_CHAINS",
 			stored: null,
 			note: null,
 		});

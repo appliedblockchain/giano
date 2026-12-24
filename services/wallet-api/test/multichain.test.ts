@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import connectorPackage from "../../../packages/connector/package.json" with {
 	type: "json",
 };
+import { REMOVED_CHAIN_ENV } from "../src/config/chains.js";
 import { loadConfig } from "../src/config.js";
 import chainPlugin from "../src/plugins/chain.js";
 import errorHandlerPlugin from "../src/plugins/error-handler.js";
@@ -30,6 +31,7 @@ import {
 	chainTypeOnce,
 } from "../src/services/chains.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import { sendUserOperation } from "./helpers/relay.js";
 import {
 	startTestStack,
@@ -52,15 +54,16 @@ const BASE_ENV = {
 } as NodeJS.ProcessEnv;
 
 describe("config: the chain list", () => {
-	it("normalises the single-chain scalar shorthand into a one-entry list (MC-47, MC-132)", () => {
+	it("serves one chain from a one-entry GIANO_CHAINS: N = 1, not a separate mode (MC-47, MC-132)", () => {
 		const config = loadConfig({
 			...BASE_ENV,
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
-			USEROP_ALLOWED_PAYMASTERS: "0x1000000000000000000000000000000000000001",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				policy: {
+					allowedPaymasters: ["0x1000000000000000000000000000000000000001"],
+				},
+			}),
 		});
 		expect(config.CHAINS).toHaveLength(1);
 		expect(config.CHAINS[0]).toMatchObject({
@@ -69,23 +72,25 @@ describe("config: the chain list", () => {
 			bundlerUrl: "http://a:4337",
 			factory: "0x2222222222222222222222222222222222222222",
 		});
-		// address-valued env defaults fold into the sole chain's policy (MC-61)
+		// an address list is the chain entry's own, never the deployment's (MC-61)
 		expect(config.CHAINS[0].policy.allowedPaymasters).toEqual({
 			value: ["0x1000000000000000000000000000000000000001"],
-			source: "USEROP_ALLOWED_PAYMASTERS",
+			source: "GIANO_CHAINS",
 		});
+		// and none of the variables that named a chain before is part of the configuration
+		for (const name of Object.keys(REMOVED_CHAIN_ENV))
+			expect(config).not.toHaveProperty(name);
 		expect(config.CHAINS[0].name).not.toMatch(/^\d+$/); // never a bare number (MC-81)
 	});
 
-	it("IMPLEMENTATION_ADDRESS gives a single-chain shorthand outside the registry its implementation", () => {
+	it("walletApi.implementation gives a chain outside the registry its implementation", () => {
 		const config = loadConfig({
 			...BASE_ENV,
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
-			IMPLEMENTATION_ADDRESS: "0x3333333333333333333333333333333333333333",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				implementation: "0x3333333333333333333333333333333333333333",
+			}),
 		});
 		expect(config.CHAINS[0].implementation).toBe(
 			"0x3333333333333333333333333333333333333333",
@@ -157,15 +162,6 @@ describe("config: the chain list", () => {
 			// verifyChain compares the factory's own clone target, not the registry's implementation
 			expect(config.CHAINS[0].factory).toBe(custom);
 			expect(config.CHAINS[0].implementation).toBeUndefined();
-			// the single-chain shorthand: FACTORY_ADDRESS without IMPLEMENTATION_ADDRESS
-			const single = loadConfig({
-				...BASE_ENV,
-				CHAIN_ID: "8453",
-				RPC_URL: "http://a:8545",
-				BUNDLER_URL: "http://a:4337",
-				FACTORY_ADDRESS: custom,
-			});
-			expect(single.CHAINS[0].implementation).toBeUndefined();
 		} finally {
 			delete gianoAddresses[8453];
 		}
@@ -396,34 +392,107 @@ describe("config: the chain list", () => {
 			).toThrow(/bundlerUrl|factory/);
 		});
 
-		it("keeps BUNDLER_BASE_URL to GIANO_CHAINS", () => {
+		it("does not take BUNDLER_BASE_URL as a way to name a chain", () => {
 			expect(() =>
-				loadConfig({
-					...BASE_ENV,
-					CHAIN_ID: "31337",
-					RPC_URL: "http://a:8545",
-					BUNDLER_URL: "http://a:4337",
-					BUNDLER_BASE_URL: "http://b:4337",
-				}),
-			).toThrow(/BUNDLER_BASE_URL goes with GIANO_CHAINS/);
+				loadConfig({ ...BASE_ENV, BUNDLER_BASE_URL: "http://b:4337" }),
+			).toThrow(/GIANO_CHAINS must be set/);
 		});
 	});
 
-	it("refuses BOTH the shorthand and GIANO_CHAINS — never a merge (§3.4)", () => {
-		expect(() =>
-			loadConfig({
+	describe("the variables that named one chain before (design D2)", () => {
+		const SET: Record<keyof typeof REMOVED_CHAIN_ENV, string> = {
+			CHAIN_ID: "31337",
+			RPC_URL: "http://a:8545",
+			BUNDLER_URL: "http://a:4337",
+			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
+			FACTORY_ADDRESS: FACTORY,
+			IMPLEMENTATION_ADDRESS: IMPLEMENTATION,
+			SPONSORSHIP_PAYMASTER_ADDRESS:
+				"0x1000000000000000000000000000000000000001",
+			USEROP_ALLOWED_TARGETS: "any",
+			USEROP_ALLOWED_PAYMASTERS: "0x1000000000000000000000000000000000000001",
+		};
+		const failure = (env: NodeJS.ProcessEnv): string => {
+			try {
+				loadConfig(env);
+			} catch (error) {
+				return (error as Error).message;
+			}
+			return "";
+		};
+
+		it.each([
+			["CHAIN_ID", "`chainId`"],
+			["RPC_URL", "`rpcUrl`"],
+			["BUNDLER_URL", "`walletApi.bundlerUrl`"],
+			["ENTRYPOINT_ADDRESS", "`entryPoint`"],
+			["FACTORY_ADDRESS", "`walletApi.factory`"],
+			["IMPLEMENTATION_ADDRESS", "`walletApi.implementation`"],
+			["SPONSORSHIP_PAYMASTER_ADDRESS", "`sponsorshipPaymaster`"],
+			["USEROP_ALLOWED_TARGETS", "`walletApi.policy.allowedTargets`"],
+			["USEROP_ALLOWED_PAYMASTERS", "`walletApi.policy.allowedPaymasters`"],
+		] as const)(
+			"refuses %s by name beside a valid GIANO_CHAINS, naming %s",
+			(name, replacement) => {
+				const message = failure({
+					...BASE_ENV,
+					...oneChainEnv(),
+					[name]: SET[name],
+				});
+				expect(message).toContain(
+					`${name}: \`${name}\` is no longer read: set ${replacement} in the \`GIANO_CHAINS\` entry`,
+				);
+				// Only the variable that is set is named.
+				for (const other of Object.keys(SET))
+					if (other !== name) expect(message).not.toContain(`\`${other}\``);
+			},
+		);
+
+		it("covers every removed variable", () => {
+			expect(Object.keys(SET).sort()).toEqual(
+				Object.keys(REMOVED_CHAIN_ENV).sort(),
+			);
+		});
+
+		it("refuses the whole former shorthand, naming each variable and that GIANO_CHAINS is missing", () => {
+			const message = failure({
 				...BASE_ENV,
 				CHAIN_ID: "31337",
 				RPC_URL: "http://a:8545",
 				BUNDLER_URL: "http://a:4337",
-				GIANO_CHAINS: "[]",
-			}),
-		).toThrow(/mutually exclusive/);
+			});
+			expect(message).toContain("GIANO_CHAINS must be set");
+			expect(message).toContain(
+				"`RPC_URL` is no longer read: set `rpcUrl` in the `GIANO_CHAINS` entry",
+			);
+			expect(message).toContain("`CHAIN_ID` is no longer read");
+			expect(message).toContain("`BUNDLER_URL` is no longer read");
+		});
+
+		it("refuses a removed variable whatever it holds: its value is never parsed", () => {
+			expect(
+				failure({ ...BASE_ENV, ...oneChainEnv(), RPC_URL: "not a url" }),
+			).toContain("`RPC_URL` is no longer read");
+		});
+
+		it("accepts a removed variable left empty, as a compose file or a chart leaves it", () => {
+			const config = loadConfig({
+				...BASE_ENV,
+				...oneChainEnv(),
+				CHAIN_ID: "",
+				RPC_URL: " ",
+				USEROP_ALLOWED_TARGETS: "",
+			});
+			expect(config.CHAINS.map((chain) => chain.chainId)).toEqual([31337]);
+		});
 	});
 
 	it("refuses a configuration that names no chain at all", () => {
 		expect(() => loadConfig({ ...BASE_ENV })).toThrow(
-			/GIANO_CHAINS.*or CHAIN_ID/s,
+			/GIANO_CHAINS must be set/,
+		);
+		expect(() => loadConfig({ ...BASE_ENV, GIANO_CHAINS: "" })).toThrow(
+			/GIANO_CHAINS must be set/,
 		);
 	});
 
@@ -440,7 +509,7 @@ describe("config: the chain list", () => {
 		).toThrow(/duplicate chainId/);
 	});
 
-	it("refuses chain-agnostic address-valued env vars alongside GIANO_CHAINS (MC-61)", () => {
+	it("refuses a chain-agnostic address-valued env var (MC-61)", () => {
 		expect(() =>
 			loadConfig({
 				...BASE_ENV,
@@ -458,7 +527,7 @@ describe("config: the chain list", () => {
 				]),
 				USEROP_ALLOWED_TARGETS: "0x1000000000000000000000000000000000000001",
 			}),
-		).toThrow(/USEROP_ALLOWED_TARGETS is single-chain shorthand/);
+		).toThrow(/`USEROP_ALLOWED_TARGETS` is no longer read/);
 	});
 });
 

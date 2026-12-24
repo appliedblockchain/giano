@@ -27,6 +27,7 @@ import {
 	KEY_ARN,
 	OTHER_KEY,
 } from "./fake-kms.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import { stopPostgres } from "./postgres.js";
 
 /**
@@ -513,14 +514,10 @@ describe("the stored sponsorship signer", () => {
 				GIANO_KEY_CUSTODY: "tee",
 				LOG_LEVEL: "error",
 				DATABASE_URL: "postgres://u:p@localhost:5432/db",
-				CHAIN_ID: "31337",
-				RPC_URL: "http://localhost:8545",
-				BUNDLER_URL: "http://localhost:4337",
-				ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-				FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+				...oneChainEnv({
+					sponsorshipPaymaster: "0x15a2075f2407427C5dd0BDe9d1966c48BD70E2f2",
+				}),
 				SPONSORSHIP_ENABLED: "true",
-				SPONSORSHIP_PAYMASTER_ADDRESS:
-					"0x15a2075f2407427C5dd0BDe9d1966c48BD70E2f2",
 				SPONSORSHIP_SIGNER_KEY_REF: LOCAL_KEY,
 				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
 			} as NodeJS.ProcessEnv);

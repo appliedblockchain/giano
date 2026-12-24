@@ -45,8 +45,12 @@ export type ChainPolicyField = (typeof CHAIN_POLICY_FIELDS)[number];
 /** An allowlist as the relay reads it: `"any"`, or lowercase addresses. */
 export type Allowlist = "any" | string[];
 
-/** The env var that overrides each field, for a deployment that sets it. */
-export const CHAIN_POLICY_ENV: Record<ChainPolicyField, string> = {
+/**
+ * The env var that overrides each cap on every chain, for a deployment that sets it. The two
+ * address lists have none: the same address is a different contract on another chain (MC-61), so a
+ * deployment sets them per chain, in `walletApi.policy` of the GIANO_CHAINS entry.
+ */
+export const CHAIN_POLICY_ENV: Record<ChainCapField, string> = {
 	maxCallGas: "USEROP_MAX_CALL_GAS",
 	maxVerificationGas: "USEROP_MAX_VERIFICATION_GAS",
 	maxPreVerificationGas: "USEROP_MAX_PRE_VERIFICATION_GAS",
@@ -54,11 +58,15 @@ export const CHAIN_POLICY_ENV: Record<ChainPolicyField, string> = {
 	maxPaymasterPostOpGas: "USEROP_MAX_PAYMASTER_POST_OP_GAS",
 	maxFeePerGas: "USEROP_MAX_FEE_PER_GAS",
 	maxPriorityFeePerGas: "USEROP_MAX_PRIORITY_FEE_PER_GAS",
-	allowedTargets: "USEROP_ALLOWED_TARGETS",
-	allowedPaymasters: "USEROP_ALLOWED_PAYMASTERS",
 };
 
-/** One overridden field: its value and where it was set (`GIANO_CHAINS` or an env var's name). */
+/** Where a deployment's configuration can set a field, for the message of an undecided one. */
+const configuredIn = (field: ChainPolicyField): string =>
+	field in CHAIN_POLICY_ENV
+		? `${CHAIN_POLICY_ENV[field as ChainCapField]} / walletApi.policy.${field} in GIANO_CHAINS`
+		: `walletApi.policy.${field} in GIANO_CHAINS`;
+
+/** One overridden field: its value and where it was set (`GIANO_CHAINS` or a cap's env var). */
 export type ChainPolicyOverride<V> = { value: V; source: string };
 
 /** What the deployment's configuration sets for one chain; each field it sets wins over the database. */
@@ -229,8 +237,8 @@ const display = (value: bigint | Allowlist) =>
  * Resolves one chain's policy, field by field (design D2): override, else stored, else undecided.
  * The chain's own Giano paymaster (`ownPaymaster`) is always allowed by a *stored* list: that list
  * is written once, at the seed, so without this a move to a new paymaster proxy would refuse every
- * sponsored operation on the chain until someone edited it. An override (GIANO_CHAINS or
- * USEROP_ALLOWED_PAYMASTERS) is the deployment's explicit choice and stays authoritative.
+ * sponsored operation on the chain until someone edited it. An override (`walletApi.policy` in
+ * GIANO_CHAINS) is the deployment's explicit choice and stays authoritative.
  * An undecided field falls back outside production and is a problem in production: one only an
  * operation with a paymaster is checked against (the paymaster gas caps and allowlist) refuses only
  * those operations, every other one refuses the whole chain. A stored policy
@@ -302,7 +310,7 @@ export function resolveChainPolicy({
 				if (rowUsable) {
 					const paymasterOnly = PAYMASTER_FIELDS.has(field);
 					(paymasterOnly ? paymasterProblems : problems).push(
-						`chain ${chainId}: ${field} is not set, so the chain's operations${paymasterOnly ? " that carry a paymaster" : ""} are refused. Set it in the console (Relay policy), or ${CHAIN_POLICY_ENV[field]} / walletApi.policy.${field} in GIANO_CHAINS`,
+						`chain ${chainId}: ${field} is not set, so the chain's operations${paymasterOnly ? " that carry a paymaster" : ""} are refused. Set it in the console (Relay policy), or ${configuredIn(field)}`,
 					);
 				}
 			} else {

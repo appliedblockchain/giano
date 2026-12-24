@@ -12,6 +12,7 @@ import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { createDb } from "../src/db/index.js";
 import { logSerializers, serializeError } from "../src/log-serializers.js";
+import { oneChainEnv } from "./helpers/chains.js";
 
 /** A logger with the service's serializers, and the lines it wrote. */
 function capture() {
@@ -125,11 +126,7 @@ describe("wallet-api's logger", () => {
 			GIANO_DEPLOYMENT_CLASS: "development",
 			GIANO_ENVIRONMENT: "test",
 			DATABASE_URL: "postgres://u:p@localhost:5432/db",
-			CHAIN_ID: "31337",
-			RPC_URL: "http://localhost:8545",
-			BUNDLER_URL: "http://localhost:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+			...oneChainEnv(),
 		} as NodeJS.ProcessEnv);
 		// buildApp never connects: the pool opens a connection only for a query, and the chain
 		// policy seed, the one query it runs at start, is off.

@@ -42,6 +42,8 @@ import { refusedRules, stackHelpers } from "./sponsorship-helpers.js";
  * surface, with a fake KMS for each key ARN and a fake paymaster on each chain.
  */
 
+/** A relay policy that states its address lists: any target, any paymaster. */
+const ANY_ADDRESS = { allowedTargets: "any", allowedPaymasters: "any" };
 const OTHER_ARN =
 	"arn:aws:kms:eu-west-2:111122223333:key/0000aaaa-12ab-34cd-56ef-1234567890ab";
 /** A key wallet-api's role may not sign with: KMS refuses `Sign`. */
@@ -662,12 +664,12 @@ describe.each([
 		{
 			GIANO_DEPLOYMENT_CLASS: "production",
 			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
-			// production sponsors only with a stated relay policy (G6)
-			USEROP_ALLOWED_TARGETS: "any",
-			USEROP_ALLOWED_PAYMASTERS: "any",
+			// production sponsors only with a stated relay policy (G6): these caps, and the address
+			// lists of the chain entry below
 			USEROP_MAX_FEE_PER_GAS: "100000000000",
 			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
 		},
+		{ policy: ANY_ADDRESS },
 	],
 	[
 		"a self-hosted install with a console",
@@ -675,8 +677,9 @@ describe.each([
 			GIANO_ENVIRONMENT: "reference",
 			GIANO_CONSOLE_DOMAIN: "console.example.com",
 		},
+		{},
 	],
-])("%s with no key yet", (_name, extraEnv) => {
+] as const)("%s with no key yet", (_name, extraEnv, chain) => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
 	const helpers = stackHelpers(() => ctx);
@@ -689,7 +692,7 @@ describe.each([
 				SPONSORSHIP_SIGNER_KEY_REF: "",
 				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 			},
-			{ hsmSignerAdapterFor },
+			{ hsmSignerAdapterFor, chain },
 		);
 		await helpers.setUp();
 		token = await platformSignIn(ctx.app, ADMIN);
@@ -819,20 +822,21 @@ describe("a self-hosted install in a TEE (reference)", () => {
 
 	beforeAll(async () => {
 		// A production-class self-hosted install in a TEE with a local key, and a console.
-		ctx = await startSponsorshipStack({
-			...PLATFORM_ENV,
-			GIANO_ENVIRONMENT: "reference",
-			GIANO_CONSOLE_DOMAIN: "console.example.com",
-			GIANO_DEPLOYMENT_CLASS: "production",
-			GIANO_KEY_CUSTODY: "tee",
-			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
-			// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
-			USEROP_ALLOWED_TARGETS: "any",
-			USEROP_ALLOWED_PAYMASTERS: "any",
-			USEROP_MAX_FEE_PER_GAS: "100000000000",
-			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
-			SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
-		});
+		ctx = await startSponsorshipStack(
+			{
+				...PLATFORM_ENV,
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.example.com",
+				GIANO_DEPLOYMENT_CLASS: "production",
+				GIANO_KEY_CUSTODY: "tee",
+				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
+				// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
+				USEROP_MAX_FEE_PER_GAS: "100000000000",
+				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
+			},
+			{ chain: { policy: ANY_ADDRESS } },
+		);
 		token = await platformSignIn(ctx.app, ADMIN);
 	}, 180_000);
 

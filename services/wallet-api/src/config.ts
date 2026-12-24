@@ -4,6 +4,7 @@ import {
 	checkChainEnv,
 	relayPolicyEnvFields,
 	resolveChains,
+	withoutRemovedChainEnv,
 } from "./config/chains.js";
 import {
 	addIssue,
@@ -289,7 +290,7 @@ const envSchema = z
 	})
 	.transform((env) => {
 		return {
-			...env,
+			...withoutRemovedChainEnv(env),
 			CHAINS: resolveChains(env),
 			ENVIRONMENT: resolveEnvironment(
 				env.GIANO_ENVIRONMENT,

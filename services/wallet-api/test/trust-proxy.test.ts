@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import {
 	startTestStack,
 	stopTestStack,
@@ -18,11 +19,7 @@ describe("TRUST_PROXY", () => {
 		GIANO_DEPLOYMENT_CLASS: "development",
 		GIANO_ENVIRONMENT: "test",
 		DATABASE_URL: "postgres://u:p@localhost:5432/db",
-		CHAIN_ID: "31337",
-		RPC_URL: "http://localhost:8545",
-		BUNDLER_URL: "http://localhost:4337",
-		ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-		FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+		...oneChainEnv(),
 	};
 	const trustProxy = (value?: string) =>
 		loadConfig({
