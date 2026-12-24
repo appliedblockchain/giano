@@ -120,6 +120,13 @@ export type CreateWalletHostOptions = {
 	 * `approveNewAccount` and the 'account-mismatch' kind.
 	 */
 	accountSelection?: boolean;
+	/**
+	 * Serves `giano_reviewPendingMembers` (openspec pending-members-screen): an application opens the
+	 * member invites waiting for approval, without the rest of the management view. Off by default, and
+	 * the method is then unsupported: enable it only when the wallet's UI renders the
+	 * 'pending-members' kind.
+	 */
+	pendingMembers?: boolean;
 };
 
 type RequestContext = {
@@ -344,6 +351,7 @@ export function createHostRequestHandler({
 	newPasskeys,
 	appPasskeyBrand,
 	accounts,
+	pendingMembers = false,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -358,6 +366,8 @@ export function createHostRequestHandler({
 	appPasskeyBrand?: string;
 	/** wallet-api for account selection; without it, applications' `loginHint` and `prompt` are ignored. */
 	accounts?: HostAccounts;
+	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
+	pendingMembers?: boolean;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
@@ -575,10 +585,21 @@ export function createHostRequestHandler({
 
 		const runtime = runtimeForSession(context.chainId);
 
-		// WM-54/WM-55: the application's ONE management affordance — open the view. It
-		// accepts no parameters (WM-39: nothing pre-filled, nothing preselected) and
-		// returns nothing (WM-40: no owner set, no names, no outcome go back to the dApp).
-		if (method === "giano_openWalletManagement") {
+		// WM-54/WM-55: opening the management view, or only its pending members (openspec
+		// pending-members-screen). Neither accepts parameters (WM-39: nothing pre-filled, nothing
+		// preselected) and both return nothing (WM-40: no owner set, no names, no invites, no outcome
+		// go back to the dApp). Neither needs a grant or a session: the view signs the user in.
+		if (
+			method === "giano_openWalletManagement" ||
+			method === "giano_reviewPendingMembers"
+		) {
+			const reviewing = method === "giano_reviewPendingMembers";
+			if (reviewing && !pendingMembers) {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					"this wallet has no screen for pending members; use giano_openWalletManagement",
+				);
+			}
 			const params_ = params as unknown[] | undefined;
 			if (
 				params_ !== undefined &&
@@ -592,7 +613,7 @@ export function createHostRequestHandler({
 			}
 			refuseWhileConnectOpens();
 			await requests.requestConsent({
-				kind: "manage",
+				kind: reviewing ? "pending-members" : "manage",
 				method,
 				params: undefined,
 				dappOrigin: context.dappOrigin,
@@ -1115,6 +1136,7 @@ function pinSender(method: string, params: unknown, account: string): unknown {
  * - wallet_sendCalls → checked (EIP-5792), then a 'transaction' request carrying every call
  * - personal_sign / eth_sign / eth_signTypedData_v4 → a 'sign' request
  * - giano_openWalletManagement → a 'manage' request (resolves when the view closes)
+ * - giano_reviewPendingMembers → a 'pending-members' request, when the wallet has that screen
  * - giano_inviteMember → an 'invite' request; approval opens a member invite and returns its link
  * - account methods from an origin with no grant → 4100; eth_accounts → [] (WK-34)
  * - giano_restoreAccount → refused; the host alone calls it (WK-34)
@@ -1135,6 +1157,7 @@ export function createWalletHost({
 	nameNewPasskeys = false,
 	appPasskeyNames = false,
 	accountSelection = false,
+	pendingMembers = false,
 }: CreateWalletHostOptions): WalletHost {
 	const requests = createRequestStore();
 
@@ -1152,6 +1175,7 @@ export function createWalletHost({
 		...(accountSelection
 			? { accounts: createHostAccounts(config.walletApiUrl) }
 			: {}),
+		pendingMembers,
 	});
 
 	transport = new TransportHost({

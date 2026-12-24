@@ -37,6 +37,8 @@ export type PendingRequest = {
 	 * name its passkey before the application hears back (openspec passkey-naming-ux). Its params
 	 * are a {@link PasskeyCreatedNotice}; approve and reject both just close it. It has no
 	 * alternative: it never opens the management view while the application's connect waits.
+	 * 'pending-members' shows the member invites waiting for this user's approval
+	 * (giano_reviewPendingMembers, openspec pending-members-screen); like 'manage', approve closes it.
 	 * 'account-mismatch' follows a connect whose account is not the one the application expected
 	 * (openspec account-selection-on-connect), before the application hears back. Its params are an
 	 * {@link AccountMismatchNotice}; approve tries another passkey, approveAlternative connects the
@@ -50,7 +52,8 @@ export type PendingRequest = {
 		| "invite"
 		| "refusal"
 		| "created"
-		| "account-mismatch";
+		| "account-mismatch"
+		| "pending-members";
 	method: string;
 	/** The request's parameters, as the application sent them. */
 	params: unknown;

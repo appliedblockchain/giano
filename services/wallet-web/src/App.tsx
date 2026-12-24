@@ -15,6 +15,7 @@ import { InviteMember } from "./views/InviteMember";
 import { Manage } from "./views/Manage";
 import { PasskeyCreated } from "./views/PasskeyCreated";
 import { PasskeyDeviceGuidance } from "./views/PasskeyDeviceGuidance";
+import { ReviewPendingMembers } from "./views/ReviewPendingMembers";
 import { ReviewTransaction } from "./views/ReviewTransaction";
 import { SignMessage } from "./views/SignMessage";
 
@@ -33,6 +34,7 @@ export function App({ config }: { config: WalletConfig }) {
 			nameNewPasskeys
 			appPasskeyNames
 			accountSelection
+			pendingMembers
 		>
 			<Popup config={config} />
 		</WalletHostProvider>
@@ -124,6 +126,10 @@ function Popup({ config }: { config: WalletConfig }) {
           the transport request with nothing (WM-40); the same view serves the standalone
           entry below, so the two entry points share one set of capabilities (WM-56). */}
 			{pending?.kind === "manage" ? <Manage onClose={pending.approve} /> : null}
+			{/* Only the members waiting for approval, opened by the application the same way. */}
+			{pending?.kind === "pending-members" ? (
+				<ReviewPendingMembers onClose={pending.approve} />
+			) : null}
 			{/* A member invite asked for by the application (openspec member-invites). */}
 			{pending?.kind === "invite" ? (
 				<InviteMember request={withProcessing(pending)} />

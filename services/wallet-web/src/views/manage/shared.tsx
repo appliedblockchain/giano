@@ -1,6 +1,7 @@
 import type {
 	ChainProgress,
 	ManagementChainStatus,
+	ManagementNotice,
 	PasskeyAddedFrom,
 	PasskeyStorage,
 	SponsorshipRefusalReason,
@@ -279,3 +280,11 @@ export function storageLabel(row: {
 		.join(" · ");
 	return label.charAt(0).toUpperCase() + label.slice(1);
 }
+
+/** Why the user is looking at sign-in (G5), in words. */
+export const NOTICES: Record<ManagementNotice, string> = {
+	"session-ended": "Your session ended. Sign in again.",
+	"signed-out-everywhere": "You're signed out on every device.",
+	"signed-out-everywhere-unconfirmed":
+		"You're signed out on this device, but we couldn't confirm the others. They may still be signed in. Sign in and try again once you're back online.",
+};

@@ -43,6 +43,8 @@ export type WalletHostProviderProps = {
 	appPasskeyNames?: boolean;
 	/** See {@link CreateWalletHostOptions.accountSelection}. Off by default. */
 	accountSelection?: boolean;
+	/** See {@link CreateWalletHostOptions.pendingMembers}. Off by default. */
+	pendingMembers?: boolean;
 	children: ReactNode;
 };
 
@@ -56,6 +58,7 @@ export function WalletHostProvider({
 	nameNewPasskeys = false,
 	appPasskeyNames = false,
 	accountSelection = false,
+	pendingMembers = false,
 	children,
 }: WalletHostProviderProps): FunctionComponentElement<
 	ProviderProps<WalletKitContextValue | null>
@@ -70,6 +73,7 @@ export function WalletHostProvider({
 				nameNewPasskeys,
 				appPasskeyNames,
 				accountSelection,
+				pendingMembers,
 			}),
 		[
 			runtimes,
@@ -78,6 +82,7 @@ export function WalletHostProvider({
 			nameNewPasskeys,
 			appPasskeyNames,
 			accountSelection,
+			pendingMembers,
 		],
 	);
 

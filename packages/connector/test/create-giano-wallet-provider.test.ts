@@ -618,3 +618,33 @@ describe("loginHint and prompt (openspec account-selection-on-connect)", () => {
 		expect(sent()).toEqual([[{ loginHint: ACCOUNT, prompt: "create" }]]);
 	});
 });
+
+describe("the wallet's own views", () => {
+	it.each([
+		["openWalletManagement", "giano_openWalletManagement"],
+		["reviewPendingMembers", "giano_reviewPendingMembers"],
+	] as const)(
+		"%s sends no parameters, resolves with nothing, and closes the popup",
+		async (view, method) => {
+			// Whatever a wallet answers, the application gets none of it (WM-40).
+			popup.answer = async (asked) =>
+				asked === method ? [{ label: "Maria", status: "filled" }] : HEX_CHAIN;
+			const { provider } = build();
+			await expect(provider[view]()).resolves.toBeUndefined();
+			expect(popup.requests.at(-1)).toEqual({ method, params: undefined });
+			expect(popup.events.at(-1)).toBe("dismiss");
+		},
+	);
+
+	it("closes the popup when the wallet refuses the view", async () => {
+		popup.answer = async (method) => {
+			if (method !== "giano_reviewPendingMembers") return HEX_CHAIN;
+			throw new TransportRpcError(4200, "no such screen");
+		};
+		const { provider } = build();
+		await expect(provider.reviewPendingMembers()).rejects.toMatchObject({
+			code: 4200,
+		});
+		expect(popup.events.at(-1)).toBe("dismiss");
+	});
+});

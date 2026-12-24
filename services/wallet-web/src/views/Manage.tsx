@@ -1,6 +1,5 @@
 import type {
 	ManagementController,
-	ManagementNotice,
 	ManagementState,
 	OwnerPresence,
 	OwnerRow,
@@ -12,14 +11,11 @@ import {
 } from "@appliedblockchain/giano-wallet-kit";
 import { useManagement } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useRef, useState } from "react";
-import { AddFlow, type AddVariant } from "./manage/AddFlow";
-import { AddressFlow } from "./manage/AddressFlow";
-import { ClaimFlow } from "./manage/ClaimFlow";
-import { InviteFlow } from "./manage/InviteFlow";
-import { JoinFlow } from "./manage/JoinFlow";
-import { RemoveFlow } from "./manage/RemoveFlow";
-import { BlockedNote, presenceLabel, RepairFlow } from "./manage/RepairFlow";
-import { addedFromLabel, RefusalNotice, storageLabel } from "./manage/shared";
+import type { AddVariant } from "./manage/AddFlow";
+import { FlowView } from "./manage/FlowView";
+import { PendingMemberRow } from "./manage/PendingMemberRow";
+import { BlockedNote, presenceLabel } from "./manage/RepairFlow";
+import { addedFromLabel, NOTICES, storageLabel } from "./manage/shared";
 import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
 import { ServiceError } from "./service-error";
 
@@ -66,40 +62,13 @@ export function Manage({ onClose }: { onClose?: () => void }) {
 
 	// ── Active flow ──────────────────────────────────────────────────────────────────
 	if (flow) {
-		if (flow.type === "add")
-			return (
-				<AddFlow
-					flow={flow}
-					state={state}
-					actions={actions}
-					variant={addVariant}
-				/>
-			);
-		if (flow.type === "address")
-			return <AddressFlow flow={flow} state={state} actions={actions} />;
-		if (flow.type === "remove")
-			return <RemoveFlow flow={flow} state={state} actions={actions} />;
-		if (flow.type === "claim")
-			return <ClaimFlow flow={flow} actions={actions} />;
-		if (flow.type === "invite")
-			return <InviteFlow flow={flow} actions={actions} />;
-		if (flow.type === "join") return <JoinFlow flow={flow} actions={actions} />;
-		if (flow.type === "repair")
-			return <RepairFlow flow={flow} actions={actions} />;
-		// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
 		return (
-			<>
-				<RefusalNotice
-					reason={flow.reason}
-					message={flow.message}
-					ruleResults={flow.ruleResults}
-				/>
-				<div className="actions">
-					<button type="button" onClick={flow.back}>
-						Back
-					</button>
-				</div>
-			</>
+			<FlowView
+				flow={flow}
+				state={state}
+				actions={actions}
+				addVariant={addVariant}
+			/>
 		);
 	}
 
@@ -396,108 +365,6 @@ function PendingMembers({
 		</div>
 	);
 }
-
-/**
- * One pending member. Cancelling spends the invite's token for good, and is how an admin stops a
- * leaked link, so it asks first, shows when it runs, and says when it did not work.
- */
-function PendingMemberRow({
-	invite,
-	actions,
-}: {
-	invite: PendingInviteRow;
-	actions: ManagementController;
-}) {
-	const [confirming, setConfirming] = useState(false);
-	const [cancelling, setCancelling] = useState(false);
-	const [cancelFailed, setCancelFailed] = useState(false);
-	const cancel = async () => {
-		setCancelling(true);
-		setCancelFailed(false);
-		try {
-			if (!(await actions.cancelInvite(invite.id))) setCancelFailed(true);
-			else setConfirming(false);
-		} finally {
-			setCancelling(false);
-		}
-	};
-	return (
-		<div
-			className="owner-row"
-			data-testid="manage-pending-member"
-			data-status={invite.status}
-		>
-			<div className="owner-head">
-				<span className="owner-name">{invite.label}</span>
-				<span className="owner-badge">
-					{invite.status === "filled" ? "Waiting for you" : "Invited"}
-				</span>
-			</div>
-			<div className="owner-meta">
-				{invite.status === "filled"
-					? `Passkey set up${addedFromLabel(invite) ? ` on ${addedFromLabel(invite)}` : ""}. Review it before you approve.`
-					: `Not used yet. Expires ${new Date(invite.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`}
-			</div>
-			<div className="actions">
-				{invite.status === "filled" ? (
-					<button
-						type="button"
-						className="primary"
-						onClick={() => actions.startApproveInvite(invite.id)}
-						data-testid="manage-review-member"
-					>
-						Review
-					</button>
-				) : confirming ? (
-					<>
-						<span className="owner-meta">
-							Cancel this invite? Its link stops working for good.
-						</span>
-						<button
-							type="button"
-							className="link"
-							onClick={() => setConfirming(false)}
-							disabled={cancelling}
-						>
-							Keep it
-						</button>
-						<button
-							type="button"
-							className="link danger"
-							onClick={() => void cancel()}
-							disabled={cancelling}
-							data-testid="manage-cancel-invite-confirm"
-						>
-							{cancelling ? "Cancelling…" : "Cancel invite"}
-						</button>
-					</>
-				) : (
-					<button
-						type="button"
-						className="link"
-						onClick={() => setConfirming(true)}
-						data-testid="manage-cancel-invite"
-					>
-						Cancel invite
-					</button>
-				)}
-			</div>
-			{cancelFailed ? (
-				<div className="error" data-testid="manage-cancel-invite-error">
-					The invite was not cancelled, so its link still works. Try again.
-				</div>
-			) : null}
-		</div>
-	);
-}
-
-/** Why the user is looking at sign-in (G5), in words. */
-const NOTICES: Record<ManagementNotice, string> = {
-	"session-ended": "Your session ended. Sign in again.",
-	"signed-out-everywhere": "You're signed out on every device.",
-	"signed-out-everywhere-unconfirmed":
-		"You're signed out on this device, but we couldn't confirm the others. They may still be signed in. Sign in and try again once you're back online.",
-};
 
 /**
  * The owner sets differ between networks (WM-06). Usually an owner was added while the wallet was

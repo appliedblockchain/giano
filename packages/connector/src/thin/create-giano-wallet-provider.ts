@@ -79,6 +79,17 @@ export type GianoWalletProvider = {
 	 */
 	openWalletManagement: () => Promise<void>;
 	/**
+	 * Opens the member invites waiting for the user's approval, without the rest of the management
+	 * screen (openspec pending-members-screen): the one member who is waiting, a list of several, or a
+	 * note that no one is. Call from a user gesture. A user who is signed out signs in first. Like
+	 * {@link openWalletManagement}, it takes no parameters and resolves with no data: the application
+	 * does not learn who is waiting or what the user decided.
+	 *
+	 * Rejects with 4001 when the user closes the window, and 4200 when the wallet has no such screen:
+	 * open the management interface instead.
+	 */
+	reviewPendingMembers: () => Promise<void>;
+	/**
 	 * Asks the wallet's signed-in admin to invite a member (openspec member-invites). Call from a
 	 * user gesture. `label` is display text the admin and, later, the wallet show, such as
 	 * "Maria (maria@example.com)". Resolves with the link to send the member: the token in it is
@@ -207,6 +218,8 @@ const WALLET_METHODS = new Set([
 	// Opens the management view on the wallet origin (WM-54). Follows the giano_ namespace
 	// convention (WM-55): no standard EIP-1193 method changes shape.
 	"giano_openWalletManagement",
+	// The same with only the member invites waiting for approval (openspec pending-members-screen).
+	"giano_reviewPendingMembers",
 	// The signed-in admin invites a member (openspec member-invites): a label in, the link out.
 	"giano_inviteMember",
 ]);
@@ -537,6 +550,20 @@ export function createGianoWalletProvider(
 		return toCallsStatus(id, batchChainId, receipt);
 	};
 
+	/**
+	 * Opens one of the wallet's own views. Deliberately parameterless (WM-39) and result-discarding
+	 * (WM-40). No timeout: the user may spend as long as they need in the view (adding a device alone
+	 * can take the whole lifetime of its pairing code), and a timeout here reported a failure for
+	 * changes that went through. Closing the popup still ends the request.
+	 */
+	const openView = async (method: string): Promise<void> => {
+		try {
+			await requestViaWallet<void>(method, undefined, { timeoutMs: null });
+		} finally {
+			transportClient.dismissPopup();
+		}
+	};
+
 	const provider: GianoWalletProvider = {
 		chainId: chain.id,
 		get supportedChainIds() {
@@ -544,19 +571,8 @@ export function createGianoWalletProvider(
 		},
 		isConnected: () => readSession() !== null,
 
-		openWalletManagement: async () => {
-			try {
-				// Deliberately parameterless (WM-39) and result-discarding (WM-40).
-				// No timeout: the user may spend as long as they need in the view (adding a device
-				// alone can take the whole lifetime of its pairing code), and a timeout here reported
-				// a failure for changes that went through. Closing the popup still ends the request.
-				await requestViaWallet<void>("giano_openWalletManagement", undefined, {
-					timeoutMs: null,
-				});
-			} finally {
-				transportClient.dismissPopup();
-			}
-		},
+		openWalletManagement: () => openView("giano_openWalletManagement"),
+		reviewPendingMembers: () => openView("giano_reviewPendingMembers"),
 
 		inviteMember: async ({ label }) => {
 			try {

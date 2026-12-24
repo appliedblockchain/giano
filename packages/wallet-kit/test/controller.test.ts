@@ -2357,6 +2357,30 @@ describe("member invites (openspec member-invites)", () => {
 		]);
 	});
 
+	it("says whether the invites could be read, so an unread list is not shown as an empty one", async () => {
+		const off = harness();
+		expect(off.controller.state.pendingInvitesKnown).toBe(false);
+		await off.controller.load();
+		expect(off.controller.state.pendingInvitesKnown).toBe(true);
+
+		const on = harness({ invitesEnabled: true, invites: [filledInvite] });
+		const list = on.api.listInvites as ReturnType<typeof vi.fn>;
+		list.mockRejectedValueOnce(new Error("503"));
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toEqual([]);
+		expect(on.controller.state.pendingInvitesKnown).toBe(false);
+
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toHaveLength(1);
+		expect(on.controller.state.pendingInvitesKnown).toBe(true);
+
+		// A later read that fails keeps the rows, and says that they may be old.
+		list.mockRejectedValueOnce(new Error("503"));
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toHaveLength(1);
+		expect(on.controller.state.pendingInvitesKnown).toBe(false);
+	});
+
 	it("returns the invite link on the wallet origin", async () => {
 		const h = harness({ invitesEnabled: true });
 		await h.controller.load();

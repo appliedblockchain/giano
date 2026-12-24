@@ -131,12 +131,15 @@ function harness(
 		invites?: HostInvites;
 		/** Set when the wallet accepts applications' passkey names (openspec app-passkey-names). */
 		appPasskeyBrand?: string;
+		/** True when the wallet has a screen for pending members (openspec pending-members-screen). */
+		pendingMembers?: boolean;
 	} = {},
 ) {
 	const {
 		connected = true,
 		invites,
 		appPasskeyBrand,
+		pendingMembers,
 		...runtimeOptions
 	} = options;
 	const { runtime, calls, setAccount, emit, connectChoices } = fakeRuntime(
@@ -162,6 +165,7 @@ function harness(
 		sendEvent,
 		invites,
 		appPasskeyBrand,
+		pendingMembers,
 	});
 	const context = { dappOrigin: DAPP, chainId };
 	return {
@@ -1584,6 +1588,45 @@ describe("the host request handler (WK-08…WK-12)", () => {
 			});
 			pendingOf(requests).approve(); // the user closed the management view
 			await expect(call).resolves.toBeNull();
+		});
+	});
+
+	describe("giano_reviewPendingMembers (openspec pending-members-screen)", () => {
+		it("refuses parameters, an invite id included (WM-39)", async () => {
+			const { handler, requests, context } = harness(31337, {
+				pendingMembers: true,
+			});
+			await expect(
+				handler("giano_reviewPendingMembers", [{ id: "invite-1" }], context),
+			).rejects.toMatchObject({ code: RPC_ERRORS.UNSUPPORTED_METHOD });
+			expect(requests.current).toBeNull();
+		});
+
+		it("opens its own screen for a signed-out user of an app that is not connected, and returns nothing (WM-40)", async () => {
+			const { handler, requests, context } = harness(31337, {
+				pendingMembers: true,
+				connected: false,
+			});
+			const call = handler("giano_reviewPendingMembers", undefined, context);
+			await vi.waitFor(() => expect(requests.current).not.toBeNull());
+			expect(requests.current).toMatchObject({
+				kind: "pending-members",
+				params: undefined,
+				dappOrigin: DAPP,
+			});
+			pendingOf(requests).approve(); // the user closed the screen
+			await expect(call).resolves.toBeNull();
+		});
+
+		it("is unsupported in a wallet that has no such screen, and shows nothing", async () => {
+			const { handler, requests, context } = harness();
+			await expect(
+				handler("giano_reviewPendingMembers", undefined, context),
+			).rejects.toMatchObject({
+				code: RPC_ERRORS.UNSUPPORTED_METHOD,
+				message: expect.stringContaining("giano_openWalletManagement"),
+			});
+			expect(requests.current).toBeNull();
 		});
 	});
 });

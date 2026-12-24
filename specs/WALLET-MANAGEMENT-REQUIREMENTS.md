@@ -65,7 +65,8 @@ requirement below. At level 1, and only for a member invite:
   the invite link to it, so the application can deliver it. It is a request of its own: opening the
   management interface still accepts nothing and returns nothing, and the application never learns
   the owner set or any name. Holding the token, it can read the invite's state, as the member's
-  screen does.
+  screen does. `giano_reviewPendingMembers` keeps both requirements: it opens the members waiting for
+  approval, accepts nothing, an invite's ID included, and returns nothing.
 
 > **Numbering.** Requirements are `WM-nn`, globally unique within this document. They are unrelated
 > to the `BR-nn`, `MC-nn` and `R-nn` series, which are cited here rather than restated. The
