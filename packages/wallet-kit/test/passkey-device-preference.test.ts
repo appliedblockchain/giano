@@ -265,7 +265,6 @@ function sharedInjection(
 		submitUserOperation,
 		// what the host reads from the wallet-api injection
 		getSessionToken: () => "token",
-		setConnectChoice: () => {},
 		isWalletApiUrl: () => false,
 	};
 	return {

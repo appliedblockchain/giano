@@ -176,11 +176,8 @@ describe("the session ends (G5)", () => {
 					(request as { method: string }).method === "eth_requestAccounts",
 			),
 		).toBe(false);
-		// The deprecated name does the same.
-		await h.controller.signInWithExistingPasskey();
-		expect(runtime.injection.signInWithExistingPasskey).toHaveBeenCalledTimes(
-			2,
-		);
+		// The controller has one name for it.
+		expect("signInWithExistingPasskey" in h.controller).toBe(false);
 	});
 
 	it("destroy stops watching the session", () => {

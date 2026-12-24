@@ -298,7 +298,6 @@ export function createManagementController({
 		load,
 
 		signIn: () => signInWithHeldPasskey(),
-		signInWithExistingPasskey: () => signInWithHeldPasskey(),
 		createWallet,
 
 		logout: () =>

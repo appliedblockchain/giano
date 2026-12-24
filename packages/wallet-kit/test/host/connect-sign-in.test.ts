@@ -99,11 +99,16 @@ describe("how a connect signs in", () => {
 
 	it("sends the choice with the connect alone, never as state other requests could read", async () => {
 		localStorage.setItem(FLAG, "1");
-		const { handler, requests, context, connectChoices } = harness();
+		const { handler, requests, context, calls } = harness();
 		const call = handler("eth_requestAccounts", [], context);
 		pendingOf(requests).approve();
 		await call;
-		expect(connectChoices).toEqual([]);
+		expect(choicesSent(calls)).toEqual(["existing"]);
+		// No other call to the provider names a choice.
+		for (const { method, params } of calls) {
+			if (method === "eth_requestAccounts") continue;
+			expect(JSON.stringify(params ?? null)).not.toContain("connectChoice");
+		}
 	});
 
 	it("never lets the application choose: its own params are replaced", async () => {

@@ -60,8 +60,6 @@ export function hostRuntime(
 ) {
 	let accountAddress: Address | null = account ? ACCOUNT : null;
 	const calls: { method: string; params?: unknown }[] = [];
-	/** Every connect choice the host set on the injection, in order. */
-	const connectChoices: (string | null)[] = [];
 	const listeners = new Map<string, ((data: unknown) => void)[]>();
 	/** Fires a provider event, as the real provider does on connect or sign-in. */
 	const emit = (event: string, data: unknown) => {
@@ -71,9 +69,6 @@ export function hostRuntime(
 		...chainIdentity(chainId),
 		injection: {
 			getSessionToken: () => session,
-			setConnectChoice: (choice: string | null) => {
-				connectChoices.push(choice);
-			},
 			isWalletApiUrl: () => false,
 		},
 		provider: {
@@ -106,7 +101,7 @@ export function hostRuntime(
 	const setAccount = (address: Address | null) => {
 		accountAddress = address;
 	};
-	return { runtime, calls, setAccount, emit, connectChoices };
+	return { runtime, calls, setAccount, emit };
 }
 
 export const DAPP = "https://app.test";
@@ -131,7 +126,7 @@ export function harness(
 		pendingMembers,
 		...runtimeOptions
 	} = options;
-	const { runtime, calls, setAccount, emit, connectChoices } = hostRuntime(
+	const { runtime, calls, setAccount, emit } = hostRuntime(
 		chainId,
 		runtimeOptions,
 	);
@@ -161,7 +156,6 @@ export function harness(
 		handler,
 		requests,
 		calls,
-		connectChoices,
 		context,
 		runtime,
 		setAccount,

@@ -194,7 +194,9 @@ describe("pure helpers", () => {
 		expect(isChainType(ChainType.EVM)).toBe(true);
 		expect(isChainType(99)).toBe(false);
 		expect(isChainType("0")).toBe(false);
-		expect(ChainType.HARDHAT).toBe(ChainType.EVM);
+		expect(
+			Object.keys(ChainType).filter((key) => Number.isNaN(Number(key))),
+		).toEqual(["EVM"]);
 	});
 });
 

@@ -85,8 +85,7 @@ export type CreateWalletApiInjectionOptions = {
  * - `existing`: with any passkey this device holds for the wallet origin (a discoverable sign-in).
  *   The passkey names its own user and wallet, whatever user this device last knew.
  * - `new`: create a passkey and a new wallet, under a fresh external user id if the one this
- *   device holds already has a wallet. Passed with the call (not through `setConnectChoice`), also
- *   when this device has a session: the new wallet's session replaces it once the passkey is
+ *   device holds already has a wallet. Also when this device has a session: the new wallet's session replaces it once the passkey is
  *   registered.
  * - `other-passkey`: like `existing`, but also when this device has a session: the user chose a
  *   passkey other than the session's (a device holding passkeys of two wallets). The sign-in
@@ -95,13 +94,6 @@ export type CreateWalletApiInjectionOptions = {
 export type ConnectChoice = "existing" | "new" | "other-passkey";
 
 export type WalletApiInjection = GianoProviderInjection & {
-	/**
-	 * @deprecated Pass the choice to the connect call instead: `eth_requestAccounts` with params
-	 * `[{ connectChoice }]`, which reaches `getCredentialInfo({ connectChoice })`. A choice set here
-	 * is one value shared by every request on the injection, so another request can read it while a
-	 * connect runs. It still applies to a `getCredentialInfo` call that names no choice.
-	 */
-	setConnectChoice(choice: ConnectChoice | null): void;
 	/** Current wallet-api session bearer token (null when signed out). */
 	getSessionToken(): string | null;
 	/** The external user id currently in force (may have been adopted at sign-in). */
@@ -338,7 +330,6 @@ export function createWalletApiInjection(
 		}
 	}
 
-	let connectChoice: ConnectChoice | null = null;
 	/**
 	 * The fresh external user id each "new wallet" connect registers under, keyed by the challenge it
 	 * was issued with. It is adopted only once that passkey is registered (onCredentialCreated): a
@@ -374,9 +365,6 @@ export function createWalletApiInjection(
 		);
 
 	return {
-		setConnectChoice: (choice) => {
-			connectChoice = choice;
-		},
 		getSessionToken: () => sessionToken,
 		getExternalUserId: () => externalUserId,
 
@@ -484,11 +472,9 @@ export function createWalletApiInjection(
 			: {}),
 
 		getCredentialInfo: async (options) => {
-			// This call's own choice; the deprecated shared one only when the caller named none.
-			const choice =
-				options?.connectChoice !== undefined
-					? options.connectChoice
-					: connectChoice;
+			// The choice travels with the call (`eth_requestAccounts` with params `[{ connectChoice }]`):
+			// it is never state on the injection, which another request could read while a connect runs.
+			const choice = options?.connectChoice ?? null;
 			// A user can hold several credentials, one per device (WM-35), and this device holds only
 			// some of them. With a session, the session names the credential this device signed in
 			// with and the wallet it acts for, whatever external user id this device stores: falling
@@ -504,10 +490,8 @@ export function createWalletApiInjection(
 				};
 			}
 			// A user who chose a new wallet gets one whoever is signed in: a new user in a browser where
-			// someone else used the wallet must not end up in that person's wallet. Only for this call's
-			// own choice: under the shared one, a silent restore would lose the session's account.
-			const session =
-				options?.connectChoice === "new" ? null : await sessionAccount();
+			// someone else used the wallet must not end up in that person's wallet.
+			const session = choice === "new" ? null : await sessionAccount();
 			if (session !== null && session !== "unknown") {
 				return {
 					credentialId: fromBase64Url(session.credentialId),
@@ -520,10 +504,7 @@ export function createWalletApiInjection(
 			// let the authenticator offer the passkeys it holds, and the sign-in name the wallet. A
 			// silent restore cannot use this (it returns no account for "user-pick"), so it never
 			// guesses a credential. A user who chose to create a new wallet goes on to create it.
-			if (
-				choice === "existing" ||
-				(session === "unknown" && choice !== "new")
-			) {
+			if (choice === "existing" || session === "unknown") {
 				// The authenticator offers every passkey it holds for the wallet origin, and the one
 				// the user picks names its own wallet at sign-in (onCredentialSignedIn).
 				return {

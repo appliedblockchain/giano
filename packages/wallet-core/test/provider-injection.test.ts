@@ -1216,8 +1216,10 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			sessionToken: "tok",
 			fetch: fetchImpl as never,
 		});
-		injection.setConnectChoice("new");
-		expect((await injection.getCredentialInfo()).credentialId).toBeNull();
+		expect(
+			(await injection.getCredentialInfo({ connectChoice: "new" }))
+				.credentialId,
+		).toBeNull();
 	});
 
 	it("returns the wallet the sign-in bound the credential to", async () => {
@@ -1385,9 +1387,9 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "stale",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
-
-			const info = await injection.getCredentialInfo();
+			const info = await injection.getCredentialInfo({
+				connectChoice: "existing",
+			});
 
 			expect(info.credentialId).toBe("user-pick");
 			expect(info.address).toBeUndefined();
@@ -1582,7 +1584,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			expect(onUnknownCredential).toHaveBeenCalledOnce();
 		});
 
-		it("a choice passed with the call wins over the deprecated shared one", async () => {
+		it("a call that names no choice gets the default, whatever an earlier call chose", async () => {
 			const { fetchImpl } = walletApi({
 				"/v1/webauthn/options": options([DEVICE_A]),
 			});
@@ -1591,7 +1593,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "u",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
+			await injection.getCredentialInfo({ connectChoice: "existing" });
 			const info = await injection.getCredentialInfo({ connectChoice: null });
 			expect([...(info.credentialId as Uint8Array)]).toEqual([0xa1, 0xa1]);
 		});
@@ -1612,9 +1614,11 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "fresh-device",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("new");
 
-			expect((await injection.getCredentialInfo()).credentialId).toBeNull();
+			expect(
+				(await injection.getCredentialInfo({ connectChoice: "new" }))
+					.credentialId,
+			).toBeNull();
 			expect(injection.getExternalUserId()).toBe("fresh-device");
 		});
 
@@ -1656,7 +1660,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			expect(injection.getExternalUserId()).toBe("someone");
 		});
 
-		it("a session still decides over a shared choice, with a challenge bound to no user", async () => {
+		it("a session decides over 'existing', with a challenge bound to no user", async () => {
 			const { fetchImpl, requests } = walletApi({
 				"/v1/webauthn/options": options([]),
 				"/v1/me": {
@@ -1673,9 +1677,9 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				sessionToken: "tok-b",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("new");
-
-			const info = await injection.getCredentialInfo();
+			const info = await injection.getCredentialInfo({
+				connectChoice: "existing",
+			});
 
 			expect([...(info.credentialId as Uint8Array)]).toEqual([0xb2, 0xb2]);
 			expect(info.address).toBe(WALLET);
@@ -1688,7 +1692,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			]);
 		});
 
-		it("clearing the choice restores the default: the stored user's credentials", async () => {
+		it("the choice is not kept on the injection: a later call without one gets the stored user's credentials", async () => {
 			const { fetchImpl } = walletApi({
 				"/v1/webauthn/options": options([DEVICE_A]),
 			});
@@ -1697,8 +1701,11 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "u",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
-			injection.setConnectChoice(null);
+			expect(
+				(await injection.getCredentialInfo({ connectChoice: "existing" }))
+					.credentialId,
+			).toBe("user-pick");
+			expect("setConnectChoice" in injection).toBe(false);
 
 			const info = await injection.getCredentialInfo();
 

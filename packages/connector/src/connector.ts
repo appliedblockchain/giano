@@ -1,16 +1,10 @@
-import type { Address, Chain, Hash, TransactionRequest, Transport } from "viem";
+import type { Address, Hash } from "viem";
 import type { UserOperationReceipt } from "viem/account-abstraction";
 import { type CreateConnectorFn, createConnector } from "wagmi";
 import {
 	GIANO_CAPABILITIES,
 	type GianoWalletProvider,
 } from "./thin/create-giano-wallet-provider";
-
-export type SendTransactionFnParams = {
-	chain: Chain;
-	transport: Transport;
-	request: TransactionRequest;
-};
 
 /**
  * Structural provider surface the connector needs — satisfied by the provider returned

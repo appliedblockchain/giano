@@ -505,8 +505,6 @@ export type ManagementController = {
 	 * kit creates is discoverable (WK-20), so the browser can always list it.
 	 */
 	signIn: () => Promise<void>;
-	/** @deprecated The same as {@link signIn}, which is now discoverable. Kept for existing callers. */
-	signInWithExistingPasskey: () => Promise<void>;
 	/**
 	 * Creates a passkey and a new wallet on this device. `signIn` only signs in with a passkey the
 	 * device already holds, so a user with no wallet yet needs this.

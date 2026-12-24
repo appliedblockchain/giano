@@ -61,7 +61,7 @@ describe("session cache", () => {
 		expect(storage.values.has(KEY)).toBe(false);
 	});
 
-	it("migrates the pre-namespacing key on the first read", () => {
+	it("does not read a session stored under the pre-namespacing key: the dApp is not connected", () => {
 		const legacy = JSON.stringify({ accounts: [ADDRESS], chainId: "0x1" });
 		const storage = memoryStorage({ "giano:sdk:session": legacy });
 		const cache = createSessionCache({
@@ -69,9 +69,12 @@ describe("session cache", () => {
 			walletOrigin: "https://wallet.test",
 			chainId: 31337,
 		});
-		expect(cache.read()).toEqual({ accounts: [ADDRESS], chainId: "0x1" });
-		expect(storage.values.get(KEY)).toBe(legacy);
-		expect(storage.values.has("giano:sdk:session")).toBe(false);
+		expect(cache.read()).toBeNull();
+		// Nothing is migrated or removed, and connecting again writes the namespaced key.
+		expect(storage.values.has(KEY)).toBe(false);
+		expect(storage.values.get("giano:sdk:session")).toBe(legacy);
+		cache.write({ accounts: [ADDRESS], chainId: "0x7a69" });
+		expect(cache.read()).toEqual({ accounts: [ADDRESS], chainId: "0x7a69" });
 	});
 
 	it("reads null for a value that is not JSON, and keeps nothing without a storage", () => {

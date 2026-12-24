@@ -223,9 +223,9 @@ describe("toRpcError", () => {
 		expect(toRpcError(abort).code).toBe(RPC_ERRORS.USER_REJECTED);
 	});
 
-	it("maps a lost session to 4900 so the dApp reconnects", () => {
+	it("does not read a lost session off an error's message: only the typed error is 4900", () => {
 		expect(toRpcError(new Error("Giano not connected")).code).toBe(
-			RPC_ERRORS.DISCONNECTED,
+			RPC_ERRORS.INTERNAL,
 		);
 	});
 
