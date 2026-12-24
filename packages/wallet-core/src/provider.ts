@@ -67,6 +67,13 @@ import {
 	resolvePasskeyDevicePreference,
 } from "./passkey-device-preference";
 import {
+	assertConnected,
+	assertOwnAddress,
+	GianoChainMismatchError,
+	GianoNotConnectedError,
+	requireAccount,
+} from "./provider/errors";
+import {
 	DEFAULT_RESIDENT_KEY_REQUIREMENT,
 	DEFAULT_USER_VERIFICATION_REQUIREMENT,
 	type GianoProviderInjection,
@@ -75,6 +82,12 @@ import { withValidation } from "./provider-injection/_with-validation";
 import { toBase64Url } from "./provider-injection/wallet-api/serialization";
 import { checkSendCallsRequest } from "./send-calls";
 import { signalPasskeyName } from "./signal-passkey-name";
+
+export {
+	GianoAddressMismatchError,
+	GianoChainMismatchError,
+	GianoNotConnectedError,
+} from "./provider/errors";
 
 /**
  * Chain family encoded into the WebAuthn user id (1 byte). EVM covers every chain Giano
@@ -404,20 +417,27 @@ export const createGianoProvider = (
 	// on every switch. createGianoProvider throws if that call fails, so after construction these
 	// accessors only throw if the provider is used while it is being built.
 	const requireChain = (): Chain => {
-		if (!chain) throw new GianoError("Giano not connected: no chain selected");
+		if (!chain)
+			throw new GianoNotConnectedError(
+				"Giano not connected: no chain selected",
+			);
 		return chain;
 	};
 	const requireClient = (): PublicClient => {
-		if (!client) throw new GianoError("Giano not connected: no chain client");
+		if (!client)
+			throw new GianoNotConnectedError("Giano not connected: no chain client");
 		return client;
 	};
 	const requireBundler = (): BundlerClient => {
-		if (!bundler) throw new GianoError("Giano not connected: no bundler");
+		if (!bundler)
+			throw new GianoNotConnectedError("Giano not connected: no bundler");
 		return bundler;
 	};
 	const requireFactoryAddress = (): Address => {
 		if (!factoryAddress)
-			throw new GianoError("Giano not connected: no factory address");
+			throw new GianoNotConnectedError(
+				"Giano not connected: no factory address",
+			);
 		return factoryAddress;
 	};
 
@@ -1021,9 +1041,7 @@ export const createGianoProvider = (
 			return [smartAccountAddress];
 		},
 		eth_sendTransaction: async ([transaction]) => {
-			if (!smartAccount) {
-				throw new GianoError("Giano not connected");
-			}
+			assertConnected(smartAccount);
 
 			if (!transaction.to) {
 				throw new GianoError("eth_sendTransaction: `to` field is required");
@@ -1048,10 +1066,7 @@ export const createGianoProvider = (
 		wallet_sendCalls: async (params) => {
 			// Check and submit with one account instance: a restore or login can replace
 			// `smartAccount` while the operation is being prepared.
-			const account = smartAccount;
-			if (!account) {
-				throw new GianoError("Giano not connected");
-			}
+			const account = requireAccount(smartAccount);
 			// Checked here too, not only on the wallet origin's host: a wallet origin of its own
 			// design can call the provider directly.
 			const checked = checkSendCallsRequest(params, {
@@ -1072,26 +1087,18 @@ export const createGianoProvider = (
 			return requireBundler().waitForUserOperationReceipt({ hash });
 		},
 		personal_sign: async ([message, address]: [string, Address]) => {
-			if (!smartAccount) {
-				throw new Error("Giano not connected");
-			}
+			assertConnected(smartAccount);
 			const accountAddress = await smartAccount.getAddress();
-			if (address.toLowerCase() !== accountAddress.toLowerCase()) {
-				throw new Error("Address mismatch");
-			}
+			assertOwnAddress(address, accountAddress);
 
 			return smartAccount.signMessage({
 				message: { raw: toPersonalMessageBytes(message) },
 			});
 		},
 		eth_sign: async ([address, message]: [Address, string]) => {
-			if (!smartAccount) {
-				throw new Error("Giano not connected");
-			}
+			assertConnected(smartAccount);
 			const accountAddress = await smartAccount.getAddress();
-			if (address.toLowerCase() !== accountAddress.toLowerCase()) {
-				throw new Error("Address mismatch");
-			}
+			assertOwnAddress(address, accountAddress);
 
 			return smartAccount.signMessage({
 				message: { raw: toPersonalMessageBytes(message) },
@@ -1099,13 +1106,9 @@ export const createGianoProvider = (
 		},
 		eth_signTypedData_v4: async ([address, typedData]: [Address, string]) => {
 			logger.debug("eth_signTypedData_v4", { address, typedData });
-			if (!smartAccount) {
-				throw new Error("Giano not connected");
-			}
+			assertConnected(smartAccount);
 			const accountAddress = await smartAccount.getAddress();
-			if (address.toLowerCase() !== accountAddress.toLowerCase()) {
-				throw new Error("Address mismatch");
-			}
+			assertOwnAddress(address, accountAddress);
 
 			// Parse the JSON string if it's a string
 			const parsedTypedData =
@@ -1116,24 +1119,18 @@ export const createGianoProvider = (
 			logger.debug("eth_signUserOperation", { userOp });
 			// Check and sign with one account instance. A restore or login can replace
 			// `smartAccount` during the await below, and the new account would sign as itself.
-			const account = smartAccount;
-			if (!account) {
-				throw new Error("Giano not connected");
-			}
+			const account = requireAccount(smartAccount);
 
 			// The signature is only valid on the chain whose id is in the hash. Sign for the
 			// connected chain only: a dApp-supplied chainId would produce a signature for a chain
 			// the user never chose.
 			const { chainId, ...operation } = userOp;
 			if (chainId !== undefined && Number(chainId) !== chain?.id) {
-				throw new Error("Chain mismatch");
+				throw new GianoChainMismatchError();
 			}
 			const sender = await account.getAddress();
-			if (
-				operation.sender !== undefined &&
-				String(operation.sender).toLowerCase() !== sender.toLowerCase()
-			) {
-				throw new Error("Address mismatch");
+			if (operation.sender !== undefined) {
+				assertOwnAddress(String(operation.sender), sender);
 			}
 
 			return account.signUserOperation(operation);
@@ -1142,15 +1139,12 @@ export const createGianoProvider = (
 			UserOperation<GianoEntryPointVersion>,
 		]) => {
 			logger.debug("eth_sendSignedUserOperation", { signedUserOp });
-			if (!smartAccount) {
-				throw new Error("Giano not connected");
-			}
+			assertConnected(smartAccount);
 
 			// Submit the exact operation the caller already signed. Preparing or signing it
 			// again changes its paymaster authorisation and breaks the raw three-step flow.
 			const sender = await smartAccount.getAddress();
-			if (signedUserOp.sender.toLowerCase() !== sender.toLowerCase())
-				throw new Error("Address mismatch");
+			assertOwnAddress(signedUserOp.sender, sender);
 			if (injection.submitUserOperation) {
 				return injection.submitUserOperation(
 					{
@@ -1172,9 +1166,7 @@ export const createGianoProvider = (
 		},
 		eth_prepareUserOperation: async ([calls, options = {}]) => {
 			logger.debug("eth_prepareUserOperation", { calls, options });
-			if (!smartAccount) {
-				throw new Error("Giano not connected");
-			}
+			assertConnected(smartAccount);
 
 			const op = {
 				calls,

@@ -16,6 +16,7 @@ export type SessionEndReason =
  * user rejection (4001).
  */
 export class SessionEndedError extends GianoError {
+	override readonly name: string = "SessionEndedError";
 	readonly code = 4100 as const;
 
 	constructor(
