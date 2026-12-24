@@ -1,5 +1,41 @@
 # @appliedblockchain/giano-connector
 
+## 9.8.0
+
+### Minor Changes
+
+- 96918b2: An application can guide its user to the right account on connect, and a new user can create their own account where someone else is signed in.
+
+  - **Connector:** `createGianoWalletProvider` takes `loginHint`, the wallet address the application expects, and `prompt`, `"create"` or `"select_account"`. Each is a value or a function read at each connect, and can be given with one request in its params. An invalid value is left out with a console warning, and the connect continues. They guide the user and decide nothing: check the returned address.
+  - **Wallet kit:** the host option `accountSelection` (also on `WalletHostProvider`), off by default, honours them. A wallet that enables it must render the new `connect.selection`, `approveNewAccount` and the request kind `account-mismatch`, which tells the user, before the application hears back, that the account is not the expected one.
+  - **Wallet core:** `connectChoice: "new"`, given with a connect, creates a new account also when a session is open. Before, the session won. The new account's session replaces it once its passkey is registered.
+  - **Wallet transport:** exports `loginHintOf` and `connectPromptOf`, the checks both sides share, and the type `ConnectPrompt`.
+
+- 2cfbb65: An application can name a new passkey after its user, and no new passkey is named after a wallet address.
+
+  - **Connector:** `createGianoWalletProvider` takes `passkeyUserName`, a string or a function read at each connect, such as the user's email. A passkey the connect creates is named `<brand> · <name>` in the user's password manager. An invalid name (not 1 to 120 characters, or with control, formatting or line separator characters) is left out with a console warning, and the connect continues.
+  - **Wallet kit:** the host option `appPasskeyNames` (also on `WalletHostProvider`), off by default, accepts that name. A wallet that enables it must show the new `connect.newPasskeyName` on its connect screen.
+  - **Wallet kit:** `passkeyName(brand, name?)` takes the user's name where it took a wallet address. An address now gives the brand alone. A first passkey is no longer renamed after its wallet's address, a passkey added from Manage or by a claim is named after the brand alone, and one created from a member invite is named `<brand> · <invite label>`. Existing passkeys keep their names.
+  - **Wallet core:** the provider's `request` takes `{ passkeyName }` as a second argument for `eth_requestAccounts`, for a wallet to name the passkey of that one connect. A name in the params is ignored. The `userName` function of `depositPasskeyIntoPendingAddition` also receives the invite's label.
+  - **Wallet transport:** exports `displayNameOf`, the check that invite labels and passkey names share.
+
+- a2d7e09: An application can take its admin straight to the members waiting for approval.
+
+  - **Connector:** `reviewPendingMembers()` opens only the pending members (`giano_reviewPendingMembers`). It takes nothing and resolves with nothing, like `openWalletManagement()`. It rejects with `4200` when the wallet has no such screen.
+  - **Wallet kit:** the host option `pendingMembers` (also on `WalletHostProvider`), off by default, serves that request. A wallet that enables it must render the new request kind `pending-members`. The management state has `pendingInvitesKnown`, false when the invites could not be read.
+
+  `openWalletManagement()` now behaves like the new request:
+
+  - Closing the wallet window rejects with the code `4001`, instead of `"POPUP_CLOSED"`.
+  - Calling it again while it is open brings the window to the front instead of closing it.
+  - `provider.request({ method: "giano_openWalletManagement" })` no longer closes the wallet after five minutes.
+
+### Patch Changes
+
+- Updated dependencies [96918b2]
+- Updated dependencies [2cfbb65]
+  - @appliedblockchain/giano-wallet-transport@9.8.0
+
 ## 9.7.0
 
 ### Patch Changes

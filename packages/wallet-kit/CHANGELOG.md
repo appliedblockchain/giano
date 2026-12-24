@@ -1,5 +1,59 @@
 # @appliedblockchain/giano-wallet-kit
 
+## 9.8.0
+
+### Minor Changes
+
+- 96918b2: An application can guide its user to the right account on connect, and a new user can create their own account where someone else is signed in.
+
+  - **Connector:** `createGianoWalletProvider` takes `loginHint`, the wallet address the application expects, and `prompt`, `"create"` or `"select_account"`. Each is a value or a function read at each connect, and can be given with one request in its params. An invalid value is left out with a console warning, and the connect continues. They guide the user and decide nothing: check the returned address.
+  - **Wallet kit:** the host option `accountSelection` (also on `WalletHostProvider`), off by default, honours them. A wallet that enables it must render the new `connect.selection`, `approveNewAccount` and the request kind `account-mismatch`, which tells the user, before the application hears back, that the account is not the expected one.
+  - **Wallet core:** `connectChoice: "new"`, given with a connect, creates a new account also when a session is open. Before, the session won. The new account's session replaces it once its passkey is registered.
+  - **Wallet transport:** exports `loginHintOf` and `connectPromptOf`, the checks both sides share, and the type `ConnectPrompt`.
+
+- 35856aa: Clearer wording and an optional error code for wallets built on the kit.
+
+  - The messages the kit writes for the user say "account" for the Smart Account and "external address" for an owner that is an Ethereum address, where they said "wallet" and "account". A wallet that shows these messages gets the new text. Error codes and refusal reasons do not change.
+  - An optional code now comes with each management message that is, or contains, raw text from a service, a network or the browser: `ManagementState.errorCode`, `code` on the `error` step of the add, address, remove, invite and repair flows, and `ChainProgress.code`. It is absent when the kit wrote the whole message for the user. The new code `sponsorship-unavailable` means that sponsorship could not be checked, so nothing was signed for that change or, in `ChainProgress`, on that network. A refusal of sponsorship gives its reason as the code. A failed `ChainProgress` with a `userOpHash` and a `code` was sent, but its confirmation could not be read.
+  - The default brand name is "Giano", not "Giano Wallet". A wallet that sets no brand name shows it, and a new passkey created with it is named after it. Existing passkeys keep their names.
+
+- 2cfbb65: An application can name a new passkey after its user, and no new passkey is named after a wallet address.
+
+  - **Connector:** `createGianoWalletProvider` takes `passkeyUserName`, a string or a function read at each connect, such as the user's email. A passkey the connect creates is named `<brand> · <name>` in the user's password manager. An invalid name (not 1 to 120 characters, or with control, formatting or line separator characters) is left out with a console warning, and the connect continues.
+  - **Wallet kit:** the host option `appPasskeyNames` (also on `WalletHostProvider`), off by default, accepts that name. A wallet that enables it must show the new `connect.newPasskeyName` on its connect screen.
+  - **Wallet kit:** `passkeyName(brand, name?)` takes the user's name where it took a wallet address. An address now gives the brand alone. A first passkey is no longer renamed after its wallet's address, a passkey added from Manage or by a claim is named after the brand alone, and one created from a member invite is named `<brand> · <invite label>`. Existing passkeys keep their names.
+  - **Wallet core:** the provider's `request` takes `{ passkeyName }` as a second argument for `eth_requestAccounts`, for a wallet to name the passkey of that one connect. A name in the params is ignored. The `userName` function of `depositPasskeyIntoPendingAddition` also receives the invite's label.
+  - **Wallet transport:** exports `displayNameOf`, the check that invite labels and passkey names share.
+
+- 0da0aba: A tenant can skip the fingerprint check on member invites. It stays on unless a Giano platform admin turns it off.
+
+  - **Wallet kit:** the review of a member (`invite`, step `confirm`) and the member's waiting step (`join`, step `waiting`) have `fingerprintCheck`. When it is false, do not show the fingerprint. The review's `warning` is then `INVITE_APPROVAL_WARNING_NO_FINGERPRINT`, which still says that approving gives full control. Adding a device in real time keeps its comparison.
+  - **Wallet core:** `TenantCapabilities.memberInvites` has an optional `fingerprintCheck`, and `readInvite(token)` gives an invite's state with it. A wallet-api that does not send it means the check is on.
+
+- a2d7e09: An application can take its admin straight to the members waiting for approval.
+
+  - **Connector:** `reviewPendingMembers()` opens only the pending members (`giano_reviewPendingMembers`). It takes nothing and resolves with nothing, like `openWalletManagement()`. It rejects with `4200` when the wallet has no such screen.
+  - **Wallet kit:** the host option `pendingMembers` (also on `WalletHostProvider`), off by default, serves that request. A wallet that enables it must render the new request kind `pending-members`. The management state has `pendingInvitesKnown`, false when the invites could not be read.
+
+  `openWalletManagement()` now behaves like the new request:
+
+  - Closing the wallet window rejects with the code `4001`, instead of `"POPUP_CLOSED"`.
+  - Calling it again while it is open brings the window to the front instead of closing it.
+  - `provider.request({ method: "giano_openWalletManagement" })` no longer closes the wallet after five minutes.
+
+- 5e8639d: New `describeSignInMessage`, which tells a sign screen how to show a Sign-In with Ethereum (EIP-4361) message. It parses the message strictly and compares its domain, address and chain with the request. The result is the text to show when they match, the list of differences when they do not, or `other` for a message to show in full.
+
+### Patch Changes
+
+- Updated dependencies [96918b2]
+- Updated dependencies [2cfbb65]
+- Updated dependencies [0da0aba]
+- Updated dependencies [35856aa]
+  - @appliedblockchain/giano-wallet-core@9.8.0
+  - @appliedblockchain/giano-wallet-transport@9.8.0
+  - @appliedblockchain/giano-contracts@9.8.0
+  - @appliedblockchain/giano-tx-describe@9.8.0
+
 ## 9.7.0
 
 ### Patch Changes

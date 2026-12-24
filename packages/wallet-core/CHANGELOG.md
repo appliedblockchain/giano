@@ -1,5 +1,34 @@
 # @appliedblockchain/giano-wallet-core
 
+## 9.8.0
+
+### Minor Changes
+
+- 96918b2: An application can guide its user to the right account on connect, and a new user can create their own account where someone else is signed in.
+
+  - **Connector:** `createGianoWalletProvider` takes `loginHint`, the wallet address the application expects, and `prompt`, `"create"` or `"select_account"`. Each is a value or a function read at each connect, and can be given with one request in its params. An invalid value is left out with a console warning, and the connect continues. They guide the user and decide nothing: check the returned address.
+  - **Wallet kit:** the host option `accountSelection` (also on `WalletHostProvider`), off by default, honours them. A wallet that enables it must render the new `connect.selection`, `approveNewAccount` and the request kind `account-mismatch`, which tells the user, before the application hears back, that the account is not the expected one.
+  - **Wallet core:** `connectChoice: "new"`, given with a connect, creates a new account also when a session is open. Before, the session won. The new account's session replaces it once its passkey is registered.
+  - **Wallet transport:** exports `loginHintOf` and `connectPromptOf`, the checks both sides share, and the type `ConnectPrompt`.
+
+- 2cfbb65: An application can name a new passkey after its user, and no new passkey is named after a wallet address.
+
+  - **Connector:** `createGianoWalletProvider` takes `passkeyUserName`, a string or a function read at each connect, such as the user's email. A passkey the connect creates is named `<brand> · <name>` in the user's password manager. An invalid name (not 1 to 120 characters, or with control, formatting or line separator characters) is left out with a console warning, and the connect continues.
+  - **Wallet kit:** the host option `appPasskeyNames` (also on `WalletHostProvider`), off by default, accepts that name. A wallet that enables it must show the new `connect.newPasskeyName` on its connect screen.
+  - **Wallet kit:** `passkeyName(brand, name?)` takes the user's name where it took a wallet address. An address now gives the brand alone. A first passkey is no longer renamed after its wallet's address, a passkey added from Manage or by a claim is named after the brand alone, and one created from a member invite is named `<brand> · <invite label>`. Existing passkeys keep their names.
+  - **Wallet core:** the provider's `request` takes `{ passkeyName }` as a second argument for `eth_requestAccounts`, for a wallet to name the passkey of that one connect. A name in the params is ignored. The `userName` function of `depositPasskeyIntoPendingAddition` also receives the invite's label.
+  - **Wallet transport:** exports `displayNameOf`, the check that invite labels and passkey names share.
+
+- 0da0aba: A tenant can skip the fingerprint check on member invites. It stays on unless a Giano platform admin turns it off.
+
+  - **Wallet kit:** the review of a member (`invite`, step `confirm`) and the member's waiting step (`join`, step `waiting`) have `fingerprintCheck`. When it is false, do not show the fingerprint. The review's `warning` is then `INVITE_APPROVAL_WARNING_NO_FINGERPRINT`, which still says that approving gives full control. Adding a device in real time keeps its comparison.
+  - **Wallet core:** `TenantCapabilities.memberInvites` has an optional `fingerprintCheck`, and `readInvite(token)` gives an invite's state with it. A wallet-api that does not send it means the check is on.
+
+### Patch Changes
+
+- 35856aa: The error `createWalletApiInjection` throws when wallet-api refuses a request now carries the HTTP `status` next to its `code`, so a wallet can tell an outage or a rate limit from a refusal. Its message and `code` do not change.
+  - @appliedblockchain/giano-contracts@9.8.0
+
 ## 9.7.0
 
 ### Patch Changes
