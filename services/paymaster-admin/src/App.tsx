@@ -23,6 +23,7 @@ import {
 } from "./config";
 import { HealthTab } from "./health/HealthTab";
 import { useHealth } from "./hooks/useHealth";
+import { useImplementation } from "./hooks/useImplementation";
 import { usePaymaster } from "./hooks/usePaymaster";
 import { usePendingOperations } from "./hooks/usePendingOperations";
 import { useTimelockAccess } from "./hooks/useTimelockConfig";
@@ -141,10 +142,11 @@ function Console({
 	const [proposal, setProposal] = useState<ProposalRequest>();
 	const propose = timelock ? setProposal : undefined;
 	const timelockAccess = useTimelockAccess(timelock, wallet);
+	// The console's one read of the implementation: Health and the cards share it.
+	const implementation = useImplementation(client, block);
 	const health = useHealth({
-		client,
 		overview,
-		block,
+		implementation,
 		deployment,
 		timelockConfig: timelockAccess.config,
 		timelockError: timelockAccess.error,
@@ -270,6 +272,7 @@ function Console({
 		propose,
 		refresh,
 		block,
+		implementation,
 		lastUpdated,
 		timelockOperations,
 		timelockAccess,
