@@ -9,6 +9,7 @@ import {
 } from "viem";
 
 import { CHAINS, ORIGINS } from "../origins.mjs";
+import { WALLET_API } from "./devnet";
 
 /** The two MultiOwnable views this suite reads — inlined to avoid a build-order dependency. */
 const OWNER_SET_ABI = [
@@ -392,8 +393,6 @@ export async function connectDemoOnChain(
 }
 
 // ── the sponsorship admin API ────────────────────────────────────────────────
-
-const WALLET_API = process.env.WALLET_API_URL ?? ORIGINS.api;
 
 /** A tenant's sponsorship position on one chain, read live from the paymaster. */
 export type Position = {

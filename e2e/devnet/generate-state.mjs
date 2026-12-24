@@ -43,6 +43,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { createRpc, stateFileFor } from "./lib.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(dir, "..", "..");
@@ -58,7 +59,7 @@ const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8545";
  * FAILS rather than emitting a divergent state.
  */
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 31337);
-const STATE_FILE = CHAIN_ID === 31337 ? "state.json" : `state-${CHAIN_ID}.json`;
+const STATE_FILE = stateFileFor(CHAIN_ID);
 
 /**
  * The anvil version `deploy/docker-compose.e2e.yml` and `services/devnet/Dockerfile` run. Keep the
@@ -101,17 +102,7 @@ export const DEMO_TENANTS = [
 	},
 ];
 
-let rpcId = 0;
-async function rpc(method, params = []) {
-	const response = await fetch(RPC, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-	});
-	const body = await response.json();
-	if (body.error) throw new Error(`${method}: ${body.error.message}`);
-	return body.result;
-}
+const rpc = createRpc(RPC);
 
 function run(command, args, options = {}) {
 	console.log(`\n$ ${command} ${args.join(" ")}`);

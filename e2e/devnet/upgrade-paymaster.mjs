@@ -14,25 +14,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { createRpc, stateFileFor } from "./lib.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:18545";
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 31337);
-const STATE_FILE = CHAIN_ID === 31337 ? "state.json" : `state-${CHAIN_ID}.json`;
+const STATE_FILE = stateFileFor(CHAIN_ID);
 /** Anvil's account 0. Never used anywhere real. */
 const ANVIL_KEY =
 	"0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
-let id = 0;
-async function rpc(method, params = []) {
-	const response = await fetch(RPC, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-	});
-	const body = await response.json();
-	if (body.error) throw new Error(`${method}: ${body.error.message}`);
-	return body.result;
-}
+const rpc = createRpc(RPC);
 
 // The Anvil release the devnet state is generated with (e2e/devnet/generate-state.mjs).
 const PINNED_ANVIL_VERSION = "1.7.1";

@@ -1,10 +1,8 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { type Address, createPublicClient, getAbiItem, http } from "viem";
 import { entryPoint09Abi } from "viem/account-abstraction";
 import { ORIGINS } from "../origins.mjs";
+import { DEVNET_ADDRESSES as ADDRESSES, CHAIN_A, WALLET_API } from "./devnet";
 import {
 	connectWallet,
 	expectOutContains,
@@ -30,26 +28,6 @@ import {
  * the console — because that is wallet-side behaviour, and it is the part a BYO Wallet has
  * to get right separately.
  */
-
-const devnetDir = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"devnet",
-);
-const ADDRESSES = JSON.parse(
-	fs.readFileSync(path.join(devnetDir, "addresses.json"), "utf8"),
-) as {
-	entryPoint: Address;
-	testErc20: string;
-	sponsorshipPaymaster: string;
-	tenants: Array<{ slug: string; id: string }>;
-};
-
-const WALLET_API = process.env.WALLET_API_URL ?? ORIGINS.api;
-// The chain these scenarios run on, named explicitly on every admin call: rules, balances
-// and history are per (tenant, chain) (MC-66), and with two chains served the API refuses
-// to guess (MC-53). No helper hardcodes a bare id inline (MC-130).
-const CHAIN_A = Number(process.env.CHAIN_ID ?? 31337);
 
 // ── admin API helpers ─────────────────────────────────────────────────────────
 
