@@ -18,7 +18,8 @@ import { ServiceError } from "./service-error";
  * approval. Closing resolves the application's request with nothing (WM-40).
  */
 export function ReviewPendingMembers({ onClose }: { onClose: () => void }) {
-	const { state, flow, actions } = useManagement();
+	const { state, actions } = useManagement();
+	const { flow } = state;
 	const filled = state.pendingInvites.filter(
 		(invite) => invite.status === "filled",
 	);

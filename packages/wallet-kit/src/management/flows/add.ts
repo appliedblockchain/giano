@@ -11,6 +11,7 @@ import { passkeyName } from "../../passkey-name";
 import { applyOwnerChange } from "../apply-owner-change";
 import { type FlowContext, log } from "../flow-context";
 import { preflightManagementOnAnyChain } from "../preflight";
+import { KIT_MESSAGE_CODE } from "../types";
 import type { SharedSteps } from "./shared";
 /** Adding a passkey, on this device or from a second one (WM-14, WM-18…WM-23). */
 export function createAddFlow(
@@ -107,7 +108,6 @@ export function createAddFlow(
 								? null
 								: pairingUrl(globalThis.location.origin, slot.claimCode),
 						expiresAt: slot.expiresAt,
-						cancel: () => void declineAdd(generation, slot.id, "cancelled"),
 					});
 					startPolling(generation, slot.id);
 				}
@@ -166,6 +166,7 @@ export function createAddFlow(
 							setFlowIf(generation, {
 								type: "add",
 								step: "error",
+								code: KIT_MESSAGE_CODE,
 								message:
 									slot.status === "declined"
 										? "This pending addition was declined. Start again for a new code."
@@ -213,11 +214,6 @@ export function createAddFlow(
 						slotId,
 						mode === "second-device" ? "fingerprint-mismatch" : "cancelled",
 					),
-				...(mode === "second-device"
-					? {
-							cancel: () => void declineAdd(generation, slotId, "cancelled"),
-						}
-					: {}),
 			});
 		emit();
 	}

@@ -21,7 +21,6 @@ import { createWalletHost, type WalletHost } from "./host";
 import {
 	createManagementController,
 	type ManagementController,
-	type ManagementFlow,
 	type ManagementState,
 } from "./management/controller";
 import type { PendingRequest, ScreenKind } from "./requests";
@@ -122,14 +121,14 @@ export function usePendingRequest(): PendingRequest | null {
 }
 
 export type UseManagementResult = {
+	/** Re-rendered on every change. Its `flow` is the current step of the current flow. */
 	state: ManagementState;
-	flow: ManagementFlow | null;
 	actions: ManagementController;
 };
 
 /**
  * Mounts a management controller for the component's lifetime; `load()` runs on mount.
- * Returns the controller's state and flow (re-rendered on change) and its actions.
+ * Returns the controller's state (re-rendered on change; the flow is `state.flow`) and its actions.
  */
 export function useManagement(): UseManagementResult {
 	const { config, runtimes } = useWalletKit();
@@ -148,7 +147,7 @@ export function useManagement(): UseManagementResult {
 		};
 	}, [controller]);
 
-	return { state, flow: controller.flow, actions: controller };
+	return { state, actions: controller };
 }
 
 /** The state of a request's review, and what starts it over. */

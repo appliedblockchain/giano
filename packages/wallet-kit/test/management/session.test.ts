@@ -41,7 +41,7 @@ describe("the session ends (G5)", () => {
 		// A pairing link opened on a device whose stored session had expired.
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		h.endSession("unauthorized");
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			type: "claim",
 			step: "input",
 			code: "AB3D9KFM",
@@ -54,48 +54,48 @@ describe("the session ends (G5)", () => {
 		h.depositPasskey.mockRejectedValueOnce(new Error("fetch failed"));
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(flowIs(h, "claim", "error"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "error" }
 			>
-		).retry();
-		expect(h.controller.flow).toMatchObject({
+		).retry?.();
+		expect(h.controller.state.flow).toMatchObject({
 			step: "input",
 			code: "AB3D9KFM",
 		});
 
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		h.depositPasskey.mockRejectedValueOnce(
 			Object.assign(new Error("expired"), { code: "pending-expired" }),
 		);
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(flowIs(h, "claim", "error"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "error" }
 			>
-		).retry();
-		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+		).retry?.();
+		expect(h.controller.state.flow).toMatchObject({ step: "input", code: "" });
 	});
 
 	it("ignores an argument to startClaimOnThisDevice that is not a code", async () => {
 		const h = harness({ session: null });
 		h.controller.startClaimOnThisDevice({ type: "click" } as unknown as string);
-		expect(h.controller.flow).toMatchObject({ step: "input", code: "" });
+		expect(h.controller.state.flow).toMatchObject({ step: "input", code: "" });
 	});
 
 	it("drops an open flow when the session ends", async () => {
@@ -103,9 +103,9 @@ describe("the session ends (G5)", () => {
 		h.controller.subscribe(() => undefined);
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
-		await settle(() => h.controller.flow !== null);
+		await settle(() => h.controller.state.flow !== null);
 		h.endSession("unauthorized");
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 		expect(h.controller.state.view).toBe("signed-out");
 	});
 
@@ -228,7 +228,7 @@ describe("the session ends (G5)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(() => h.controller.state.view === "signed-out");
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 		expect(h.controller.state.notice).toBe("session-ended");
 		expect(h.api.openPendingAddition).not.toHaveBeenCalled();
 	});

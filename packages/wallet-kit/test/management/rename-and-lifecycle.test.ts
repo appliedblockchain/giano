@@ -31,12 +31,12 @@ describe("renaming and lifecycle", () => {
 		await vi.waitFor(() =>
 			expect(h.api.openPendingAddition).toHaveBeenCalled(),
 		);
-		h.controller.dismissFlow();
-		expect(h.controller.flow).toBeNull();
+		h.controller.state.flow?.dismiss();
+		expect(h.controller.state.flow).toBeNull();
 
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 		await vi.waitFor(() =>
 			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
@@ -51,14 +51,14 @@ describe("renaming and lifecycle", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "claim-code"));
-		const step = h.controller.flow as Extract<
+		const step = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "add"; step: "claim-code" }
 		>;
 		expect(step.pairingUrl).toBe(
 			`${globalThis.location.origin}/#claim=${step.claimCode}`,
 		);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 	});
 
 	it("declines an abandoned pending addition on dismiss (WM-52)", async () => {
@@ -66,14 +66,14 @@ describe("renaming and lifecycle", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "claim-code"));
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		await vi.waitFor(() =>
 			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
 				"slot-1",
 				"cancelled",
 			),
 		);
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 	});
 
 	it("reports whether a rename was saved", async () => {

@@ -25,7 +25,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		if (!target) throw new Error("no owner matches");
 		h.controller.startRemove(target);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "remove"; step: "confirm" }
 			>
@@ -45,7 +45,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		});
 		await h.controller.load();
 		h.controller.startRemove(h.controller.state.owners[0]);
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 		expect(h.controller.state.error).toMatch(/last remaining credential/);
 		expect(h.controller.state.error).not.toMatch(/wallet/);
 		// The kit wrote it for the user: no code.
@@ -69,13 +69,13 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		if (!target) throw new Error("no owner matches");
 		h.controller.startRemove(target);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "remove"; step: "confirm" }
 			>
 		).approve();
 		await settle(flowIs(h, "remove", "done"));
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "remove"; step: "done" }
 		>;
@@ -102,7 +102,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		);
 		if (!target) throw new Error("no owner matches");
 		h.controller.startRemove(target);
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "remove"; step: "confirm" }
 		>;
@@ -115,14 +115,14 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		);
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "remove"; step: "done" }
 				>
 			).endedSession,
 		).toBe(true);
 		expect(h.events).toContain("logout");
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		expect(h.controller.state.view).toBe("signed-out");
 	});
 
@@ -135,7 +135,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		if (!target) throw new Error("no owner matches");
 		h.controller.startRemove(target);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "remove"; step: "confirm" }
 			>
@@ -158,7 +158,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		if (!current) throw new Error("no current owner");
 		h.controller.startRemove(current);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "remove"; step: "confirm" }
 			>
@@ -166,7 +166,7 @@ describe("removal (WM-27…WM-32, WK-18, WK-19)", () => {
 		await settle(flowIs(h, "remove", "done"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "remove"; step: "done" }
 				>
