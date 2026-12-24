@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { chainRelayPolicy, chainRelayPolicyHistory } from "../db/schema.js";
+import { ApiError } from "../errors.js";
+import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
 
 /**
@@ -14,7 +16,7 @@ import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
  * `walletApi.policy` (GIANO_CHAINS) and the `USEROP_*` env vars override it field by field (D2). A
  * field nothing decides is *undecided*: outside production it falls back to the permissive
  * behaviour wallet-api had before, in production it refuses every operation on the chain under the
- * `chain-policy` rule (D4). A tenant's own policy applies on top, as before (tenants.ts).
+ * `chain-policy` rule (D4). A tenant's own policy applies on top, as before (tenant-policy.ts).
  */
 
 export const CHAIN_CAP_FIELDS = [
@@ -84,7 +86,7 @@ const allowlistSchema = z
 		[
 			z.literal("any"),
 			z
-				.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/, "expected a 0x address"))
+				.array(z.string().regex(ADDRESS_RE, ADDRESS_MESSAGE))
 				.min(
 					1,
 					'an empty list is not a choice: send "any" to allow any address, or the addresses allowed',
@@ -360,14 +362,14 @@ export type StoredChainPolicyRow = {
 };
 
 /** A refused write, with the HTTP status and code the platform API answers with. */
-export class ChainPolicyWriteError extends Error {
+export class ChainPolicyWriteError extends ApiError {
 	constructor(
-		readonly status: 404 | 412,
-		readonly code: "unknown-chain" | "version-mismatch",
+		status: 404 | 412,
+		code: "unknown-chain" | "version-mismatch",
 		message: string,
-		readonly detail: Record<string, unknown> = {},
+		detail: Record<string, unknown> = {},
 	) {
-		super(message);
+		super(status, code, message, detail);
 		this.name = "ChainPolicyWriteError";
 	}
 }

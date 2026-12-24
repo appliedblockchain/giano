@@ -1,18 +1,17 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "../db/index.js";
+import { sha256hex } from "../crypto.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	credentials,
 	pendingAdditions,
 	sessions,
 	users,
 } from "../db/schema.js";
+import { ADDRESS_RE } from "../http/schemas.js";
 import { closeMemberInvites } from "./member-invites.js";
-import { appendTenantHistory, type Tx } from "./tenants.js";
-
-const sha256hex = (value: string) =>
-	createHash("sha256").update(value).digest("hex");
+import { appendTenantHistory } from "./tenant-writes.js";
 
 /** How stale `last_used_at` may get before a request writes it again (design D1). */
 const TOUCH_RESOLUTION_SECONDS = 60;
@@ -63,7 +62,7 @@ export const adminRevocationSchema = z.union([
 	z.strictObject({
 		walletAddress: z
 			.string()
-			.regex(/^0x[0-9a-fA-F]{40}$/, "must be a 20-byte hex address"),
+			.regex(ADDRESS_RE, "must be a 20-byte hex address"),
 	}),
 ]);
 

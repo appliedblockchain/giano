@@ -1,8 +1,9 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { platformRoute } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import type { ChainRegistry } from "../services/chains.js";
 import {
 	type ChainDrift,
@@ -10,9 +11,7 @@ import {
 	type DriftStore,
 } from "../services/drift.js";
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 
 /**
  * The drift between wallet-api's registry and ledger and each paymaster (B5, openspec
@@ -33,8 +32,7 @@ export default async function platformDriftRoutes(
 		drift: DriftStore;
 	},
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
-	app.addHook("onRequest", app.requirePlatformAdmin);
+	const { app, route, docs } = platformRoute(instance, opts.config);
 
 	const view = (drift: ChainDrift) => ({
 		chainId: drift.chainId,
@@ -48,17 +46,9 @@ export default async function platformDriftRoutes(
 	app.get(
 		"/v1/platform/drift",
 		{
-			config: {
-				rateLimit: {
-					max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-					timeWindow: "1 minute",
-					keyGenerator: (request: FastifyRequest) =>
-						`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-				},
-			},
+			...route,
 			schema: {
-				tags: ["platform"],
-				security: [{ platformSession: [] }],
+				...docs,
 				summary:
 					"Where the registry and ledger disagree with each sponsoring chain's paymaster: unknown tenants, enabled state, ledger balance and withdrawal address; and which tenants wait for their registration",
 				response: {

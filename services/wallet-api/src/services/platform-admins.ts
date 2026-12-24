@@ -1,14 +1,15 @@
 import { and, count, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	platformAdminHistory,
 	platformAdminSessions,
 	platformAdmins,
 } from "../db/schema.js";
 import type { PlatformAdminSeed } from "../environments.js";
+import { ApiError } from "../errors.js";
+import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
-import { TenantWriteError, type Tx } from "./tenants.js";
 
 /**
  * The platform admins (specs/PLATFORM-ADMIN-SPECS.md §4.1). A row, not configuration: the init step seeds
@@ -45,12 +46,25 @@ export const platformAdminInputSchema = z
 			.regex(/^[a-z0-9-]{1,64}$/, "lowercase id, e.g. admin-oncall"),
 		address: z
 			.string()
-			.regex(/^0x[0-9a-fA-F]{40}$/, "expected a 0x address")
+			.regex(ADDRESS_RE, ADDRESS_MESSAGE)
 			.transform((address) => address.toLowerCase()),
 	})
 	.strict();
 
 export type PlatformAdminInput = z.infer<typeof platformAdminInputSchema>;
+
+/** A refused platform admin write, with the HTTP status and code the platform API answers with. */
+export class PlatformAdminWriteError extends ApiError {
+	constructor(
+		status: number,
+		code: string,
+		message: string,
+		detail: Record<string, unknown> = {},
+	) {
+		super(status, code, message, detail);
+		this.name = "PlatformAdminWriteError";
+	}
+}
 
 const actorOf = (admin: PlatformAdminContext) =>
 	`platform-admin:${admin.id}:${admin.address}`;
@@ -100,7 +114,7 @@ export function createPlatformAdminService(db: Db) {
 			.from(platformAdmins)
 			.where(eq(platformAdmins.id, id));
 		if (!row)
-			throw new TenantWriteError(
+			throw new PlatformAdminWriteError(
 				404,
 				"not-found",
 				`platform admin "${id}" not found`,
@@ -198,7 +212,7 @@ export function createPlatformAdminService(db: Db) {
 					),
 				);
 			if (!session)
-				throw new TenantWriteError(
+				throw new PlatformAdminWriteError(
 					404,
 					"not-found",
 					`session "${sessionId}" not found`,
@@ -237,7 +251,7 @@ export function createPlatformAdminService(db: Db) {
 					);
 				if (taken) {
 					const field = taken.id === input.id ? "id" : "address";
-					throw new TenantWriteError(
+					throw new PlatformAdminWriteError(
 						409,
 						"conflict",
 						`a platform admin with that ${field} already exists`,
@@ -268,20 +282,20 @@ export function createPlatformAdminService(db: Db) {
 					.from(platformAdmins)
 					.where(eq(platformAdmins.id, id));
 				if (!row)
-					throw new TenantWriteError(
+					throw new PlatformAdminWriteError(
 						404,
 						"not-found",
 						`platform admin "${id}" not found`,
 					);
 				if (row.address === by.address)
-					throw new TenantWriteError(
+					throw new PlatformAdminWriteError(
 						409,
 						"self-removal",
 						"you cannot remove yourself; ask another platform admin",
 					);
 				const [{ n }] = await tx.select({ n: count() }).from(platformAdmins);
 				if (Number(n) <= 1)
-					throw new TenantWriteError(
+					throw new PlatformAdminWriteError(
 						409,
 						"last-admin",
 						"the last platform admin cannot be removed",

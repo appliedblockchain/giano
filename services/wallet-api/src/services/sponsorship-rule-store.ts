@@ -11,12 +11,14 @@ import {
 	sql,
 } from "drizzle-orm";
 import type { Address, Hex } from "viem";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	tenantSponsorship,
 	tenantSponsorshipRuleEvents,
 	tenantSponsorshipRules,
 } from "../db/schema.js";
+import { ApiError } from "../errors.js";
+import { ADDRESS_RE } from "../http/schemas.js";
 import type {
 	RuleCreate,
 	RulePatch,
@@ -31,8 +33,6 @@ import type {
  */
 
 type Executor = Pick<Db, "select">;
-/** A transaction: every rule write runs in one, under the tenant's rule lock. */
-export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export type RuleRow = typeof tenantSponsorshipRules.$inferSelect;
 type RuleAction = (typeof tenantSponsorshipRuleEvents.$inferInsert)["action"];
@@ -455,8 +455,7 @@ function parseMirror(raw: unknown): AllowlistEntry[] {
 			contract?: unknown;
 			functions?: unknown;
 		};
-		if (typeof contract !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(contract))
-			continue;
+		if (typeof contract !== "string" || !ADDRESS_RE.test(contract)) continue;
 		if (functions === "all")
 			entries.push({ contract: contract as Address, functions: "all" });
 		else if (
@@ -646,7 +645,13 @@ const cursorAt = (
 ) =>
 	sql<string>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-export class BadCursorError extends Error {}
+/** A `cursor` this API did not return: a 400 the error handler answers. */
+export class BadCursorError extends ApiError {
+	constructor() {
+		super(400, "validation", "cursor is not one this API returned");
+		this.name = "BadCursorError";
+	}
+}
 
 /** Lists rules newest first, a page at a time. Expired rules only with `includeExpired`. */
 export async function listRules(
@@ -672,7 +677,7 @@ export async function listRules(
 		);
 	if (args.cursor !== undefined) {
 		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError("not a cursor this API returned");
+		if (!after) throw new BadCursorError();
 		conditions.push(
 			sql`(${tenantSponsorshipRules.createdAt}, ${tenantSponsorshipRules.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
 		);
@@ -795,7 +800,7 @@ export async function listRuleEvents(
 	];
 	if (args.cursor !== undefined) {
 		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError("not a cursor this API returned");
+		if (!after) throw new BadCursorError();
 		conditions.push(
 			sql`(${tenantSponsorshipRuleEvents.createdAt}, ${tenantSponsorshipRuleEvents.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
 		);
