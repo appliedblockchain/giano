@@ -544,6 +544,43 @@ describe("explicit smart account address (secondary owner)", () => {
 		]);
 	});
 
+	it("drops the connected account when a new one is registered but its address cannot be read", async () => {
+		const { credentialId, ownerBytes } = await registerCredential();
+		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+		const getCredentialInfo = vi.fn(base.getCredentialInfo);
+		const onCredentialCreated = vi.fn(base.onCredentialCreated);
+		let rpcDown = false;
+		const { provider } = buildProvider(mock.authenticator, {
+			injection: { ...base, getCredentialInfo, onCredentialCreated },
+			transportOptions: {
+				isOwner: ownsSharedAccount(ownerBytes),
+				onRequest: () => {
+					if (rpcDown) throw new Error("the RPC node is down");
+				},
+			},
+		});
+		await provider.request({ method: "eth_requestAccounts" });
+
+		getCredentialInfo.mockResolvedValueOnce({
+			credentialId: null,
+			challenge: new Uint8Array([1]),
+		} as never);
+		onCredentialCreated.mockImplementationOnce(async () => {
+			rpcDown = true;
+			return null as never;
+		});
+		await expect(
+			provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "new" }],
+			} as never),
+		).rejects.toThrow();
+
+		expect(onCredentialCreated).toHaveBeenCalledOnce();
+		// The session is the new account's, so the old one is no longer given.
+		expect(await provider.request({ method: "eth_accounts" })).toEqual([]);
+	});
+
 	it("treats anything but a known connect choice as none", async () => {
 		const { credentialId, ownerBytes } = await registerCredential();
 		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);

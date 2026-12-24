@@ -863,8 +863,9 @@ export const createGianoProvider = (
 			// connectChoiceOf); a request with none gets the default.
 			const connectChoice = connectChoiceOf(params);
 			// The user chose another passkey, or a new wallet: the account held now is not the one to
-			// connect, but it is replaced only once the new one connects. A cancelled prompt or a failed
-			// sign-in leaves the session's account, and the signatures cached for it, as they were.
+			// connect, but it is replaced only once the new one connects or, for a new wallet, is
+			// registered. A cancelled prompt or a failed sign-in leaves the session's account, and the
+			// signatures cached for it, as they were.
 			let replacing = false;
 			if (smartAccount) {
 				if (connectChoice !== "other-passkey" && connectChoice !== "new") {
@@ -961,6 +962,13 @@ export const createGianoProvider = (
 				credentialInfo.challenge,
 				credential.raw,
 			);
+			// Registered: the session is now the new account's. The account held before goes first, so
+			// that a failure below (its address is read over RPC) never leaves it held under a session
+			// that is not its own. The next connect or restore then finds the new account.
+			if (replacing) {
+				smartAccount = null;
+				clearStaticSignatures();
+			}
 
 			if (handlerCreatedAddress) {
 				adopt(
