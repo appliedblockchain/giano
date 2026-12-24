@@ -129,7 +129,6 @@ it:
    `actions.startApproveInvite(id)`. While `state.pendingInvitesKnown` is false, the list was not read:
    do not say that no one is waiting. A row whose passkey is already in `state.owners` was approved, but
    saving it failed: offer `actions.saveUnsaved(owner)`, not a second approval.
-   do not say that no one is waiting.
    In the review, and on the member's waiting screen, show the fingerprint only when the flow's
    `fingerprintCheck` is true: a tenant can skip that check. Always show the flow's `warning`.
    If the check was turned on since, `approve()` returns to `confirm`, now with the fingerprint.
