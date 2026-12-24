@@ -1,27 +1,25 @@
 /** Guided profile-driven deployment. No secret is read from a prompt or written to disk. */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import {
-	createPublicClient,
-	createWalletClient,
-	defineChain,
-	getAddress,
-	type Hex,
-	http,
-} from "viem";
+import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { releaseOf } from "../release-code";
-import {
-	activateRehearsal,
-	CONTRACT_OF,
-	classDeployer,
-	ENTRY_POINT_V09,
-} from "./config";
+import { CONTRACT_OF, classDeployer } from "./config";
 import { deployCore } from "./deploy";
+import {
+	activateOperatorRehearsal,
+	chainProfilePrompt,
+	loadOperatorEnv,
+	makeConfirm,
+	OperatorError,
+	resolveRpc,
+	selectProfile,
+} from "./operator-session";
 import {
 	CORE_KEYS,
 	deploymentProofFailure,
@@ -41,10 +39,8 @@ import {
 	verifyCoreState,
 } from "./preflight";
 import {
-	listProfiles,
-	loadProfile,
+	type loadProfile,
 	paymasterParams,
-	REPO_ROOT,
 	savePublicChoices,
 } from "./profiles";
 import {
@@ -54,9 +50,7 @@ import {
 	writeRecord,
 } from "./records";
 import { loadRelease } from "./release";
-import { signedHttp } from "./signed-rpc";
-
-class GuidanceError extends Error {}
+import { chainSession, walletFor } from "./session";
 
 async function main() {
 	const { values } = parseArgs({
@@ -98,49 +92,34 @@ async function main() {
 	try {
 		let selected: ReturnType<typeof loadProfile>;
 		try {
-			selected = loadProfile(
-				values.chain || values.config
-					? { chain: values.chain, config: values.config }
-					: {
-							chain: await ask(`Chain profile (${listProfiles().join(", ")})`),
-						},
-			);
+			selected = await selectProfile(values, () => ask(chainProfilePrompt()));
 		} catch (error) {
-			throw new GuidanceError(
+			throw new OperatorError(
 				error instanceof Error
 					? error.message
 					: "Choose a valid chain profile.",
 			);
 		}
 		const { profile } = selected;
-		if (values["env-file"]) {
-			try {
-				process.loadEnvFile(resolve(REPO_ROOT, values["env-file"]));
-			} catch {
-				throw new GuidanceError(
-					"Cannot load --env-file. Provide a dotenv file with operator credentials; shell commands are not evaluated.",
-				);
-			}
-		}
-		for (const field of ["CHAIN_ID", "DEPLOY_CHAIN_ID"]) {
-			if (process.env[field] && Number(process.env[field]) !== profile.chainId)
-				throw new GuidanceError(
-					`${field} in the environment differs from the selected profile. Correct the environment before continuing.`,
-				);
-		}
-		const rpc =
-			values.rpc ??
-			process.env[profile.rpcUrlEnv] ??
-			process.env.DEPLOY_RPC_URL ??
-			(await ask(
-				`RPC URL (or provide ${profile.rpcUrlEnv} securely)`,
-				profile.rpcUrl,
-			));
+		loadOperatorEnv(profile, values["env-file"], {
+			unreadable:
+				"Cannot load --env-file. Provide a dotenv file with operator credentials; shell commands are not evaluated.",
+			mismatch: (field) =>
+				`${field} in the environment differs from the selected profile. Correct the environment before continuing.`,
+		});
+		const rpc = await resolveRpc(profile, {
+			flag: values.rpc,
+			fallback: () =>
+				ask(
+					`RPC URL (or provide ${profile.rpcUrlEnv} securely)`,
+					profile.rpcUrl,
+				),
+		});
 		try {
 			const url = new URL(rpc);
 			if (!["https:", "http:"].includes(url.protocol)) throw new Error();
 		} catch {
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Provide an HTTP(S) RPC URL through the profile's environment reference or --rpc.",
 			);
 		}
@@ -156,7 +135,7 @@ async function main() {
 					)),
 			);
 		} catch {
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Provide a nonzero paymaster ROLE_ADMIN address with --role-admin or PAYMASTER_ROLE_ADMIN.",
 			);
 		}
@@ -164,14 +143,14 @@ async function main() {
 			values.release ??
 			(await ask("Committed contract release", profile.release));
 		if (version === "dev")
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Public chains require a committed release, not dev.",
 			);
 		let release: ReturnType<typeof loadRelease>;
 		try {
 			release = loadRelease(version);
 		} catch {
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Release not found or unreadable. Use --release v1 or another committed release under packages/contracts/releases/.",
 			);
 		}
@@ -189,47 +168,25 @@ async function main() {
 					process.env.CANONICAL_DEPLOYER_PRIVATE_KEY as Hex,
 				);
 			} catch {
-				throw new GuidanceError(
+				throw new OperatorError(
 					"--signed-rpc needs CANONICAL_DEPLOYER_PRIVATE_KEY to sign with. Load the canonical deployer key from its 1Password item into this shell only, and rerun. No request was sent.",
 				);
 			}
 		}
-		const httpConfig = { timeout: 15000, retryCount: 1 };
-		const transport = rpcSigner
-			? signedHttp(
-					rpc,
-					{ chainId: profile.chainId, signer: rpcSigner },
-					httpConfig,
-				)
-			: http(rpc, httpConfig);
-		const chain = defineChain({
-			id: profile.chainId,
-			name: profile.name,
-			nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-			rpcUrls: { default: { http: [rpc] } },
+		const session = chainSession(rpc, profile.chainId, {
+			name: () => profile.name,
+			signer: rpcSigner,
+			http: { timeout: 15000, retryCount: 1 },
 		});
-		const client = createPublicClient({ chain, transport });
+		const { chain, publicClient: client } = session;
 		// Before the deployer is chosen: a rehearsal's stand-in is accepted only on an anvil fork.
-		let rehearsal: Awaited<ReturnType<typeof activateRehearsal>>;
-		try {
-			rehearsal = await activateRehearsal(client);
-		} catch (error) {
-			throw new GuidanceError(
-				error instanceof Error ? error.message : String(error),
-			);
-		}
+		const rehearsal = await activateOperatorRehearsal(client);
 		if (rehearsal)
 			console.log(
 				`\nREHEARSAL on an anvil fork. Stand-in deployer ${rehearsal}. Confirmations are answered automatically; the record and address file go to ${REHEARSAL_DIR}, and the registry is not regenerated.`,
 			);
 		/** A typed confirmation: asked in a terminal, answered by itself only in a verified rehearsal. */
-		const confirm = async (label: string, phrase: string) => {
-			if (rehearsal) {
-				console.log(`${label}: ${phrase} (rehearsal)`);
-				return true;
-			}
-			return (await ask(label)) === phrase;
-		};
+		const confirm = makeConfirm({ rehearsal, ask });
 		const deployer = classDeployer(profile.network);
 		console.log(
 			`\n${profile.name} (${profile.chainId}, ${profile.network}) / release ${version}\nCanonical ${profile.network} deployer: ${deployer ?? "NOT CONFIGURED"}\nPaymaster ROLE_ADMIN: ${admin}\nFee: ${profile.paymaster.defaultFeeWei} wei; post-op allowance: ${profile.paymaster.postOpGasAllowance} gas; penalty: ${profile.paymaster.penaltyBps} bps.\nNo test ERC-20 or permissive paymaster will be deployed (R-29).`,
@@ -266,7 +223,7 @@ async function main() {
 		try {
 			record = readRecord(chain.id);
 		} catch (error) {
-			throw new GuidanceError(
+			throw new OperatorError(
 				`The existing deployment record for chain ${chain.id} is unreadable (${error instanceof Error ? error.message : String(error)}). Archive and review it before deploying; do not overwrite it blindly. No transactions sent.`,
 			);
 		}
@@ -316,7 +273,7 @@ async function main() {
 			return;
 		}
 		if (!account)
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Load the canonical deployer key from its 1Password item into CANONICAL_DEPLOYER_PRIVATE_KEY in this shell and rerun. No transactions sent.",
 			);
 		if (
@@ -350,10 +307,10 @@ async function main() {
 			fresh.checks.some((check) => !check.ok) ||
 			JSON.stringify(fresh.plan.deviations) !== JSON.stringify(plan.deviations)
 		)
-			throw new GuidanceError(
+			throw new OperatorError(
 				"Requirements or deviations changed during review. Rerun the plan. No transactions sent.",
 			);
-		const walletClient = createWalletClient({ chain, transport, account });
+		const walletClient = walletFor(session, account);
 		// The record names the key that deployed; a rerun that finds everything in place leaves it.
 		if (plan.contracts.some((c) => c.code.state === "empty"))
 			record.deployer = account.address;
@@ -379,7 +336,7 @@ async function main() {
 			},
 			release,
 			{
-				entryPoint: ENTRY_POINT_V09,
+				entryPoint: ENTRY_POINT_ADDRESS,
 				roleAdmin: admin,
 				...paymasterParams(profile),
 			},
@@ -391,7 +348,7 @@ async function main() {
 				? await client.getCode({ address: deployed.address })
 				: undefined;
 			if (!code || !releaseOf(CONTRACT_OF[key], code, deployed?.address))
-				throw new GuidanceError(
+				throw new OperatorError(
 					`Post-deployment code verification failed for ${key}. Do not serve this chain.`,
 				);
 		}
@@ -434,7 +391,7 @@ async function main() {
 				proxyTransaction,
 				implementation,
 			);
-			if (failure) throw new GuidanceError(failure);
+			if (failure) throw new OperatorError(failure);
 			console.log(
 				`The paymaster proxy's only Upgraded event is the one in its deployment transaction ${proxyTransaction}, for implementation ${implementation}.`,
 			);
@@ -481,7 +438,7 @@ async function main() {
 	}
 }
 main().catch((error: unknown) => {
-	if (error instanceof GuidanceError) {
+	if (error instanceof OperatorError) {
 		console.error(error.message);
 		process.exitCode = 1;
 		return;

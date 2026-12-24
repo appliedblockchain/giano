@@ -2,6 +2,7 @@ import type {
 	PendingRequest,
 	WalletConfig,
 } from "@appliedblockchain/giano-wallet-kit";
+import { walletLinkFromUrl } from "@appliedblockchain/giano-wallet-kit";
 import {
 	usePendingRequest,
 	useWalletKit,
@@ -56,7 +57,7 @@ function Popup({ config }: { config: WalletConfig }) {
 		() =>
 			typeof window !== "undefined" &&
 			!!window.opener &&
-			!/[#&](invite|claim)=/.test(window.location.hash),
+			walletLinkFromUrl(window.location.href) === null,
 	);
 
 	useEffect(() => {

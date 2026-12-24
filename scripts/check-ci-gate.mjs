@@ -18,11 +18,11 @@
 // tagged, anchored or merged) reads the same as GitHub reads it.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
+import { ROOT } from "./lib/repo.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const WORKFLOWS_DIR = ".github/workflows";
 export const CI_WORKFLOW = `${WORKFLOWS_DIR}/ci.yml`;
 export const GATE_JOB = "ci-passed";

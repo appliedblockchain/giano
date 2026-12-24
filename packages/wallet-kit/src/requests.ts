@@ -1,5 +1,6 @@
 import {
 	GianoAccountOwnerError,
+	GianoNotConnectedError,
 	isSessionEndedError,
 	type RegistryCredential,
 	SendCallsRequestError,
@@ -338,7 +339,14 @@ export function toRpcError(
 	}
 	// The account couldn't be (re)established — the popup was reopened and the persisted
 	// session is gone/expired. Surface a clean EIP-1193 disconnect so the dApp reconnects.
-	if (/not connected/i.test(message)) {
+	// The provider's typed error decides, by class, or by name when a second copy of wallet-core in
+	// the bundle made it. The message test stays for an error that is not the provider's own, such
+	// as one from a wallet runtime of another design.
+	if (
+		error instanceof GianoNotConnectedError ||
+		name === "GianoNotConnectedError" ||
+		/not connected/i.test(message)
+	) {
 		return new TransportRpcError(
 			RPC_ERRORS.DISCONNECTED,
 			"Wallet session expired — reconnect",

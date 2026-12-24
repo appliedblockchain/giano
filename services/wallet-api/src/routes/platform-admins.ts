@@ -1,7 +1,8 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { platformRoute } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import {
 	type PlatformAdmin,
@@ -10,13 +11,10 @@ import {
 	platformAdminInputSchema,
 	SESSION_HISTORY_DAYS,
 } from "../services/platform-admins.js";
-import { TenantWriteError } from "../services/tenants.js";
 
 const HISTORY_LIMIT = 100;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 const errors = {
 	400: errorSchema,
 	401: errorSchema,
@@ -63,13 +61,6 @@ const sessionSchema = z.object({
 	current: z.boolean(),
 });
 
-function sendWriteError(reply: FastifyReply, error: unknown) {
-	if (!(error instanceof TenantWriteError)) throw error;
-	return reply
-		.code(error.status)
-		.send({ error: error.code, message: error.message, ...error.detail });
-}
-
 /**
  * The platform admins themselves (specs/PLATFORM-ADMIN-SPECS.md §4.1): list, add, remove and history.
  * Registered with the rest of the platform tier. Every route needs a platform admin session, refuses an
@@ -79,20 +70,7 @@ export default async function platformAdminRoutes(
 	instance: FastifyInstance,
 	opts: { admins: PlatformAdminService; config: AppConfig },
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
-	app.addHook("onRequest", app.requirePlatformAdmin);
-
-	const route = {
-		config: {
-			rateLimit: {
-				max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				keyGenerator: (request: FastifyRequest) =>
-					`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-			},
-		},
-	};
-	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
+	const { app, route, docs } = platformRoute(instance, opts.config);
 
 	app.get(
 		"/v1/platform/admins",
@@ -125,26 +103,22 @@ export default async function platformAdminRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
-			try {
-				const rows = await opts.admins.sessions(
-					request.params.id,
-					requirePlatformAdminOf(request),
-				);
-				return {
-					sessions: rows.map((row) => ({
-						id: row.id,
-						createdAt: row.createdAt.toISOString(),
-						expiresAt: row.expiresAt.toISOString(),
-						revokedAt: row.revokedAt?.toISOString() ?? null,
-						chainId: row.chainId,
-						userAgent: row.userAgent,
-						current: row.id === request.platformAdmin?.sessionId,
-					})),
-				};
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+		async (request) => {
+			const rows = await opts.admins.sessions(
+				request.params.id,
+				requirePlatformAdminOf(request),
+			);
+			return {
+				sessions: rows.map((row) => ({
+					id: row.id,
+					createdAt: row.createdAt.toISOString(),
+					expiresAt: row.expiresAt.toISOString(),
+					revokedAt: row.revokedAt?.toISOString() ?? null,
+					chainId: row.chainId,
+					userAgent: row.userAgent,
+					current: row.id === request.platformAdmin?.sessionId,
+				})),
+			};
 		},
 	);
 
@@ -161,19 +135,15 @@ export default async function platformAdminRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				await opts.admins.endSession(
-					request.params.sessionId,
-					requirePlatformAdminOf(request),
-				);
-				request.log.info(
-					{ sessionId: request.params.sessionId },
-					"platform admin session ended",
-				);
-				return reply.code(204).send(null);
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			await opts.admins.endSession(
+				request.params.sessionId,
+				requirePlatformAdminOf(request),
+			);
+			request.log.info(
+				{ sessionId: request.params.sessionId },
+				"platform admin session ended",
+			);
+			return reply.code(204).send(null);
 		},
 	);
 
@@ -189,16 +159,12 @@ export default async function platformAdminRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				const row = await opts.admins.add(
-					request.body,
-					requirePlatformAdminOf(request),
-				);
-				request.log.info({ adminId: row.id }, "platform admin added");
-				return reply.code(201).send(adminView(row));
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			const row = await opts.admins.add(
+				request.body,
+				requirePlatformAdminOf(request),
+			);
+			request.log.info({ adminId: row.id }, "platform admin added");
+			return reply.code(201).send(adminView(row));
 		},
 	);
 
@@ -215,19 +181,15 @@ export default async function platformAdminRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				await opts.admins.remove(
-					request.params.id,
-					requirePlatformAdminOf(request),
-				);
-				request.log.info(
-					{ adminId: request.params.id },
-					"platform admin removed",
-				);
-				return reply.code(204).send(null);
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			await opts.admins.remove(
+				request.params.id,
+				requirePlatformAdminOf(request),
+			);
+			request.log.info(
+				{ adminId: request.params.id },
+				"platform admin removed",
+			);
+			return reply.code(204).send(null);
 		},
 	);
 

@@ -114,7 +114,7 @@ the same version.
 | 2 | `giano-wallet-web` | `services/wallet-web/Dockerfile` | `giano-dev/wallet-web` |
 | 3 | `giano-paymaster-admin` | `services/paymaster-admin/Dockerfile` | `giano-dev/paymaster-admin` |
 | 4 | `giano-example` | `services/custom-example/Dockerfile` | `giano-dev/example` |
-| 5 | `giano-wallet-byo` | `e2e/wallet-byo/Dockerfile` | `giano-dev/wallet-byo` |
+| 5 | `giano-wallet-byo` | `services/wallet-byo/Dockerfile` | `giano-dev/wallet-byo` |
 | 6 | `giano-bundler` | `services/bundler/Dockerfile` | `giano-dev/bundler` |
 | 7 | `giano-devnet` | `services/devnet/Dockerfile` | — none |
 | 8 | `giano-contracts-deployer` | `packages/contracts/Dockerfile.deployer` | — none |

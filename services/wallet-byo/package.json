@@ -1,0 +1,17 @@
+{
+	"name": "@appliedblockchain/giano-wallet-byo",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Tenant byo's wallet origin: the framework-free wallet SPA a BYO tenant copies, and the server that bundles and serves it",
+	"type": "module",
+	"scripts": {
+		"start": "node serve.mjs",
+		"typecheck": "tsc --noEmit",
+		"test": "node --test chains.test.mjs"
+	},
+	"dependencies": {
+		"@appliedblockchain/giano-wallet-kit": "workspace:^",
+		"esbuild": "0.28.2",
+		"viem": "2.58.8"
+	}
+}

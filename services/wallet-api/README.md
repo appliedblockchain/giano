@@ -113,7 +113,7 @@ the chain's own Giano paymaster, which in the single-chain shorthand comes from 
 even when `SPONSORSHIP_PAYMASTER_ADDRESS` is unset. A deployment that sends operations through any
 other paymaster has them refused under `paymaster-allowlist` after the upgrade. That includes the
 permissive test paymaster: wallet-web's `test-paymaster` mode (selected by `GIANO_PAYMASTER_ADDRESS`,
-the Helm chart's `config.paymasterAddress`) and `e2e/wallet-byo` with `SPONSORSHIP_MODE=test-paymaster`.
+the Helm chart's `config.paymasterAddress`) and `services/wallet-byo` with `SPONSORSHIP_MODE=test-paymaster`.
 To keep such a deployment working, add the paymaster to the chain's list in the console (Relay
 policy), or set `USEROP_ALLOWED_PAYMASTERS` / `walletApi.policy.allowedPaymasters`.
 

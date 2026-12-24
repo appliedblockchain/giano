@@ -1326,6 +1326,6 @@ Precompile availability is covered where it belongs, in the per-chain verificati
   chain-keyed ledger and configuration this work relies on and must not alter
 - [`README.md`](../README.md) — distinguishes custom-example from the dApp Fixture,
   and describes the stacks that must gain a second chain ([§4.14](#414-test-demo-and-example-stacks))
-- [`MULTICHAIN-SUPPORT-REPORT.md`](../MULTICHAIN-SUPPORT-REPORT.md) — the preceding analysis: the
+- [`MULTICHAIN-SUPPORT-REPORT.md`](../docs/reports/MULTICHAIN-SUPPORT-REPORT.md) — the preceding analysis: the
   current single-chain inventory, the alternatives considered, and why the approach in this document
   was chosen

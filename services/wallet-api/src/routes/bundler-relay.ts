@@ -1,17 +1,29 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { Address, Hex } from "viem";
+import type { Address } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { methodLabel } from "../plugins/metrics.js";
+import {
+	addressSchema as address,
+	estimateUserOpSchema,
+	hash32Schema as hash32,
+	rpcUserOpSchema,
+} from "../schemas/userop.js";
 import { BundlerRpcError } from "../services/bundler.js";
 import type { ChainServices } from "../services/chains.js";
-import { jsonRpcMethodSchema } from "../services/rpc-read-relay.js";
+import { createFixedWindow } from "../services/fixed-window.js";
+import {
+	type JsonRpcRequest,
+	type JsonRpcResponse,
+	jsonRpcRequestSchema,
+	jsonRpcResponseSchema,
+} from "../services/json-rpc.js";
 import { UpstreamLimitError } from "../services/upstream-fetch.js";
 import {
-	rpcUserOpSchema,
 	SEND_OUTCOME_UNKNOWN,
 	type UseropRelay,
 } from "../services/userop-relay.js";
@@ -31,44 +43,6 @@ import {
  * Chain-bound, so the chain is in the path: `/v1/bundler/:chainId`. `/v1/bundler` without
  * one is the single-chain affordance (MC-53) and nothing else.
  */
-
-const hexData = z.string().regex(/^0x[0-9a-fA-F]*$/) as z.ZodType<Hex>;
-const hexQuantity = z.string().regex(/^0x[0-9a-fA-F]+$/) as z.ZodType<Hex>;
-const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/) as z.ZodType<Address>;
-const hash32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/) as z.ZodType<Hex>;
-
-/**
- * The operation as it looks DURING estimation: gas fields are what is being asked for, and
- * the paymaster fields carry a stub. Unknown keys are dropped rather than forwarded.
- */
-const estimateOpSchema = z
-	.object({
-		sender: address,
-		nonce: hexQuantity,
-		callData: hexData,
-		callGasLimit: hexQuantity.optional(),
-		verificationGasLimit: hexQuantity.optional(),
-		preVerificationGas: hexQuantity.optional(),
-		maxFeePerGas: hexQuantity.optional(),
-		maxPriorityFeePerGas: hexQuantity.optional(),
-		factory: address.optional(),
-		factoryData: hexData.optional(),
-		paymaster: address.optional(),
-		paymasterVerificationGasLimit: hexQuantity.optional(),
-		paymasterPostOpGasLimit: hexQuantity.optional(),
-		paymasterData: hexData.optional(),
-		signature: hexData.optional(),
-	})
-	.strip();
-
-const jsonRpcId = z.union([z.string(), z.number(), z.null()]);
-
-const jsonRpcRequestSchema = z.object({
-	jsonrpc: z.literal("2.0"),
-	id: jsonRpcId,
-	method: jsonRpcMethodSchema,
-	params: z.array(z.unknown()).optional(),
-});
 
 /**
  * Stable codes a client can key behaviour off. `-32601`/`-32602` are JSON-RPC's own;
@@ -111,13 +85,6 @@ const LABELLED_METHODS: ReadonlySet<string> = new Set([
 	"eth_sendUserOperation",
 ]);
 
-type JsonRpcResponse = {
-	jsonrpc: "2.0";
-	id: z.infer<typeof jsonRpcId>;
-	result?: unknown;
-	error?: { code: number; message: string; data?: unknown };
-};
-
 export default async function bundlerRelayRoutes(
 	instance: FastifyInstance,
 	opts: { config: AppConfig; relay: UseropRelay },
@@ -131,28 +98,16 @@ export default async function bundlerRelayRoutes(
 	 * silently shrink it. Submissions take a slot from the relay's window, shared with the REST
 	 * endpoint — one budget however an operation arrives.
 	 */
-	const readWindows = new Map<string, { windowStart: number; count: number }>();
-	const takeReadSlot = (tenantId: string): boolean => {
-		const now = Date.now();
-		const window = readWindows.get(tenantId);
-		if (!window || now - window.windowStart >= 60_000) {
-			readWindows.set(tenantId, { windowStart: now, count: 1 });
-			return true;
-		}
-		window.count += 1;
-		return window.count <= config.BUNDLER_RELAY_RATE_LIMIT_PER_MINUTE;
-	};
+	const readWindows = createFixedWindow();
+	const takeReadSlot = (tenantId: string): boolean =>
+		readWindows.take(tenantId, config.BUNDLER_RELAY_RATE_LIMIT_PER_MINUTE);
 
 	// Shared by both routes below, so typed against the plain request: the body has already
 	// passed `jsonRpcRequestSchema` by the time it gets here.
 	const handle = async (request: FastifyRequest): Promise<JsonRpcResponse> => {
 		const session = requireSessionOf(request);
 		const chain = requireChainOf(request);
-		const {
-			id,
-			method,
-			params = [],
-		} = request.body as z.infer<typeof jsonRpcRequestSchema>;
+		const { id, method, params = [] } = request.body as JsonRpcRequest;
 		const tenantSlug = request.tenant?.slug ?? "unknown";
 		const chainLabel = String(chain.chainId);
 		// The caller chooses `method`, and the final method-not-found refusal takes no rate-limit
@@ -259,7 +214,7 @@ export default async function bundlerRelayRoutes(
 			}
 			// Exactly two parameters: a state override (a legal third) would let the caller estimate
 			// against a chain state of their choosing, and nothing here needs it.
-			const parsed = z.tuple([estimateOpSchema, address]).safeParse(params);
+			const parsed = z.tuple([estimateUserOpSchema, address]).safeParse(params);
 			if (!parsed.success)
 				return fail(
 					"invalid-params",
@@ -358,25 +313,14 @@ export default async function bundlerRelayRoutes(
 		security: [{ session: [] }],
 		body: jsonRpcRequestSchema,
 		response: {
-			200: z.object({
-				jsonrpc: z.literal("2.0"),
-				id: jsonRpcId,
-				result: z.unknown().optional(),
-				error: z
-					.object({
-						code: z.number(),
-						message: z.string(),
-						data: z.unknown().optional(),
-					})
-					.optional(),
-			}),
+			200: jsonRpcResponseSchema,
 			400: z.object({
 				error: z.string(),
 				message: z.string(),
 				servedChainIds: z.array(z.number()).optional(),
 			}),
-			401: z.object({ error: z.string(), message: z.string() }),
-			503: z.object({ error: z.string(), message: z.string() }),
+			401: errorBodySchema,
+			503: errorBodySchema,
 		},
 	};
 

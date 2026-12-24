@@ -3,6 +3,11 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { parseSiweMessage } from "viem/siwe";
 import { z } from "zod";
 import {
+	ADDRESS_MESSAGE,
+	ADDRESS_RE,
+	errorBodySchema,
+} from "../http/schemas.js";
+import {
 	PLATFORM_UNAUTHORIZED,
 	requirePlatformAdminOf,
 } from "../plugins/auth.js";
@@ -24,7 +29,7 @@ const unauthorizedSchema = z.object({
 	error: z.literal("unauthorized"),
 	message: z.string(),
 });
-const rateLimitedSchema = z.object({ error: z.string(), message: z.string() });
+const rateLimitedSchema = errorBodySchema;
 
 /**
  * Platform admin sign-in with a wallet (EIP-4361; specs/PLATFORM-ADMIN-SPECS.md §4.2). Registered only
@@ -94,9 +99,7 @@ export default async function platformAuthRoutes(
 				summary:
 					"Issue an EIP-4361 sign-in message for a platform admin address",
 				body: z.object({
-					address: z
-						.string()
-						.regex(/^0x[0-9a-fA-F]{40}$/, "expected a 0x address"),
+					address: z.string().regex(ADDRESS_RE, ADDRESS_MESSAGE),
 					chainId: z.number().int().positive(),
 				}),
 				response: {

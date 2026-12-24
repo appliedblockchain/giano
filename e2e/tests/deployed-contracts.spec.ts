@@ -17,6 +17,7 @@ import {
 import { entryPoint09Abi } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
 import { ORIGINS } from "../origins.mjs";
+import { DEVNET_ADDRESSES as ADDRESSES, CHAIN_A, WALLET_API } from "./devnet";
 import {
 	connectWallet,
 	openActionPopup,
@@ -51,9 +52,6 @@ const FACTORY = JSON.parse(
 		"utf8",
 	),
 ) as { creationCode: Hex };
-const ADDRESSES = JSON.parse(
-	fs.readFileSync(path.join(repoRoot, "e2e/devnet/addresses.json"), "utf8"),
-) as { entryPoint: Address; sponsorshipPaymaster: Address };
 
 const FACTORY_ABI = parseAbi([
 	"function createEscrow(bytes32 salt) returns (address)",
@@ -67,8 +65,6 @@ const ESCROW_ABI = parseAbi([
 ]);
 
 const RPC = process.env.RPC_URL ?? ORIGINS.rpc;
-const WALLET_API = process.env.WALLET_API_URL ?? ORIGINS.api;
-const CHAIN_A = Number(process.env.CHAIN_ID ?? 31337);
 /** anvil's account 7: no other spec sends from it, and the suite runs on one worker. */
 const DEPLOYER = privateKeyToAccount(
 	"0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356",

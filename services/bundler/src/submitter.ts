@@ -1,18 +1,19 @@
-import { chargesNoGas } from "@appliedblockchain/giano-contracts";
 import type { Logger } from "pino";
 import {
 	type Address,
 	BaseError,
 	ExecutionRevertedError,
-	encodeFunctionData,
 	type Hex,
-	keccak256,
 	type PublicClient,
 	type RpcTransactionReceipt,
 } from "viem";
-import { entryPoint09Abi } from "viem/account-abstraction";
 import type { PrivateKeyAccount } from "viem/accounts";
 import type { ChainType } from "./config.js";
+import {
+	handleOpsData,
+	handleOpsGasFloor,
+	USER_OPERATION_EVENT,
+} from "./entrypoint.js";
 import {
 	decodeEntryPointRevert,
 	type EntryPointRevert,
@@ -22,15 +23,21 @@ import {
 	revertData,
 	validationError,
 } from "./errors.js";
+import { createLanes, laneAcrossRead } from "./lanes.js";
 import type { Metrics } from "./metrics.js";
-import { l1FeeGas, maxBigInt, scale, staticPreVerificationGas } from "./pvg.js";
+import { createPrecheck } from "./precheck.js";
+import { maxBigInt, scale } from "./pvg.js";
+import { createReputation, entityAtFault } from "./reputation.js";
 import {
-	nonceKey,
-	nonceSequence,
-	packUserOp,
-	type UserOp,
-	userOpHash,
-} from "./userop.js";
+	cancellationFees,
+	createTransactions,
+	type Sent,
+} from "./transactions.js";
+import { nonceKey, nonceSequence, type UserOp, userOpHash } from "./userop.js";
+
+export { laneAcrossRead } from "./lanes.js";
+export { entityAtFault } from "./reputation.js";
+export { cancellationFees } from "./transactions.js";
 
 /**
  * Submission: one operation, one `handleOps([op], executor)` transaction, sent the moment an
@@ -82,38 +89,14 @@ export type SubmitterOptions = {
 
 /** How long a finished operation stays answerable from memory, before lookups go to the chain. */
 const RETAIN_MS = 60 * 60 * 1000;
-/** How long an entity whose handleOps reverted on chain is refused: each such revert is the executor's loss. */
-const REVERT_BAN_MS = 24 * 60 * 60 * 1000;
 /** A replacement must outbid the transaction it replaces; nodes require at least 10%. */
 const REPLACEMENT_BUMP_PERCENT = 115n;
-/**
- * The share of the L1 data fee, measured at submission, that preVerificationGas must cover. The
- * estimator adds 25% to the same figure (estimator.ts), so an estimated operation still passes
- * after the L1 fee rises, or the L2 price falls, by up to 1.25 / 0.8 = 1.56×.
- */
-const L1_FEE_REQUIRED_PERCENT = 80n;
-const SEND_ATTEMPTS = 3;
 /** How often the replay of a reverted handleOps is asked of a node that cannot run it. */
 const REPLAY_ATTEMPTS = 3;
 /** A cancellation is re-priced this many times at most; past that the lane waits, and says so. */
 const MAX_CANCEL_BUMPS = 3;
 /** How long one executor status read is shared by the callers that ask for it. */
 const EXECUTOR_STATUS_REUSE_MS = 5_000;
-
-/**
- * A lane's state across a status read, from before and after its nonces are read: busy if it was
- * either time, since the transaction it held. A transaction mined during the read would otherwise
- * pair the pending nonce read before with an idle lane, which reads as stuck.
- */
-export function laneAcrossRead(
-	before: { busy: boolean; since: number | undefined },
-	after: { busy: boolean; since: number | undefined },
-): { busy: boolean; busySince: number | undefined } {
-	return {
-		busy: before.busy || after.busy,
-		busySince: after.busy ? after.since : before.since,
-	};
-}
 
 /**
  * The longest a lane can hold one transaction while the submitter still works on it: the first
@@ -127,53 +110,6 @@ export function laneStuckAfterMs(options: {
 	return (
 		(options.maxReplacements + MAX_CANCEL_BUMPS + 3) * options.resubmitTimeoutMs
 	);
-}
-
-type Fees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
-
-/**
- * A cancellation's fees: the executor pays them, so they follow the market, never only the
- * operation's own tip — a near-zero tip bumped by a percentage stays near zero and never lands.
- */
-export function cancellationFees(bumped: Fees, market: Fees): Fees {
-	return {
-		maxFeePerGas: maxBigInt(bumped.maxFeePerGas, market.maxFeePerGas),
-		maxPriorityFeePerGas: maxBigInt(
-			bumped.maxPriorityFeePerGas,
-			market.maxPriorityFeePerGas,
-		),
-	};
-}
-
-type Entity = "sender" | "factory" | "paymaster";
-
-/**
- * Who a handleOps that passed simulation and reverted on chain is held against, from the FailedOp
- * reason the EntryPoint gives when the transaction is replayed (`undefined`: the replay passed).
- * The ERC-4337 reason codes name the entity: AA1x the factory, AA2x/AA4x the account, AA3x the
- * paymaster. Nobody is blamed for a nonce race (AA25: the same operation landed through another
- * bundler or instance) or for the bundler's own faults (AA9x other than a malformed operation).
- * A revert that names no entity stays with the sender, whose operation got past the simulation.
- * EntryPoint v0.9 has no AA10: it ignores the initCode of a sender that already has code, so a
- * creation that someone else made first reverts nothing and blames no factory.
- */
-export function entityAtFault(
-	op: Pick<UserOp, "sender" | "factory" | "paymaster">,
-	revert: EntryPointRevert | undefined,
-): { entity: Entity; address: Address } | undefined {
-	const sender = { entity: "sender" as const, address: op.sender };
-	if (revert?.kind !== "failed-op") return sender;
-	const code = revert.reason.slice(0, 4);
-	if (code === "AA25") return undefined;
-	if (code.startsWith("AA1"))
-		return op.factory ? { entity: "factory", address: op.factory } : sender;
-	if (code.startsWith("AA3") || code.startsWith("AA5"))
-		return op.paymaster
-			? { entity: "paymaster", address: op.paymaster }
-			: sender;
-	if (code.startsWith("AA9") && code !== "AA93" && code !== "AA94")
-		return undefined;
-	return sender;
 }
 
 export type Submitter = ReturnType<typeof createSubmitter>;
@@ -197,47 +133,16 @@ export function createSubmitter(options: SubmitterOptions) {
 	const tracked = new Map<Hex, Tracked>();
 	/** Operations waiting for an earlier nonce of the same sender and key: predecessor → waiting. */
 	const successors = new Map<Hex, Hex>();
-	/**
-	 * Entities (lower-case address) blamed for a handleOps that was mined and reverted, and until
-	 * when operations that use them are refused.
-	 */
-	const bannedUntil = new Map<string, number>();
-	const banned = (address: Address) =>
-		(bannedUntil.get(address.toLowerCase()) ?? 0) > Date.now();
-	const trusted = {
-		paymaster: new Set(
-			options.trustedPaymasters.map((address) => address.toLowerCase()),
-		),
-		factory: new Set(
-			options.trustedFactories.map((address) => address.toLowerCase()),
-		),
-	};
+	const reputation = createReputation(options);
+	const { refuseBanned } = reputation;
 
 	// ── executor lanes ──────────────────────────────────────────────────────────────────────
-	const idle: PrivateKeyAccount[] = [...executors];
-	const waiting: Array<(executor: PrivateKeyAccount) => void> = [];
-	/** When each busy lane took the transaction it holds: a lane held far longer is stuck (B7). */
-	const busySince = new Map<Address, number>();
-	const acquire = () =>
-		new Promise<PrivateKeyAccount>((resolve) => {
-			const executor = idle.shift();
-			if (executor) {
-				busySince.set(executor.address, Date.now());
-				resolve(executor);
-			} else
-				waiting.push((handed) => {
-					busySince.set(handed.address, Date.now());
-					resolve(handed);
-				});
-		});
-	const release = (executor: PrivateKeyAccount) => {
-		const next = waiting.shift();
-		if (next) next(executor);
-		else {
-			busySince.delete(executor.address);
-			idle.push(executor);
-		}
-	};
+	const lanes = createLanes(executors);
+	const { acquire, release } = lanes;
+	const { send, receiptOf, marketFees } = createTransactions({
+		client,
+		chainId,
+	});
 	/** The executors' status, shared for a few seconds: each read is 1 + 3N node calls. */
 	let recentStatus:
 		| {
@@ -257,8 +162,8 @@ export function createSubmitter(options: SubmitterOptions) {
 					const { address } = executor;
 					// Read the lane before and after the nonces: a transaction mined during the reads
 					// would otherwise pair the old pending nonce with an idle lane, a false "stuck".
-					const busyBefore = !idle.includes(executor);
-					const sinceBefore = busySince.get(address);
+					const busyBefore = lanes.busy(executor);
+					const sinceBefore = lanes.since(address);
 					const [balance, latestNonce, pendingNonce] = await Promise.all([
 						client.getBalance({ address }),
 						client.getTransactionCount({ address, blockTag: "latest" }),
@@ -274,8 +179,8 @@ export function createSubmitter(options: SubmitterOptions) {
 						...laneAcrossRead(
 							{ busy: busyBefore, since: sinceBefore },
 							{
-								busy: !idle.includes(executor),
-								since: busySince.get(address),
+								busy: lanes.busy(executor),
+								since: lanes.since(address),
 							},
 						),
 						latestNonce,
@@ -286,13 +191,6 @@ export function createSubmitter(options: SubmitterOptions) {
 		]);
 		return { gasPrice, executors: rows };
 	};
-
-	const handleOpsData = (op: UserOp, beneficiary: Address) =>
-		encodeFunctionData({
-			abi: entryPoint09Abi,
-			functionName: "handleOps",
-			args: [[packUserOp(op)], beneficiary],
-		});
 
 	/**
 	 * The real EntryPoint, the real state, the executor as sender: if handleOps would revert, so
@@ -313,94 +211,15 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 	};
 
-	/** Checks that need no simulation, in the order Alto made them. */
-	const precheck = async (op: UserOp) => {
-		if (op.verificationGasLimit < 10_000n)
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				"verificationGasLimit must be at least 10000",
-			);
-		if (op.preVerificationGas === 0n)
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				"user operation gas limits must be larger than 0",
-			);
-		let required = staticPreVerificationGas(op, "exact");
-		// The executor pays the L1 data fee of its handleOps transaction too, and is reimbursed for
-		// it only through preVerificationGas. The fee is measured now, and the estimate measured it
-		// earlier with 25% on top: the L1 fee and the L2 price both move in between (a passkey
-		// prompt, say), so a share of today's figure is enough, as in Alto.
-		if (options.chainType === "op-stack")
-			required += scale(
-				await l1FeeGas(client, op, entryPoint, executors[0].address, chainId),
-				L1_FEE_REQUIRED_PERCENT,
-			);
-		if (op.preVerificationGas < required) {
-			throw new RpcError(
-				ERROR_CODES.validationReverted,
-				`preVerificationGas is not enough, required: ${required}, got: ${op.preVerificationGas}`,
-			);
-		}
-		// Sent at the operation's own fees, so an operation priced below the base fee cannot be included.
-		const block = await client.getBlock({ blockTag: "latest" });
-		// A legacy transaction pays maxFeePerGas per gas, while the EntryPoint reimburses at most
-		// maxPriorityFeePerGas + basefee: anything lower leaves the executor paying the difference.
-		if (
-			block.baseFeePerGas == null &&
-			op.maxPriorityFeePerGas < op.maxFeePerGas
-		) {
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				`maxPriorityFeePerGas must equal maxFeePerGas on a chain without a base fee (current maxFeePerGas: ${op.maxFeePerGas}, maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
-			);
-		}
-		if (block.baseFeePerGas != null && op.maxFeePerGas < block.baseFeePerGas) {
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				`maxFeePerGas must be at least ${block.baseFeePerGas} (current maxFeePerGas: ${op.maxFeePerGas})`,
-			);
-		}
-		// A fee of 0 is right only where gas costs nothing. Elsewhere a legacy-priced transaction at
-		// gas price 0 is never mined, and on an OP Stack chain the executor would pay the L1 fee alone.
-		if (
-			op.maxFeePerGas === 0n &&
-			!(await chargesNoGas(client, {
-				block,
-				opStack: options.chainType === "op-stack",
-			}))
-		) {
-			throw new RpcError(
-				ERROR_CODES.invalidParams,
-				"maxFeePerGas must be larger than 0 on a chain that charges for gas",
-			);
-		}
-		// A tip far below the market leaves the transaction unmined, and its cancellation is the
-		// executor's cost. A fee of 0 got here only on a chain that charges nothing.
-		if (op.maxFeePerGas > 0n && options.minPriorityFeePercent > 0) {
-			const market =
-				block.baseFeePerGas == null
-					? await client.getGasPrice()
-					: await client.estimateMaxPriorityFeePerGas();
-			const least = scale(market, BigInt(options.minPriorityFeePercent));
-			if (op.maxPriorityFeePerGas < least) {
-				throw new RpcError(
-					ERROR_CODES.invalidParams,
-					`maxPriorityFeePerGas must be at least ${least}, ${options.minPriorityFeePercent}% of the chain's current ${block.baseFeePerGas == null ? "gas price" : "priority fee"} ${market} (current maxPriorityFeePerGas: ${op.maxPriorityFeePerGas})`,
-				);
-			}
-			// The tip a block producer gets is capped by what the max fee leaves above the base fee: a
-			// max fee just over the base fee is a near-zero tip, whatever maxPriorityFeePerGas says.
-			if (
-				block.baseFeePerGas != null &&
-				op.maxFeePerGas - block.baseFeePerGas < least
-			) {
-				throw new RpcError(
-					ERROR_CODES.invalidParams,
-					`maxFeePerGas must be at least ${block.baseFeePerGas + least}, the current base fee ${block.baseFeePerGas} plus the least priority fee ${least} (current maxFeePerGas: ${op.maxFeePerGas})`,
-				);
-			}
-		}
-	};
+	/** Checks that need no simulation, in the order Alto made them (precheck.ts). */
+	const precheck = createPrecheck({
+		client,
+		chainId,
+		chainType: options.chainType,
+		entryPoint,
+		beneficiary: () => executors[0].address,
+		minPriorityFeePercent: options.minPriorityFeePercent,
+	});
 
 	const finish = (
 		entry: Tracked,
@@ -430,25 +249,6 @@ export function createSubmitter(options: SubmitterOptions) {
 			metrics.userOperations.inc({ chain, outcome: "dropped" });
 			finish(entry, "failed", { error: (error as Error).message });
 		}
-	};
-
-	/**
-	 * An entity that already cost an executor a reverted handleOps is not simulated again: the
-	 * simulation is what it got past.
-	 */
-	const refuseBanned = (op: UserOp) => {
-		const refused = (
-			[
-				["sender", op.sender],
-				["factory", op.factory],
-				["paymaster", op.paymaster],
-			] as const
-		).find(([, address]) => address !== undefined && banned(address));
-		if (refused)
-			throw new RpcError(
-				ERROR_CODES.banned,
-				`${refused[0]} ${refused[1]} is banned: an earlier operation that used it passed simulation and reverted on chain`,
-			);
 	};
 
 	/** Validate on a free lane and broadcast; resolves once the transaction is in the node's mempool. */
@@ -482,15 +282,6 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 	};
 
-	type Sent = {
-		hash: Hex;
-		nonce: number;
-		gas: bigint;
-		maxFeePerGas: bigint;
-		maxPriorityFeePerGas: bigint;
-		legacy: boolean;
-	};
-
 	const broadcast = async (
 		entry: Tracked,
 		executor: PrivateKeyAccount,
@@ -502,13 +293,7 @@ export function createSubmitter(options: SubmitterOptions) {
 		const legacy = block.baseFeePerGas == null;
 		// EntryPoint v0.9 aborts the whole transaction (AA95) unless 63/64 of the gas left at the
 		// inner call covers the execution limits, so the estimate is floored at what that needs.
-		const floor =
-			((op.callGasLimit + (op.paymasterPostOpGasLimit ?? 0n) + 10_000n) * 64n) /
-				63n +
-			op.verificationGasLimit +
-			(op.paymasterVerificationGasLimit ?? 0n) +
-			op.preVerificationGas;
-		const gas = maxBigInt(scale(gasEstimate, 110n), floor);
+		const gas = maxBigInt(scale(gasEstimate, 110n), handleOpsGasFloor(op));
 		return send(executor, {
 			data: handleOpsData(op, executor.address),
 			to: entryPoint,
@@ -518,113 +303,6 @@ export function createSubmitter(options: SubmitterOptions) {
 			legacy,
 			onHash: (hash) => entry.transactions.push(hash),
 		});
-	};
-
-	const send = async (
-		executor: PrivateKeyAccount,
-		tx: {
-			to: Address;
-			data: Hex;
-			gas: bigint;
-			maxFeePerGas: bigint;
-			maxPriorityFeePerGas: bigint;
-			legacy: boolean;
-			nonce?: number;
-			onHash: (hash: Hex) => void;
-			value?: bigint;
-		},
-	): Promise<Sent> => {
-		let nonce =
-			tx.nonce ??
-			(await client.getTransactionCount({
-				address: executor.address,
-				blockTag: "pending",
-			}));
-		for (let attempt = 1; ; attempt++) {
-			const serialized = await executor.signTransaction(
-				tx.legacy
-					? {
-							chainId,
-							type: "legacy",
-							to: tx.to,
-							data: tx.data,
-							value: tx.value ?? 0n,
-							gas: tx.gas,
-							nonce,
-							gasPrice: tx.maxFeePerGas,
-						}
-					: {
-							chainId,
-							type: "eip1559",
-							to: tx.to,
-							data: tx.data,
-							value: tx.value ?? 0n,
-							gas: tx.gas,
-							nonce,
-							maxFeePerGas: tx.maxFeePerGas,
-							maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
-						},
-			);
-			const hash = keccak256(serialized);
-			try {
-				await client.request({
-					method: "eth_sendRawTransaction",
-					params: [serialized],
-				});
-			} catch (error) {
-				const message = String(
-					(error as Error)?.message ?? error,
-				).toLowerCase();
-				// The node holds this very transaction already (geth: "already known", anvil: "already
-				// imported"): a re-sent transaction, which is what was wanted.
-				if (
-					!message.includes("already known") &&
-					!message.includes("already imported")
-				) {
-					// Another process using the same key (a rolling deploy) took this nonce: take the next.
-					const nonceTaken =
-						message.includes("nonce too low") ||
-						message.includes("replacement transaction underpriced");
-					if (nonceTaken && tx.nonce === undefined && attempt < SEND_ATTEMPTS) {
-						nonce = await client.getTransactionCount({
-							address: executor.address,
-							blockTag: "pending",
-						});
-						continue;
-					}
-					throw new RpcError(
-						ERROR_CODES.internal,
-						`the bundler could not send its transaction: ${nodeErrorText(error)}`,
-					);
-				}
-			}
-			tx.onHash(hash);
-			return {
-				hash,
-				nonce,
-				gas: tx.gas,
-				maxFeePerGas: tx.maxFeePerGas,
-				maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
-				legacy: tx.legacy,
-			};
-		}
-	};
-
-	const receiptOf = async (hash: Hex): Promise<RpcTransactionReceipt | null> =>
-		(await client.request({
-			method: "eth_getTransactionReceipt",
-			params: [hash],
-		})) as RpcTransactionReceipt | null;
-
-	/** What the node would ask of a transaction sent now. */
-	const marketFees = async (legacy: boolean): Promise<Fees> => {
-		if (legacy) {
-			const gasPrice = await client.getGasPrice();
-			return { maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice };
-		}
-		const { maxFeePerGas, maxPriorityFeePerGas } =
-			await client.estimateFeesPerGas();
-		return { maxFeePerGas, maxPriorityFeePerGas };
 	};
 
 	/**
@@ -798,9 +476,6 @@ export function createSubmitter(options: SubmitterOptions) {
 		}
 	};
 
-	const USER_OPERATION_EVENT =
-		"0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f";
-
 	/**
 	 * Replays a reverted handleOps, with its gas, on the state its block left, for the FailedOp
 	 * reason the receipt does not carry. `undefined` when the replay passes. `unavailable` when the
@@ -875,17 +550,8 @@ export function createSubmitter(options: SubmitterOptions) {
 			// The deployment's own paymaster and factory are run by its operator and shared by every
 			// user: banning one would stop every sponsored operation, or every account creation, so
 			// their reverts are only logged.
-			const fault =
-				found &&
-				found.entity !== "sender" &&
-				trusted[found.entity].has(found.address.toLowerCase())
-					? undefined
-					: found;
-			if (fault)
-				bannedUntil.set(
-					fault.address.toLowerCase(),
-					Date.now() + REVERT_BAN_MS,
-				);
+			const fault = reputation.bannable(found);
+			if (fault) reputation.ban(fault.address);
 			metrics.userOperations.inc({ chain, outcome: "reverted" });
 			log.error(
 				{
@@ -937,8 +603,7 @@ export function createSubmitter(options: SubmitterOptions) {
 			)
 				tracked.delete(hash);
 		}
-		for (const [sender, until] of bannedUntil)
-			if (until < Date.now()) bannedUntil.delete(sender);
+		reputation.prune();
 	}, 60_000);
 	pruner.unref();
 

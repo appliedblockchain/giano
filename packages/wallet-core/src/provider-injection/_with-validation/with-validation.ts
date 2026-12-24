@@ -2,7 +2,7 @@ import {
 	type GianoProviderInjection,
 	isGianoProviderInjection,
 } from "../injection";
-import { validationHooks } from "./validation-hooks";
+import { resultValidators, synchronousHooks } from "./validation-hooks";
 
 /**
  * Wraps the implementation of a Giano provider injection with validation hooks,
@@ -33,18 +33,27 @@ export const withValidation = <
 
 	const injection = { implementation } as I & { readonly implementation: I };
 
-	// Each hook is typed against its own key; the loop only ever pairs a key with its own hook.
+	// Each hook is typed against its own key; the loop only ever pairs a key with its own validator.
 	const hooks = injection as Record<keyof GianoProviderInjection, unknown>;
 	for (const key of Object.keys(
-		validationHooks,
+		resultValidators,
 	) as (keyof GianoProviderInjection)[]) {
 		if (implementation[key] === undefined) {
 			hooks[key] = undefined;
 			continue;
 		}
-		hooks[key] = (
-			validationHooks[key] as (this: unknown, ...args: unknown[]) => unknown
-		).bind(injection, key);
+		const validate = resultValidators[key] as (result: unknown) => unknown;
+		// The hook is read from the implementation at each call, not captured here.
+		const callHook = (args: unknown[]): unknown =>
+			(
+				injection.implementation[key] as (
+					this: unknown,
+					...args: unknown[]
+				) => unknown
+			).apply(injection.implementation, args);
+		hooks[key] = synchronousHooks.has(key)
+			? (...args: unknown[]) => validate(callHook(args))
+			: async (...args: unknown[]) => validate(await callHook(args));
 	}
 	return injection;
 };

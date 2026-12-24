@@ -9,6 +9,7 @@ import {
 } from "viem";
 
 import { CHAINS, ORIGINS } from "../origins.mjs";
+import { WALLET_API } from "./devnet";
 
 /** The two MultiOwnable views this suite reads — inlined to avoid a build-order dependency. */
 const OWNER_SET_ABI = [
@@ -31,7 +32,7 @@ const OWNER_SET_ABI = [
 /**
  * Tenant descriptors for the two-tenant e2e topology. UI labels differ per tenant on
  * purpose: asserting them proves which Wallet Origin app actually ran the flow (tenant A serves
- * the Stock Wallet, wallet-web; tenant B serves wallet-byo, in e2e/wallet-byo/).
+ * the Stock Wallet, wallet-web; tenant B serves wallet-byo, in services/wallet-byo/).
  */
 export type Tenant = {
 	slug: "stock" | "byo";
@@ -392,8 +393,6 @@ export async function connectDemoOnChain(
 }
 
 // ── the sponsorship admin API ────────────────────────────────────────────────
-
-const WALLET_API = process.env.WALLET_API_URL ?? ORIGINS.api;
 
 /** A tenant's sponsorship position on one chain, read live from the paymaster. */
 export type Position = {

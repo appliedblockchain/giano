@@ -61,7 +61,7 @@ import {
 	createSponsorshipSignerStore,
 	type SponsorshipSignerStore,
 } from "./services/sponsorship-signer-store.js";
-import { createTenantService } from "./services/tenants.js";
+import { createTenantService } from "./services/tenant-resolver.js";
 import { createUseropRelay } from "./services/userop-relay.js";
 
 export type BuildAppOptions = {

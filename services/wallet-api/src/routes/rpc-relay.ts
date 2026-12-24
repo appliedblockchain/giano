@@ -2,14 +2,17 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { chainIdParamsSchema, errorBodySchema } from "../http/schemas.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import {
-	boundedLogsGuard,
-	createReadRelay,
 	type JsonRpcRequest,
 	jsonRpcRequestSchema,
 	jsonRpcResponseSchema,
+} from "../services/json-rpc.js";
+import {
+	boundedLogsGuard,
+	createReadRelay,
 	type RelayLabels,
 } from "../services/rpc-read-relay.js";
 
@@ -75,9 +78,9 @@ export default async function rpcRelayRoutes(
 				message: z.string(),
 				servedChainIds: z.array(z.number()).optional(),
 			}),
-			403: z.object({ error: z.string(), message: z.string() }),
-			413: z.object({ error: z.string(), message: z.string() }),
-			503: z.object({ error: z.string(), message: z.string() }),
+			403: errorBodySchema,
+			413: errorBodySchema,
+			503: errorBodySchema,
 		},
 	};
 
@@ -88,7 +91,7 @@ export default async function rpcRelayRoutes(
 			preHandler: [app.requireTenant, app.requireChain],
 			schema: {
 				...schema,
-				params: z.object({ chainId: z.coerce.number().int().positive() }),
+				params: chainIdParamsSchema,
 			},
 		},
 		handle,

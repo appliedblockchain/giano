@@ -6,6 +6,8 @@ import {
 	tenants,
 	walletManagementLog,
 } from "../src/db/schema.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { sessionHeaders } from "./helpers/http.js";
 import {
 	ownerKeyOf,
 	startTestStack,
@@ -42,6 +44,7 @@ afterAll(async () => {
 
 const ORIGIN = TENANT_A.walletOrigin;
 let users = 0;
+const { register } = ceremonyHelpers(() => ctx);
 
 async function setInvites(value: unknown) {
 	await ctx.db
@@ -64,34 +67,10 @@ async function registerAdmin(): Promise<
 	Registered & { externalUserId: string }
 > {
 	const externalUserId = `invite-admin-${++users}`;
-	const auth = createAuthenticator();
-	const options = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/options",
-		headers: { origin: ORIGIN },
-		payload: { externalUserId, kind: "registration" },
-	});
-	const res = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/registration/verify",
-		headers: { origin: ORIGIN },
-		payload: {
-			externalUserId,
-			response: makeRegistrationResponse(auth, {
-				challenge: (options.json() as { challenge: string }).challenge,
-				origin: ORIGIN,
-				rpId: TENANT_A.rpId,
-			}),
-		},
-	});
-	expect(res.statusCode).toBe(200);
-	return { ...(res.json() as Registered), externalUserId };
+	return { ...(await register(externalUserId)), externalUserId };
 }
 
-const authed = (token: string) => ({
-	origin: ORIGIN,
-	authorization: `Bearer ${token}`,
-});
+const authed = (token: string) => sessionHeaders(token, ORIGIN);
 
 const openInvite = (
 	token: string,

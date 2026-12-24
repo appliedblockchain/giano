@@ -1,16 +1,15 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { sha256hex } from "../crypto.js";
 import type { Db } from "../db/index.js";
 import { tenantAdminKeys, tenants } from "../db/schema.js";
 import {
-	appendTenantHistory,
-	checkOriginClaims,
 	checkTenantInvariants,
 	normaliseTenantFields,
 	originClaims,
-	sha256hex,
 	tenantFieldsSchema,
-} from "./tenants.js";
+} from "./tenant-schema.js";
+import { appendTenantHistory, checkOriginClaims } from "./tenant-writes.js";
 
 /**
  * Tenant fixtures, for Local Stacks only — the dev, e2e and loopback compose files. A live deployment

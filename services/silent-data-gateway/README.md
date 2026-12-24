@@ -6,7 +6,7 @@ The gateway sits between clients and an anvil node. It allows a fixed list of me
 
 ## Local only
 
-Only the local infrastructure and e2e stacks build and run this image. `.github/workflows/docker.yml` does not build or publish it, and no deployed environment runs it. The image still follows ABIP-2: digest-pinned Docker Hardened Images (the digests of `e2e/wallet-byo/Dockerfile`), no shell, and an exec-form healthcheck.
+Only the local infrastructure and e2e stacks build and run this image. `.github/workflows/docker.yml` does not build or publish it, and no deployed environment runs it. The image still follows ABIP-2: digest-pinned Docker Hardened Images (the digests of `services/wallet-byo/Dockerfile`), no shell, and an exec-form healthcheck.
 
 ## Where the package comes from
 

@@ -11,7 +11,7 @@ console's Platform area. A complete
 integration is:
 
 1. A **tenant-owned wallet origin** (`wallet.yourapp.com`) serving a Wallet Origin app —
-   `giano-wallet-web`, or a UI you built yourself (reference: `e2e/wallet-byo/`) —
+   `giano-wallet-web`, or a UI you built yourself (reference: `services/wallet-byo/`) —
    fronting the wallet-api.
 2. Your dApp depending only on the connector, `@appliedblockchain/giano-connector`, and the
    wallet URL.
@@ -50,7 +50,7 @@ tenants, and wallet-api tenant-scopes everything beneath that.
 **Bring-your-own-UI tenants must reproduce this serving contract** in their own edge/proxy.
 Two headers are load-bearing for tenant resolution: forward `Origin` untouched (ceremony
 requests resolve their tenant by it) and preserve the browser's `Host` on
-`/.well-known/webauthn` (resolved by Host). Reference proxy: `e2e/wallet-byo/serve.mjs`.
+`/.well-known/webauthn` (resolved by Host). Reference proxy: `services/wallet-byo/serve.mjs`.
 
 ### COOP caveat (dApp side)
 
@@ -340,7 +340,7 @@ on the critical path for transacting, and an outage must not be mistaken for a m
 **Your Wallet Origin app must check before it offers approval.** Call `checkSponsorship` (the same request,
 with a refusal returned as a value) when the review screen mounts, and render no approve button
 until it answers. A user must never be asked for a fingerprint or a face scan for a transaction that
-cannot be paid for. `e2e/wallet-byo/` is the working reference.
+cannot be paid for. `services/wallet-byo/` is the working reference.
 
 ### 7.3 What a transaction costs, and how to reconcile it
 
@@ -928,7 +928,7 @@ const balance = await privateClient.readContract({
 ### Building your own wallet interface: wallet-kit
 
 `@appliedblockchain/giano-wallet-kit` is the package a **wallet origin** is built from — Giano's
-stock `wallet-web` and the bring-your-own reference (`e2e/wallet-byo`) are both consumers, so a
+stock `wallet-web` and the bring-your-own reference (`services/wallet-byo`) are both consumers, so a
 tenant's wallet and Giano's are the same logic behind different pixels (WK-30…WK-33). The kit is
 **headless**: it owns the orchestration and emits state and actions; every pixel, every string of
 copy and the framework choice stay yours. The full API contract with usage examples is

@@ -2,9 +2,13 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
-import { requireAdminTenantOf } from "../plugins/auth.js";
+import {
+	ADDRESS_RE,
+	errorBodySchema,
+	optionalChainQuerySchema,
+} from "../http/schemas.js";
+import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
-import { sha256hex } from "../services/tenants.js";
 import {
 	checkMapping,
 	createTxMappingService,
@@ -29,19 +33,14 @@ export default async function adminTxMappingRoutes(
 
 	const mappings = createTxMappingService(opts.db);
 
-	const chainQuery = z.object({
-		chainId: z.coerce.number().int().positive().optional(),
-	});
+	const chainQuery = optionalChainQuerySchema;
 	const contractParam = z.object({
 		contract: z
 			.string()
-			.regex(
-				/^0x[0-9a-fA-F]{40}$/,
-				"must be a 0x-prefixed 20-byte hex address",
-			),
+			.regex(ADDRESS_RE, "must be a 0x-prefixed 20-byte hex address"),
 	});
 	const issue = z.object({ path: z.string(), message: z.string() });
-	const errorBody = z.object({ error: z.string(), message: z.string() });
+	const errorBody = errorBodySchema;
 	const validationBody = errorBody.extend({ issues: z.array(issue) });
 	const mappingBody = z.object({
 		id: z.string(),
@@ -52,12 +51,6 @@ export default async function adminTxMappingRoutes(
 		valid: z.boolean(),
 		issues: z.array(issue),
 	});
-
-	const keyHashOf = (request: { headers: { authorization?: string } }) => {
-		const header = request.headers.authorization;
-		if (!header?.startsWith("Bearer ")) return null;
-		return sha256hex(header.slice("Bearer ".length).trim());
-	};
 
 	/** The path's contract, lowercased. The params schema has already refused anything that is not an address. */
 	const contractOf = (request: { params: { contract: string } }) => {
@@ -215,7 +208,7 @@ export default async function adminTxMappingRoutes(
 				chainId,
 				contract,
 				check.descriptor,
-				keyHashOf(request),
+				adminKeyHashOf(request),
 			);
 			request.log.info(
 				{ txMappings: "put", chainId, contract },
@@ -243,7 +236,7 @@ export default async function adminTxMappingRoutes(
 				requireAdminTenantOf(request).id,
 				requireChainOf(request).chainId,
 				contract,
-				keyHashOf(request),
+				adminKeyHashOf(request),
 			);
 			if (!removed)
 				return reply

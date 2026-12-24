@@ -316,7 +316,7 @@ module "svc-wallet-byo" {
     # /bundler or /rpc at all — reads and the bundler go through wallet-api's /api/v1/rpc and
     # /api/v1/bundler relays for every chain. R11 closed.
 
-    # The chains wallet-web serves, each with its name (e2e/wallet-byo/chains.mjs). The fixture
+    # The chains wallet-web serves, each with its name (services/wallet-byo/chains.mjs). The fixture
     # refuses CHAINS set together with CHAIN_ID, CHAIN_NAME, CHAIN_B_ID or CHAIN_B_NAME, so none
     # is set here.
     CHAINS = jsonencode(concat([

@@ -13,6 +13,7 @@ import {
 	sliceHex,
 } from "viem";
 import { entryPoint09Abi } from "viem/account-abstraction";
+import { USER_OPERATION_EVENT } from "./entrypoint.js";
 import type { Submitter } from "./submitter.js";
 import { formatUserOp, type UserOp, userOpHash } from "./userop.js";
 
@@ -23,8 +24,6 @@ import { formatUserOp, type UserOp, userOpHash } from "./userop.js";
  * `maxBlockRange` blocks. A pending operation answers null, as it did with Alto.
  */
 
-const USER_OPERATION_EVENT =
-	"0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f";
 const USER_OPERATION_REVERT_REASON =
 	"0x1c4fada7374c0a9ee8841fc38afe82932dc0f8e69012e927f061a8bae611a201";
 

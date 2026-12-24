@@ -11,7 +11,7 @@ import 'webauthn-sol/../test/Utils.sol';
 
 import {GianoSmartWallet} from '../../src/GianoSmartWallet.sol';
 import {GianoSmartWalletFactory} from '../../src/GianoSmartWalletFactory.sol';
-import {Static} from './Static.sol';
+import {EntryPointFixture} from '../utils/EntryPointFixture.sol';
 
 /// @dev The verification gas of a passkey wallet's first operation, through the canonical EntryPoint
 ///      v0.9: the wallet's deployment by the factory, then its WebAuthn validation, with the prefund
@@ -20,7 +20,7 @@ import {Static} from './Static.sol';
 ///      bundler's estimate. On a chain that cannot simulate (`bundler.stateOverride: false`) nothing
 ///      checks it before submission, so this test does. It must also fit on a chain without the
 ///      P-256 precompile, where WebAuthn falls back to FreshCryptoLib.
-contract FirstOperationGasTest is Test {
+contract FirstOperationGasTest is EntryPointFixture {
     /// @dev The verification gas Giano's wallet sends for a passkey (`toGianoSmartAccount.ts`).
     uint256 internal constant WALLET_VERIFICATION_GAS = 800_000;
     /// @dev Room left under it for a longer `clientDataJSON` than this test's and for compiler changes.
@@ -28,7 +28,6 @@ contract FirstOperationGasTest is Test {
     uint256 internal constant CALL_GAS = 100_000;
     uint256 internal constant FEE = 1 gwei;
 
-    IEntryPoint internal constant ENTRY_POINT = IEntryPoint(0x433709009B8330FDa32311DF1C2AFA402eD8D009);
     address internal constant P256_VERIFIER = address(0x100);
 
     uint256 internal passkeyPrivateKey = uint256(0x03d99692017473e2d631945a812607b23269d85721e0f370b8d3e7d29a874fd2);
@@ -41,7 +40,7 @@ contract FirstOperationGasTest is Test {
     address internal sender;
 
     function setUp() public {
-        vm.etch(address(ENTRY_POINT), Static.ENTRY_POINT_BYTES);
+        _installEntryPoint();
         // The etched runtime points at the SenderCreator the canonical deployment created; it must
         // exist, and accept calls from the EntryPoint only.
         vm.prank(address(ENTRY_POINT));
