@@ -29,14 +29,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import {
-	gh,
-	ghJson,
-	git,
-	prChecksArgs,
-	readPrChecks,
-	tryGit,
-} from "./lib/exec.mjs";
+import { gh, ghJson, git, prChecks, tryGit } from "./lib/exec.mjs";
 
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
@@ -748,11 +741,6 @@ export function appendEntry(pr, build, attempts = 5) {
 	throw new Error(
 		`the ledger of #${pr} kept changing during ${attempts} attempts; nothing recorded, try again`,
 	);
-}
-
-/** The PR head's checks (`gh pr checks`), as ciState reads them. */
-function prChecks(pr) {
-	return readPrChecks(() => ghJson(prChecksArgs(pr)));
 }
 
 /** Copilot's review bot, as GraphQL (`copilot-pull-request-reviewer`) and REST (`…[bot]`) name it. */
