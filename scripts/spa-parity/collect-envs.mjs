@@ -102,13 +102,14 @@ function fromCompose() {
 	return cases;
 }
 
-// deploy/helm/giano/templates/wallet-web.yaml with values.yaml defaults, single-chain branch.
+// deploy/helm/giano/templates/wallet-web.yaml for a values file with one config.chains entry
+// ({ chainId: 8453, name: Base, rpcUrl }) and no walletWeb.chains: the wallet's list is derived.
 const helm = [
 	{
 		image: "wallet-web",
-		name: "helm-defaults",
+		name: "helm-one-chain",
 		env: {
-			GIANO_CHAIN_ID: "8453",
+			GIANO_CHAINS: '[{"chainId":8453,"name":"Base"}]',
 			GIANO_WALLET_API_UPSTREAM: "http://giano-wallet-api:8080",
 		},
 	},
