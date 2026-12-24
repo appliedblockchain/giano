@@ -109,6 +109,7 @@ import * as upgrade from "./commands/upgrade";
 import { redactRpcUrls } from "./config";
 import { type KeyRole, refuseFormerKeyName } from "./keys";
 import { selfHostedProblem } from "./preflight";
+import { formerProfileSelectionProblem } from "./profiles";
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
@@ -128,6 +129,9 @@ const { positionals, values } = parseArgs({
 		/** A profile file outside deploy/chains/ (the operator workflows pass the one they selected). */
 		"chain-config": { type: "string" },
 		network: { type: "string" },
+		// The former spellings of other tools, declared so they are refused by name (main).
+		config: { type: "string" },
+		profile: { type: "string" },
 		// core
 		"role-admin": { type: "string" },
 		"entry-point": { type: "string", default: ENTRY_POINT_ADDRESS },
@@ -192,6 +196,8 @@ async function main(): Promise<void> {
 		command ? `deploy:cli ${command}` : "deploy:cli",
 		COMMAND_KEYS[command] ?? ["canonicalDeployer"],
 	);
+	const formerSelection = formerProfileSelectionProblem(values);
+	if (formerSelection) throw new Error(formerSelection);
 	// Every command parses every option: refuse the flag here, or a command that never reaches
 	// deployerContext would ignore it without a word.
 	if (values["self-hosted"] && command !== "core")

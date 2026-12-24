@@ -304,3 +304,23 @@ test("a sponsorship plan (GIANO_PLAN=1) runs its checks, shows the rules, and in
 		/set SPONSOR_ALLOWLIST/,
 	);
 });
+
+test("the doctor run takes the launcher's profile (GIANO_CHAIN_CONFIG) as --chain-config, and --chain-id only without one", () => {
+	const doctorOf = (env: Record<string, string>) => {
+		const lines = pnpmCommands("", env).filter((line) =>
+			line.includes("doctor chain"),
+		);
+		assert.equal(lines.length, 1);
+		return lines[0];
+	};
+	const withProfile = doctorOf({ GIANO_CHAIN_CONFIG: "/profiles/custom.json" });
+	assert.match(
+		withProfile,
+		/doctor chain --chain-config \/profiles\/custom\.json /,
+	);
+	assert.doesNotMatch(withProfile, /--chain-id/);
+	assert.doesNotMatch(withProfile, /--profile/);
+	const without = doctorOf({});
+	assert.match(without, /doctor chain --chain-id 8453 /);
+	assert.doesNotMatch(without, /--chain-config/);
+});

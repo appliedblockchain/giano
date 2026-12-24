@@ -38,7 +38,10 @@ async function main() {
 		allowPositionals: true,
 		options: {
 			chain: { type: "string" },
+			"chain-config": { type: "string" },
+			// The former spellings, declared so they are refused by name (operator-session.ts).
 			config: { type: "string" },
+			profile: { type: "string" },
 			"env-file": { type: "string" },
 			plan: { type: "boolean" },
 			/** Accept a paymaster implementation read from Upgraded logs (deploy/plan.ts). */
@@ -55,7 +58,7 @@ async function main() {
 	const [command] = positionals;
 	if (values.help) {
 		console.log(
-			"pnpm contracts:funding|contracts:provision|contracts:sponsorship|contracts:doctor|contracts:timelock|contracts:handoff --chain <profile> [--env-file <dotenv-file>] [--plan] [--accept-unverified-implementation] [--signed-rpc]\n--config <file> selects a custom chain profile. Provisioning/policy/timelock writes require interactive confirmation.\n--plan on provision and sponsorship runs the checks a real run makes before it sends anything, shows what it would send, and sends nothing.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: provision and sponsorship refuse it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc makes provision, timelock and handoff sign every request with the key they send from.",
+			"pnpm contracts:funding|contracts:provision|contracts:sponsorship|contracts:doctor|contracts:timelock|contracts:handoff --chain <profile> [--env-file <dotenv-file>] [--plan] [--accept-unverified-implementation] [--signed-rpc]\n--chain-config <file> selects a custom chain profile. Provisioning/policy/timelock writes require interactive confirmation.\n--plan on provision and sponsorship runs the checks a real run makes before it sends anything, shows what it would send, and sends nothing.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: provision and sponsorship refuse it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc makes provision, timelock and handoff sign every request with the key they send from.",
 		);
 		return;
 	}
@@ -269,8 +272,8 @@ async function main() {
 						.join(",")
 				: "",
 			PAYMASTER_TIMELOCK_PROPOSERS: profile.timelock?.proposers.join(",") ?? "",
-			// doctor knows the chain's class and checks mainnet deviations against the record.
-			GIANO_PROFILE: selected.file,
+			// The selected profile's file, for the doctor run that provision-paymaster.sh ends with.
+			GIANO_CHAIN_CONFIG: selected.file,
 			FACTORY_ADDRESS: at("factory"),
 			SPONSORSHIP_PAYMASTER_ADDRESS: at("paymasterProxy"),
 			TEST_PAYMASTER_ADDRESS: "",
@@ -297,6 +300,10 @@ async function main() {
 							"scripts/doctor.ts",
 							"chain",
 							"--require-paymaster",
+							// doctor takes the chain id and class from the profile, and checks mainnet
+							// deviations against the record.
+							"--chain-config",
+							selected.file,
 						],
 						{
 							cwd: resolve(REPO_ROOT, "packages/contracts"),

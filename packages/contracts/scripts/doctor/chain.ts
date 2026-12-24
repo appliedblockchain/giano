@@ -26,8 +26,8 @@ import {
 import { checkTimelock } from "./timelock";
 
 export async function doctorChain(flags: Record<string, string>) {
-	const { provider, chainId } = await connect(flags);
-	const profile = selectedProfile(flags, chainId);
+	const profile = selectedProfile(flags);
+	const { provider, chainId } = await connect(flags, profile);
 	// A chain whose record `core --self-hosted` marked: its own deployer stands in for the class's
 	// canonical deployer, so reportPlacement compares with it (records.ts activateRecordedSelfHosted).
 	// After connect, which turns a rehearsal on: a marked record is refused during one.
@@ -172,7 +172,7 @@ export async function doctorChain(flags: Record<string, string>) {
 		const addr = requireAddress(testPaymaster, "test-paymaster");
 		const pmHasCode = await hasCode(provider, addr);
 		report(pmHasCode ? "ok" : "fail", "test paymaster deployed", addr);
-		// R-29: the fixed list, a served Silent Data testnet, or a chain whose --profile declares mainnet.
+		// R-29: the fixed list, a served Silent Data testnet, or a chain whose profile declares mainnet.
 		if (forbidsPermissivePaymaster(chainId, profile?.network)) {
 			report(
 				"fail",
@@ -217,12 +217,15 @@ export async function doctorChain(flags: Record<string, string>) {
 		);
 	if (sponsorshipPaymaster) await checkDrift(flags, chainId);
 
-	const executor =
-		flags.executor ??
-		process.env.BUNDLER_EXECUTOR_ADDRESS ??
-		process.env.ALTO_EXECUTOR_ADDRESS;
-	if (executor) {
-		section("Bundler executor");
+	const executor = flags.executor ?? process.env.BUNDLER_EXECUTOR_ADDRESS;
+	section("Bundler executor");
+	if (!executor)
+		report(
+			"info",
+			"no executor address",
+			"pass --executor 0x.. (or set BUNDLER_EXECUTOR_ADDRESS); the executor's balance was not checked",
+		);
+	else {
 		const executorAddr = requireAddress(executor, "executor");
 		const balance = await provider.getBalance(executorAddr);
 		const eth = formatEther(balance);

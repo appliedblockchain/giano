@@ -9,6 +9,7 @@ import { activateRehearsal } from "./config";
 import { formerKeyNameProblem } from "./keys";
 import {
 	type ChainProfile,
+	formerProfileSelectionProblem,
 	listProfiles,
 	loadProfile,
 	type ProfileFile,
@@ -34,19 +35,29 @@ export function refuseFormerKeyNameForOperator(tool: string): void {
 	if (problem) throw new OperatorError(problem);
 }
 
-/** The question asked when neither --chain nor --config names a profile. */
+/** The question asked when neither --chain nor --chain-config names a profile. */
 export function chainProfilePrompt(): string {
 	return `Chain profile (${listProfiles().join(", ")})`;
 }
 
-/** The profile --chain or --config names, else the one `askChain` answers with. */
+/**
+ * The profile --chain or --chain-config names, else the one `askChain` answers with. The former
+ * --config and --profile, and GIANO_PROFILE, are refused by name first.
+ */
 export async function selectProfile(
-	values: { chain?: string; config?: string },
+	values: {
+		chain?: string;
+		"chain-config"?: string;
+		config?: string;
+		profile?: string;
+	},
 	askChain: () => Promise<string | undefined>,
 ): Promise<ProfileFile> {
+	const former = formerProfileSelectionProblem(values);
+	if (former) throw new OperatorError(former);
 	return loadProfile(
-		values.chain || values.config
-			? { chain: values.chain, config: values.config }
+		values.chain || values["chain-config"]
+			? { chain: values.chain, chainConfig: values["chain-config"] }
 			: { chain: await askChain() },
 	);
 }

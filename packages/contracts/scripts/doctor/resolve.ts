@@ -7,7 +7,11 @@ import {
 	getGianoDeployment,
 } from "../../addresses";
 import { activateRehearsal, redactRpcUrl } from "../../deploy/config";
-import { type ChainProfile, loadProfile } from "../../deploy/profiles";
+import {
+	type ChainProfile,
+	formerProfileSelectionProblem,
+	loadProfile,
+} from "../../deploy/profiles";
 import { proxyDeployBlock } from "../../erc1967";
 
 import { report, section, setRpcInUse } from "./report";
@@ -98,33 +102,61 @@ export function resolveDeployment(
 }
 
 /**
- * The chain profile named by --profile or GIANO_PROFILE: a deploy/chains name or a file. doctorChain
- * loads it once, before any check, so an invalid profile fails the run up front.
+ * The chain profile named by --chain <name> (deploy/chains/) or --chain-config <file>, loaded
+ * before anything else, so an invalid profile fails the run up front. The former --profile and
+ * --config, and GIANO_PROFILE, are refused by name. Undefined for a chain without a profile (a
+ * local chain, the test chain), which names its chain with --chain-id.
  */
 export function selectedProfile(
 	flags: Record<string, string>,
-	chainId: number,
 ): ChainProfile | undefined {
-	const value = flags.profile ?? process.env.GIANO_PROFILE;
-	if (!value) return undefined;
-	const { profile } = /[/\\]|\.json$/.test(value)
-		? loadProfile({ config: value })
-		: loadProfile({ chain: value });
-	if (profile.chainId !== chainId)
+	const former = formerProfileSelectionProblem(flags);
+	if (former) throw new Error(former);
+	const chain = flags.chain;
+	const chainConfig = flags["chain-config"];
+	if (!chain && !chainConfig) return undefined;
+	for (const [flag, value] of [
+		["--chain", chain],
+		["--chain-config", chainConfig],
+	])
+		if (value === "true")
+			throw new Error(
+				`${flag} needs a value: --chain <name> (a profile under deploy/chains/) or --chain-config <file>`,
+			);
+	return loadProfile({ chain, chainConfig }).profile;
+}
+
+/**
+ * The chain id this run checks: the profile's, else --chain-id or CHAIN_ID. Beside a profile,
+ * --chain-id is not needed; one that names another chain stops the run.
+ */
+export function expectedChain(
+	flags: Record<string, string>,
+	profile: ChainProfile | undefined,
+): number {
+	const given = flags["chain-id"] ?? process.env.CHAIN_ID;
+	if (profile) {
+		if (given && Number(given) !== profile.chainId)
+			throw new Error(
+				`${flags["chain-id"] ? "--chain-id" : "CHAIN_ID"} is ${given}, but the chain profile is chain ${profile.chainId}: drop it, the profile gives the chain id`,
+			);
+		return profile.chainId;
+	}
+	const chainId = Number(given);
+	if (!chainId)
 		throw new Error(
-			`--profile is chain ${profile.chainId}, but this run checks chain ${chainId}`,
+			"--chain <name> or --chain-config <file> is required, or --chain-id <id> (CHAIN_ID) for a chain without a profile",
 		);
-	return profile;
+	return chainId;
 }
 
 export async function connect(
 	flags: Record<string, string>,
+	profile?: ChainProfile,
 ): Promise<{ provider: JsonRpcProvider; chainId: number }> {
 	const rpc = flags.rpc ?? process.env.RPC_URL;
 	if (!rpc) throw new Error("--rpc <url> is required (or set RPC_URL)");
-	const expectedChainId = Number(flags["chain-id"] ?? process.env.CHAIN_ID);
-	if (!expectedChainId)
-		throw new Error("--chain-id <id> is required (or set CHAIN_ID)");
+	const expectedChainId = expectedChain(flags, profile);
 
 	const provider = new JsonRpcProvider(rpc);
 	setRpcInUse(rpc);
@@ -145,6 +177,11 @@ export async function connect(
 			"chain id mismatch",
 			`RPC reports ${onChainId}, expected ${expectedChainId}`,
 		);
+		// A profile names its chain: every check below would compare another chain with it.
+		if (profile)
+			throw new Error(
+				`the RPC is chain ${onChainId}, but the chain profile is chain ${profile.chainId}; nothing was checked`,
+			);
 	}
 	// A rehearsal's stand-in deployer is the Canonical Deployer only on an anvil fork.
 	const rehearsal = await activateRehearsal({

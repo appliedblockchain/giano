@@ -190,8 +190,15 @@ fi
 
 echo
 echo "==> Verifying on-chain (adoption checklist step 8)"
+# The launcher passes the selected profile's file (GIANO_CHAIN_CONFIG): the doctor takes the chain
+# id and the network class from it, and refuses an RPC that answers another chain.
+if [ -n "${GIANO_CHAIN_CONFIG:-}" ]; then
+  CHAIN_ARGS=(--chain-config "$GIANO_CHAIN_CONFIG")
+else
+  CHAIN_ARGS=(--chain-id "$CHAIN_ID")
+fi
 RPC_URL="$RPC_URL" pnpm --filter @appliedblockchain/giano-contracts run doctor chain \
-  --chain-id "$CHAIN_ID" \
+  "${CHAIN_ARGS[@]}" \
   --factory "${FACTORY_ADDRESS:?not set — run pnpm contracts:deploy first}" \
   --sponsorship-paymaster "$SPONSORSHIP_PAYMASTER_ADDRESS" \
   ${TEST_PAYMASTER_ADDRESS:+--test-paymaster "$TEST_PAYMASTER_ADDRESS"} \

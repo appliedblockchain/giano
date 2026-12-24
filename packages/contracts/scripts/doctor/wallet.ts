@@ -7,10 +7,15 @@ import {
 } from "../../generated";
 import { hasCode } from "./contracts";
 import { report, section } from "./report";
-import { connect, requireAddress, resolveDeployment } from "./resolve";
+import {
+	connect,
+	requireAddress,
+	resolveDeployment,
+	selectedProfile,
+} from "./resolve";
 
 export async function doctorWallet(flags: Record<string, string>) {
-	const { provider, chainId } = await connect(flags);
+	const { provider, chainId } = await connect(flags, selectedProfile(flags));
 	const deployment = resolveDeployment(chainId, flags);
 	const entryPoint = requireAddress(deployment.entryPoint, "entryPoint");
 

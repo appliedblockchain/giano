@@ -211,7 +211,7 @@ export function createCli(values: CliValues, command: string) {
 		const selected = values.chain
 			? loadProfile({ chain: values.chain })
 			: values["chain-config"]
-				? loadProfile({ config: values["chain-config"] })
+				? loadProfile({ chainConfig: values["chain-config"] })
 				: profileForChain(chainId);
 		if (selected) {
 			if (selected.profile.chainId !== chainId)

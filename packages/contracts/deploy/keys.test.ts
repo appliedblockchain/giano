@@ -254,7 +254,7 @@ test("the wizard and the launcher refuse the former key name, in the shell or in
 				["contracts:timelock", ["deploy/operations.ts", "timelock"]],
 			];
 			for (const [tool, script] of tools) {
-				const args = [...script, "--config", profile, "--plan"];
+				const args = [...script, "--chain-config", profile, "--plan"];
 				const expected = new RegExp(
 					`DEPLOYER_PRIVATE_KEY is set, and it is no longer read: ${tool} takes CANONICAL_DEPLOYER_PRIVATE_KEY \\(the canonical deployer's key\\) and ROLE_ADMIN_PRIVATE_KEY \\(the role admin's key\\)`,
 				);

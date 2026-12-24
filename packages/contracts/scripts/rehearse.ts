@@ -350,7 +350,7 @@ const steps: Step[] = [
 				"deploy",
 				contracts(
 					"deploy",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--rpc",
 					forkRpc,
@@ -368,7 +368,7 @@ const steps: Step[] = [
 				"provision",
 				contracts(
 					"provision",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--env-file",
 					operatorEnv,
@@ -383,7 +383,7 @@ const steps: Step[] = [
 				"timelock",
 				contracts(
 					"timelock",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--env-file",
 					operatorEnv,
@@ -401,7 +401,7 @@ const steps: Step[] = [
 				"handoff",
 				contracts(
 					"handoff",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--env-file",
 					operatorEnv,
@@ -488,7 +488,7 @@ const steps: Step[] = [
 				contracts(
 					"deploy",
 					"--plan",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--rpc",
 					forkRpc,
@@ -535,7 +535,7 @@ const steps: Step[] = [
 				"provision-refused-after-handoff",
 				contracts(
 					"provision",
-					"--config",
+					"--chain-config",
 					profileCopy,
 					"--env-file",
 					operatorEnv,
@@ -549,7 +549,13 @@ const steps: Step[] = [
 		run: () =>
 			command(
 				"doctor",
-				contracts("doctor", "--config", profileCopy, "--env-file", operatorEnv),
+				contracts(
+					"doctor",
+					"--chain-config",
+					profileCopy,
+					"--env-file",
+					operatorEnv,
+				),
 			),
 	},
 ];
@@ -617,7 +623,7 @@ if (values.platform)
 					"sponsorship-rules",
 					contracts(
 						"sponsorship",
-						"--config",
+						"--chain-config",
 						profileCopy,
 						"--env-file",
 						operatorEnv,

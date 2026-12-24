@@ -432,7 +432,7 @@ async function wizard(url: string, flags: string[], canonicalKey: string) {
 			}),
 		);
 		return await runScript(
-			["deploy/guided.ts", "--config", profile, ...flags],
+			["deploy/guided.ts", "--chain-config", profile, ...flags],
 			"",
 			{ CANONICAL_DEPLOYER_PRIVATE_KEY: canonicalKey },
 		);

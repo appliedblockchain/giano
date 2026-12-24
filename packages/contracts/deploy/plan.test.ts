@@ -1001,7 +1001,7 @@ describe("upgradeDeviation", () => {
 	});
 });
 
-describe("undeclaredDeviations (giano-doctor --profile)", () => {
+describe("undeclaredDeviations (giano-doctor with a chain profile)", () => {
 	const proxy = getAddress("0x3000000000000000000000000000000000000003");
 	const inUse = {
 		walletImplementation: expected("walletImplementation"),
