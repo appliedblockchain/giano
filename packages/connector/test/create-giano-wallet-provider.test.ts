@@ -561,6 +561,34 @@ describe("loginHint and prompt (openspec account-selection-on-connect)", () => {
 		expect(sent()).toEqual([[{ loginHint: OTHER, prompt: "create" }]]);
 	});
 
+	it("apply when the request's own value is undefined", async () => {
+		const { provider } = build({ loginHint: ACCOUNT, prompt: "create" });
+		await provider.request({
+			...connect,
+			params: [{ loginHint: undefined, prompt: "select_account" }],
+		});
+		await provider.request({
+			...connect,
+			params: [{ loginHint: OTHER, prompt: undefined }],
+		});
+		expect(sent()).toEqual([
+			[{ loginHint: ACCOUNT, prompt: "select_account" }],
+			[{ loginHint: OTHER, prompt: "create" }],
+		]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("apply when the request's own value is invalid, with a warning that does not print it", async () => {
+		const { provider } = build({ loginHint: ACCOUNT });
+		await provider.request({
+			...connect,
+			params: [{ loginHint: "maria@example.com", prompt: "maria" }],
+		});
+		expect(sent()).toEqual([[{ loginHint: ACCOUNT }]]);
+		expect(warn).toHaveBeenCalledTimes(2);
+		expect(JSON.stringify(warn.mock.calls)).not.toContain("maria");
+	});
+
 	it.each([
 		["a hint that is not an address", { loginHint: "maria@example.com" }],
 		["an unknown prompt", { prompt: "maria" as never }],

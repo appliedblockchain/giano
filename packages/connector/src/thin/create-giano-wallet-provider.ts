@@ -362,13 +362,35 @@ export function createGianoWalletProvider(
 		);
 	};
 
+	type ConnectOptionName = "passkeyUserName" | "loginHint" | "prompt";
+
 	/**
-	 * One of the provider's connect options, checked: undefined when the application gave none or an
-	 * invalid one, because a bad option never fails a connect. The warnings never print the value or
-	 * the function's error, which may contain personal data.
+	 * A value the application gave for a connect, checked: undefined when it gave none or an invalid
+	 * one, because a bad value never fails a connect. The warning never prints the value, which may
+	 * contain personal data.
+	 */
+	const checkedValue = <T>(
+		name: ConnectOptionName,
+		given: unknown,
+		check: (value: unknown) => T | null,
+		rule: string,
+	): T | undefined => {
+		if (given === undefined) return undefined;
+		const value = check(given);
+		if (value !== null) return value;
+		// An async function's promise is not a value and is not awaited. Its rejection is dropped:
+		// unhandled, the browser would print the error.
+		Promise.resolve(given).catch(() => {});
+		console.warn(`[giano] ${name} is ignored: it must be ${rule}`);
+		return undefined;
+	};
+
+	/**
+	 * One of the provider's connect options, read and checked (see checkedValue). A function's error
+	 * is not printed either.
 	 */
 	const connectOption = <T>(
-		name: "passkeyUserName" | "loginHint" | "prompt",
+		name: ConnectOptionName,
 		check: (value: unknown) => T | null,
 		rule: string,
 	): T | undefined => {
@@ -382,19 +404,13 @@ export function createGianoWalletProvider(
 			);
 			return undefined;
 		}
-		if (given === undefined) return undefined;
-		const value = check(given);
-		if (value !== null) return value;
-		// An async function's promise is not a value and is not awaited. Its rejection is dropped:
-		// unhandled, the browser would print the error.
-		Promise.resolve(given).catch(() => {});
-		console.warn(`[giano] ${name} is ignored: it must be ${rule}`);
-		return undefined;
+		return checkedValue(name, given, check, rule);
 	};
 
 	/**
 	 * The connect's params with the provider's options. A `loginHint` or `prompt` given with the
-	 * request itself wins over the option, so one button can ask for an account of its own.
+	 * request itself wins over the option, so one button can ask for an account of its own. One that
+	 * is undefined or invalid is left out, and the option applies.
 	 */
 	const withConnectOptions = (requestParams: unknown): unknown => {
 		const passkeyUserName = connectOption(
@@ -402,12 +418,18 @@ export function createGianoWalletProvider(
 			displayNameOf,
 			"a string of 1 to 120 characters with no control or formatting characters",
 		);
-		const loginHint = connectOption(
-			"loginHint",
-			loginHintOf,
-			"a wallet address",
-		);
-		const prompt = connectOption(
+		const [first, ...rest] = Array.isArray(requestParams) ? requestParams : [];
+		const ofRequest: Record<string, unknown> =
+			typeof first === "object" && first !== null ? first : {};
+		const choose = <T>(
+			name: "loginHint" | "prompt",
+			check: (value: unknown) => T | null,
+			rule: string,
+		): T | undefined =>
+			checkedValue(name, ofRequest[name], check, rule) ??
+			connectOption(name, check, rule);
+		const loginHint = choose("loginHint", loginHintOf, "a wallet address");
+		const prompt = choose(
 			"prompt",
 			connectPromptOf,
 			'"select_account" or "create"',
@@ -415,15 +437,17 @@ export function createGianoWalletProvider(
 		if (
 			passkeyUserName === undefined &&
 			loginHint === undefined &&
-			prompt === undefined
+			prompt === undefined &&
+			!("loginHint" in ofRequest) &&
+			!("prompt" in ofRequest)
 		)
 			return requestParams;
-		const [first, ...rest] = Array.isArray(requestParams) ? requestParams : [];
+		const { loginHint: _hint, prompt: _prompt, ...others } = ofRequest;
 		return [
 			{
+				...others,
 				...(loginHint !== undefined ? { loginHint } : {}),
 				...(prompt !== undefined ? { prompt } : {}),
-				...(typeof first === "object" && first !== null ? first : {}),
 				...(passkeyUserName !== undefined ? { passkeyUserName } : {}),
 			},
 			...rest,
