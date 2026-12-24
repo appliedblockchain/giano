@@ -1,4 +1,11 @@
-## ADDED Requirements
+# app-sign-out Specification
+
+## Purpose
+
+Defines how an application ends the wallet session on its own sign-out, on this browser, and what it learns about the result,
+so that the next person on a shared browser does not find the previous user's account signed in.
+
+## Requirements
 
 ### Requirement: An application can end the wallet session on its own sign-out
 The connector's `signOut()` SHALL disconnect the application and end the wallet session it connected with, on this browser. It
