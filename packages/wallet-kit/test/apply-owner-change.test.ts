@@ -4,11 +4,8 @@ import {
 	applyOwnerChange,
 	OwnerChangeStopError,
 } from "../src/management/apply-owner-change";
-import type {
-	SponsorshipPreflight,
-	WalletRuntime,
-	WalletRuntimes,
-} from "../src/runtimes";
+import type { SponsorshipPreflight, WalletRuntimes } from "../src/runtimes";
+import { fakeRuntime, fakeRuntimes } from "./support/fake-runtime";
 
 const WALLET = "0x00000000000000000000000000000000000000aa" as const;
 
@@ -44,7 +41,7 @@ const switchedOff: SponsorshipPreflight = {
 function runtimes(preflights: Record<number, SponsorshipPreflight>) {
 	const sent: number[] = [];
 	const runtimeFor = (chainId: number) =>
-		({
+		fakeRuntime({
 			provider: {
 				getSmartAccount: () => ({ address: WALLET }),
 				request: vi.fn(async ({ method }: { method: string }) => {
@@ -59,18 +56,8 @@ function runtimes(preflights: Record<number, SponsorshipPreflight>) {
 			},
 			isAccountDeployed: async () => true,
 			checkSponsorship: vi.fn(async () => preflights[chainId]),
-		}) as unknown as WalletRuntime;
-	const cache = new Map<number, WalletRuntime>();
-	const set: WalletRuntimes = {
-		servedChainIds: [1, 2],
-		runtimeFor: (chainId) => {
-			const runtime = cache.get(chainId) ?? runtimeFor(chainId);
-			cache.set(chainId, runtime);
-			return runtime;
-		},
-		descriptorFor: (chainId) =>
-			({ chainId, name: `Chain ${chainId}` }) as never,
-	};
+		});
+	const set = fakeRuntimes({ chainIds: [1, 2], runtimeFor });
 	return { set, sent };
 }
 

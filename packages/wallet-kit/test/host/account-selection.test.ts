@@ -4,19 +4,23 @@
  */
 import { RPC_ERRORS } from "@appliedblockchain/giano-wallet-transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createConnectionGrants } from "../src/grants";
+import { createConnectionGrants } from "../../src/grants";
 import {
 	createHostAccounts,
 	createHostRequestHandler,
 	type HostAccounts,
-} from "../src/host";
+} from "../../src/host";
 import {
 	type AccountMismatchNotice,
 	createRequestStore,
 	type SignedInAccount,
-} from "../src/requests";
-import type { WalletRuntime, WalletRuntimes } from "../src/runtimes";
-import { pendingOf } from "./helpers";
+} from "../../src/requests";
+import { pendingOf } from "../helpers";
+import {
+	chainIdentity,
+	fakeRuntime,
+	fakeRuntimes,
+} from "../support/fake-runtime";
 
 const ANA = "0xAAaAAAAAaaaaaAAaaAAAaaAaAaaaaaaaaAaAAAaa" as const;
 const MARIA = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as const;
@@ -53,9 +57,8 @@ function harness({
 	const listeners = new Map<string, (data: unknown) => void>();
 	let current = signedIn;
 	const answers = [...connects];
-	const runtime = {
-		chainId: 31337,
-		chainName: "Chain 31337",
+	const runtime = fakeRuntime({
+		...chainIdentity(31337),
 		injection: {
 			getSessionToken: () => (current ? "tok" : null),
 			isWalletApiUrl: () => false,
@@ -81,7 +84,7 @@ function harness({
 				},
 			),
 		},
-	} as unknown as WalletRuntime;
+	});
 	const accounts: HostAccounts = {
 		current: vi.fn(async () =>
 			current === "unreadable" ? null : (current ?? null),
@@ -92,11 +95,11 @@ function harness({
 	if (connected) grants.grant(DAPP);
 	const sendEvent = vi.fn();
 	const handler = createHostRequestHandler({
-		runtimes: {
-			servedChainIds: [31337],
+		runtimes: fakeRuntimes({
+			chainIds: [31337],
 			runtimeFor: () => runtime,
 			descriptorFor: () => ({}) as never,
-		} satisfies WalletRuntimes,
+		}),
 		requests,
 		grants,
 		sendEvent,
@@ -497,9 +500,9 @@ describe("createHostAccounts", () => {
 	afterEach(() => vi.unstubAllGlobals());
 
 	const ended = vi.fn();
-	const runtime = {
+	const runtime = fakeRuntime({
 		injection: { getSessionToken: () => "tok", onUnauthorized: ended },
-	} as unknown as WalletRuntime;
+	});
 	const json = (body: unknown, status = 200) =>
 		new Response(JSON.stringify(body), { status });
 	const stub = (me: () => Promise<Response>, list: () => Promise<Response>) =>

@@ -5,11 +5,9 @@ import type {
 } from "@appliedblockchain/giano-wallet-kit";
 import { useManagement } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useRef, useState } from "react";
-import { concat } from "viem";
 import { FlowView } from "./manage/FlowView";
 import { PendingMemberRow } from "./manage/PendingMemberRow";
-import { NOTICES } from "./manage/shared";
-import { PasskeyDeviceGuidance } from "./PasskeyDeviceGuidance";
+import { SignedOutCard } from "./manage/SignedOutCard";
 import { ServiceError } from "./service-error";
 
 /**
@@ -50,26 +48,10 @@ export function ReviewPendingMembers({ onClose }: { onClose: () => void }) {
 	if (signedOut) {
 		return (
 			<>
-				<PasskeyDeviceGuidance />
-				<div className="card">
-					<h2>Review pending members</h2>
-					{state.notice ? (
-						<p className="note" data-testid="manage-notice">
-							{NOTICES[state.notice]}
-						</p>
-					) : null}
-					<p>
-						Sign in to see the members waiting for your approval to use your
-						account.
-					</p>
-					{state.error ? (
-						<ServiceError
-							message={state.error}
-							code={state.errorCode}
-							testId="manage-error"
-						/>
-					) : null}
-				</div>
+				<SignedOutCard title="Review pending members" state={state}>
+					Sign in to see the members waiting for your approval to use your
+					account.
+				</SignedOutCard>
 				<div className="actions">
 					<button type="button" onClick={onClose}>
 						Close
@@ -153,12 +135,9 @@ function ownerOf(
 	invite: PendingInviteRow,
 	owners: OwnerRow[],
 ): OwnerRow | undefined {
-	if (!invite.publicKey) return undefined;
-	// A passkey owner's on-chain encoding is its two coordinates, one after the other.
-	const ownerBytes = concat([
-		invite.publicKey.x,
-		invite.publicKey.y,
-	]).toLowerCase();
+	// The kit carries the owner bytes of the invite's passkey, as an owner row spells them.
+	if (!invite.ownerBytes) return undefined;
+	const ownerBytes = invite.ownerBytes.toLowerCase();
 	return owners.find((owner) => owner.ownerBytes.toLowerCase() === ownerBytes);
 }
 

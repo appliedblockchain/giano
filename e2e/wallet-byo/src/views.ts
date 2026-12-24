@@ -6,6 +6,7 @@ import {
 	type SponsorshipPreflight,
 	type SponsorshipRefusalReason,
 	type TransactionDescription,
+	type TransactionReviewState,
 } from "@appliedblockchain/giano-wallet-kit";
 
 /**
@@ -303,10 +304,15 @@ export function render(
 	root: HTMLElement,
 	pending: PendingRequest | null,
 	busy: boolean,
-	preflight: SponsorshipPreflight | null = { state: "not-applicable" },
-	/** One description per call of a transaction request; null until they have all settled. */
-	descriptions: TransactionDescription[] | null = null,
+	/**
+	 * The kit's review of a transaction request: one description per call (null until they have all
+	 * settled), the sponsorship pre-flight's answer (null until it has one), and whether the request
+	 * is approvable. Null for any other request.
+	 */
+	review: TransactionReviewState | null = null,
 ): void {
+	const descriptions = review?.descriptions ?? null;
+	const preflight = review?.preflight ?? null;
 	root.replaceChildren();
 
 	if (!pending) {
@@ -438,7 +444,9 @@ export function render(
 		const notice = sponsorshipNotice(preflight, descriptions.length > 1);
 		if (notice) root.append(notice);
 
-		if (preflight.state === "refused" || preflight.state === "unavailable") {
+		// The kit says when the request is approvable. Anything else the pre-flight answered (refused,
+		// unavailable, a malformed request, an ended session) gets the notice above and Close.
+		if (review?.status !== "approvable") {
 			// No confirm button, and therefore no passkey prompt.
 			root.append(
 				el(

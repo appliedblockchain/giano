@@ -1,9 +1,9 @@
 import {
+	createTransactionReview,
 	createWalletHost,
 	createWalletRuntimes,
 	type PendingRequest,
-	type SponsorshipPreflight,
-	type TransactionDescription,
+	type TransactionReview,
 } from "@appliedblockchain/giano-wallet-kit";
 import { walletConfig } from "./config";
 import { renderManage } from "./manage";
@@ -28,18 +28,16 @@ const root = (() => {
 
 let busy = false;
 let managing = false;
-/** null while the sponsorship pre-flight is still in the air; nothing is approvable until then. */
-let preflight: SponsorshipPreflight | null = { state: "not-applicable" };
 /**
- * One description per call of the request (one call for a transaction, several for a batch); null
- * while the kit is still describing them. Nothing is approvable until then either.
+ * The kit's review of the transaction request on screen: it asks what each call does and whether
+ * the fee is covered, and says when the request is approvable. Null for any other request.
  */
-let descriptions: TransactionDescription[] | null = null;
+let review: TransactionReview | null = null;
 
 const rerender = () => {
 	if (managing) return; // the management view owns the root while it is open
 	const pending = host.requests.current;
-	render(root, pending && withBusy(pending), busy, preflight, descriptions);
+	render(root, pending && withBusy(pending), busy, review?.state ?? null);
 };
 
 /** Marks the popup busy after approval, while the provider runs the ceremony. */
@@ -48,7 +46,6 @@ function withBusy(pending: PendingRequest): PendingRequest {
 		...pending,
 		approve: () => {
 			busy = true;
-			preflight = { state: "not-applicable" };
 			pending.approve();
 			rerender();
 		},
@@ -56,53 +53,47 @@ function withBusy(pending: PendingRequest): PendingRequest {
 }
 
 /**
- * Runs the pre-flight when a transaction request arrives, before anything approvable is rendered.
- * The reason is written to the console as well as shown, because a transient notice is gone by the
- * time anyone investigates — and the reason is what separates "this app is misconfigured" from
- * "this app is out of credit".
+ * Starts the kit's review when a transaction request arrives, before anything approvable is
+ * rendered; the BYO UI only renders its answers (WK-30). The sponsorship reason is written to the
+ * console as well as shown, because a transient notice is gone by the time anyone investigates —
+ * and the reason is what separates "this app is misconfigured" from "this app is out of credit".
  */
-async function runSponsorshipPreflight(pending: PendingRequest): Promise<void> {
-	preflight = null;
-	rerender();
-
-	// The request's calls, as the host normalised them: one for eth_sendTransaction, every call
-	// of a wallet_sendCalls batch. One question for them all, about the operation they make.
-	const result = await pending.runtime.checkSponsorship(pending.calls ?? []);
-	if (host.requests.current !== pending) return; // the request resolved while we were checking
-	preflight = result;
-	if (result.state === "refused") {
-		console.error("[giano-byo] sponsorship refused", {
-			reason: result.reason,
-			message: result.message,
-			ruleResults: result.ruleResults,
-		});
-	} else if (result.state === "unavailable") {
-		console.error("[giano-byo] sponsorship unavailable", {
-			message: result.message,
-		});
-	} else if (result.state === "sponsored") {
-		console.info("[giano-byo] sponsorship available — fees covered by the app");
-	}
-	rerender();
-}
-
-/** Asks the kit what each call does; the BYO UI only renders the answers (WK-30). */
-async function runDescription(pending: PendingRequest): Promise<void> {
-	descriptions = null;
-	rerender();
-	const results = await pending.runtime.describeCalls(pending.calls ?? []);
-	if (host.requests.current !== pending) return;
-	descriptions = results;
-	results.forEach((result, index) => {
-		if (result.kind === "unknown")
-			console.warn("[giano-byo] transaction not described", {
-				call: index + 1,
-				of: results.length,
-				reason: result.reason,
-				selector: result.selector,
+function startReview(pending: PendingRequest): TransactionReview {
+	const started = createTransactionReview(pending, {
+		onPreflight: (result) => {
+			if (result.state === "refused") {
+				console.error("[giano-byo] sponsorship refused", {
+					reason: result.reason,
+					message: result.message,
+					ruleResults: result.ruleResults,
+				});
+			} else if (result.state === "unavailable") {
+				console.error("[giano-byo] sponsorship unavailable", {
+					message: result.message,
+				});
+			} else if (result.state === "sponsored") {
+				console.info(
+					"[giano-byo] sponsorship available — fees covered by the app",
+				);
+			}
+		},
+		onPreflightFailed: (message) => {
+			console.error("[giano-byo] sponsorship unavailable", { message });
+		},
+		onDescribed: (results) => {
+			results.forEach((result, index) => {
+				if (result.kind === "unknown")
+					console.warn("[giano-byo] transaction not described", {
+						call: index + 1,
+						of: results.length,
+						reason: result.reason,
+						selector: result.selector,
+					});
 			});
+		},
 	});
-	rerender();
+	started.subscribe(rerender);
+	return started;
 }
 
 function openManage(onClose?: () => void) {
@@ -123,6 +114,8 @@ function openManage(onClose?: () => void) {
 host.requests.subscribe((pending) => {
 	// busy survives the approve-triggered null notification: the ceremony is still running.
 	if (pending) busy = false;
+	// A review belongs to one request: the answers of the one before are ignored from here.
+	review?.stop();
 	// WM-54/WM-60: the BYO wallet mounts its own management view for the manage request,
 	// against the same kit (and therefore the same API) as the stock UI. Approving the
 	// request when the view closes returns nothing to the dApp (WM-40).
@@ -130,12 +123,7 @@ host.requests.subscribe((pending) => {
 		openManage(pending.approve);
 		return;
 	}
-	preflight = { state: "not-applicable" };
-	descriptions = null;
-	if (pending?.kind === "transaction") {
-		void runSponsorshipPreflight(pending);
-		void runDescription(pending);
-	}
+	review = pending?.kind === "transaction" ? startReview(pending) : null;
 	rerender();
 });
 

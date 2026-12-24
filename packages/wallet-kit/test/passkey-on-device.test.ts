@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { passkeyName } from "../src/passkey-name";
 import {
 	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
 	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
-	passkeyName,
 } from "../src/passkey-on-device";
 
 describe("what the device remembers about its passkeys", () => {
