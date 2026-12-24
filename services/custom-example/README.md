@@ -84,9 +84,15 @@ reaches `dist/`.
 | `GIANO_APP_LABEL` | no | Free-text tag beside the title, to tell two instances apart. |
 | `GIANO_CSP_CONNECT_SRC` | no | Override of the CSP `connect-src` list the entrypoint composes (every RPC origin + the wallet origins). |
 
-**Deprecated for one release**, converted to `GIANO_CHAINS` with a log line and refused alongside
-it: `GIANO_CHAIN_ID`, `GIANO_CHAIN_NAME`, `GIANO_RPC_URL`, `GIANO_CHAIN_B_ID`, `GIANO_CHAIN_B_NAME`,
-`GIANO_RPC_B_URL`, `GIANO_TEST_ERC20`, `GIANO_RPC_UPSTREAM`.
+**Removed.** The scalar pair is no longer read, and the container refuses to start while one of its
+variables is set, naming the variable and what replaces it:
+
+| Removed variable | Replacement |
+| --- | --- |
+| `GIANO_CHAIN_ID`, `GIANO_CHAIN_NAME`, `GIANO_RPC_URL` | `chainId`, `name`, `rpcUrl` of a `GIANO_CHAINS` entry |
+| `GIANO_CHAIN_B_ID`, `GIANO_CHAIN_B_NAME`, `GIANO_RPC_B_URL` | the same fields of a second `GIANO_CHAINS` entry |
+| `GIANO_TEST_ERC20` | `defaultToken` of each `GIANO_CHAINS` entry |
+| `GIANO_RPC_UPSTREAM` | `GIANO_RPC_UPSTREAM_<chainId>` |
 
 The browser validates the rendered configuration (`src/config.ts`) and renders a configuration-error
 screen naming the invalid fields instead of constructing any provider.

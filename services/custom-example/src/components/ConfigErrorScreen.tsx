@@ -50,8 +50,8 @@ export function ConfigErrorScreen({
 								defaultToken), <Code fontSize="xs">GIANO_OTHER_WALLET_URL</Code>{" "}
 								and <Code fontSize="xs">GIANO_APP_LABEL</Code> (optional). The
 								scalar pair <Code fontSize="xs">GIANO_CHAIN_ID</Code> /{" "}
-								<Code fontSize="xs">GIANO_CHAIN_B_ID</Code> is still accepted by
-								the container for one release.
+								<Code fontSize="xs">GIANO_CHAIN_B_ID</Code> is no longer read:
+								the container refuses to start while one of them is set.
 							</Text>
 						</Stack>
 					</Alert.Description>

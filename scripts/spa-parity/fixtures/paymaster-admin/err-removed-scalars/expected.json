@@ -1,0 +1,7 @@
+{
+  "rev": "worktree: refactoring-breaking-changes (B16)",
+  "exit": 1,
+  "stderr": "FATAL: GIANO_CHAIN_ID is no longer read: set chainId in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_RPC_URL is no longer read: set rpcUrl in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_PAYMASTER_ADDRESS is no longer read: set sponsorshipPaymaster in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_ENVIRONMENT_LABEL is no longer read: set name in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_WALLET_RPC_URL is no longer read: set paymasterAdmin.walletRpcUrl in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_TIMELOCK_ADDRESS is no longer read: set paymasterAdmin.timelockAddress in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_TIMELOCK_DELAYS is no longer read: set paymasterAdmin.timelockDelays in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_EXPLORER_URL is no longer read: set paymasterAdmin.explorerUrl in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_WRITE_GAS_LIMIT is no longer read: set paymasterAdmin.writeGasLimit in the GIANO_DEPLOYMENTS entry\nFATAL: GIANO_REFRESH_SECONDS is no longer read: set paymasterAdmin.refreshSeconds in the GIANO_DEPLOYMENTS entry\n",
+  "config": null,
+  "conf": null
+}
