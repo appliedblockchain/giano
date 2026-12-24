@@ -50,12 +50,19 @@ nuisance at worst, so it does not deserve a screen.
 
 ### D6. The connector keeps the handle apart from its cached account
 One key per wallet origin, because the providers of every chain share the session. It outlives `disconnect()`, so an application
-that disconnects first can still sign out, and a failed `signOut()`, so it can be tried again. A connect replaces it, even with
-none, so `signOut()` never reports the end of an older session as this one's. When the wallet reports an account while its
-popup is open, the connector reads the handle again, because the user may have signed in again there.
+that disconnects first can still sign out, and a failed `signOut()`, so it can be tried again.
+
+The user can sign in again during a connect, also one that then fails, and in the management views, and the wallet announces
+neither. So the connector marks the handle as in doubt when such a request reaches the wallet, and reads it again before it
+closes the popup. A handle or "none" (an older wallet, or another user signed in) replaces the stored one. When the read has no
+answer, because the user closed the window or wallet-api failed, the old handle stays, in doubt: `signOut()` still sends it,
+which ends the session in the usual case, but does not confirm it. A later popup that reports an account settles the doubt. So
+`getSignOutHandle()` rejects when wallet-api could not answer, instead of giving none.
 
 ### D7. `signOut()` never rejects, and says what it knows
-The application is disconnected in every case, so a rejection would mislead. `ended` is true only when wallet-api answered.
+The application is disconnected in every case, so a rejection would mislead, also when one of its own listeners throws. `ended`
+is true only when wallet-api answered and the handle was not in doubt. A connect that is still finishing is rejected, so that it
+does not connect the application again after its sign-out.
 
 ### D8. The demo runs on the workspace's connector only in development
 The demo installs the published connector, so it cannot call `signOut()` before the release. `DEMO_SDK=workspace` makes the dev
@@ -69,7 +76,13 @@ dApp's covers `signOut()`.
   shared browser, and why `signOut()` is a separate call.
 - **A script on the application's page can sign the user out.** It can already do worse there.
 - **A session newer than the handle survives**, when the user signed in again with the application closed. Documented.
-- **The wallet keeps the dead token until its next use.** wallet-api refuses it, and the connect screen then offers to sign in.
+- **The wallet keeps the dead token until its next use.** wallet-api refuses it, and the connect screen then offers to sign in or
+  to create an account. The host checks the token before that screen, also in a wallet without account selection, which costs
+  such a wallet one request for each connect with a session.
+- **A window closed by the user leaves `ended: false`** at the next sign-out, also when they did not sign in again there, until a
+  later popup settles it. A false "ended" would be worse on a shared browser.
+- **wagmi does not hear of `signOut()`**, because the wagmi connector relays no provider events. The application also calls
+  wagmi's `disconnect`. Documented.
 
 ## Migration Plan
 

@@ -553,9 +553,14 @@ async function signOutUser() {
 - **No popup.** It works without a user gesture, and the request survives a redirect started right after
   the call.
 - **What `ended` means.** `true`: the Giano session your application connected with is over, also if it
-  had already ended. `false`: that is not confirmed, because the wallet service did not answer or the
-  wallet does not support this yet. Your application is disconnected either way. After a failed request,
-  call `signOut()` again to retry.
+  had already ended. `false`: that is not confirmed, because the wallet service did not answer, the
+  wallet does not support this yet, or the user closed a wallet window in which they may have signed in
+  again. Your application is disconnected either way. After a failed request, call `signOut()` again to
+  retry.
+- **A connect in progress.** One that is still finishing when you call `signOut()` or `disconnect()`
+  rejects, so your application stays disconnected.
+- **wagmi and RainbowKit.** Also call wagmi's `disconnect` after `signOut()`. wagmi does not hear of the
+  provider's sign-out, so `useAccount()` would still show the account.
 - **Shared by applications.** Applications of one tenant share the wallet and its session, so the user is
   signed out of Giano for all of them. The others find out at their next wallet request, which fails with
   `4900` or asks the user to sign in.

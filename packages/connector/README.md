@@ -139,14 +139,22 @@ const { ended } = await provider.signOut();
 - It opens no popup and needs no user gesture, so it also works on an inactivity timeout. The request
   survives a redirect started right after the call.
 - Your application is always disconnected. `ended` is `false` when the end of the Giano session could not
-  be confirmed: the wallet service did not answer, or the wallet is older than this feature. Tell the
-  user, or call `signOut()` again.
+  be confirmed: the wallet service did not answer, the wallet is older than this feature, or the user
+  closed a wallet window in which they may have signed in again. Tell the user. After a failed request,
+  calling `signOut()` again retries.
+- A connect that is still finishing when you call `signOut()` or `disconnect()` rejects.
 - It ends the session on this browser only. **Applications that share the wallet share the session**, so
   the user is signed out of Giano for all of them.
 - With a provider for each chain, call `signOut()` on one and `disconnect()` on the others.
 - Your origin must be in the tenant's `corsOrigins`, as for transaction receipts. Without it, the session
   ends but `ended` is `false`, because the browser hides the answer.
-- wagmi's `disconnect` calls `disconnect()`. Call `provider.signOut()` yourself for a full sign-out.
+- **With wagmi or RainbowKit, call wagmi's `disconnect` as well.** wagmi's `disconnect` alone keeps the
+  Giano session, and `signOut()` alone leaves `useAccount()` showing the account:
+
+  ```ts
+  const { ended } = await provider.signOut();
+  await disconnectAsync(); // from wagmi's useDisconnect()
+  ```
 
 See `specs/INTEGRATION.md`, "Signing the user out".
 

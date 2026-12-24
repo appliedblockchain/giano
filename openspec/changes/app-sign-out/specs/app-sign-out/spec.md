@@ -9,6 +9,10 @@ NOT end the user's sessions on other devices.
 - **WHEN** user A signs out of the application with `signOut()` and another person connects in the same browser
 - **THEN** the connect screen asks them to sign in, and does not show A's account
 
+#### Scenario: A wallet without account selection
+- **WHEN** the wallet did not enable account selection, and a person with no passkey connects after a `signOut()`
+- **THEN** the connect screen lets them create an account, and does not offer to continue the ended session
+
 #### Scenario: Leaving the page at once
 - **WHEN** the application calls `signOut()` and navigates away without waiting
 - **THEN** the wallet session ends
@@ -19,12 +23,30 @@ NOT end the user's sessions on other devices.
 
 ### Requirement: signOut says whether the session ended
 `signOut()` SHALL disconnect the application in every case and SHALL NOT reject. It SHALL resolve with `ended: true` only when
-wallet-api confirmed that the session the application connected with is over. After a failed request, another call SHALL try
-again.
+wallet-api confirmed that the session the application connected with is over, and the user cannot have replaced it since in a
+wallet window the application opened. After a failed request, another call SHALL try again. A connect that has not finished
+SHALL NOT connect the application after `signOut()` or `disconnect()`.
 
 #### Scenario: wallet-api cannot be reached
 - **WHEN** the request fails
 - **THEN** the application is disconnected, `signOut()` resolves with `ended: false`, and a second call sends the request again
+
+#### Scenario: Signed in again in the management view
+- **WHEN** the user signs in again in the wallet management view the application opened, closes the view, and the application
+  calls `signOut()`
+- **THEN** the new session ends, and `signOut()` resolves with `ended: true`
+
+#### Scenario: Another account signed in by a connect that failed
+- **WHEN** a connect signs in another account and then fails, or its window is closed
+- **THEN** `signOut()` resolves with `ended: false`
+
+#### Scenario: Signing out while a connect finishes
+- **WHEN** the application calls `signOut()` after the user approved a connect that has not resolved yet
+- **THEN** the connect rejects, and the application stays disconnected
+
+#### Scenario: The handle could not be read at the connect
+- **WHEN** wallet-api does not answer for the handle at a connect, and a later wallet window can read it
+- **THEN** `signOut()` ends the session and resolves with `ended: true`
 
 #### Scenario: An older wallet
 - **WHEN** the wallet or wallet-api does not support sign-out handles
