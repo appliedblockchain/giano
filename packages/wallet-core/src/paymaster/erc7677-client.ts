@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem";
+import { serializeUserOperationFields, toHexChainId } from "../encoding";
 import { GianoEntryPointAddress } from "../giano-entry-point";
 import { GianoError } from "../giano-error";
 import { defaultGianoLogger, type GianoLogger } from "../logger";
@@ -118,40 +119,9 @@ function toUserOperation(params: PaymasterHookParams): PaymasterUserOperation {
 	return op;
 }
 
-/** ERC-7677 speaks hex quantities, not JSON numbers, and `undefined` must not become `"0x0"`. */
-function toQuantity(value: bigint | undefined): Hex | undefined {
-	return value === undefined ? undefined : (`0x${value.toString(16)}` as Hex);
-}
-
 function fromQuantity(value: unknown): bigint | undefined {
 	if (typeof value !== "string") return undefined;
 	return BigInt(value);
-}
-
-function serialiseUserOperation(
-	op: PaymasterUserOperation,
-): Record<string, unknown> {
-	const serialised: Record<string, unknown> = {
-		sender: op.sender,
-		nonce: toQuantity(op.nonce),
-		callData: op.callData,
-	};
-	const optional: Array<[string, bigint | undefined]> = [
-		["callGasLimit", op.callGasLimit],
-		["verificationGasLimit", op.verificationGasLimit],
-		["preVerificationGas", op.preVerificationGas],
-		["maxFeePerGas", op.maxFeePerGas],
-		["maxPriorityFeePerGas", op.maxPriorityFeePerGas],
-	];
-	for (const [key, value] of optional) {
-		const quantity = toQuantity(value);
-		if (quantity !== undefined) serialised[key] = quantity;
-	}
-	if (op.factory) {
-		serialised.factory = op.factory;
-		serialised.factoryData = op.factoryData;
-	}
-	return serialised;
 }
 
 type JsonRpcError = {
@@ -210,9 +180,9 @@ export function createErc7677PaymasterClient(
 			id: nextId++,
 			method,
 			params: [
-				serialiseUserOperation(op),
+				serializeUserOperationFields(op, { signed: false }),
 				entryPoint,
-				`0x${options.chainId.toString(16)}`,
+				toHexChainId(options.chainId),
 				{},
 			],
 		});

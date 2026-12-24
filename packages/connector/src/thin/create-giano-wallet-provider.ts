@@ -13,6 +13,7 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import type { Chain, EIP1193Parameters, Transport } from "viem";
 import { createPublicClient, http } from "viem";
+import { quantity, toHexChainId } from "./encoding";
 
 export type CreateGianoWalletProviderParams = {
 	/** URL of the wallet-web deployment (e.g. https://wallet.clientapp.com). */
@@ -154,12 +155,6 @@ export type GianoCallsStatus = {
 	status: 100 | 200 | 500;
 	receipts: GianoCallsReceipt[];
 };
-
-/** A JSON-RPC quantity, whether the bundler wrote it as hex or as a number. */
-const quantity = (value: unknown): string =>
-	typeof value === "number" || typeof value === "bigint"
-		? `0x${value.toString(16)}`
-		: String(value);
 
 /**
  * The EIP-5792 status of a batch, from its user operation's receipt (ERC-4337
@@ -489,7 +484,7 @@ export function createGianoWalletProvider(
 		];
 	};
 
-	const hexChainId = `0x${chain.id.toString(16)}`;
+	const hexChainId = toHexChainId(chain.id);
 
 	/**
 	 * EIP-5792 `wallet_getCapabilities([address, chainIds?])`: a constant, keyed by this provider's
@@ -567,7 +562,7 @@ export function createGianoWalletProvider(
 			typeof chainId === "number" &&
 			Number.isSafeInteger(chainId) &&
 			chainId > 0
-				? `0x${chainId.toString(16)}`
+				? toHexChainId(chainId)
 				: hexChainId;
 		return toCallsStatus(id, batchChainId, receipt);
 	};
@@ -667,7 +662,7 @@ export function createGianoWalletProvider(
 				case "eth_chainId": {
 					// Always the granted chain (MC-07) — which the connect path asserted equals
 					// `chain.id`, so the read path and the write path cannot disagree.
-					return (readSession()?.chainId ?? `0x${chain.id.toString(16)}`) as T;
+					return (readSession()?.chainId ?? toHexChainId(chain.id)) as T;
 				}
 				case "wallet_switchEthereumChain":
 				case "wallet_addEthereumChain": {
@@ -688,7 +683,7 @@ export function createGianoWalletProvider(
 						const chainId = await requestViaWallet<string>(
 							"eth_chainId",
 							undefined,
-						).catch(() => `0x${chain.id.toString(16)}`);
+						).catch(() => toHexChainId(chain.id));
 						writeSession({ accounts, chainId });
 						emit("connect", { chainId });
 						emit("accountsChanged", accounts);

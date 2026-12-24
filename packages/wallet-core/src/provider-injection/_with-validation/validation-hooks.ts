@@ -8,54 +8,39 @@ import {
 	assertXYVector,
 } from "../types";
 
-type ValidationHook<
-	// F extends (...args: any[]) => any,
-	HookKey extends keyof GianoProviderInjection,
-> = (
-	this: GianoProviderInjection & {
-		// if a safety hook is being used, then the implementation has it defined
-		// thus why the use of Required here (and the hook only needs to know
-		// that the implementation has that specific hook defined)
-		readonly implementation: GianoProviderInjection &
-			Required<Pick<GianoProviderInjection, HookKey>>;
-	},
-	hookKey: HookKey,
-	...args: Parameters<NonNullable<GianoProviderInjection[HookKey]>>
-) => ReturnType<NonNullable<GianoProviderInjection[HookKey]>>;
+type HookKey = keyof GianoProviderInjection;
 
-export const validationHooks: {
-	readonly [K in keyof GianoProviderInjection]: ValidationHook<K>;
+/** What a hook resolves to (its return value, awaited). */
+type HookResult<K extends HookKey> = Awaited<
+	ReturnType<NonNullable<GianoProviderInjection[K]>>
+>;
+
+/**
+ * One check per injection hook, run on what the implementation returned. Each one throws when the
+ * value is not what the interface promises and returns the value otherwise. The key order is the
+ * order the hooks are wrapped in.
+ */
+export const resultValidators: {
+	readonly [K in HookKey]-?: (result: HookResult<K>) => HookResult<K>;
 } = Object.freeze({
-	getNameForCredential: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const name = await hookFn.apply(this.implementation, args);
-
+	getNameForCredential(name) {
 		if (typeof name !== "string" || name.length === 0) {
 			throw new Error("The credential name must be a non-empty string");
 		}
 		return name;
 	},
-	getNameForWallet: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const name = await hookFn.apply(this.implementation, args);
-
+	getNameForWallet(name) {
 		if (typeof name !== "string" || name.length === 0) {
 			throw new Error("The passkey name must be a non-empty string");
 		}
 		return name;
 	},
-	getCredentialInfo: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const info = await hookFn.apply(this.implementation, args);
-
+	getCredentialInfo(info) {
 		assertCredentialInfo(info);
 
 		return info;
 	},
-	onCredentialCreated: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const address = await hookFn.apply(this.implementation, args);
-
+	onCredentialCreated(address) {
 		if (address === null) {
 			return null;
 		}
@@ -63,28 +48,19 @@ export const validationHooks: {
 
 		return address;
 	},
-	encodeUserId: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const encodedUserId = await hookFn.apply(this.implementation, args);
-
+	encodeUserId(encodedUserId) {
 		assertNonEmptyBufferSource(encodedUserId, {
 			descriptor: "The encoded user ID",
 		});
 
 		return encodedUserId;
 	},
-	decodeUserId: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const decoded = await hookFn.apply(this.implementation, args);
-
+	decodeUserId(decoded) {
 		assertDecodedUserId(decoded);
 
 		return decoded;
 	},
-	onCredentialSignedIn: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const value = await hookFn.apply(this.implementation, args);
-
+	onCredentialSignedIn(value) {
 		if (typeof value === "boolean") {
 			return value;
 		}
@@ -97,32 +73,31 @@ export const validationHooks: {
 
 		return value;
 	},
-	getPublicKeyByCredentialId: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const xyVector = await hookFn.apply(this.implementation, args);
-
+	getPublicKeyByCredentialId(xyVector) {
 		assertXYVector(xyVector);
 
 		return xyVector;
 	},
-	onCredentialKey: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		return await hookFn.apply(this.implementation, args);
+	onCredentialKey(result) {
+		return result;
 	},
-	snapshotSession: function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const restore = hookFn.apply(this.implementation, args);
+	snapshotSession(restore) {
 		if (typeof restore !== "function") {
 			throw new Error("snapshotSession must return a function");
 		}
 		return restore;
 	},
-	submitUserOperation: async function (hookKey, ...args) {
-		const hookFn = this.implementation[hookKey];
-		const hash = await hookFn.apply(this.implementation, args);
-
+	submitUserOperation(hash) {
 		assertHexHash(hash, { descriptor: "User operation hash" });
 
 		return hash;
 	},
 });
+
+/**
+ * The hooks that answer synchronously. Their wrapper returns, and throws, synchronously too; every
+ * other hook's wrapper is async, so a hook that throws rejects.
+ */
+export const synchronousHooks: ReadonlySet<HookKey> = new Set<HookKey>([
+	"snapshotSession",
+]);

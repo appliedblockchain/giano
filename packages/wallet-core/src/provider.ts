@@ -51,6 +51,7 @@ import {
 	ensureSmartAccountIsDeployed,
 	isSmartAccountDeployed,
 } from "./account/deployment";
+import { toHexChainId } from "./encoding";
 import {
 	GianoEntryPointAddress,
 	type GianoEntryPointVersion,
@@ -579,7 +580,7 @@ export const createGianoProvider = (
 		bundler = newBundler;
 		factoryAddress = newFactory;
 
-		emit("chainChanged", `0x${chainId.toString(16)}`);
+		emit("chainChanged", toHexChainId(chainId));
 	};
 
 	const methods = {
@@ -638,7 +639,7 @@ export const createGianoProvider = (
 				});
 
 				const smartAccountAddress = await smartAccount.getAddress();
-				emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
+				emit("connect", { chainId: toHexChainId(requireChain().id) });
 				emit("accountsChanged", [smartAccountAddress]);
 				return [smartAccountAddress];
 			} catch (error) {
@@ -655,7 +656,7 @@ export const createGianoProvider = (
 			}
 		},
 		eth_chainId: async () => {
-			return `0x${requireChain().id.toString(16)}`;
+			return toHexChainId(requireChain().id);
 		},
 		eth_call: async (params) => {
 			logger.debug("eth_call", params);
@@ -919,7 +920,7 @@ export const createGianoProvider = (
 				}
 				const smartAccountAddress = await connected.getAddress();
 
-				emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
+				emit("connect", { chainId: toHexChainId(requireChain().id) });
 				emit("accountsChanged", [smartAccountAddress]);
 
 				return [smartAccountAddress];
@@ -928,7 +929,7 @@ export const createGianoProvider = (
 			const givenName = passkeyNameOf(options);
 			const credentialName =
 				givenName ?? (await injection.getNameForCredential());
-			const chainId = `0x${requireChain().id.toString(16)}`;
+			const chainId = toHexChainId(requireChain().id);
 			const residentKey =
 				credentialInfo.residentKey ?? DEFAULT_RESIDENT_KEY_REQUIREMENT;
 			const userVerification =
@@ -1015,7 +1016,7 @@ export const createGianoProvider = (
 			const smartAccountAddress = await created.getAddress();
 			if (givenName === null) renameNewPasskey(userHandle, smartAccountAddress);
 
-			emit("connect", { chainId: `0x${requireChain().id.toString(16)}` });
+			emit("connect", { chainId: toHexChainId(requireChain().id) });
 			emit("accountsChanged", [smartAccountAddress]);
 			return [smartAccountAddress];
 		},
