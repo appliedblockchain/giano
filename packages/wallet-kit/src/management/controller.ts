@@ -2182,15 +2182,28 @@ export function createManagementController({
 		const invite = invites.find((row) => row.id === id);
 		if (invite?.status !== "filled" || !invite.publicKey || !invite.fingerprint)
 			return;
-		const generation = ++flowGeneration;
-		const publicKey = invite.publicKey;
+		confirmInvite(
+			++flowGeneration,
+			invite,
+			invite.publicKey,
+			invite.fingerprint,
+		);
+	}
+
+	/** Shows the review of a member's passkey, as the tenant's setting in `me` has it. */
+	function confirmInvite(
+		generation: number,
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+		fingerprint: string,
+	) {
 		// The tenant's setting now, not when the invite was made. Only an explicit false skips it.
-		const checked = me.tenant?.memberInvites.fingerprintCheck !== false;
-		setFlow({
+		const checked = me?.tenant?.memberInvites.fingerprintCheck !== false;
+		setFlowIf(generation, {
 			type: "invite",
 			step: "confirm",
 			invite,
-			fingerprint: invite.fingerprint,
+			fingerprint,
 			fingerprintCheck: checked,
 			warning: checked
 				? INVITE_APPROVAL_WARNING
@@ -2219,6 +2232,7 @@ export function createManagementController({
 		if (!me || generation !== flowGeneration) return;
 		// One approval per screen: the first press moves past the buttons, so a second does nothing.
 		if (flow?.type !== "invite" || flow.step !== "confirm") return;
+		const { fingerprint, fingerprintCheck } = flow;
 		setFlow({ type: "invite", step: "preparing" });
 		const wallet = me.walletAddress;
 		// The same owner addition as the add flows: refused only when every chain refuses.
@@ -2256,6 +2270,33 @@ export function createManagementController({
 				message: changed,
 			});
 			return;
+		}
+		// The setting may be as old as the list. Approved with no fingerprint on screen, it is read again:
+		// a check turned on since takes the admin back to the review, now with the fingerprint.
+		if (!fingerprintCheck) {
+			const setting = await fingerprintCheckNow();
+			if (generation !== flowGeneration) return;
+			if (setting === "session-ended") {
+				endRefusedSession();
+				return;
+			}
+			if (setting === "unknown") {
+				setFlowIf(generation, {
+					type: "invite",
+					step: "error",
+					message:
+						"The account's settings could not be checked, so nothing was added. Try again.",
+				});
+				return;
+			}
+			if (setting === "on") {
+				log("invite: the fingerprint check was turned on, reviewing again", {
+					id: invite.id,
+				});
+				// A new generation: only a press on the new review approves it.
+				confirmInvite(++flowGeneration, invite, publicKey, fingerprint);
+				return;
+			}
 		}
 		setFlow({ type: "invite", step: "applying", chains: [] });
 		// The same add-owner step as a second device: the admin's passkey signs, on every chain.
@@ -2328,6 +2369,21 @@ export function createManagementController({
 			if (code === "invites-not-enabled")
 				return "Member invites were turned off for this account. Nothing was added.";
 			return "The invite could not be checked, so nothing was added. Try again.";
+		}
+	}
+
+	/** The tenant's fingerprint check as wallet-api has it now; `me` then follows it. */
+	async function fingerprintCheckNow(): Promise<
+		"on" | "off" | "unknown" | "session-ended"
+	> {
+		try {
+			const { tenant } = (await api.me()) as Me;
+			if (me) me = { ...me, tenant };
+			return tenant?.memberInvites.fingerprintCheck === false ? "off" : "on";
+		} catch (err) {
+			if (isSessionEndedError(err)) return "session-ended";
+			log("invite: the settings could not be read", (err as Error).message);
+			return "unknown";
 		}
 	}
 

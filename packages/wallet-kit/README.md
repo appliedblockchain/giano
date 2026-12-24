@@ -132,6 +132,7 @@ it:
    do not say that no one is waiting.
    In the review, and on the member's waiting screen, show the fingerprint only when the flow's
    `fingerprintCheck` is true: a tenant can skip that check. Always show the flow's `warning`.
+   If the check was turned on since, `approve()` returns to `confirm`, now with the fingerprint.
 3. Then set `pendingMembers` on `WalletHostProvider`, or in the options of `createWalletHost`.
 
 ## Suggest using a phone
