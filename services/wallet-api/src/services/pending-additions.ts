@@ -767,8 +767,12 @@ export function createPendingAdditions({
 		};
 	};
 
-	/** Deposits the newly created credential into the slot. The credential stays inert (WM-20, WM-21). */
-	const fill = async (
+	/**
+	 * Deposits the newly created credential into the slot. The credential stays inert (WM-20, WM-21).
+	 * Not named `fill`: CodeQL reads any `.fill(…)` call as Array.prototype.fill, whose result carries
+	 * its arguments, and so reported the route's reply as reflecting the request body.
+	 */
+	const fillSlot = async (
 		tenant: Pick<Tenant, "id" | "rpId" | "expectedOrigins" | "memberInvites">,
 		body: SlotRoute & { response: RegistrationResponse },
 		userAgent: string | undefined,
@@ -925,7 +929,7 @@ export function createPendingAdditions({
 		decline,
 		complete,
 		claim,
-		fill,
+		fillSlot,
 		inviteStatus,
 	};
 }

@@ -428,7 +428,7 @@ export default async function walletManagementRoutes(
 			},
 		},
 		async (request) =>
-			pending.fill(
+			pending.fillSlot(
 				requireTenantOf(request),
 				request.body,
 				request.headers["user-agent"],
