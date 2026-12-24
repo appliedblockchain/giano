@@ -116,7 +116,12 @@ An unknown slug SHALL return 404.
 
 #### Scenario: Turn member invites on
 - **WHEN** a platform admin patches a tenant with `memberInvites: { enabled: true }`
-- **THEN** the response is 200, the tenant's `memberInvites` is `{ enabled: true, ttlSeconds: 604800 }`, and the change is in the tenant history
+- **THEN** the response is 200, the tenant's `memberInvites` is `{ enabled: true, ttlSeconds: 604800, fingerprintCheck: true }`, and the change is in the tenant history
+
+#### Scenario: Turn the fingerprint check off
+- **WHEN** a platform admin patches a tenant with `memberInvites: { fingerprintCheck: false }`
+- **THEN** the rest of `memberInvites` is kept, the change is in the tenant history, and a later patch that does not name the
+  option leaves it off
 
 ### Requirement: Platform admins manage admin keys of platform-admin-managed tenants
 For an active, platform-admin-managed tenant:
