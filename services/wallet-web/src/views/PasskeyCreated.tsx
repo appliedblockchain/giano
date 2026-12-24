@@ -3,6 +3,7 @@ import type {
 	PendingRequest,
 } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect, useRef, useState } from "react";
+import { shortAddress } from "./account-label";
 import { addedFromLabel, storageLabel } from "./manage/shared";
 
 /** The registry's limit on a passkey's name. */
@@ -25,7 +26,6 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 	const storage = credential ? storageLabel(credential) : null;
 	const synced = credential?.storage?.synced ?? null;
 	const provider = credential?.storage?.provider ?? null;
-	const shortAddress = `${notice.walletAddress.slice(0, 6)}…${notice.walletAddress.slice(-4)}`;
 
 	useEffect(() => {
 		console.info("[giano] new wallet created", {
@@ -68,8 +68,9 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 			<div className="card" data-testid="passkey-created">
 				<h2>Your account is ready</h2>
 				<p>
-					Account <span className="url">{shortAddress}</span> is protected by a
-					passkey{provider ? ` saved in ${provider}` : ""}.
+					Account{" "}
+					<span className="url">{shortAddress(notice.walletAddress)}</span> is
+					protected by a passkey{provider ? ` saved in ${provider}` : ""}.
 				</p>
 				<label htmlFor="passkey-created-name" className="field-label">
 					Name this passkey

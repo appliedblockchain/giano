@@ -478,6 +478,56 @@ const provider = createGianoWalletProvider({
 A wallet UI of your own must enable this: see the `appPasskeyNames` option in
 `packages/wallet-kit/README.md`.
 
+### Reaching the right account (`loginHint` and `prompt`)
+
+The wallet keeps its own session on the wallet origin, so the person using your application may not
+be the one signed in to the wallet: a shared computer, or someone with two accounts. Tell the wallet
+what you know, as an OpenID Connect client does with `login_hint` and `prompt`:
+
+```ts
+let user: { walletAddress?: string } | undefined; // your application's own session
+
+const provider = createGianoWalletProvider({
+  walletUrl: 'https://wallet.yourapp.com',
+  chain: baseSepolia,
+  loginHint: () => user?.walletAddress, // the account you have on record for this user
+  prompt: () => (user && !user.walletAddress ? 'create' : undefined), // a new user has none yet
+});
+
+const [address] = await provider.request({ method: 'eth_requestAccounts' });
+if (user?.walletAddress && address.toLowerCase() !== user.walletAddress.toLowerCase()) {
+  // The user connected another account. Refuse it here: the wallet does not.
+}
+```
+
+| You send | What the connect screen does |
+| --- | --- |
+| nothing | Names the account signed in, and leads with "Continue with this account". With no session, leads with "Sign in with my passkey" |
+| `loginHint`, and that account is signed in | The same |
+| `loginHint`, and another account is signed in | Says "You're signed in with a different account", and leads with "Use another passkey" |
+| `prompt: 'create'` | Leads with "Create a new account", and names the account signed in, if there is one |
+| `prompt: 'select_account'` | With a session, shows "Choose an account" and gives every action the same weight |
+
+- **They guide the user and decide nothing.** Every action stays on the screen, whatever you send. A
+  new user can still press "Continue with this account" and give you someone else's address, and Giano
+  cannot tell. **Check the returned address against your own record, and at sign-up refuse an address
+  that already belongs to another of your users.** The hints are not a security check.
+- **The wrong account.** With a `loginHint`, the wallet compares the account after the passkey prompt.
+  If it is another one, the user reads "This isn't the account the app expected" before you hear back,
+  and can try again, continue with that account, or cancel. A cancel answers `4001`.
+- **Functions.** Use a function when the value depends on your user. It is read at each connect and must
+  be synchronous. A plain `prompt: 'create'` would apply to every later reconnect too.
+- **One connect.** To set them for a single connect, pass them with the request, where they win over the
+  options: `params: [{ loginHint, prompt }]`.
+- **Invalid values.** `loginHint` must be an address, in any letter case, and `prompt` one of the two
+  values above. Anything else is ignored and never fails a connect; the SDK warns in the console
+  without printing the value.
+- **Together.** With `prompt: 'create'`, `loginHint` is ignored: a new account is never the one you
+  expect.
+
+A wallet UI of your own must enable this: see the `accountSelection` option in
+`packages/wallet-kit/README.md`. A wallet that did not enable it ignores both values.
+
 ### Batches: several calls, one approval (`wallet_sendCalls`)
 
 When several calls belong together, such as an ERC-20 `approve` followed by the call that spends

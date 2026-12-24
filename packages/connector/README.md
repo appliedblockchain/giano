@@ -84,6 +84,34 @@ parameter was already required; there is no default chain anywhere.
 - The same passkey controls the **same smart-account address on every chain the wallet origin
   serves**; the account deploys lazily on each chain with its first transaction there.
 
+### Help the user reach the right account
+
+The person using your application may not be the one signed in to the wallet. Say what you know, and
+the wallet guides them:
+
+```ts
+let user: { walletAddress?: string } | undefined; // your application's own session
+
+const provider = createGianoWalletProvider({
+  walletUrl: 'https://wallet.yourapp.com',
+  chain: baseSepolia,
+  loginHint: () => user?.walletAddress, // the account you expect
+  prompt: () => (user && !user.walletAddress ? 'create' : undefined), // a new user
+});
+```
+
+- `loginHint` is the wallet address you expect. The wallet tells the user when another account is
+  signed in, and again if they pick another account's passkey.
+- `prompt: 'create'` leads with "Create a new account", also when someone is signed in.
+  `prompt: 'select_account'` lets the user choose an account.
+- Both guide the user and decide nothing. **Check the address you get back**: the user can still
+  connect another account.
+- A function is read at each connect and must be synchronous. For a single connect, pass
+  `params: [{ loginHint, prompt }]` with `eth_requestAccounts`; these win over the options.
+- An invalid value never fails the connect: the SDK leaves it out and warns in the console.
+
+See `specs/INTEGRATION.md`, "Reaching the right account".
+
 ### Name the user's passkey
 
 The user's password manager shows a new passkey under your wallet's brand, for example "Portafino".

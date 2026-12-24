@@ -41,6 +41,8 @@ export type WalletHostProviderProps = {
 	nameNewPasskeys?: boolean;
 	/** See {@link CreateWalletHostOptions.appPasskeyNames}. Off by default. */
 	appPasskeyNames?: boolean;
+	/** See {@link CreateWalletHostOptions.accountSelection}. Off by default. */
+	accountSelection?: boolean;
 	children: ReactNode;
 };
 
@@ -53,6 +55,7 @@ export function WalletHostProvider({
 	walletVersion,
 	nameNewPasskeys = false,
 	appPasskeyNames = false,
+	accountSelection = false,
 	children,
 }: WalletHostProviderProps): FunctionComponentElement<
 	ProviderProps<WalletKitContextValue | null>
@@ -66,8 +69,16 @@ export function WalletHostProvider({
 				walletVersion,
 				nameNewPasskeys,
 				appPasskeyNames,
+				accountSelection,
 			}),
-		[runtimes, config, walletVersion, nameNewPasskeys, appPasskeyNames],
+		[
+			runtimes,
+			config,
+			walletVersion,
+			nameNewPasskeys,
+			appPasskeyNames,
+			accountSelection,
+		],
 	);
 
 	useEffect(() => {

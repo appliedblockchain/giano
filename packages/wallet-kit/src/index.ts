@@ -35,7 +35,10 @@ export {
 	toPersonalMessageBytes,
 	WalletManagementApiError,
 } from "@appliedblockchain/giano-wallet-core";
-export { TransportRpcError } from "@appliedblockchain/giano-wallet-transport";
+export {
+	type ConnectPrompt,
+	TransportRpcError,
+} from "@appliedblockchain/giano-wallet-transport";
 // ── configuration (WK-06, WK-07) ──
 export {
 	type LoadWalletConfigOptions,
@@ -107,10 +110,13 @@ export {
 } from "./personal-message";
 // ── how a connect signs in, and what the device remembers about its passkeys ──
 export type {
+	AccountMismatchNotice,
+	AccountSelection,
 	ConnectOffer,
 	ConsentDecision,
 	PasskeyCreatedNotice,
 	RefusalNotice,
+	SignedInAccount,
 } from "./requests";
 export {
 	type PendingRequest,

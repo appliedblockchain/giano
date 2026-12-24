@@ -78,11 +78,14 @@ export type CreateWalletApiInjectionOptions = {
 };
 
 /**
- * How the next connect signs in when there is no session.
+ * How the next connect signs in. A valid session decides over `existing` and over no choice; `new`
+ * and `other-passkey` replace it.
  * - `existing`: with any passkey this device holds for the wallet origin (a discoverable sign-in).
  *   The passkey names its own user and wallet, whatever user this device last knew.
  * - `new`: create a passkey and a new wallet, under a fresh external user id if the one this
- *   device holds already has a wallet.
+ *   device holds already has a wallet. Passed with the call (not through `setConnectChoice`), also
+ *   when this device has a session: the new wallet's session replaces it once the passkey is
+ *   registered.
  * - `other-passkey`: like `existing`, but also when this device has a session: the user chose a
  *   passkey other than the session's (a device holding passkeys of two wallets). The sign-in
  *   replaces the session.
@@ -495,7 +498,11 @@ export function createWalletApiInjection(
 					challenge: await discoverableChallenge(),
 				};
 			}
-			const session = await sessionAccount();
+			// A user who chose a new wallet gets one whoever is signed in: a new user in a browser where
+			// someone else used the wallet must not end up in that person's wallet. Only for this call's
+			// own choice: under the shared one, a silent restore would lose the session's account.
+			const session =
+				options?.connectChoice === "new" ? null : await sessionAccount();
 			if (session !== null && session !== "unknown") {
 				return {
 					credentialId: fromBase64Url(session.credentialId),

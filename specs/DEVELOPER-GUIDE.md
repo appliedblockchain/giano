@@ -298,6 +298,8 @@ const publicClient = createPublicClient({ chain, transport: http(chain.rpcUrls.d
 | `storage` | `Pick<Storage,…>` | `localStorage` | session-resume persistence |
 | `sdkVersion` | `string` | `'1.0.0'` | sent in the transport handshake |
 | `passkeyUserName` | `string \| (() => string \| undefined)` | none | who the user is, such as their email: a passkey the connect creates is named `<brand> · <name>` |
+| `loginHint` | `string \| (() => string \| undefined)` | none | the wallet address you expect for your user: the wallet tells the user when they are on another account |
+| `prompt` | `'select_account' \| 'create'`, or a function | none | what the connect screen leads with: a choice of accounts, or a new account |
 
 **`passkeyUserName`.** Pass a function when you create the provider before you know the user: it is
 read at each connect, and must be synchronous.
@@ -317,6 +319,10 @@ characters. An invalid name is left out with a console warning and the connect c
 is then named after the brand alone. The connect screen shows the user the full name first. An email
 you give becomes visible in the user's password manager, which may sync or share it.
 [`INTEGRATION.md`](./INTEGRATION.md) §9 has the full rules.
+
+**`loginHint` and `prompt`** guide the user to the right account and decide nothing: always check the
+returned address. [`INTEGRATION.md`](./INTEGRATION.md) §9, "Reaching the right account", has the
+details.
 
 **What runs where:** reads (`eth_call`, `eth_chainId`, …) are answered locally; `eth_accounts`
 answers from the cached session (no popup); wallet methods (`eth_requestAccounts`,
@@ -644,6 +650,12 @@ uses (`@appliedblockchain/giano-wallet-core` for the provider + wallet-api injec
   part, and show the result to the user **before** it passes it as the second argument:
   `provider.request({ method: 'eth_requestAccounts', params: [{ connectChoice: 'new' }] }, { passkeyName })`.
   Pass it only when the user chose to create a wallet. The provider uses it as it is, with no check;
+- the account the application expects (the connector's `loginHint` and `prompt`), if you support it. With
+  the wallet-kit host, enable `accountSelection` and render what it adds (see
+  `packages/wallet-kit/README.md`). Without the host, read both from the application's params yourself,
+  with `loginHintOf` and `connectPromptOf` from wallet-transport, and compare the account before you
+  answer the application. `connectChoice: 'new'` creates an account whoever is signed in, so send it
+  only for a button that says so;
 - the session lifecycle (G5): every client that sends the session passes the injection's
   `onUnauthorized`, so a `401` drops the token in one place; a `SessionEndedError` sends the user
   back to sign-in and answers a waiting dApp request with 4100, never 4001; offer sign-out

@@ -5,6 +5,7 @@ import {
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
+	type ConnectPrompt,
 	NOT_AN_OWNER_REASON,
 	RPC_ERRORS,
 	TransportRpcError,
@@ -36,6 +37,10 @@ export type PendingRequest = {
 	 * name its passkey before the application hears back (openspec passkey-naming-ux). Its params
 	 * are a {@link PasskeyCreatedNotice}; approve and reject both just close it. It has no
 	 * alternative: it never opens the management view while the application's connect waits.
+	 * 'account-mismatch' follows a connect whose account is not the one the application expected
+	 * (openspec account-selection-on-connect), before the application hears back. Its params are an
+	 * {@link AccountMismatchNotice}; approve tries another passkey, approveAlternative connects the
+	 * account anyway, and reject cancels the connect.
 	 */
 	kind:
 		| "connect"
@@ -44,7 +49,8 @@ export type PendingRequest = {
 		| "manage"
 		| "invite"
 		| "refusal"
-		| "created";
+		| "created"
+		| "account-mismatch";
 	method: string;
 	/** The request's parameters, as the application sent them. */
 	params: unknown;
@@ -70,6 +76,12 @@ export type PendingRequest = {
 	approve: () => void;
 	/** For a 'connect' whose offer has an alternative: approves with that choice instead. */
 	approveAlternative?: () => void;
+	/**
+	 * For a 'connect' with a session, only with the host option `accountSelection`: creates a new
+	 * account, separate from the one signed in. Without a session, creating one is already the
+	 * primary or the alternative action.
+	 */
+	approveNewAccount?: () => void;
 	reject: () => void;
 	/**
 	 * Answers the dApp that the wallet session ended (EIP-1193 4100), not that the user refused
@@ -99,6 +111,41 @@ export type ConnectOffer = (
 	 * `appPasskeyNames`: a wallet that enables it must show this name before the user chooses.
 	 */
 	newPasskeyName?: string;
+	/**
+	 * How the screen helps the user reach the right account. Only with the host option
+	 * `accountSelection`. It never restricts the actions: every one of them stays available.
+	 */
+	selection?: AccountSelection;
+};
+
+/** The account a device is signed in with, as a user recognises it. Display only. */
+export type SignedInAccount = {
+	address: `0x${string}`;
+	/** The passkey's registry row, for its name; null when it could not be read. */
+	credential: RegistryCredential | null;
+};
+
+/**
+ * What the connect screen shows beside its actions (openspec account-selection-on-connect), from the
+ * session and from what the application asked for.
+ */
+export type AccountSelection = {
+	/** The account signed in; null without a session, or when it could not be read. */
+	account: SignedInAccount | null;
+	/** True when the application expects another account than the one signed in. */
+	differentAccount: boolean;
+	/** What the application asked for, when it did: a chooser, or a new account. */
+	prompt: ConnectPrompt | null;
+	/** The action to show first and emphasise; null to give all of them the same weight. */
+	lead: ConsentDecision | null;
+};
+
+/** A connect gave another account than the application expected, for the 'account-mismatch' screen. */
+export type AccountMismatchNotice = {
+	/** The address the application expects (its `loginHint`). */
+	expected: `0x${string}`;
+	/** The account the user signed in with or created. */
+	account: SignedInAccount;
 };
 
 /**
@@ -129,7 +176,7 @@ export type PasskeyCreatedNotice = {
 };
 
 /** Which button the user pressed on a consent screen. */
-export type ConsentDecision = "primary" | "alternative";
+export type ConsentDecision = "primary" | "alternative" | "new-account";
 
 type Listener = (pending: PendingRequest | null) => void;
 
@@ -159,7 +206,11 @@ export function createRequestStore() {
 		requestConsent(
 			input: Omit<
 				PendingRequest,
-				"approve" | "approveAlternative" | "reject" | "sessionEnded"
+				| "approve"
+				| "approveAlternative"
+				| "approveNewAccount"
+				| "reject"
+				| "sessionEnded"
 			>,
 		): Promise<ConsentDecision> {
 			if (current) {
@@ -176,12 +227,19 @@ export function createRequestStore() {
 					notify();
 					resolve(decision);
 				};
-				const hasAlternative = input.connect !== undefined;
+				const hasAlternative =
+					input.connect !== undefined || input.kind === "account-mismatch";
+				const hasNewAccount =
+					input.connect?.primary === "session" &&
+					input.connect.selection !== undefined;
 				current = {
 					...input,
 					approve: () => decide("primary"),
 					...(hasAlternative
 						? { approveAlternative: () => decide("alternative") }
+						: {}),
+					...(hasNewAccount
+						? { approveNewAccount: () => decide("new-account") }
 						: {}),
 					reject: () => {
 						current = null;

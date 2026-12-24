@@ -8,6 +8,7 @@ import {
 	WalletHostProvider,
 } from "@appliedblockchain/giano-wallet-kit/react";
 import { useEffect, useState } from "react";
+import { AccountMismatch } from "./views/AccountMismatch";
 import { Connect } from "./views/Connect";
 import { ConnectRefused } from "./views/ConnectRefused";
 import { InviteMember } from "./views/InviteMember";
@@ -31,6 +32,7 @@ export function App({ config }: { config: WalletConfig }) {
 			walletVersion={WALLET_VERSION}
 			nameNewPasskeys
 			appPasskeyNames
+			accountSelection
 		>
 			<Popup config={config} />
 		</WalletHostProvider>
@@ -73,6 +75,14 @@ function Popup({ config }: { config: WalletConfig }) {
 					},
 				}
 			: {}),
+		...(request.approveNewAccount
+			? {
+					approveNewAccount: () => {
+						setProcessing(request.kind);
+						request.approveNewAccount?.();
+					},
+				}
+			: {}),
 	});
 
 	return (
@@ -88,6 +98,10 @@ function Popup({ config }: { config: WalletConfig }) {
 
 			{pending?.kind === "connect" ? (
 				<Connect request={withProcessing(pending)} />
+			) : null}
+			{/* The account signed in with is not the one the app expected: said here before the app hears. */}
+			{pending?.kind === "account-mismatch" ? (
+				<AccountMismatch request={withProcessing(pending)} />
 			) : null}
 			{/* A connect the user approved, refused by the wallet: said here before the app hears it. */}
 			{pending?.kind === "refusal" ? (

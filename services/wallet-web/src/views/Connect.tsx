@@ -1,27 +1,30 @@
 import type {
+	AccountSelection,
 	ConnectOffer,
+	ConsentDecision,
 	PendingRequest,
 } from "@appliedblockchain/giano-wallet-kit";
+import { AccountLabel } from "./account-label";
 
 type Choice = { label: string; detail: string; testId: string };
 
+const CREATE: Choice = {
+	label: "Create a new account",
+	detail: "A passkey is saved on this device or in your password manager",
+	testId: "connect-new-wallet",
+};
+
 /**
- * Each state's two actions, labelled by what they do (openspec passkey-naming-ux D4). `primary` is
- * what `approve` does and `alternative` what `approveAlternative` does.
- * `lead` says which one is shown first and emphasised.
- * - session: continue with the session's passkey, or sign in with another one.
- * - held-passkey: this device is known to hold a passkey, so signing in leads.
- * - default: the device never signed in here. Signing in still leads, because a returning user on a
- *   new device should not be pushed into a second wallet; creating one is the secondary action.
+ * Each state's actions, labelled by what they do (openspec passkey-naming-ux D4). `primary` is what
+ * `approve` does, `alternative` what `approveAlternative` does, and `new-account` what
+ * `approveNewAccount` does. The kit says which one leads (`selection.lead`).
+ * - session: continue with the session's passkey, sign in with another one, or create an account.
+ * - held-passkey: this device is known to hold a passkey.
+ * - default: the device never signed in here.
  */
 const CHOICES: Record<
 	ConnectOffer["primary"],
-	{
-		explanation: string;
-		primary: Choice;
-		alternative: Choice;
-		lead: "primary" | "alternative";
-	}
+	{ explanation: string } & Partial<Record<ConsentDecision, Choice>>
 > = {
 	session: {
 		explanation:
@@ -36,7 +39,10 @@ const CHOICES: Record<
 			detail: "Pick a passkey of another account from your browser’s list",
 			testId: "connect-other-passkey",
 		},
-		lead: "primary",
+		"new-account": {
+			...CREATE,
+			detail: "Separate from the account signed in on this device",
+		},
 	},
 	"held-passkey": {
 		explanation:
@@ -47,54 +53,74 @@ const CHOICES: Record<
 			testId: "connect-primary",
 		},
 		alternative: {
-			label: "Create a new account",
+			...CREATE,
 			detail: "Only if you want a second, separate account",
-			testId: "connect-new-wallet",
 		},
-		lead: "primary",
 	},
 	default: {
 		explanation:
 			"New here? Create an account protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone.",
-		primary: {
-			label: "Create a new account",
-			detail: "A passkey is saved on this device or in your password manager",
-			testId: "connect-new-wallet",
-		},
+		primary: CREATE,
 		alternative: {
 			label: "Sign in with my passkey",
 			detail: "Select your passkey from one of your devices in the next window",
 			testId: "connect-existing-passkey",
 		},
-		lead: "alternative",
 	},
 };
 
+/** The title and explanation, for what the application asked and who is signed in. */
+function heading(
+	state: ConnectOffer["primary"],
+	selection: AccountSelection | undefined,
+): { title: string; explanation: string } {
+	const { explanation } = CHOICES[state];
+	const session = state === "session";
+	if (selection?.prompt === "create") {
+		return {
+			title: "Create your account",
+			explanation: session
+				? "Someone is already signed in on this device. If that is not you, create an account of your own: it is separate from theirs."
+				: "Create an account protected by a passkey. Already have one? Sign in with it from this device, a password manager or your phone.",
+		};
+	}
+	if (selection?.differentAccount) {
+		return {
+			title: "You’re signed in with a different account",
+			explanation:
+				"The app expected another account. Use that account’s passkey, or continue with the one you are signed in with.",
+		};
+	}
+	if (selection?.prompt === "select_account" && session) {
+		return { title: "Choose an account", explanation };
+	}
+	return { title: "Connect your account", explanation };
+}
+
 /**
- * The connect consent. With a session it continues with that session's passkey. Without one, it
- * offers signing in with a passkey, shown first and emphasised, and creating a new wallet, and says
- * the browser can use a passkey from any device that stores it.
+ * The connect consent. With a session it says which account is signed in, and offers continuing with
+ * it, another passkey, or a new account. Without one, it offers signing in with a passkey, from any
+ * device that stores it, and creating an account. What the application asked for changes the order,
+ * the emphasis and the words, never the actions.
  */
 export function Connect({ request }: { request: PendingRequest }) {
 	const state = request.connect?.primary ?? "default";
-	const { explanation, primary, alternative, lead } = CHOICES[state];
-	const approveButton = {
-		choice: primary,
-		onClick: request.approve,
-		approve: true,
+	const selection = request.connect?.selection;
+	const { title, explanation } = heading(state, selection);
+	const lead = selection ? selection.lead : "primary";
+	const actions: Record<ConsentDecision, (() => void) | undefined> = {
+		primary: request.approve,
+		alternative: request.approveAlternative,
+		"new-account": request.approveNewAccount,
 	};
-	const alternativeButton = request.approveAlternative
-		? {
-				choice: alternative,
-				onClick: request.approveAlternative,
-				approve: false,
-			}
-		: null;
-	const buttons = (
-		lead === "alternative" && alternativeButton
-			? [alternativeButton, approveButton]
-			: [approveButton, alternativeButton]
-	).filter((button) => button !== null);
+	const buttons = (["primary", "alternative", "new-account"] as const)
+		.flatMap((decision) => {
+			const choice = CHOICES[state][decision];
+			const onClick = actions[decision];
+			return choice && onClick ? [{ decision, choice, onClick }] : [];
+		})
+		// Stable: the leading action first, the others in their usual order.
+		.sort((a, b) => Number(b.decision === lead) - Number(a.decision === lead));
 	return (
 		<>
 			<div className="origin-banner">
@@ -102,8 +128,23 @@ export function Connect({ request }: { request: PendingRequest }) {
 				<b>{request.dappOrigin}</b>
 			</div>
 			<div className="card">
-				<h2>Connect your account</h2>
+				<h2 data-testid="connect-title">{title}</h2>
 				<p data-testid="connect-explanation">{explanation}</p>
+				{state === "session" && selection ? (
+					<div className="kv">
+						<span className="k">Signed in as</span>
+						{selection.account ? (
+							<AccountLabel
+								account={selection.account}
+								testId="connect-account"
+							/>
+						) : (
+							<span className="v plain" data-testid="connect-account-unknown">
+								Could not be checked right now
+							</span>
+						)}
+					</div>
+				) : null}
 				{/* The chain the dApp asked for and was granted — named on every consent screen (MC-80). */}
 				<div className="kv">
 					<span className="k">Network</span>
@@ -127,15 +168,15 @@ export function Connect({ request }: { request: PendingRequest }) {
 				) : null}
 			</div>
 			<div className="choices">
-				{buttons.map(({ choice, onClick, approve }, index) => (
+				{buttons.map(({ decision, choice, onClick }) => (
 					<button
 						key={choice.testId}
 						type="button"
-						className={index === 0 ? "primary choice" : "choice"}
+						className={decision === lead ? "primary choice" : "choice"}
 						onClick={onClick}
 						data-testid={choice.testId}
 						// What `approve` does, wherever it is shown: the E2E helpers approve through it.
-						data-approve={approve ? "" : undefined}
+						data-approve={decision === "primary" ? "" : undefined}
 					>
 						{choice.label}
 						<small>{choice.detail}</small>
