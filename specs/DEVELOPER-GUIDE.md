@@ -327,7 +327,7 @@ details.
 **What runs where:** reads (`eth_call`, `eth_chainId`, …) are answered locally; `eth_accounts`
 answers from the cached session (no popup); wallet methods (`eth_requestAccounts`,
 `eth_sendTransaction`, `personal_sign`, `eth_sign`, `eth_signTypedData_v4`, the User Operation methods, `signed_eth_call`, and Giano's own
-`giano_openWalletManagement` and `giano_inviteMember`) open the popup where the user approves with a passkey. `waitForUserOperationReceipt` polls the
+`giano_openWalletManagement`, `giano_reviewPendingMembers` and `giano_inviteMember`) open the popup where the user approves with a passkey. `waitForUserOperationReceipt` polls the
 wallet-api's public receipt endpoint — **your dApp never needs a bundler URL.**
 
 ### 4.3 Wire it to wagmi or RainbowKit

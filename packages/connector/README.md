@@ -84,6 +84,20 @@ parameter was already required; there is no default chain anywhere.
 - The same passkey controls the **same smart-account address on every chain the wallet origin
   serves**; the account deploys lazily on each chain with its first transaction there.
 
+### Open the wallet's own screens
+
+```ts
+await provider.openWalletManagement(); // the user's passkeys, addresses and members
+await provider.reviewPendingMembers(); // only the members waiting for the user's approval
+```
+
+Call them from a user gesture. Both take nothing and resolve with nothing when the user closes the screen:
+your application does not learn who is waiting or what the user decided. `reviewPendingMembers()` opens
+the review at once when one member is waiting, and rejects with `4200` when the wallet has no such
+screen. Offer `openWalletManagement()` from a new click then: the browser usually blocks a popup opened
+from the `catch`. Both reject with `4001` when the user closes the window. See `specs/INTEGRATION.md`,
+"Member invites".
+
 ### Help the user reach the right account
 
 The person using your application may not be the one signed in to the wallet. Say what you know, and

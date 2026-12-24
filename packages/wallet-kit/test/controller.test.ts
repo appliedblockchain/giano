@@ -2357,6 +2357,50 @@ describe("member invites (openspec member-invites)", () => {
 		]);
 	});
 
+	it("says whether the invites could be read, so an unread list is not shown as an empty one", async () => {
+		const off = harness();
+		expect(off.controller.state.pendingInvitesKnown).toBe(false);
+		await off.controller.load();
+		expect(off.controller.state.pendingInvitesKnown).toBe(true);
+
+		const on = harness({ invitesEnabled: true, invites: [filledInvite] });
+		const list = on.api.listInvites as ReturnType<typeof vi.fn>;
+		list.mockRejectedValueOnce(new Error("503"));
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toEqual([]);
+		expect(on.controller.state.pendingInvitesKnown).toBe(false);
+
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toHaveLength(1);
+		expect(on.controller.state.pendingInvitesKnown).toBe(true);
+
+		// A later read that fails keeps the rows, and says that they may be old.
+		list.mockRejectedValueOnce(new Error("503"));
+		await on.controller.load();
+		expect(on.controller.state.pendingInvites).toHaveLength(1);
+		expect(on.controller.state.pendingInvitesKnown).toBe(false);
+	});
+
+	it.each(["me", "listCredentials"] as const)(
+		"says that the invites may be old when a reload fails before reading them (%s)",
+		async (call) => {
+			const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+			await h.controller.load();
+			expect(h.controller.state.pendingInvitesKnown).toBe(true);
+
+			(h.api[call] as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				new Error("503"),
+			);
+			await h.controller.load();
+			expect(h.controller.state.error).toBe("503");
+			expect(h.controller.state.pendingInvites).toHaveLength(1);
+			expect(h.controller.state.pendingInvitesKnown).toBe(false);
+
+			await h.controller.load();
+			expect(h.controller.state.pendingInvitesKnown).toBe(true);
+		},
+	);
+
 	it("returns the invite link on the wallet origin", async () => {
 		const h = harness({ invitesEnabled: true });
 		await h.controller.load();

@@ -106,13 +106,15 @@ async function invite(
 	page: Page,
 	credentials: VirtualCredential[],
 ): Promise<string> {
+	const out = page.getByTestId("out");
+	const answers = async () =>
+		((await out.textContent()) ?? "").match(/invite: \{|invite:error/g)
+			?.length ?? 0;
+	const before = await answers();
 	const popup = await openActionPopup(page, "#invite-member", credentials);
 	await expect(popup.getByTestId("invite-label")).toHaveText(LABEL);
 	await popup.getByTestId("invite-approve").click();
-	const out = page.getByTestId("out");
-	await expect(out).toContainText(/invite: \{|invite:error/, {
-		timeout: 30_000,
-	});
+	await expect.poll(answers, { timeout: 30_000 }).toBe(before + 1);
 	const text = (await out.textContent()) ?? "";
 	const url = [...text.matchAll(/"inviteUrl":"([^"]+)"/g)].at(-1)?.[1];
 	if (!url) throw new Error(`the dApp received no invite link:\n${text}`);
@@ -404,5 +406,188 @@ test.describe("member invites (PS-3)", () => {
 		}
 		const token = new URL(inviteUrl).hash.replace("#invite=", "");
 		expect((await inviteStatus(token)).body.status).toBe("open");
+	});
+
+	test.describe("the app opens the pending members (openspec pending-members-screen)", () => {
+		/** A member who sets up a passkey from the link and leaves; returns its fingerprint. */
+		async function fill(browser: Browser, inviteUrl: string): Promise<string> {
+			const m = await openInvite(browser, inviteUrl);
+			try {
+				await m.wallet.getByTestId("join-create-passkey").click();
+				await expect(m.wallet.getByTestId("join-waiting")).toBeVisible({
+					timeout: 30_000,
+				});
+				return (
+					(await m.wallet.getByTestId("join-fingerprint").textContent()) ?? ""
+				);
+			} finally {
+				await m.context.close();
+			}
+		}
+
+		test("no one waiting: it says so, and an invite no one used does not count", async ({
+			page,
+		}) => {
+			const admin = await connectWallet(page, tenant);
+			await invite(page, admin.credentials);
+			const review = await openActionPopup(
+				page,
+				"#review-members",
+				admin.credentials,
+			);
+			await expect(review.getByTestId("review-members-none")).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(review.getByTestId("manage-pending-member")).toHaveCount(0);
+			await review.getByTestId("manage-close").click();
+			await expectOutContains(page, "review:closed: (no data returned)");
+		});
+
+		test("one waiting, admin signed out: they sign in, land on the review, and approve; the app learns nothing", async ({
+			page,
+			browser,
+		}) => {
+			const admin = await connectWallet(page, tenant);
+			const fingerprint = await fill(
+				browser,
+				await invite(page, admin.credentials),
+			);
+			const wallet = await page.context().newPage();
+			await wallet.goto(tenant.walletUrl);
+			await wallet
+				.getByRole("button", { name: "Log out (revoke session)" })
+				.click();
+			await expect(wallet.getByTestId("manage-sign-in")).toBeVisible();
+			await wallet.close();
+			const outBefore = (await page.getByTestId("out").textContent()) ?? "";
+
+			const review = await openActionPopup(
+				page,
+				"#review-members",
+				admin.credentials,
+			);
+			await review.getByTestId("manage-sign-in").click();
+			await expect(review.getByTestId("invite-confirm-label")).toHaveText(
+				LABEL,
+				{ timeout: 30_000 },
+			);
+			await expect(review.getByTestId("invite-confirm-fingerprint")).toHaveText(
+				fingerprint,
+			);
+			await review.getByTestId("invite-approve-member").click();
+			await expect(review.getByTestId("invite-done-note")).toBeVisible({
+				timeout: 90_000,
+			});
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners,
+			).toHaveLength(2);
+			await review.getByTestId("manage-flow-done").click();
+			await expect(review.getByTestId("review-members-none")).toBeVisible({
+				timeout: 30_000,
+			});
+			await review.getByTestId("manage-close").click();
+			await expectOutContains(page, "review:closed: (no data returned)");
+			const out = (await page.getByTestId("out").textContent()) ?? "";
+			// Whatever the app heard since: the account at most, never the member or the decision.
+			expect(out.slice(outBefore.length)).not.toMatch(/Maria|owner|approv/i);
+		});
+
+		test("approved but not saved: the screen offers the save, never a second approval", async ({
+			page,
+			browser,
+		}) => {
+			const admin = await connectWallet(page, tenant);
+			await fill(browser, await invite(page, admin.credentials));
+			const review = await openActionPopup(
+				page,
+				"#review-members",
+				admin.credentials,
+			);
+			let failSave = true;
+			await review.route(
+				"**/v1/wallet/pending-additions/*/complete",
+				async (route) => {
+					if (failSave) {
+						await route.fulfill({
+							status: 503,
+							contentType: "application/json",
+							body: JSON.stringify({
+								error: "unavailable",
+								message: "unavailable",
+							}),
+						});
+					} else {
+						await route.continue();
+					}
+				},
+			);
+			await review.getByTestId("invite-approve-member").click();
+			await expect(review.getByTestId("manage-save-failed")).toBeVisible({
+				timeout: 90_000,
+			});
+			await review.getByTestId("manage-save-later").click();
+
+			await expect(review.getByTestId("review-member-unsaved")).toContainText(
+				LABEL,
+				{ timeout: 30_000 },
+			);
+			await expect(review.getByTestId("manage-review-member")).toHaveCount(0);
+			await expect(review.getByTestId("review-members-none")).toHaveCount(0);
+
+			await review.getByTestId("review-member-save").click();
+			await expect(review.getByTestId("review-member-save-error")).toBeVisible({
+				timeout: 30_000,
+			});
+			failSave = false;
+			await review.getByTestId("review-member-save").click();
+			await expect(review.getByTestId("review-members-none")).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(review.getByTestId("review-member-unsaved")).toHaveCount(0);
+			// One approval, one new owner.
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners,
+			).toHaveLength(2);
+		});
+
+		test("several waiting: each one is reviewed on its own, and declined or approved", async ({
+			page,
+			browser,
+		}) => {
+			const admin = await connectWallet(page, tenant);
+			await fill(browser, await invite(page, admin.credentials));
+			await fill(browser, await invite(page, admin.credentials));
+
+			const review = await openActionPopup(
+				page,
+				"#review-members",
+				admin.credentials,
+			);
+			const rows = review.getByTestId("manage-pending-member");
+			await expect(rows).toHaveCount(2, { timeout: 30_000 });
+			await expect(review.getByTestId("manage-review-member")).toHaveCount(2);
+
+			await review.getByTestId("manage-review-member").first().click();
+			await review.getByTestId("invite-decline").click();
+			await expect(review.getByTestId("invite-declined-note")).toBeVisible({
+				timeout: 30_000,
+			});
+			await review.getByTestId("manage-flow-done").click();
+			await expect(rows).toHaveCount(1, { timeout: 30_000 });
+
+			await review.getByTestId("manage-review-member").click();
+			await review.getByTestId("invite-approve-member").click();
+			await expect(review.getByTestId("invite-done-note")).toBeVisible({
+				timeout: 90_000,
+			});
+			await review.getByTestId("manage-flow-done").click();
+			await expect(review.getByTestId("review-members-none")).toBeVisible({
+				timeout: 30_000,
+			});
+			// The declined passkey is not an owner; the approved one is.
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners,
+			).toHaveLength(2);
+		});
 	});
 });

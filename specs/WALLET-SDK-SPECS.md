@@ -248,8 +248,8 @@ What a wallet UI owes the user for a batch, and what the stock wallet does:
 ## 4. The host and consent
 
 Realises WK-08…WK-12. `createWalletHost` wires the popup transport — origin pinning, chain
-negotiation, the consent gate, and Giano's own `giano_openWalletManagement` and `giano_inviteMember`
-methods — and exposes the pending
+negotiation, the consent gate, and Giano's own `giano_openWalletManagement`,
+`giano_reviewPendingMembers` (with the option `pendingMembers`) and `giano_inviteMember` methods — and exposes the pending
 request as **subscribable state**. The host awaits the user's decision; the client renders the
 request and calls `approve()` / `reject()`. A rejection becomes EIP-1193 `4001`; the client writes no
 transport code.
@@ -273,9 +273,10 @@ interface WalletHost {
 
 interface PendingRequest {
   /** 'manage' opens the management view; 'invite' is giano_inviteMember, params `{ label }`;
-   *  'account-mismatch' asks about an account the application did not expect; the others gate a
-   *  ceremony. */
+   *  'account-mismatch' asks about an account the application did not expect; 'pending-members'
+   *  shows the members waiting for approval; the others gate a ceremony. */
   kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite' | 'account-mismatch'
+    | 'pending-members'
   method: string
   /** The request's parameters, as the application sent them. */
   params: unknown

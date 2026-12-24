@@ -185,6 +185,11 @@ export type ManagementState = {
 	/** The admin's member invites that are open or waiting for approval, newest first. */
 	pendingInvites: PendingInviteRow[];
 	/**
+	 * False until the invites were read, and after a read that failed: `pendingInvites` may then be
+	 * empty or old, so a client must not say that no one is waiting.
+	 */
+	pendingInvitesKnown: boolean;
+	/**
 	 * Why the user is signed out, when there is something to say (G5): wallet-api ended the
 	 * session, or the user signed out of every device (confirmed, or not, by wallet-api).
 	 * Cleared on the next sign-in.
@@ -685,6 +690,8 @@ export function createManagementController({
 	let me: Me | null = null;
 	let credentials: RegistryCredential[] = [];
 	let invites: PendingInviteRow[] = [];
+	/** Whether the last read of the invites succeeded (see ManagementState.pendingInvitesKnown). */
+	let invitesKnown = false;
 	let chainSets: ChainOwnerSet[] = [];
 	let signedOut = !runtime.injection.getSessionToken();
 	let loadedOnce = false;
@@ -886,6 +893,7 @@ export function createManagementController({
 			...(errorCode ? { errorCode } : {}),
 			memberInvites: me?.tenant?.memberInvites ?? null,
 			pendingInvites: invites,
+			pendingInvitesKnown: invitesKnown,
 			notice,
 		};
 	}
@@ -903,6 +911,7 @@ export function createManagementController({
 		signedOut = true;
 		credentials = [];
 		invites = [];
+		invitesKnown = false;
 		chainSets = [];
 		loadedOnce = false;
 	}
@@ -954,6 +963,7 @@ export function createManagementController({
 			return;
 		}
 		const generation = ++loadGeneration;
+		let invitesRead = false;
 		loading = true;
 		error = null;
 		errorCode = undefined;
@@ -966,9 +976,13 @@ export function createManagementController({
 			credentials = await api.listCredentials();
 			// Best effort: an invite list that fails to load must not hide the owners, nor empty the
 			// list shown before.
-			invites = current.tenant?.memberInvites.enabled
-				? await refreshedInvites()
-				: [];
+			if (current.tenant?.memberInvites.enabled) {
+				invites = await refreshedInvites();
+			} else {
+				invites = [];
+				invitesKnown = true;
+			}
+			invitesRead = true;
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -1035,6 +1049,8 @@ export function createManagementController({
 			} else {
 				error = message;
 				errorCode = failureCode(err);
+				// The invites shown are from an earlier load, unless this one got as far as reading them.
+				if (!invitesRead && generation === loadGeneration) invitesKnown = false;
 				log("load failed", { code: errorCode, message });
 			}
 		} finally {
@@ -2113,9 +2129,12 @@ export function createManagementController({
 	/** The invite list from wallet-api, or the one shown before when it cannot be read. */
 	async function refreshedInvites(): Promise<PendingInviteRow[]> {
 		try {
-			return (await api.listInvites()).map(inviteRow);
+			const rows = (await api.listInvites()).map(inviteRow);
+			invitesKnown = true;
+			return rows;
 		} catch (err) {
 			if (isSessionEndedError(err)) throw err;
+			invitesKnown = false;
 			log("invites could not be listed", (err as Error).message);
 			return invites;
 		}

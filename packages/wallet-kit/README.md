@@ -116,6 +116,21 @@ default, because your UI must render three things. To enable it:
 Keep every action on the screen, whatever the application sent. The hints are a help for the user, not a
 security check: the application must check the address it gets.
 
+## Open the pending members
+
+An application can open only the member invites waiting for approval, with the connector's
+`reviewPendingMembers()`. It is off by default, and the application then gets the error `4200`. To enable
+it:
+
+1. Render the request kind `"pending-members"`, and call `request.approve` when the user closes the
+   screen. The application gets nothing back.
+2. Build the screen on `useManagement()`: sign the user in when `state.view` is `"signed-out"`, show the
+   rows of `state.pendingInvites` whose `status` is `"filled"`, and open one with
+   `actions.startApproveInvite(id)`. While `state.pendingInvitesKnown` is false, the list was not read:
+   do not say that no one is waiting. A row whose passkey is already in `state.owners` was approved, but
+   saving it failed: offer `actions.saveUnsaved(owner)`, not a second approval.
+3. Then set `pendingMembers` on `WalletHostProvider`, or in the options of `createWalletHost`.
+
 ## Suggest using a phone
 
 Set `passkeyDevicePreference: "prefer-mobile"` in the raw wallet config passed to

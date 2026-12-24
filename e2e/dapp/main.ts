@@ -518,6 +518,26 @@ byId("invite-member").addEventListener("click", async () => {
 	}
 });
 
+/** Like Manage, the outcome written here is only that the view closed (WM-40). */
+byId("review-members").addEventListener("click", async () => {
+	try {
+		const result = (await provider.reviewPendingMembers()) as unknown;
+		log(
+			"review:closed",
+			result == null
+				? "(no data returned)"
+				: `UNEXPECTED DATA RETURNED: ${JSON.stringify(result)}`,
+		);
+	} catch (error) {
+		log(
+			"review:error",
+			error instanceof TransportRpcError
+				? `rpc:${error.code} ${error.message}`
+				: (error as Error).message,
+		);
+	}
+});
+
 byId("disconnect").addEventListener("click", () => {
 	provider.disconnect();
 	log("disconnected", "");

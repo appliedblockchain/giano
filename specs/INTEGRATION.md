@@ -724,8 +724,34 @@ approve the member's passkey later. A Giano platform admin turns them on for you
 4. The next time the admin opens Manage, they see the member under **Pending members**, with your
    label, the device, browser and passkey provider it was set up on, and its fingerprint. Approving
    signs `addOwnerPublicKey` with the admin's passkey on every network, sponsored as wallet
-   management. The admin can also decline it, or cancel an invite no one has used.
+   management. The admin can also decline it, or cancel an invite no one has used. Your app can take
+   the admin straight there: see "Open the pending members" below.
 5. The member signs in with their passkey, to the admin's wallet.
+
+**Open the pending members.** When your app knows that a member may be waiting, for example from an
+email you sent the admin, open only that part of the wallet, from a user gesture:
+
+```ts
+await provider.reviewPendingMembers(); // takes nothing, resolves with nothing
+```
+
+One member waiting opens their review at once, several show a list, and none says so. Invites no one has
+used are not shown: the admin cancels those from Manage. An admin who is signed out signs in first, and
+your app does not have to be connected. Like `openWalletManagement()`, it takes no arguments, an invite's
+id included, and resolves with no data when the admin closes the screen (WM-39, WM-40). It rejects with
+`4001` when they close the window, and with `4200` when the wallet has no such screen (a wallet UI of
+its own that did not enable it). An older wallet release rejects it too, as an unknown request. In both
+cases, offer the management interface instead, **from a new click**: the first call has used the user
+gesture, and the browser usually blocks a popup opened from your `catch` (`POPUP_BLOCKED`).
+
+```ts
+try {
+  await provider.reviewPendingMembers();
+} catch (error) {
+  if (error.code === 4001) return; // the admin closed the window
+  showManageButton(); // its click handler calls provider.openWalletManagement()
+}
+```
 
 **What your app learns:** the link and its expiry. Not the owner set and not the names. Holding the
 token, your app can also read the invite's state (`open`, `waiting`, `approved`, `declined` or
@@ -752,7 +778,8 @@ member by another channel, such as a call, before approving.
 endpoints with `{ inviteToken }`, `POST /v1/wallet/pending-additions/invite/status`, and the
 existing complete and decline endpoints. wallet-kit packages them: the host answers
 `giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
-`cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`.
+`cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`. To
+answer `giano_reviewPendingMembers`, see `pendingMembers` in `packages/wallet-kit/README.md`.
 
 ### Transaction descriptions on the review screen
 
