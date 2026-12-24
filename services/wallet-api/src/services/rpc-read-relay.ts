@@ -1,7 +1,8 @@
 import type { FastifyBaseLogger } from "fastify";
-import { z } from "zod";
 import { methodLabel } from "../plugins/metrics.js";
 import type { ChainServices } from "./chains.js";
+import { createFixedWindow } from "./fixed-window.js";
+import type { JsonRpcRequest, JsonRpcResponse } from "./json-rpc.js";
 import { NodeRpcError } from "./node-rpc.js";
 import { UpstreamLimitError } from "./upstream-fetch.js";
 
@@ -40,36 +41,6 @@ const LABELLED_METHODS: ReadonlySet<string> = new Set([
 	"eth_chainId",
 ]);
 
-const jsonRpcId = z.union([z.string(), z.number(), z.null()]);
-
-/**
- * The longest JSON-RPC method name either relay serves is under 40 characters. A refusal echoes the
- * method back and takes no rate-limit slot, so a longer name is refused by the schema (400) instead.
- */
-const MAX_METHOD_LENGTH = 64;
-export const jsonRpcMethodSchema = z.string().max(MAX_METHOD_LENGTH);
-
-/** One request object. A batch array fails this, which is the point: one call, one slot. */
-export const jsonRpcRequestSchema = z.object({
-	jsonrpc: z.literal("2.0"),
-	id: jsonRpcId,
-	method: jsonRpcMethodSchema,
-	params: z.array(z.unknown()).optional(),
-});
-
-export const jsonRpcResponseSchema = z.object({
-	jsonrpc: z.literal("2.0"),
-	id: jsonRpcId,
-	result: z.unknown().optional(),
-	error: z
-		.object({
-			code: z.number(),
-			message: z.string(),
-			data: z.unknown().optional(),
-		})
-		.optional(),
-});
-
 /**
  * `-32601`/`-32602`/`-32603` are JSON-RPC's own; `-32021`/`-32023` mean what they mean on `/v1/bundler`.
  * A node past the time or size limit (G37) gave no usable answer, so it is `-32023` too. The message
@@ -84,9 +55,6 @@ const CODES = {
 	"node-timeout": -32023,
 	"node-response-too-large": -32023,
 } as const;
-
-export type JsonRpcRequest = z.infer<typeof jsonRpcRequestSchema>;
-export type JsonRpcResponse = z.infer<typeof jsonRpcResponseSchema>;
 
 export type RelayOutcome = keyof typeof CODES | "ok" | "node-error";
 
@@ -110,28 +78,12 @@ export type ReadRelayOptions<Extra> = {
 	count: (labels: RelayLabels<Extra>) => void;
 };
 
-/** Windows untouched for longer than this are dropped when the map grows; a key is a tenant or a session. */
-const WINDOW_MS = 60_000;
-const SWEEP_AT = 1024;
-
 export function createReadRelay<Extra extends object = object>(
 	opts: ReadRelayOptions<Extra>,
 ) {
-	const windows = new Map<string, { windowStart: number; count: number }>();
-	const takeSlot = (key: string): boolean => {
-		const now = Date.now();
-		const window = windows.get(key);
-		if (!window || now - window.windowStart >= WINDOW_MS) {
-			if (!window && windows.size >= SWEEP_AT) {
-				for (const [stale, entry] of windows)
-					if (now - entry.windowStart >= WINDOW_MS) windows.delete(stale);
-			}
-			windows.set(key, { windowStart: now, count: 1 });
-			return true;
-		}
-		window.count += 1;
-		return window.count <= opts.limitPerMinute;
-	};
+	const windows = createFixedWindow();
+	const takeSlot = (key: string): boolean =>
+		windows.take(key, opts.limitPerMinute);
 
 	return {
 		async handle({

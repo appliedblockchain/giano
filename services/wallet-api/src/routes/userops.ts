@@ -8,11 +8,11 @@ import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { ApiError } from "../plugins/error-handler.js";
+import { rpcUserOpSchema } from "../schemas/userop.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { PolicyRuleResult } from "../services/userop-policy.js";
 import {
 	forCaller,
-	rpcUserOpSchema,
 	SEND_OUTCOME_UNKNOWN,
 	type UseropRelay,
 } from "../services/userop-relay.js";

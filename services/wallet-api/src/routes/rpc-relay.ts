@@ -6,11 +6,13 @@ import { chainIdParamsSchema, errorBodySchema } from "../http/schemas.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import {
-	boundedLogsGuard,
-	createReadRelay,
 	type JsonRpcRequest,
 	jsonRpcRequestSchema,
 	jsonRpcResponseSchema,
+} from "../services/json-rpc.js";
+import {
+	boundedLogsGuard,
+	createReadRelay,
 	type RelayLabels,
 } from "../services/rpc-read-relay.js";
 

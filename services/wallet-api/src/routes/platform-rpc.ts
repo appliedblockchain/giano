@@ -8,10 +8,12 @@ import {
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import {
-	boundedLogsGuard,
-	createReadRelay,
 	jsonRpcRequestSchema,
 	jsonRpcResponseSchema,
+} from "../services/json-rpc.js";
+import {
+	boundedLogsGuard,
+	createReadRelay,
 } from "../services/rpc-read-relay.js";
 
 /** A console read is one small JSON-RPC object; anything near this is not one. */
