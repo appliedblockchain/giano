@@ -68,7 +68,7 @@ item is one commit named after its id. The survey's line references predate #496
 ## 8. Release and pull request
 
 - [x] 8.1 Add one `major` changeset for the fixed group with the breaks listed per package, and an upgrade section in `specs/INTEGRATION.md` for integrators and in `specs/DEVELOPER-GUIDE.md` for operators; verify with `pnpm changeset status` reporting 10.0.0
-- [ ] 8.2 Run `openspec validate refactoring-breaking-changes --strict`, `pnpm lint`, `node scripts/check-pinned-versions.mjs` and the typecheck and tests of every package; verify that all pass and record the counts for the PR description
+- [x] 8.2 Run `openspec validate refactoring-breaking-changes --strict`, `pnpm lint`, `node scripts/check-pinned-versions.mjs` and the typecheck and tests of every package; verify that all pass and record the counts for the PR description
 - [ ] 8.3 Push the branch and open the draft PR on top of #496 with `gh stack submit`, titled `feat!: breaking refactorings from the codebase survey (G70)`, labelled `ci:full`, with the hazards of design D3 and D9 and the deployment order in the description; verify that the PR's base is `chore/refactoring-opportunities` and that its CI is green
 
 ## Workflow follow-up
