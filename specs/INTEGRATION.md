@@ -682,7 +682,9 @@ viem's `sendCalls` then fails, or, with `experimental_fallback`, sends one `eth_
 per call: several approvals, not atomic. Upgrade the wallet origin with the connector.
 
 `eth_sendTransaction` is unchanged. It still returns a user operation hash, to be awaited with
-`waitForUserOperationReceipt`. For a batch, use `wallet_getCallsStatus`.
+`giano_waitForUserOperationReceipt` (`waitForUserOperationReceipt` before release 10; see
+[`DEVELOPER-GUIDE.md`](./DEVELOPER-GUIDE.md) §4.2, "Method names"). For a batch, use
+`wallet_getCallsStatus`.
 
 ### Wallet management (opening it from your app)
 

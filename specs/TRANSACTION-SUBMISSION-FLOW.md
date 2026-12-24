@@ -196,7 +196,7 @@ sequenceDiagram
     Note over UI: notifyInfo("Transfer submitted — waiting for receipt…")
 
     %% ---------- 7. Await inclusion (receipt) ----------
-    UI->>Thin: request waitForUserOperationReceipt [hash]
+    UI->>Thin: request giano_waitForUserOperationReceipt [hash]
     activate Thin
     loop poll every 2s, up to 120s
         Thin->>API: GET {walletOrigin}/api/v1/userops/:hash/receipt<br/>(public, tenant-free · CORS ← tenant corsOrigins)

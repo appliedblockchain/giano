@@ -392,7 +392,7 @@ popup's memory would outlive a revoke made in another popup. `wallet_revokePermi
 origin removes the grant; if the storage refuses that write, the host answers `-32603`, and the popup
 stops serving the origin. An origin with no grant gets `[]` from
 `eth_accounts` and EIP-1193 `4100` from every account method: the signing and transaction methods,
-`eth_prepareUserOperation` and `eth_sendSignedUserOperation`. That `4100` carries
+`giano_prepareUserOperation` and `giano_sendSignedUserOperation`. That `4100` carries
 `data: { reason: "not-connected" }` (`NOT_CONNECTED_REASON` in `giano-wallet-transport`), because the
 host also answers `4100` to a refused self-call and to an ended wallet session. The connector drops
 its cached connection only on the marked one (`isNotConnectedError`). The host checks the grant before it
@@ -404,6 +404,31 @@ event relay also checks the grant each time `accountsChanged` fires, because the
 sign in for an origin with no grant. A first connect emits before its grant exists, so the dApp
 reads the accounts from the `eth_requestAccounts` result. `giano_restoreAccount` is the host's own
 call and is refused (`4200`) when an application sends it.
+
+**Method names.** Every method Giano adds to the standard wallet interface is named `giano_*`, and
+`giano-wallet-transport` holds the one table of them with their traits (`WALLET_METHOD_TABLE`). Five
+had other names before release 10:
+
+| Name | Former name |
+|---|---|
+| `giano_signedCall` | `signed_eth_call` |
+| `giano_prepareUserOperation` | `eth_prepareUserOperation` |
+| `giano_signUserOperation` | `eth_signUserOperation` |
+| `giano_sendSignedUserOperation` | `eth_sendSignedUserOperation` |
+| `giano_waitForUserOperationReceipt` | `waitForUserOperationReceipt` |
+
+The host maps a former name to its `giano_*` name before any check (`canonicalWalletMethod`), so it
+gets the same grant, consent and parameter checks. The former names are accepted for release 10 only,
+for applications still on the connector of release 9; the connector of release 10 sends the new names.
+
+**Unknown methods.** The host serves the methods of the table, and forwards the read methods of the
+chain's node by a fixed list (`WALLET_CHAIN_READ_METHODS`, the list wallet-api's read relay serves).
+Any other name is refused with `4200` before a request is raised or the provider is called. Nothing
+reaches the node by default.
+
+**The handshake.** `walletVersion` is required: the wallet UI's own version, never a constant of the
+kit. The handshake carries no `capabilities`. A handshake of another protocol version is answered with
+a nack whose reason is `protocol-version` ([`MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §5.1).
 
 ---
 
@@ -428,7 +453,6 @@ interface ManagementController {
   // ── sign-in (WM-57) ──
   signIn(): Promise<void>                       // discoverable: a passkey this device already holds
   createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
-  signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
   logoutAll(): Promise<void>                    // every device holding a session for this user (G5)
 
@@ -783,11 +807,27 @@ The kit surfaces two error shapes a client handles, both carrying machine-readab
 keys behaviour off the code, never the prose:
 
 ```ts
-// From the wallet-management API (pending additions, binding, removal).
-class WalletManagementApiError extends Error {
-  readonly code: string      // e.g. 'pending-expired', 'still-an-owner', 'not-an-owner-on-chain'
-  readonly status: number
+// Every failed call to wallet-api, from wallet-core: one type to catch.
+class WalletApiError extends GianoError {
+  readonly code: string | number  // wallet-api's own code, else the HTTP status as text; a JSON-RPC
+                                  // number for a refused sponsorship
+  readonly status?: number        // the HTTP status, when there was a response
 }
+
+// Its subclasses say which API answered. `instanceof WalletApiError` holds for all of them.
+class WalletManagementApiError extends WalletApiError {}  // pending additions, binding, removal:
+                                                          // 'pending-expired', 'still-an-owner', …
+class SponsorshipRefusedError extends WalletApiError {    // the ERC-7677 sponsorship service
+  readonly reason: SponsorshipRefusalReason
+}
+
+// The injection reports two conditions of its own under the same type, by code:
+//   'no-session'        a call that needs a session was made with none; nothing was sent
+//   'session-replaced'  the answer was a 401 for a session a sign-in has since replaced: send again
+
+// Not a WalletApiError: wallet-api refused the session in use. The session is gone, and no retry
+// brings it back.
+class SessionEndedError extends GianoError { readonly code: 4100 }
 
 // From the transport, when a request cannot proceed.
 class TransportRpcError extends Error {

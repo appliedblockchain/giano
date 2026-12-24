@@ -296,7 +296,6 @@ const publicClient = createPublicClient({ chain, transport: http(chain.rpcUrls.d
 | `transport` | viem `Transport` | `http(chain.rpcUrls.default.http[0])` | read-path transport; reads are answered dApp-side, no popup |
 | `walletApiPath` | `string` | `'/api'` | path under the wallet origin that proxies to wallet-api (nginx default) |
 | `storage` | `Pick<Storage,…>` | `localStorage` | session-resume persistence |
-| `sdkVersion` | `string` | `'1.0.0'` | sent in the transport handshake |
 | `passkeyUserName` | `string \| (() => string \| undefined)` | none | who the user is, such as their email: a passkey the connect creates is named `<brand> · <name>` |
 | `loginHint` | `string \| (() => string \| undefined)` | none | the wallet address you expect for your user: the wallet tells the user when they are on another account |
 | `prompt` | `'select_account' \| 'create'`, or a function | none | what the connect screen leads with: a choice of accounts, or a new account |
@@ -326,9 +325,35 @@ details.
 
 **What runs where:** reads (`eth_call`, `eth_chainId`, …) are answered locally; `eth_accounts`
 answers from the cached session (no popup); wallet methods (`eth_requestAccounts`,
-`eth_sendTransaction`, `personal_sign`, `eth_sign`, `eth_signTypedData_v4`, the User Operation methods, `signed_eth_call`, and Giano's own
-`giano_openWalletManagement`, `giano_reviewPendingMembers` and `giano_inviteMember`) open the popup where the user approves with a passkey. `waitForUserOperationReceipt` polls the
+`eth_sendTransaction`, `personal_sign`, `eth_sign`, `eth_signTypedData_v4`, and Giano's own
+`giano_prepareUserOperation`, `giano_signUserOperation`, `giano_sendSignedUserOperation`, `giano_signedCall`,
+`giano_openWalletManagement`, `giano_reviewPendingMembers` and `giano_inviteMember`) open the popup where the user approves with a passkey. `giano_waitForUserOperationReceipt` polls the
 wallet-api's public receipt endpoint — **your dApp never needs a bundler URL.**
+
+**Method names.** Every method Giano adds to the standard wallet interface is named `giano_*`. Five of
+them had other names before release 10:
+
+| Name | Former name |
+|---|---|
+| `giano_signedCall` | `signed_eth_call` |
+| `giano_prepareUserOperation` | `eth_prepareUserOperation` |
+| `giano_signUserOperation` | `eth_signUserOperation` |
+| `giano_sendSignedUserOperation` | `eth_sendSignedUserOperation` |
+| `giano_waitForUserOperationReceipt` | `waitForUserOperationReceipt` |
+
+The connector sends the `giano_*` names only, and refuses a former name with EIP-1193 `4200` and a
+message that gives the new one. A wallet on release 10 still accepts the former names, so an
+application built on the connector of release 9 keeps working against an upgraded wallet. That window
+closes with the next major release: upgrade the connector before then.
+
+A `giano_*` method the connector does not know is refused with `4200` and never reaches the chain's
+node. Any other method that is not a wallet method goes to your read `transport`, as before. The
+wallet itself is stricter: it serves its own methods and forwards the node's read methods by a fixed
+list (`eth_call`, `eth_getBalance`, `eth_getLogs` and the like), and refuses every other name with
+`4200`.
+
+The connector reports its own package version in the transport handshake. The `sdkVersion` option is
+gone: passing it is a type error.
 
 ### 4.3 Wire it to wagmi or RainbowKit
 
@@ -365,7 +390,7 @@ const hash = await provider.request<string>({
   params: [{ to: account, value: '0x0' }],
 });
 const receipt = await provider.request<{ success: boolean }>({
-  method: 'waitForUserOperationReceipt',
+  method: 'giano_waitForUserOperationReceipt',
   params: [hash],
 });
 
