@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type FlagTable, parseArgs } from "../../cli/args";
 import { commands } from "../../cli/commands";
@@ -157,5 +159,51 @@ describe("the flag tables", () => {
 		expect(writes("stake", ["0.5", "86400"])).toBe(false);
 		expect(writes("stake", [])).toBe(false);
 		expect(writes("treasury", [])).toBe(false);
+	});
+});
+
+describe("the README", () => {
+	const readme = readFileSync(resolve(__dirname, "../../README.md"), "utf8");
+	/** The CLI's section, so a name elsewhere in the README does not pass for a documented one. */
+	const section = readme.slice(
+		readme.indexOf("## The management CLI"),
+		readme.indexOf("## See also"),
+	);
+
+	it("lists every global flag with the environment variable help prints for it", () => {
+		for (const { flag, help } of GLOBAL_FLAGS) {
+			const row = section
+				.split("\n")
+				.find((line) => line.startsWith(`| \`${flag}\` |`));
+			expect(row, `a row for ${flag}`).toBeDefined();
+			const [variable] = help.match(/\b[A-Z][A-Z0-9_]{3,}\b/) ?? [];
+			const documented = row?.split("|")[2].trim();
+			expect(documented, flag).toBe(variable ? `\`${variable}\`` : "");
+		}
+		// and no row for a flag the CLI does not have
+		const rows = section.match(/^\| `--[a-z-]+[^`]*` \|/gm) ?? [];
+		expect(rows).toHaveLength(GLOBAL_FLAGS.length);
+	});
+
+	it("names each former environment variable only as one that is not read", () => {
+		for (const [former, current] of Object.entries(FORMER_ENV)) {
+			expect(section).toContain(`\`${former}\``);
+			expect(section).toContain(`\`${current}\``);
+			// never as a flag's fallback
+			expect(section).not.toContain(`| \`${former}\` |`);
+		}
+	});
+
+	it("shows only command forms the commands have", () => {
+		const forms = (name: string) =>
+			commands[name].usage
+				.slice(name.length + 1)
+				.split(" | ")
+				.map((form) => `${name} ${form.replace(/ \[--.*$/, "")}`);
+		for (const name of ["stake", "treasury", "set-fee"])
+			for (const form of forms(name))
+				expect(section, form).toContain(`\`${form}\``);
+		for (const sub of ["status", "pending", "execute <id>"])
+			expect(section).toContain(`\`timelock ${sub}\``);
 	});
 });

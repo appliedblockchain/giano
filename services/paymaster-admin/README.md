@@ -271,6 +271,15 @@ Almost everything on screen is an `eth_call` — the roster, balances, deficits,
 stake, roles, health. Each reads a bounded amount of contract state, so it costs the same on a
 chain's first day as on its ten-thousandth, and none of it needs a backend.
 
+One paymaster is older than the roster's view calls: a proxy that has not been upgraded since they
+were added answers that `tenantCount` does not exist. Only then does the console read the roster
+from registration logs, and it says so above the list. A roster read that fails for any other
+reason, such as an unreachable RPC, is shown as the failure it is, never as a shorter list.
+
+The implementation behind the proxy is read once per refresh, and Health, the Overview and the
+Upgrade card show that one read. An empty implementation slot is a Health finding (the address is
+not a UUPS proxy), and the two cards show it as an error with *Retry*.
+
 Two things are not stored on chain and so cannot be view calls: a tenant's **slug**, which
 `TenantRegistered` emits and the contract deliberately does not keep, and the **sponsorship
 history**, which exists only as `Sponsored` events. Hosted RPCs cap the span a single `eth_getLogs`
