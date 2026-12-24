@@ -10,7 +10,8 @@ import {
 	type GianoProviderInjection,
 	type PasskeyDevicePreference,
 } from "@appliedblockchain/giano-wallet-core";
-import { custom, defineChain, getAddress, type Hex, pad, toHex } from "viem";
+import { type Chain, custom, defineChain, getAddress, pad, toHex } from "viem";
+import { createBundlerClient } from "viem/account-abstraction";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WalletChainConfig, WalletConfig } from "../src/config";
 import { resolveWalletConfig } from "../src/config";
@@ -239,39 +240,24 @@ const toBase64Url = (bytes: Uint8Array) =>
 function sharedInjection(
 	credentialId: BufferSource | null = new Uint8Array([1, 2, 3]),
 ) {
-	const submitUserOperation = vi.fn(
-		async (_signedUserOp: unknown, _chainId: number) =>
-			`0x${"ab".repeat(32)}` as Hex,
-	);
 	const injection = {
 		getNameForCredential: () => "Test Passkey",
 		getCredentialInfo: async () => ({
 			credentialId,
 			challenge: new Uint8Array([9, 9, 9, 9]),
 		}),
-		onCredentialCreated: async () => null,
+		onCredentialCreated: async () => {},
 		encodeUserId: async () => new Uint8Array(37),
-		decodeUserId: () => ({
-			userId: "x",
-			walletFactoryAddress: FACTORY,
-			chainType: 0,
-		}),
 		onCredentialSignedIn: async () => true,
 		getPublicKeyByCredentialId: async () => ({
 			x: pad("0x0a", { size: 32 }),
 			y: pad("0x1a", { size: 32 }),
 		}),
-		onCredentialKey: async () => {},
-		submitUserOperation,
 		// what the host reads from the wallet-api injection
 		getSessionToken: () => "token",
-		setConnectChoice: () => {},
 		isWalletApiUrl: () => false,
 	};
-	return {
-		injection: injection as unknown as GianoProviderInjection,
-		submitUserOperation,
-	};
+	return injection as unknown as GianoProviderInjection;
 }
 
 /** A chain whose account is deployed: the factory names {@link WALLET}, every code read finds code. */
@@ -296,32 +282,57 @@ function chainTransport(chainId: number) {
 	);
 }
 
-const stubBundler = () =>
-	({
-		async prepareUserOperation(userOp: Record<string, unknown>) {
-			return {
-				account: userOp.account,
-				sender: WALLET,
-				nonce: 0n,
-				callData: (userOp.callData as Hex) ?? "0x",
-				callGasLimit: 100_000n,
-				verificationGasLimit: 900_000n,
-				preVerificationGas: 50_000n,
-				maxFeePerGas: 1n,
-				maxPriorityFeePerGas: 1n,
-				signature: "0x",
-			};
+/** Called with the chain id of each operation that reached a chain's bundler. */
+type Submitted = (chainId: number) => void;
+
+/**
+ * A real viem bundler client per chain, as the kit builds one, over a transport that answers the
+ * bundler: the provider prepares, has the passkey sign and sends through it.
+ */
+const stubBundler = (chain: Chain, submitted: Submitted) =>
+	Object.assign(
+		createBundlerClient({
+			chain,
+			transport: custom(
+				{
+					request: async ({ method }: { method: string }) => {
+						switch (method) {
+							case "eth_estimateUserOperationGas":
+								return {
+									callGasLimit: "0x186a0",
+									verificationGasLimit: "0xdbba0",
+									preVerificationGas: "0xc350",
+								};
+							case "eth_sendUserOperation":
+								submitted(chain.id);
+								return `0x${"ab".repeat(32)}`;
+							default:
+								throw new Error(`test bundler: unhandled ${method}`);
+						}
+					},
+				},
+				{ retryCount: 0 },
+			),
+			userOperation: {
+				estimateFeesPerGas: async () => ({
+					maxFeePerGas: 1n,
+					maxPriorityFeePerGas: 1n,
+				}),
+			},
+		}),
+		{
+			async waitForUserOperationReceipt() {
+				return { success: true, receipt: {} };
+			},
 		},
-		async waitForUserOperationReceipt() {
-			return { success: true, receipt: {} };
-		},
-	}) as never;
+	) as never;
 
 /** A runtime around a REAL wallet-core provider, built the way the kit builds it. */
 function realRuntime(
 	chainId: number,
 	preference: PasskeyDevicePreference,
 	injection: GianoProviderInjection,
+	submitted: Submitted,
 	preflight: SponsorshipPreflight = { state: "sponsored" },
 ): WalletRuntime {
 	const chain = defineChain({
@@ -330,14 +341,18 @@ function realRuntime(
 		nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
 		rpcUrls: { default: { http: [`http://rpc-${chainId}.local`] } },
 	});
-	const { gianoProvider } = createGianoProvider({
+	const gianoProvider = createGianoProvider({
 		initialChainId: chainId,
 		passkeyDevicePreference: preference,
-		bundlers: { [chainId]: stubBundler() },
-		chains: [chain],
-		transports: { [chainId]: chainTransport(chainId) },
+		chains: [
+			{
+				chain,
+				transport: chainTransport(chainId),
+				bundler: stubBundler(chain, submitted),
+				factoryAddress: FACTORY,
+			},
+		],
 		injection,
-		factoryAddresses: { [chainId]: FACTORY },
 		estimateFeesPerGas: async () => ({
 			maxFeePerGas: 1n,
 			maxPriorityFeePerGas: 1n,
@@ -359,11 +374,18 @@ function realRuntimes(
 	preflights: Record<number, SponsorshipPreflight> = {},
 	credentialId?: BufferSource | null,
 ) {
-	const { injection, submitUserOperation } = sharedInjection(credentialId);
+	const injection = sharedInjection(credentialId);
+	const submitted = vi.fn<Submitted>();
 	const byChain = new Map<number, WalletRuntime>(
 		[31337, 31338].map((chainId) => [
 			chainId,
-			realRuntime(chainId, preference, injection, preflights[chainId]),
+			realRuntime(
+				chainId,
+				preference,
+				injection,
+				submitted,
+				preflights[chainId],
+			),
 		]),
 	);
 	const runtimes = fakeRuntimes({
@@ -374,7 +396,7 @@ function realRuntimes(
 			return runtime;
 		},
 	});
-	return { runtimes, submitUserOperation };
+	return { runtimes, submitted };
 }
 
 describe("an owner change on several chains (2.2)", () => {
@@ -396,12 +418,13 @@ describe("an owner change on several chains (2.2)", () => {
 	it("restores each chain's account with no prompt, then signs once per chain with the preference", async () => {
 		for (const preference of MODES) {
 			credentials.get.mockClear();
-			const { runtimes, submitUserOperation } = realRuntimes(preference);
+			const { runtimes, submitted } = realRuntimes(preference);
 			const outcome = await change(runtimes);
 
 			expect(outcome.ok).toBe(true);
 			expect(outcome.appliedChainIds).toEqual([31337, 31338]);
-			expect(submitUserOperation.mock.calls.map((call) => call[1])).toEqual([
+			// Each chain's operation went through that chain's own bundler (MC-43).
+			expect(submitted.mock.calls.map((call) => call[0])).toEqual([
 				31337, 31338,
 			]);
 			// One signature per chain, and no ceremony for the restore or for the preference itself.
@@ -415,7 +438,7 @@ describe("an owner change on several chains (2.2)", () => {
 	});
 
 	it("raises no prompt on a chain whose sponsorship refuses the change", async () => {
-		const { runtimes, submitUserOperation } = realRuntimes("prefer-mobile", {
+		const { runtimes, submitted } = realRuntimes("prefer-mobile", {
 			31337: refused,
 		});
 		const outcome = await change(runtimes);
@@ -425,7 +448,7 @@ describe("an owner change on several chains (2.2)", () => {
 		// Only the sponsored chain asked for the passkey.
 		expect(credentials.get).toHaveBeenCalledOnce();
 		expect(getOptions(0).hints).toEqual(["hybrid"]);
-		expect(submitUserOperation).toHaveBeenCalledOnce();
+		expect(submitted).toHaveBeenCalledExactlyOnceWith(31338);
 	});
 
 	it("asks for no passkey at all when every chain refuses", async () => {
@@ -559,12 +582,13 @@ describe("an application cannot override the preference (2.3)", () => {
 			"/?passkeyDevicePreference=prefer-mobile#passkeyDevicePreference=prefer-mobile&hints=hybrid",
 		);
 		try {
-			expect(resolveWalletConfig({ raw: chain }).passkeyDevicePreference).toBe(
-				"browser-default",
-			);
+			expect(
+				resolveWalletConfig({ raw: { chains: [chain] } })
+					.passkeyDevicePreference,
+			).toBe("browser-default");
 			expect(
 				resolveWalletConfig({
-					raw: { ...chain, passkeyDevicePreference: "prefer-mobile" },
+					raw: { chains: [chain], passkeyDevicePreference: "prefer-mobile" },
 				}).passkeyDevicePreference,
 			).toBe("prefer-mobile");
 		} finally {

@@ -1,7 +1,4 @@
-import type {
-	ManagementController,
-	ManagementFlow,
-} from "@appliedblockchain/giano-wallet-kit";
+import type { ManagementFlow } from "@appliedblockchain/giano-wallet-kit";
 import { PasskeyDeviceGuidance } from "../PasskeyDeviceGuidance";
 import { ServiceError } from "../service-error";
 import {
@@ -20,10 +17,8 @@ import {
  */
 export function InviteFlow({
 	flow,
-	actions,
 }: {
 	flow: Extract<ManagementFlow, { type: "invite" }>;
-	actions: ManagementController;
 }) {
 	if (flow.step === "confirm") {
 		const device = addedFromLabel(flow.invite);
@@ -73,7 +68,7 @@ export function InviteFlow({
 					{flow.warning}
 				</div>
 				<div className="actions">
-					<button type="button" onClick={flow.back}>
+					<button type="button" onClick={flow.dismiss}>
 						Back
 					</button>
 					<button
@@ -126,7 +121,7 @@ export function InviteFlow({
 					The member's passkey was declined. The invite is closed and cannot be
 					used again.
 				</p>
-				<Done actions={actions} />
+				<Done dismiss={flow.dismiss} />
 			</FlowShell>
 		);
 	}
@@ -135,7 +130,7 @@ export function InviteFlow({
 		return (
 			<FlowShell title="The member could not be added">
 				<ServiceError message={flow.message} code={flow.code} />
-				<Done actions={actions} />
+				<Done dismiss={flow.dismiss} />
 			</FlowShell>
 		);
 	}
@@ -153,7 +148,7 @@ export function InviteFlow({
 				<div className="actions">
 					<button
 						type="button"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						disabled={flow.retrying}
 						data-testid="manage-save-later"
 					>
@@ -202,18 +197,18 @@ export function InviteFlow({
 					<AppliedChainsNote subject="The member" progress={flow.chains} />
 				</div>
 			) : null}
-			<Done actions={actions} />
+			<Done dismiss={flow.dismiss} />
 		</FlowShell>
 	);
 }
 
-function Done({ actions }: { actions: ManagementController }) {
+function Done({ dismiss }: { dismiss: () => void }) {
 	return (
 		<div className="actions">
 			<button
 				type="button"
 				className="primary"
-				onClick={() => actions.dismissFlow()}
+				onClick={dismiss}
 				data-testid="manage-flow-done"
 			>
 				Back to the list

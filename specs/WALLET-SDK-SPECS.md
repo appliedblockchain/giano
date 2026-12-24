@@ -46,6 +46,10 @@ A vanilla-DOM wallet imports only the core. A React wallet imports the core for 
 `/react` entry for rendering. The dApp side is a different package entirely
 (`@appliedblockchain/giano-connector`) and is not covered here.
 
+Both entry points, like those of every published Giano package, export a fixed list of names. A test
+in each package (`test/exports.test.ts`) pins the list, types included, so a name enters or leaves
+the interface only by a change someone reviews. Nothing is exported with `export *`.
+
 ---
 
 ## 2. Configuration
@@ -102,8 +106,12 @@ const config: WalletConfig = {
 }
 ```
 
-**Usage — load the stock `/config.json` shape** (convenience helper; the multi-chain list and the
-single-chain shorthand are both accepted, and supplying both is a fatal error):
+**Usage — load the stock `/config.json` shape** (convenience helper). The file is
+`{ "chains": [...], "walletApiUrl": "/api" }`: the chains come from the `chains` list only, and a
+wallet that serves one chain lists one. The former single-chain shape, with `chainId`, `rpcUrl` and
+the other fields of a chain at the top level, was removed in release 10: `resolveWalletConfig` and
+the loader refuse it with a message that names the fields found and the shape to use, and a file
+with no `chains` list is refused too.
 
 ```ts
 import { loadWalletConfig } from '@appliedblockchain/giano-wallet-kit'
@@ -227,7 +235,7 @@ that cannot be described comes back as `kind: 'unknown'`, and the other calls ke
 descriptions.
 
 ```ts
-const descriptions = await pending.runtime.describeCalls(pending.calls ?? [])
+const descriptions = await pending.runtime.describeCalls(pending.calls)   // a 'transaction' request
 // descriptions[i] describes pending.calls[i]
 const unknown = descriptions.flatMap((d, i) => (d.kind === 'unknown' ? [i + 1] : []))
 if (unknown.length > 0) warnAboveTheBatch(unknown)   // "Call 2 cannot be explained", before any approve control
@@ -249,10 +257,40 @@ What a wallet UI owes the user for a batch, and what the stock wallet does:
 
 Realises WK-08…WK-12. `createWalletHost` wires the popup transport — origin pinning, chain
 negotiation, the consent gate, and Giano's own `giano_openWalletManagement`,
-`giano_reviewPendingMembers` (with the option `pendingMembers`) and `giano_inviteMember` methods — and exposes the pending
+`giano_reviewPendingMembers` and `giano_inviteMember` methods — and exposes the pending
 request as **subscribable state**. The host awaits the user's decision; the client renders the
-request and calls `approve()` / `reject()`. A rejection becomes EIP-1193 `4001`; the client writes no
-transport code.
+request and calls its actions: `approve()` / `reject()` on a request for consent, `close()` on a
+notice or a screen. A rejection becomes EIP-1193 `4001`; the client writes no transport code.
+
+**Declared screens.** A wallet UI says which request kinds it renders, and the host raises no other:
+
+```ts
+createWalletHost({
+  runtimes, config, walletVersion,
+  /** Required. The request kinds this UI has a screen for. */
+  screens: ['connect', 'transaction', 'sign', 'manage', 'refusal'],
+  /** Optional: names for the passkeys a connect creates; see the wallet-kit README. */
+  appPasskeyNames: false,
+  /** Optional: the wallet origin invite links point at. Defaults to the page's origin. */
+  walletOrigin: 'https://wallet.example.com',
+})
+```
+
+`screens` takes any of `SCREEN_KINDS`: `connect`, `transaction`, `sign`, `manage`, `invite`,
+`refusal`, `created`, `account-mismatch`, `pending-members`. `createWalletHost` throws when it is
+missing or names a kind the kit does not have, with the kinds in the message. An empty list is
+allowed: the host then serves only what needs no screen.
+
+| Kind not declared | What the host does |
+|---|---|
+| `connect`, `transaction`, `sign`, `manage`, `invite`, `pending-members` | Refuses the methods that need the screen with `4200`, before the grant check and before any request is raised. `giano_inviteMember` carries `data.reason: "invites-not-enabled"`. |
+| `created` | Skips the naming step after a connect that created a wallet. |
+| `account-mismatch` | Does no account selection: no `offer.selection`, and no notice when the account is not the application's `loginHint`. |
+| `refusal` | Answers the application at once when a connect is refused after approval. |
+
+A UI therefore never receives a request it would show as something else. The former options
+`nameNewPasskeys`, `accountSelection` and `pendingMembers` are gone: declaring `created`,
+`account-mismatch` and `pending-members` replaces them.
 
 ```ts
 import { createWalletHost } from '@appliedblockchain/giano-wallet-kit'
@@ -271,33 +309,48 @@ interface WalletHost {
   readonly dappOrigin: string | null
 }
 
-interface PendingRequest {
-  /** 'manage' opens the management view; 'invite' is giano_inviteMember, params `{ label }`;
-   *  'account-mismatch' asks about an account the application did not expect; 'pending-members'
-   *  shows the members waiting for approval; the others gate a ceremony. */
-  kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite' | 'account-mismatch'
-    | 'pending-members'
+/** What every pending request carries. */
+interface PendingRequestBase {
   method: string
-  /** The request's parameters, as the application sent them. */
-  params: unknown
-  /** For 'transaction' only: the calls the request makes, in order — see "Batches" below. */
-  calls?: readonly RequestCall[]
   dappOrigin: string
   chainId: number
-  chainName: string           // every consent screen names the chain
+  chainName: string           // every screen names the chain
   runtime: WalletRuntime
-  /** For 'connect' only: what approving signs in with, and the alternative the screen may offer. */
-  connect?: ConnectOffer
-  approve(): void
-  /** For a 'connect' whose offer has an alternative: approves with that choice instead. */
-  approveAlternative?(): void
-  reject(): void
-  /** Answers EIP-1193 4100 (the wallet session ended), not 4001 (the user refused). */
-  sessionEnded(): void
 }
 
+/**
+ * A union on `kind`. Each member has its payload under a typed field and only its own actions, so
+ * a view narrows on `kind` and reads without a cast.
+ */
+type PendingRequest =
+  // ── requests for consent: approve or reject ──
+  | PendingRequestBase & { kind: 'connect'; offer: ConnectOffer;
+      approve(): void; reject(): void
+      approveAlternative?(): void    // approves with the offer's other choice
+      approveNewAccount?(): void }   // with a session and account selection: start a new account
+  | PendingRequestBase & { kind: 'transaction'; calls: readonly RequestCall[]; params: unknown;
+      approve(): void; reject(): void
+      sessionEnded(): void }         // answers 4100 (the wallet session ended), not 4001
+  | PendingRequestBase & { kind: 'sign'; params: unknown; calls?: readonly RequestCall[];
+      approve(): void; reject(): void }   // `calls`: those of a user operation to sign, when it has them
+  | PendingRequestBase & { kind: 'invite'; label: string; approve(): void; reject(): void }
+  | PendingRequestBase & { kind: 'account-mismatch'; notice: AccountMismatchNotice;
+      approve(): void; approveAlternative(): void; reject(): void }
+  // ── notices and screens: only close ──
+  | PendingRequestBase & { kind: 'refusal'; notice: RefusalNotice; close(): void }
+  | PendingRequestBase & { kind: 'created'; notice: PasskeyCreatedNotice; close(): void }
+  | PendingRequestBase & { kind: 'manage'; close(): void }
+  | PendingRequestBase & { kind: 'pending-members'; close(): void }
+
+/** One member by its kind: PendingRequestOf<'transaction'>. Each also has a name: PendingConnect,
+ *  PendingTransaction, PendingSign, PendingInvite, PendingAccountMismatch, PendingRefusal,
+ *  PendingCreated, PendingManage, PendingMembersReview. */
+type PendingRequestOf<K extends ScreenKind> = Extract<PendingRequest, { kind: K }>
+
+/** What approving a connect signs in with, and the alternative the screen may offer. With account
+ *  selection it also carries `selection`, and with app passkey names `newPasskeyName`. */
 type ConnectOffer =
-  | { primary: 'session' }
+  | { primary: 'session'; alternative: 'other-passkey' }
   | { primary: 'held-passkey'; alternative: 'new-wallet' }
   | { primary: 'default'; alternative: 'held-passkey' }
 
@@ -308,7 +361,10 @@ type RequestCall = { to?: `0x${string}`; value: `0x${string}`; data: `0x${string
 **Usage — a vanilla wallet origin's whole request loop:**
 
 ```ts
-const host = createWalletHost({ runtimes, config, walletVersion: '1.0.0' })
+const host = createWalletHost({
+  runtimes, config, walletVersion: packageJson.version,
+  screens: ['connect', 'transaction', 'sign', 'manage'],   // exactly the cases below
+})
 host.start()
 
 host.requests.subscribe((pending) => {
@@ -323,8 +379,9 @@ host.requests.subscribe((pending) => {
 ```
 
 The client decides what a consent screen looks like; the kit decides *when* one is required and what
-it is about. A `manage` request resolves — `pending.approve()` — when the user closes the management
-view, which is what returns nothing to the calling application (WM-40).
+it is about. A `manage` request resolves — `pending.close()` — when the user closes the management
+view, which is what returns nothing to the calling application (WM-40). The same holds for
+`pending-members`. Neither has `reject`: a screen the user closes is not a refusal.
 
 **Batches (`wallet_sendCalls`, EIP-5792).** An application can ask for several calls as one atomic
 batch. The host treats the request as a `transaction` consent, exactly like `eth_sendTransaction`:
@@ -334,7 +391,8 @@ again after it.
 
 A `transaction` request carries `calls` for both methods: one entry for `eth_sendTransaction`,
 every call of the batch for `wallet_sendCalls`. A view therefore renders one shape, and a single
-transaction is a batch of one. `params` stays as the application sent it.
+transaction is a batch of one. `params` stays as the application sent it. `calls` is always set on
+a `transaction`: the kit no longer reads calls off `params` for a request that has none.
 
 Before it raises consent for a batch, the host checks the request with wallet-core's
 `checkSendCallsRequest`, so the user is never shown an approve control for a request that would
@@ -361,14 +419,14 @@ so the provider submits exactly what the user saw and refuses the batch if it ho
 by then. The provider submits the calls as one user operation (`executeBatch`), signed with one
 passkey prompt, and answers `{ id }`, where `id` is the user operation's hash.
 
-**Account selection.** With the option `accountSelection`, a `connect` request carries
-`connect.selection`: the account signed in (address and registry row), whether the application expects
+**Account selection.** When `screens` has `account-mismatch`, a `connect` request carries
+`offer.selection`: the account signed in (address and registry row), whether the application expects
 another one, and the action to lead with. With a session it also has `approveNewAccount`. The host reads
 the application's `loginHint` and `prompt` from the `eth_requestAccounts` params, ignores invalid values,
 and never passes them to the provider. When the account a connect gives is not the `loginHint`, the host
-publishes an `account-mismatch` request before it records a grant or answers, and relays no
-`accountsChanged` meanwhile. The option is off by default, because a client that does not render that
-request would leave the connect waiting.
+publishes an `account-mismatch` request, with the two accounts in its `notice`, before it records a
+grant or answers, and relays no `accountsChanged` meanwhile. A UI that does not declare the screen gets
+none of this, so a connect is never left waiting on a request nobody renders.
 
 **Sign-out handle.** The host answers `giano_getSignOutHandle` with the session's sign-out handle, or null
 when there is none, with no screen. When wallet-api could not answer it fails with `-32603`, so that the
@@ -376,7 +434,7 @@ connector asks again later. It needs the origin's connection grant. The handle c
 (`POST /v1/sessions/revoke`) and do nothing else; the connector uses it for `signOut()`.
 
 **A session wallet-api refuses.** Before a `connect` request, the host checks a stored session with
-wallet-api, with or without `accountSelection`. A refused one, as an application's `signOut()` leaves
+wallet-api, with or without account selection. A refused one, as an application's `signOut()` leaves
 behind, is not offered: the request is the one of a signed-out wallet. When wallet-api does not answer
 within 5 seconds, the session is offered.
 
@@ -392,7 +450,7 @@ popup's memory would outlive a revoke made in another popup. `wallet_revokePermi
 origin removes the grant; if the storage refuses that write, the host answers `-32603`, and the popup
 stops serving the origin. An origin with no grant gets `[]` from
 `eth_accounts` and EIP-1193 `4100` from every account method: the signing and transaction methods,
-`eth_prepareUserOperation` and `eth_sendSignedUserOperation`. That `4100` carries
+`giano_prepareUserOperation` and `giano_sendSignedUserOperation`. That `4100` carries
 `data: { reason: "not-connected" }` (`NOT_CONNECTED_REASON` in `giano-wallet-transport`), because the
 host also answers `4100` to a refused self-call and to an ended wallet session. The connector drops
 its cached connection only on the marked one (`isNotConnectedError`). The host checks the grant before it
@@ -404,6 +462,31 @@ event relay also checks the grant each time `accountsChanged` fires, because the
 sign in for an origin with no grant. A first connect emits before its grant exists, so the dApp
 reads the accounts from the `eth_requestAccounts` result. `giano_restoreAccount` is the host's own
 call and is refused (`4200`) when an application sends it.
+
+**Method names.** Every method Giano adds to the standard wallet interface is named `giano_*`, and
+`giano-wallet-transport` holds the one table of them with their traits (`WALLET_METHOD_TABLE`). Five
+had other names before release 10:
+
+| Name | Former name |
+|---|---|
+| `giano_signedCall` | `signed_eth_call` |
+| `giano_prepareUserOperation` | `eth_prepareUserOperation` |
+| `giano_signUserOperation` | `eth_signUserOperation` |
+| `giano_sendSignedUserOperation` | `eth_sendSignedUserOperation` |
+| `giano_waitForUserOperationReceipt` | `waitForUserOperationReceipt` |
+
+The host maps a former name to its `giano_*` name before any check (`canonicalWalletMethod`), so it
+gets the same grant, consent and parameter checks. The former names are accepted for release 10 only,
+for applications still on the connector of release 9; the connector of release 10 sends the new names.
+
+**Unknown methods.** The host serves the methods of the table, and forwards the read methods of the
+chain's node by a fixed list (`WALLET_CHAIN_READ_METHODS`, the list wallet-api's read relay serves).
+Any other name is refused with `4200` before a request is raised or the provider is called. Nothing
+reaches the node by default.
+
+**The handshake.** `walletVersion` is required: the wallet UI's own version, never a constant of the
+kit. The handshake carries no `capabilities`. A handshake of another protocol version is answered with
+a nack whose reason is `protocol-version` ([`MULTICHAIN_SPECS.md`](./MULTICHAIN_SPECS.md) §5.1).
 
 ---
 
@@ -420,15 +503,13 @@ import { createManagementController } from '@appliedblockchain/giano-wallet-kit'
 import type { ManagementController, ManagementState, OwnerRow, ManagementFlow } from '@appliedblockchain/giano-wallet-kit'
 
 interface ManagementController {
-  readonly state: ManagementState
-  readonly flow: ManagementFlow | null           // act within the active flow
+  readonly state: ManagementState               // state.flow is the active flow: act within it
   subscribe(listener: (state: ManagementState) => void): () => void
   load(): Promise<void>
 
   // ── sign-in (WM-57) ──
   signIn(): Promise<void>                       // discoverable: a passkey this device already holds
   createWallet(): Promise<void>                 // a new passkey and wallet: signIn() cannot create one
-  signInWithExistingPasskey(): Promise<void>    // deprecated: the same as signIn()
   logout(): Promise<void>
   logoutAll(): Promise<void>                    // every device holding a session for this user (G5)
 
@@ -451,7 +532,7 @@ interface ManagementController {
   cancelInvite(id: string): Promise<boolean>    // an unused invite, or refuse one waiting
   joinFromInvite(inviteToken: string): void     // the member's side, from the link's token
 
-  dismissFlow(): void                           // leave the active flow; reloads when it changed the set
+  // leaving a flow is the flow's own action: state.flow.dismiss()
   destroy(): void                               // stop timers, drop listeners (idempotent)
 }
 
@@ -480,6 +561,8 @@ interface ManagementState {
   pendingInvites: PendingInviteRow[]
   /** Why the user is signed out, when there is something to say (G5). Cleared on the next sign-in. */
   notice: 'session-ended' | 'signed-out-everywhere' | 'signed-out-everywhere-unconfirmed' | null
+  /** The current step of the current flow, or null: `view` is 'flow' exactly when it is set. */
+  flow: ManagementFlow | null
 }
 
 interface OwnerRow {
@@ -525,28 +608,70 @@ interface PendingInviteRow {
 }
 ```
 
-The **flow** is where a client renders each step. Every step carries exactly the data the screen
-needs — the client compares nothing itself. Every flow but `refused` also has an
-`{ step: 'error'; message: string; code?: string }` step (`claim` and `join` always have the `code`, and
-add a `retry`). The optional `code` is present when `message` is, or contains, raw text from a service,
-a network or the browser, so a wallet can show its own text instead; `ManagementState.errorCode` and
-`ChainProgress.code` do the same for `error` and `detail`. Each
-`done` step carries `appliedChainIds: number[]` and, when a chain refused sponsorship,
-`refusal?: SponsorshipRefusal`:
+The **flow** is where a client renders each step. It is part of the state (`state.flow`), so one
+subscription tells a client about every change; the controller has no other way to read it. Every
+step carries exactly the data the screen needs — the client compares nothing itself.
+
+Three things are the same in every flow, so a client can render them once:
+
+- **Leaving.** Every step of every flow has `type`, `step` and `dismiss()`. `dismiss()` leaves the
+  flow from any step: it cancels a pending addition that is not settled (a cancel, which raises no
+  WM-52 alert), stops what the flow waited for, reads the owner set again when the flow changed it,
+  and signs out when the flow removed the passkey in use. No step uses `cancel` or `back` for
+  leaving, and the controller has no `dismissFlow()`. A client with no view for a flow can still
+  offer a working way out.
+- **Failing.** The `error` step of every flow is a `FlowError`: `code`, `message` and an optional
+  `retry()`.
+- **Finishing.** The `done` step of every flow that applies an owner change is a `FlowDone`: `ok`,
+  `chains`, `appliedChainIds` and an optional `refusal`, plus the flow's own extras.
+
+`decline()` is not a way of leaving. On a step where the user compares a fingerprint
+(`add`/`confirm-fingerprint` from a second device, `invite`/`confirm`), it says that the fingerprint
+does not match: the addition is declined as a mismatch, counted, and alertable (WM-52). It stays a
+separate action on those steps.
 
 ```ts
+type FlowError = {
+  step: 'error'
+  /** KIT_MESSAGE_CODE: the kit wrote `message` for the user, show it as it is. Any other code:
+   *  `message` is, or contains, raw text from a service, a network or the browser, and the code is
+   *  wallet-api's own, a sponsorship refusal's reason, or the kind of failure ('cancelled',
+   *  'rate-limited', 'unavailable', 'network'): the wallet words it itself. */
+  code: string
+  message: string
+  retry?(): void                  // present only where trying again can change the answer
+}
+
+type FlowDone = {
+  step: 'done'
+  ok: boolean
+  chains: ChainProgress[]         // one row per network the change was tried on
+  appliedChainIds: number[]       // where it is confirmed
+  refusal?: SponsorshipRefusal    // when sponsorship refused it on a network
+}
+
+/** For a flow that adds a passkey: on-chain, but wallet-api did not save it. */
+type FlowSave = { saveFailed?: boolean; retrySave?(): void; retrying?: boolean }
+```
+
+`ManagementState.errorCode` and `ChainProgress.code` keep their own rule: present when `error` or
+`detail` is, or contains, raw text, and absent when the kit wrote it.
+
+```ts
+/** Every member below also has `dismiss(): void`. */
 type ManagementFlow =
   // add on this device / from a second device
   | { type: 'add'; step: 'preparing' }
   | { type: 'add'; step: 'claim-code'; claimCode: string; expiresAt: string;      // show on device A
-      pairingUrl: string | null; cancel(): void }                                 // pairingUrl: render as a QR code (PS-2)
+      pairingUrl: string | null }                                                 // render as a QR code (PS-2)
   | { type: 'add'; step: 'confirm-fingerprint'; fingerprint: string;              // compare on both screens
       addedFrom: { device: string | null; browser: string | null } | null;
-      name: string; setName(name: string): void; approve(): void; decline(): void }
+      name: string; setName(name: string): void; approve(): void;
+      decline(): void }                                                           // the fingerprints differ (WM-52)
   | { type: 'add'; step: 'applying'; chains: ChainProgress[] }                     // per-chain progress
-  | { type: 'add'; step: 'done'; ok: boolean; chains: ChainProgress[];
-      saveFailed?: boolean; retrySave?(): void; retrying?: boolean }              // on-chain, but wallet-api did not save it
+  | { type: 'add' } & FlowDone & FlowSave
   | { type: 'add'; step: 'declined' } | { type: 'add'; step: 'expired' }
+  | { type: 'add' } & FlowError
 
   // add an externally-owned account
   | { type: 'address'; step: 'preparing' }
@@ -554,40 +679,57 @@ type ManagementFlow =
       error: 'invalid-address' | 'not-checksummed' | 'own-wallet' | 'already-owner' | null; continue(): void }
   | { type: 'address'; step: 'confirm'; address: `0x${string}`;                    // full, unabbreviated (WM-25)
       grantNotice: string; acknowledged: boolean;                                 // "full and equal control" (WM-26)
-      acknowledge(value: boolean): void; approve(): void; back(): void }
+      acknowledge(value: boolean): void; approve(): void;
+      back(): void }                                                              // to the input step; leaving is dismiss()
   | { type: 'address'; step: 'applying'; chains: ChainProgress[] }
-  | { type: 'address'; step: 'done'; ok: boolean; chains: ChainProgress[] }
+  | { type: 'address' } & FlowDone
+  | { type: 'address' } & FlowError
 
   // remove
-  | { type: 'remove'; step: 'confirm'; owner: OwnerRow; endsThisSession: boolean; approve(): void; cancel(): void }
+  | { type: 'remove'; step: 'confirm'; owner: OwnerRow; endsThisSession: boolean; approve(): void }
   | { type: 'remove'; step: 'applying'; chains: ChainProgress[] }
-  | { type: 'remove'; step: 'done'; ok: boolean; endedSession: boolean; chains: ChainProgress[] }
+  | { type: 'remove'; endedSession: boolean } & FlowDone
+  | { type: 'remove' } & FlowError
 
   // the new device claiming a code
   | { type: 'claim'; step: 'input'; code: string; setCode(v: string): void; submit(): void }
   | { type: 'claim'; step: 'depositing' }
   | { type: 'claim'; step: 'deposited'; fingerprint: string; walletAddress: `0x${string}` | null } // now compare on device A
+  | { type: 'claim'; step: 'approved' | 'declined' | 'expired'; walletAddress: `0x${string}` | null }
+  | { type: 'claim' } & FlowError                                                  // always with retry()
 
   // the admin approving a member invite
   | { type: 'invite'; step: 'confirm'; invite: PendingInviteRow; fingerprint: string;
-      warning: string; approve(): void; decline(): void; back(): void }           // warning: INVITE_APPROVAL_WARNING or the tenant's
+      fingerprintCheck: boolean; warning: string;                                 // INVITE_APPROVAL_WARNING or the tenant's
+      approve(): void; decline(): void }                                          // decline: refuses the member's key
   | { type: 'invite'; step: 'preparing' }
   | { type: 'invite'; step: 'applying'; chains: ChainProgress[] }
-  | { type: 'invite'; step: 'done'; ok: boolean; chains: ChainProgress[];
-      saveFailed?: boolean; retrySave?(): void; retrying?: boolean }
+  | { type: 'invite' } & FlowDone & FlowSave
   | { type: 'invite'; step: 'declined' }
+  | { type: 'invite' } & FlowError
 
   // a member joining from an invite link (needs no session — the token routes)
   | { type: 'join'; step: 'checking' }
   | { type: 'join'; step: 'ready'; start(): void }                                 // call from a user gesture
   | { type: 'join'; step: 'creating' }
-  | { type: 'join'; step: 'waiting'; fingerprint: string | null; label: string | null; walletAddress: `0x${string}` | null }
+  | { type: 'join'; step: 'waiting'; fingerprint: string | null; fingerprintCheck: boolean;
+      label: string | null; walletAddress: `0x${string}` | null }
   | { type: 'join'; step: 'approved'; onThisDevice: boolean }
   | { type: 'join'; step: 'declined' } | { type: 'join'; step: 'expired' }
+  | { type: 'join' } & FlowError                                                   // retry() unless the answer is final
+
+  // adding owners where they are missing; never removes one
+  | { type: 'repair'; step: 'preparing' }
+  | { type: 'repair'; step: 'confirm'; plan: RepairPlan; notice: string;
+      acknowledged: boolean; acknowledge(value: boolean): void; approve(): void }
+  | { type: 'repair'; step: 'applying'; index: number; total: number; owner: OwnerPresence;
+      chains: ChainProgress[]; results: RepairResult[] }
+  | { type: 'repair'; results: RepairResult[] } & FlowDone   // chains: every owner's rows in turn
+  | { type: 'repair' } & FlowError
 
   // a sponsorship refusal met before any passkey prompt (WM-48, WM-49)
-  | { type: 'refused'; reason: SponsorshipRefusalReason; message: string;
-      ruleResults: SponsorshipRuleResult[]; back(): void }
+  | { type: 'refused'; step: 'refused'; reason: SponsorshipRefusalReason; message: string;
+      ruleResults: SponsorshipRuleResult[] }
 
 interface ChainProgress {
   chainId: number
@@ -601,7 +743,8 @@ interface ChainProgress {
 **Usage — mount it when a `manage` request arrives, render its state:**
 
 ```ts
-function renderManagement(pending: PendingRequest) {
+function renderManagement(pending: PendingManage) {
+  // walletOrigin is optional: where invite and pairing links point. Defaults to the page's origin.
   const mgmt = createManagementController({ runtimes, config })
   const unsubscribe = mgmt.subscribe(render)
   void mgmt.load()
@@ -609,12 +752,12 @@ function renderManagement(pending: PendingRequest) {
   function render(state: ManagementState) {
     if (state.view === 'signed-out') return renderSignIn(mgmt)     // mgmt.signIn(), and mgmt.createWallet() for a new user
     if (state.view === 'unreadable') return renderUnreadable(mgmt) // WM-05: say the chain could not be read
-    if (mgmt.flow)                   return renderFlow(mgmt.flow)   // the step machine above
+    if (state.flow)                  return renderFlow(state.flow)  // the step machine above
     return renderOwnerList(state, mgmt)                            // the set, with rename / add / remove buttons
   }
 
   // when the user closes the view, resolve the transport request (returns nothing to the dApp)
-  onClose(() => { unsubscribe(); pending.approve() })
+  onClose(() => { unsubscribe(); pending.close() })
 }
 ```
 
@@ -650,6 +793,13 @@ function renderFlow(flow: ManagementFlow) {
 
   if (flow.step === 'applying')
     return flow.chains.forEach((c) => line(`${c.chainName}: ${c.state}`)) // per-chain progress (WM-44)
+
+  if (flow.step === 'error') {                                          // one view for every flow
+    show(flow.code === KIT_MESSAGE_CODE ? flow.message : myTextFor(flow.code))
+    if (flow.retry) button('Try again', flow.retry)
+  }
+
+  button('Back', flow.dismiss)                                          // every step, every flow
 }
 ```
 
@@ -716,7 +866,11 @@ import { WalletHostProvider, usePendingRequest, useManagement } from '@appliedbl
 
 function App({ config }: { config: WalletConfig }) {
   return (
-    <WalletHostProvider config={config} walletVersion="1.0.0">
+    <WalletHostProvider
+      config={config}
+      walletVersion={packageJson.version}
+      screens={['connect', 'transaction', 'sign', 'manage']}   // required: what <Popup> renders
+    >
       <Popup />
     </WalletHostProvider>
   )
@@ -728,17 +882,21 @@ function Popup() {
   if (pending.kind === 'connect')     return <Connect request={pending} />
   if (pending.kind === 'transaction') return <Review request={pending} />
   if (pending.kind === 'sign')        return <Sign request={pending} />
-  if (pending.kind === 'manage')      return <Manage onClose={pending.approve} />
+  if (pending.kind === 'manage')      return <Manage onClose={pending.close} />
 }
 
 function Manage({ onClose }: { onClose: () => void }) {
-  const { state, flow, actions } = useManagement()   // load() runs on mount
-  // render `state.owners`, call `actions.rename(...)`, `actions.startAddSecondDevice()`, drive `flow`
+  const { state, actions } = useManagement()         // load() runs on mount
+  // render `state.owners`, call `actions.rename(...)`, `actions.startAddSecondDevice()`,
+  // drive `state.flow` and leave it with `state.flow.dismiss()`
 }
 ```
 
-`useManagement()` returns `{ state, flow, actions }` — the controller's state and actions, re-rendered
-on change. The component tree is the client's; the hook is the whole of the wiring.
+`useManagement()` returns `{ state, actions }` — the controller's state, with the flow in it, and its
+actions, re-rendered on change. `WalletHostProvider` takes the options of `createWalletHost`
+(`screens`, `appPasskeyNames`, `walletOrigin`); it reads `screens` by value, so an array written
+inline does not rebuild the host at each render, and it gives its `walletOrigin` to the controller of
+`useManagement`. The component tree is the client's; the hook is the whole of the wiring.
 
 ---
 
@@ -752,7 +910,10 @@ import { loadWalletConfig, createWalletRuntimes, createWalletHost } from '@appli
 
 const config   = await loadWalletConfig()
 const runtimes = createWalletRuntimes(config)
-const host     = createWalletHost({ runtimes, config, walletVersion: '1.0.0' })
+const host     = createWalletHost({
+  runtimes, config, walletVersion: packageJson.version,
+  screens: ['connect', 'transaction', 'sign', 'manage'],
+})
 
 host.requests.subscribe((pending) => {
   if (!pending)                       return renderIdle(config.branding)
@@ -783,11 +944,27 @@ The kit surfaces two error shapes a client handles, both carrying machine-readab
 keys behaviour off the code, never the prose:
 
 ```ts
-// From the wallet-management API (pending additions, binding, removal).
-class WalletManagementApiError extends Error {
-  readonly code: string      // e.g. 'pending-expired', 'still-an-owner', 'not-an-owner-on-chain'
-  readonly status: number
+// Every failed call to wallet-api, from wallet-core: one type to catch.
+class WalletApiError extends GianoError {
+  readonly code: string | number  // wallet-api's own code, else the HTTP status as text; a JSON-RPC
+                                  // number for a refused sponsorship
+  readonly status?: number        // the HTTP status, when there was a response
 }
+
+// Its subclasses say which API answered. `instanceof WalletApiError` holds for all of them.
+class WalletManagementApiError extends WalletApiError {}  // pending additions, binding, removal:
+                                                          // 'pending-expired', 'still-an-owner', …
+class SponsorshipRefusedError extends WalletApiError {    // the ERC-7677 sponsorship service
+  readonly reason: SponsorshipRefusalReason
+}
+
+// The injection reports two conditions of its own under the same type, by code:
+//   'no-session'        a call that needs a session was made with none; nothing was sent
+//   'session-replaced'  the answer was a 401 for a session a sign-in has since replaced: send again
+
+// Not a WalletApiError: wallet-api refused the session in use. The session is gone, and no retry
+// brings it back.
+class SessionEndedError extends GianoError { readonly code: 4100 }
 
 // From the transport, when a request cannot proceed.
 class TransportRpcError extends Error {

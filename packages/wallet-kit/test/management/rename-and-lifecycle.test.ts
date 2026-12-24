@@ -31,12 +31,12 @@ describe("renaming and lifecycle", () => {
 		await vi.waitFor(() =>
 			expect(h.api.openPendingAddition).toHaveBeenCalled(),
 		);
-		h.controller.dismissFlow();
-		expect(h.controller.flow).toBeNull();
+		h.controller.state.flow?.dismiss();
+		expect(h.controller.state.flow).toBeNull();
 
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 		await vi.waitFor(() =>
 			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
@@ -46,19 +46,53 @@ describe("renaming and lifecycle", () => {
 		);
 	});
 
-	it("gives device A the pairing link for the new device, on the wallet origin (PS-2)", async () => {
-		const h = harness();
+	it("gives device A the pairing link for the new device, on the configured wallet origin (PS-2, KIT-7)", async () => {
+		// The page these tests run in is not the wallet origin the controller was given.
+		expect(globalThis.location.origin).not.toBe("https://wallet.example");
+		const h = harness({ walletOrigin: "https://wallet.example" });
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "claim-code"));
-		const step = h.controller.flow as Extract<
+		const step = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "add"; step: "claim-code" }
 		>;
 		expect(step.pairingUrl).toBe(
-			`${globalThis.location.origin}/#claim=${step.claimCode}`,
+			`https://wallet.example/#claim=${step.claimCode}`,
 		);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
+	});
+
+	it.each([
+		// Only the origin of what was configured: a path or a trailing slash is not part of the link.
+		["https://keys.tenant.example/wallet/", "https://keys.tenant.example"],
+		// Nothing configured: this page's origin, as the controller runs on the wallet origin.
+		[null, globalThis.location.origin],
+	])(
+		"builds the pairing link on the wallet origin %s (KIT-7)",
+		async (walletOrigin, expected) => {
+			const h = harness({ walletOrigin });
+			await h.controller.load();
+			h.controller.startAddSecondDevice();
+			await settle(flowIs(h, "add", "claim-code"));
+			expect(h.controller.state.flow).toMatchObject({
+				claimCode: "AB3D9KFM",
+				pairingUrl: `${expected}/#claim=AB3D9KFM`,
+			});
+			h.controller.state.flow?.dismiss();
+		},
+	);
+
+	it("gives no pairing link from an opaque wallet origin: the code can still be typed (KIT-7)", async () => {
+		const h = harness({ walletOrigin: "null" });
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "claim-code"));
+		expect(h.controller.state.flow).toMatchObject({
+			claimCode: "AB3D9KFM",
+			pairingUrl: null,
+		});
+		h.controller.state.flow?.dismiss();
 	});
 
 	it("declines an abandoned pending addition on dismiss (WM-52)", async () => {
@@ -66,14 +100,14 @@ describe("renaming and lifecycle", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "claim-code"));
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		await vi.waitFor(() =>
 			expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
 				"slot-1",
 				"cancelled",
 			),
 		);
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 	});
 
 	it("reports whether a rename was saved", async () => {

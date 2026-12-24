@@ -1,7 +1,4 @@
-import type {
-	ManagementController,
-	ManagementFlow,
-} from "@appliedblockchain/giano-wallet-kit";
+import type { ManagementFlow } from "@appliedblockchain/giano-wallet-kit";
 import { useRawErrorLog } from "../service-error";
 import { FlowShell, formatClaimCode } from "./shared";
 
@@ -14,10 +11,8 @@ import { FlowShell, formatClaimCode } from "./shared";
  */
 export function ClaimFlow({
 	flow,
-	actions,
 }: {
 	flow: Extract<ManagementFlow, { type: "claim" }>;
-	actions: ManagementController;
 }) {
 	const failure = flow.step === "error" ? flow : null;
 	useRawErrorLog(failure?.message, failure?.code);
@@ -55,7 +50,7 @@ export function ClaimFlow({
 					data-testid="manage-claim-input"
 				/>
 				<div className="actions">
-					<button type="button" onClick={() => actions.dismissFlow()}>
+					<button type="button" onClick={flow.dismiss}>
 						Back
 					</button>
 					<button
@@ -106,7 +101,7 @@ export function ClaimFlow({
 				<div className="actions">
 					<button
 						type="button"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Close
@@ -139,7 +134,7 @@ export function ClaimFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Done
@@ -162,7 +157,7 @@ export function ClaimFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Done
@@ -190,7 +185,7 @@ export function ClaimFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Done
@@ -228,7 +223,7 @@ export function ClaimFlow({
 				{explanation}
 			</div>
 			<div className="actions">
-				<button type="button" onClick={() => actions.dismissFlow()}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 				<button

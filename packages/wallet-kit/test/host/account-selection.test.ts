@@ -12,8 +12,9 @@ import {
 	type HostAccounts,
 } from "../../src/host";
 import {
-	type AccountMismatchNotice,
 	createRequestStore,
+	SCREEN_KINDS,
+	type ScreenKind,
 	type SignedInAccount,
 } from "../../src/requests";
 import { pendingOf } from "../helpers";
@@ -39,7 +40,7 @@ type Options = {
 	signedIn?: SignedInAccount | "signed-out" | "unreadable";
 	/** The account each sign-in connects, in order. An Error fails that sign-in. */
 	connects?: (`0x${string}` | Error)[];
-	/** False for a wallet that did not enable `accountSelection`. */
+	/** False for a wallet whose UI did not declare the 'account-mismatch' screen. */
 	enabled?: boolean;
 	/** True when the application is already connected to this wallet. */
 	connected?: boolean;
@@ -105,18 +106,22 @@ function harness({
 		grants,
 		sendEvent,
 		appPasskeyBrand,
+		// As createWalletHost wires it: the accounts are read only with the screen.
 		...(enabled
 			? { accounts }
-			: { sessionRefused: async () => current === "signed-out" }),
+			: {
+					screens: SCREEN_KINDS.filter((kind) => kind !== "account-mismatch"),
+					sessionRefused: async () => current === "signed-out",
+				}),
 	});
 	const send = (method: string, params?: unknown) =>
 		handler(method, params, { dappOrigin: DAPP, chainId: 31337 });
 	const connect = (hints?: Record<string, unknown>) =>
 		send("eth_requestAccounts", hints ? [hints] : undefined);
 	/** Waits for a screen of this kind and returns it. */
-	const screen = async (kind: string) => {
+	const screen = async <K extends ScreenKind>(kind: K) => {
 		await vi.waitFor(() => expect(requests.current?.kind).toBe(kind));
-		return pendingOf(requests);
+		return pendingOf(requests, kind);
 	};
 	return {
 		send,
@@ -170,7 +175,7 @@ describe("what the connect screen is told", () => {
 			const { connect, screen } = harness({ signedIn: account });
 			const call = connect(hints);
 			const pending = await screen("connect");
-			expect(pending.connect).toMatchObject({
+			expect(pending.offer).toMatchObject({
 				primary: "session",
 				alternative: "other-passkey",
 				selection: { account, differentAccount, lead },
@@ -206,7 +211,7 @@ describe("what the connect screen is told", () => {
 			const { connect, screen, accounts } = harness();
 			const call = connect(hints);
 			const pending = await screen("connect");
-			expect(pending.connect).toMatchObject({
+			expect(pending.offer).toMatchObject({
 				primary,
 				selection: { account: null, differentAccount: false, lead },
 			});
@@ -227,7 +232,7 @@ describe("what the connect screen is told", () => {
 		const { connect, screen } = harness({ signedIn: ana });
 		const call = connect(hints);
 		const pending = await screen("connect");
-		expect(pending.connect?.selection).toEqual({
+		expect(pending.offer.selection).toEqual({
 			account: ana,
 			differentAccount: false,
 			prompt: null,
@@ -241,7 +246,7 @@ describe("what the connect screen is told", () => {
 		const { connect, screen } = harness({ signedIn: "signed-out" });
 		const call = connect();
 		const pending = await screen("connect");
-		expect(pending.connect).toMatchObject({
+		expect(pending.offer).toMatchObject({
 			primary: "default",
 			selection: { account: null },
 		});
@@ -292,7 +297,7 @@ describe("what the connect screen is told", () => {
 		const { connect, screen } = harness({ signedIn: "unreadable" });
 		const call = connect({ loginHint: MARIA });
 		const pending = await screen("connect");
-		expect(pending.connect).toMatchObject({
+		expect(pending.offer).toMatchObject({
 			primary: "session",
 			selection: { account: null, differentAccount: false, lead: "primary" },
 		});
@@ -308,7 +313,7 @@ describe("what the connect screen is told", () => {
 		});
 		const call = connect({ passkeyUserName: "Maria", prompt: "create" });
 		const pending = await screen("connect");
-		expect(pending.connect?.newPasskeyName).toBe("Brand · Maria");
+		expect(pending.offer.newPasskeyName).toBe("Brand · Maria");
 		pending.approveNewAccount?.();
 		await expect(call).resolves.toEqual([NEW]);
 		expect(signIns).toEqual([{ choice: "new", passkeyName: "Brand · Maria" }]);
@@ -324,7 +329,7 @@ describe("a wallet without account selection", () => {
 		});
 		const call = connect();
 		const pending = await screen("connect");
-		expect(pending.connect).toEqual({
+		expect(pending.offer).toEqual({
 			primary: "default",
 			alternative: "held-passkey",
 		});
@@ -342,7 +347,7 @@ describe("a wallet without account selection", () => {
 			const { connect, screen } = harness({ enabled: false, signedIn });
 			const call = connect();
 			const pending = await screen("connect");
-			expect(pending.connect).toEqual({
+			expect(pending.offer).toEqual({
 				primary: "session",
 				alternative: "other-passkey",
 			});
@@ -380,7 +385,7 @@ describe("an account the application did not expect", () => {
 		(await screen("connect")).approveAlternative?.();
 
 		const mismatch = await screen("account-mismatch");
-		expect(mismatch.params as AccountMismatchNotice).toEqual({
+		expect(mismatch.notice).toEqual({
 			expected: MARIA,
 			account: accountOf(ANA, "signed-in-now"),
 		});
@@ -410,7 +415,7 @@ describe("an account the application did not expect", () => {
 		const { connect, screen, grants } = harness({ connects: [ANA] });
 		const call = connect({ loginHint: MARIA });
 		(await screen("connect")).approve();
-		(await screen("account-mismatch")).approveAlternative?.();
+		(await screen("account-mismatch")).approveAlternative();
 		await expect(call).resolves.toEqual([ANA]);
 		expect(grants.has(DAPP)).toBe(true);
 	});
@@ -450,7 +455,7 @@ describe("an account the application did not expect", () => {
 		});
 		const call = connect({ loginHint: MARIA });
 		(await screen("connect")).approve();
-		(await screen("account-mismatch")).approveAlternative?.();
+		(await screen("account-mismatch")).approveAlternative();
 		await expect(call).resolves.toEqual([NEW]);
 	});
 
@@ -471,10 +476,10 @@ describe("an account the application did not expect", () => {
 		answer(accountOf(ANA, "a"));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect((await screen("manage")).kind).toBe("manage");
-		view.approve();
+		view.close();
 		await expect(manage).resolves.toBeNull();
 
-		(await screen("account-mismatch")).approveAlternative?.();
+		(await screen("account-mismatch")).approveAlternative();
 		await expect(call).resolves.toEqual([ANA]);
 	});
 
@@ -518,7 +523,7 @@ describe("an account the application did not expect", () => {
 	});
 });
 
-describe("a wallet that did not enable account selection", () => {
+describe("a wallet whose UI did not declare the 'account-mismatch' screen", () => {
 	it("connects as before, whatever the application sends", async () => {
 		const { connect, screen } = harness({
 			signedIn: accountOf(ANA, "a"),
@@ -526,7 +531,7 @@ describe("a wallet that did not enable account selection", () => {
 		});
 		const call = connect({ loginHint: MARIA, prompt: "create" });
 		const pending = await screen("connect");
-		expect(pending.connect).toEqual({
+		expect(pending.offer).toEqual({
 			primary: "session",
 			alternative: "other-passkey",
 		});

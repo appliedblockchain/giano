@@ -196,7 +196,7 @@ sequenceDiagram
     Note over UI: notifyInfo("Transfer submitted — waiting for receipt…")
 
     %% ---------- 7. Await inclusion (receipt) ----------
-    UI->>Thin: request waitForUserOperationReceipt [hash]
+    UI->>Thin: request giano_waitForUserOperationReceipt [hash]
     activate Thin
     loop poll every 2s, up to 120s
         Thin->>API: GET {walletOrigin}/api/v1/userops/:hash/receipt<br/>(public, tenant-free · CORS ← tenant corsOrigins)
@@ -266,19 +266,22 @@ contract — so all tenants' accounts are plain `GianoSmartWallet` clones from t
 and `userop_hash` is globally unique (it binds chain id + EntryPoint + op, so two tenants
 cannot legitimately collide).
 
-## Notes on the two submission paths
+## Notes on the submission path
 
-`wallet-core`'s `submitUserOperation` has **two** branches (`provider.ts`):
+Since release 10 `wallet-core`'s provider has **one** submission path
+(`provider/submit-user-operation.ts`): it resolves the fees, then calls `sendUserOperation` on the
+bundler client of the current chain, which prepares, signs and submits. The injection has no
+`submitUserOperation` hook any more, so the provider does not choose between a backend and a bundler.
+Where the operation goes is decided by the bundler client the wallet gives the provider for that
+chain (`chains: [{ chain, transport, bundler, factoryAddress }]`):
 
-- **With the wallet-api injection hook (shown above, the default for `wallet-web` and for
-  the BYO reference SPA)** — the provider estimates + prepares + signs locally, then hands
-  the *signed* op to `injection.submitUserOperation`, which `POST`s to `wallet-api`. The
-  bundler is only ever reached by the backend: for estimation and receipts through the
-  session-bound `/v1/bundler/:chainId` relay, for submission after tenant resolution and
-  policy. Neither the dApp nor the wallet origin holds a route to a bundler.
-- **Without the hook** — the provider calls `bundler.sendUserOperation(userOpRequest)`
-  directly (viem's account-abstraction client builds, signs and submits in one call). This is
-  the embedded/no-backend path: no tenant, no policy, no audit row, no per-tenant rate limit.
+- **`wallet-web` and the BYO reference SPA** build it with wallet-kit, whose default bundler URL is
+  wallet-api's session-bound relay, `/v1/bundler/:chainId`. Estimation, submission and receipts all
+  go through it, and wallet-api applies tenant resolution and policy to the submission. Neither the
+  dApp nor the wallet origin holds a route to a bundler.
+- **A wallet that gives the provider a client of a bundler it dials directly** (a `bundlerUrl` in
+  the chain's config, for development) submits there: no tenant, no policy, no audit row, no
+  per-tenant rate limit.
 
 The paymaster is attached by the bundler client's `getPaymasterStubData` / `getPaymasterData` hooks
 (chosen in `wallet.ts` from the tenant's `config.sponsorship`). The relay re-checks the paymaster

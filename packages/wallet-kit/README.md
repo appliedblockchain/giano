@@ -26,6 +26,87 @@ The full wallet integration is described in
 and
 [`specs/WALLET-SDK-SPECS.md`](https://github.com/appliedblockchain/giano/blob/main/specs/WALLET-SDK-SPECS.md).
 
+## Declare your screens
+
+`createWalletHost`, and `WalletHostProvider` for React, need `screens`: the request kinds your UI
+renders. The host raises no other kind.
+
+```ts
+import { createWalletHost } from "@appliedblockchain/giano-wallet-kit";
+
+const host = createWalletHost({
+  runtimes,
+  config,
+  walletVersion: "1.4.0", // your wallet UI's own version
+  screens: ["connect", "transaction", "sign", "manage", "refusal"],
+});
+```
+
+The kinds are in `SCREEN_KINDS`: `connect`, `transaction`, `sign`, `manage`, `invite`, `refusal`,
+`created`, `account-mismatch` and `pending-members`. `createWalletHost` throws when `screens` is
+missing or names another kind.
+
+- A method that needs a screen you did not declare is refused with the error `4200`, before any
+  request is raised.
+- Without `created`, the host does not ask the user to name a new passkey. Without
+  `account-mismatch`, it does no account selection. Without `refusal`, the application gets the
+  refusal of a connect at once.
+
+The pending request is a union on `kind`. Each member has its own payload and actions:
+
+| Kind | Payload | Actions |
+|---|---|---|
+| `connect` | `offer` | `approve`, `reject`, and when set `approveAlternative`, `approveNewAccount` |
+| `transaction` | `calls`, `params` | `approve`, `reject`, `sessionEnded` |
+| `sign` | `params`, and `calls` for a user operation | `approve`, `reject` |
+| `invite` | `label` | `approve`, `reject` |
+| `account-mismatch` | `notice` | `approve`, `approveAlternative`, `reject` |
+| `refusal`, `created` | `notice` | `close` |
+| `manage`, `pending-members` | none | `close` |
+
+`PendingRequestOf<"transaction">` is the member of one kind, for the props of a view.
+
+`walletOrigin` is optional, on the host and on `createManagementController`: the origin that invite
+and pairing links point at. The default is the page's origin.
+
+## Read the wallet config
+
+The raw config has the chains in a `chains` list, and nowhere else:
+
+```json
+{ "chains": [{ "chainId": 8453 }], "walletApiUrl": "/api" }
+```
+
+A wallet that serves one chain lists one. `resolveWalletConfig` and `loadWalletConfig` refuse a
+config with a chain's fields at the top level (`chainId`, `rpcUrl`, `bundlerUrl` and the like, the
+single-chain shape of earlier releases), and the message names the fields found and this shape.
+
+## Render a management flow
+
+The flow of the management controller is in its state: `controller.state.flow`, or `state.flow` from
+`useManagement()`, which returns `{ state, actions }`.
+
+- Every step of every flow has `dismiss()`. It leaves the flow from any step: it cancels a pending
+  addition, stops what the flow waited for, and reads the owners again when the flow changed them.
+  No step has `cancel`; `decline()`, where a step has it, says that a fingerprint does not match.
+- The `error` step of every flow has `code`, `message` and an optional `retry()`. When `code` is
+  `KIT_MESSAGE_CODE`, the kit wrote `message` for the user: show it. Any other code names a failure
+  whose `message` is raw text: write your own text for the code.
+- The `done` step of every flow that changes the owners has `ok`, `chains`, `appliedChainIds` and an
+  optional `refusal`.
+
+```ts
+import { KIT_MESSAGE_CODE, type ManagementFlow } from "@appliedblockchain/giano-wallet-kit";
+
+function renderFlow(flow: ManagementFlow) {
+  if (flow.step === "error") {
+    show(flow.code === KIT_MESSAGE_CODE ? flow.message : textFor(flow.code));
+    if (flow.retry) button("Try again", flow.retry);
+  }
+  button("Back", flow.dismiss);
+}
+```
+
 ## Show a sign-in message
 
 `describeSignInMessage` tells your sign screen how to show a `personal_sign` or `eth_sign` message that may be a Sign-In
@@ -60,7 +141,7 @@ then names a passkey that the connect creates `<brand> · <name>`, where the bra
 `branding.name`. This is off by default, because the user must see the name before the passkey is
 created. To enable it:
 
-1. Show `request.connect.newPasskeyName` on your connect screen when it is set. It is the full name,
+1. Show `request.offer.newPasskeyName` on your connect screen when it is set. It is the full name,
    brand included. The kit sets it only when the application gave a valid name and one of the
    screen's actions creates a wallet.
 2. Then set `appPasskeyNames` on `WalletHostProvider`, or in the options of `createWalletHost`.
@@ -71,7 +152,7 @@ import { usePendingRequest, WalletHostProvider } from "@appliedblockchain/giano-
 
 export function App({ config }: { config: WalletConfig }) {
   return (
-    <WalletHostProvider config={config} walletVersion="1.0.0" appPasskeyNames>
+    <WalletHostProvider config={config} walletVersion="1.0.0" screens={["connect"]} appPasskeyNames>
       <ConnectScreen />
     </WalletHostProvider>
   );
@@ -80,7 +161,7 @@ export function App({ config }: { config: WalletConfig }) {
 function ConnectScreen() {
   const request = usePendingRequest();
   if (request?.kind !== "connect") return null;
-  const name = request.connect?.newPasskeyName;
+  const name = request.offer.newPasskeyName;
   return (
     <div>
       {name ? <p>New passkey name: {name}</p> : null}
@@ -98,20 +179,22 @@ passkey is named after the brand alone, except one created from a member invite,
 
 ## Help the user reach the right account
 
-With `accountSelection`, the connect screen can say who is signed in and always offer a new account,
-and an application's `loginHint` and `prompt` (connector options) decide what comes first. It is off by
-default, because your UI must render three things. To enable it:
+With the `account-mismatch` screen, the connect screen can say who is signed in and always offer a new
+account, and an application's `loginHint` and `prompt` (connector options) decide what comes first. The
+host does none of it until you declare the screen, because your UI must render three things. To enable
+it:
 
-1. Show `request.connect.selection` on your connect screen: `account` is who is signed in (its
+1. Show `request.offer.selection` on your connect screen: `account` is who is signed in (its
    `credential` has the passkey's name, and is null when it could not be read), `differentAccount` is true
    when the application expects another account, and `lead` is the action to put first (`null`: none).
 2. When `request.approveNewAccount` is set, show a button for it that says it creates a new account.
    It is set only with a session; without one, `approve` or `approveAlternative` already creates one.
-3. Render the request kind `"account-mismatch"`, whose params are an `AccountMismatchNotice`: the user
+3. Render the request kind `"account-mismatch"`, whose `notice` is an `AccountMismatchNotice`: the user
    connected another account than the application expects. `approve` tries another passkey,
-   `approveAlternative` connects this account anyway, and `reject` cancels the connect. **If you do not
-   render it, the connect waits forever.**
-4. Then set `accountSelection` on `WalletHostProvider`, or in the options of `createWalletHost`.
+   `approveAlternative` connects this account anyway, and `reject` cancels the connect. **If you
+   declare it and do not render it, the connect waits forever.**
+4. Then add `"account-mismatch"` to `screens` on `WalletHostProvider`, or in the options of
+   `createWalletHost`.
 
 Keep every action on the screen, whatever the application sent. The hints are a help for the user, not a
 security check: the application must check the address it gets.
@@ -119,10 +202,10 @@ security check: the application must check the address it gets.
 ## Open the pending members
 
 An application can open only the member invites waiting for approval, with the connector's
-`reviewPendingMembers()`. It is off by default, and the application then gets the error `4200`. To enable
-it:
+`reviewPendingMembers()`. Until you declare the screen, the application gets the error `4200`. To
+enable it:
 
-1. Render the request kind `"pending-members"`, and call `request.approve` when the user closes the
+1. Render the request kind `"pending-members"`, and call `request.close` when the user closes the
    screen. The application gets nothing back.
 2. Build the screen on `useManagement()`: sign the user in when `state.view` is `"signed-out"`, show the
    rows of `state.pendingInvites` whose `status` is `"filled"`, and open one with
@@ -133,7 +216,8 @@ it:
    `fingerprintCheck` is true: a tenant can skip that check. Always show the flow's `warning`.
    The review opens at the step `preparing` while the kit reads the current setting. If the check is
    turned on while it is open, `approve()` returns to `confirm`, now with the fingerprint.
-3. Then set `pendingMembers` on `WalletHostProvider`, or in the options of `createWalletHost`.
+3. Then add `"pending-members"` to `screens` on `WalletHostProvider`, or in the options of
+   `createWalletHost`.
 
 ## Suggest using a phone
 

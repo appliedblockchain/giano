@@ -18,14 +18,9 @@ export async function handleManage(
 	params: unknown,
 	context: RequestContext,
 ): Promise<null> {
-	const { requests, pendingMembers, refuseWhileConnectOpens } = host;
+	const { requests, refuseWhileConnectOpens } = host;
+	// A wallet without the screen never gets here: the host refuses the method first (4200).
 	const reviewing = method === "giano_reviewPendingMembers";
-	if (reviewing && !pendingMembers) {
-		throw new TransportRpcError(
-			RPC_ERRORS.UNSUPPORTED_METHOD,
-			"this wallet has no screen for pending members; use giano_openWalletManagement",
-		);
-	}
 	const params_ = params as unknown[] | undefined;
 	if (
 		params_ !== undefined &&
@@ -41,7 +36,6 @@ export async function handleManage(
 	await requests.requestConsent({
 		kind: reviewing ? "pending-members" : "manage",
 		method,
-		params: undefined,
 		...screenOf(runtime, context.dappOrigin),
 	});
 	return null;

@@ -26,13 +26,13 @@ describe("self-calls from the application", () => {
 			[{ to: `0x${ACCOUNT.slice(2).toUpperCase()}`, data: ADD_OWNER }],
 		],
 		[
-			"eth_prepareUserOperation with a self-call",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation with a self-call",
+			"giano_prepareUserOperation",
 			[[{ to: ACCOUNT, data: ADD_OWNER }]],
 		],
 		[
-			"eth_prepareUserOperation with a self-call viem would encode",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation with a self-call viem would encode",
+			"giano_prepareUserOperation",
 			[
 				[
 					{
@@ -45,23 +45,23 @@ describe("self-calls from the application", () => {
 			],
 		],
 		[
-			"eth_prepareUserOperation with a self-call in options.calls",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation with a self-call in options.calls",
+			"giano_prepareUserOperation",
 			[[], { calls: [{ to: ACCOUNT, data: ADD_OWNER }] }],
 		],
 		[
-			"eth_prepareUserOperation with self-call callData in options",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation with self-call callData in options",
+			"giano_prepareUserOperation",
 			[[], { callData: execute(ACCOUNT, ADD_OWNER) }],
 		],
 		[
-			"eth_signUserOperation with execute to the account",
-			"eth_signUserOperation",
+			"giano_signUserOperation with execute to the account",
+			"giano_signUserOperation",
 			[{ sender: ACCOUNT, callData: execute(ACCOUNT, ADD_OWNER) }],
 		],
 		[
-			"eth_signUserOperation with a self-call inside executeBatch",
-			"eth_signUserOperation",
+			"giano_signUserOperation with a self-call inside executeBatch",
+			"giano_signUserOperation",
 			[
 				{
 					sender: ACCOUNT,
@@ -73,8 +73,8 @@ describe("self-calls from the application", () => {
 			],
 		],
 		[
-			"eth_sendSignedUserOperation with execute to the account",
-			"eth_sendSignedUserOperation",
+			"giano_sendSignedUserOperation with execute to the account",
+			"giano_sendSignedUserOperation",
 			[{ sender: ACCOUNT, callData: execute(ACCOUNT, ADD_OWNER) }],
 		],
 	])(
@@ -108,10 +108,10 @@ describe("self-calls from the application", () => {
 	});
 
 	it.each([
-		["eth_signUserOperation", [{ sender: ACCOUNT, callData: ADD_OWNER }]],
-		["eth_signUserOperation", [{ sender: ACCOUNT }]],
+		["giano_signUserOperation", [{ sender: ACCOUNT, callData: ADD_OWNER }]],
+		["giano_signUserOperation", [{ sender: ACCOUNT }]],
 		[
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 			[
 				{
 					sender: ACCOUNT,
@@ -123,7 +123,7 @@ describe("self-calls from the application", () => {
 				},
 			],
 		],
-		["eth_prepareUserOperation", [[], { callData: ADD_OWNER }]],
+		["giano_prepareUserOperation", [[], { callData: ADD_OWNER }]],
 	])(
 		"refuses %s whose callData is not execute or executeBatch",
 		async (method, params) => {
@@ -161,27 +161,27 @@ describe("self-calls from the application", () => {
 		["a transaction that is not an object", "eth_sendTransaction", [ACCOUNT]],
 		["no transaction", "eth_sendTransaction", []],
 		["a null transaction", "eth_sendTransaction", [null]],
-		["a null call", "eth_prepareUserOperation", [[null]]],
-		["a null user operation", "eth_signUserOperation", [null]],
-		["no user operation", "eth_sendSignedUserOperation", []],
+		["a null call", "giano_prepareUserOperation", [[null]]],
+		["a null user operation", "giano_signUserOperation", [null]],
+		["no user operation", "giano_sendSignedUserOperation", []],
 		[
 			"calls as a Set",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation",
 			[new Set([{ to: ACCOUNT, data: ADD_OWNER }])],
 		],
 		[
 			"options.calls as a Set",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation",
 			[[], { calls: new Set([{ to: ACCOUNT, data: ADD_OWNER }]) }],
 		],
 		[
 			"a call `to` as a String object",
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation",
 			[[{ to: new String(ACCOUNT), data: ADD_OWNER }]],
 		],
 		[
 			"callData as a String object",
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 			[
 				{
 					sender: ACCOUNT,
@@ -204,9 +204,9 @@ describe("self-calls from the application", () => {
 
 	it.each([
 		"eth_sendTransaction",
-		"eth_prepareUserOperation",
-		"eth_signUserOperation",
-		"eth_sendSignedUserOperation",
+		"giano_prepareUserOperation",
+		"giano_signUserOperation",
+		"giano_sendSignedUserOperation",
 	])(
 		"refuses %s with 4900 when the account cannot be restored, before consent",
 		async (method) => {
@@ -217,7 +217,7 @@ describe("self-calls from the application", () => {
 			const params =
 				method === "eth_sendTransaction"
 					? [{ to: ACCOUNT, data: ADD_OWNER }]
-					: method === "eth_prepareUserOperation"
+					: method === "giano_prepareUserOperation"
 						? [[{ to: ACCOUNT, data: ADD_OWNER }]]
 						: [{ sender: ACCOUNT, callData: execute(ACCOUNT, ADD_OWNER) }];
 			await expect(handler(method, params, context)).rejects.toMatchObject({
@@ -235,7 +235,7 @@ describe("self-calls from the application", () => {
 		const { handler, requests, calls, context, setAccount } = harness();
 		// No sender, so the host fills in the checked account and the request reaches consent.
 		const call = handler(
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 			[{ callData: execute(OTHER, ADD_OWNER) }],
 			context,
 		);
@@ -247,22 +247,22 @@ describe("self-calls from the application", () => {
 			code: RPC_ERRORS.UNAUTHORIZED,
 		});
 		expect(calls.map((entry) => entry.method)).not.toContain(
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 		);
 	});
 
 	it("signs a user operation only as the account it checked", async () => {
 		const { handler, requests, calls, context } = harness();
 		const operation = { callData: execute(DAPP_CONTRACT), nonce: "0x1" };
-		const call = handler("eth_signUserOperation", [operation], context);
+		const call = handler("giano_signUserOperation", [operation], context);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
 		// The consent screen shows what the dApp sent.
-		expect(requests.current?.params).toEqual([operation]);
+		expect(pendingOf(requests, "sign").params).toEqual([operation]);
 		pendingOf(requests).approve();
-		await expect(call).resolves.toBe("result:eth_signUserOperation");
+		await expect(call).resolves.toBe("result:giano_signUserOperation");
 		// The provider gets the sender, so it refuses if its account changes before it signs.
 		const forwarded = calls.find(
-			(entry) => entry.method === "eth_signUserOperation",
+			(entry) => entry.method === "giano_signUserOperation",
 		);
 		expect(forwarded?.params).toEqual([{ ...operation, sender: ACCOUNT }]);
 	});
@@ -281,13 +281,13 @@ describe("self-calls from the application", () => {
 			],
 		});
 		const call = handler(
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 			[{ sender: ACCOUNT, callData }],
 			context,
 		);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
 		expect(requests.current).toMatchObject({ kind: "sign" });
-		expect(requests.current?.calls).toEqual([
+		expect(pendingOf(requests, "sign").calls).toEqual([
 			{ to: DAPP_CONTRACT, value: "0x0", data: "0x1234" },
 			{ to: OTHER, value: "0x5", data: "0x" },
 		]);
@@ -296,7 +296,7 @@ describe("self-calls from the application", () => {
 			code: RPC_ERRORS.USER_REJECTED,
 		});
 		expect(calls.map((entry) => entry.method)).not.toContain(
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 		);
 	});
 
@@ -310,7 +310,7 @@ describe("self-calls from the application", () => {
 		);
 		await expect(
 			handler(
-				"eth_signUserOperation",
+				"giano_signUserOperation",
 				[{ sender: ACCOUNT, callData }],
 				context,
 			),
@@ -320,7 +320,7 @@ describe("self-calls from the application", () => {
 		});
 		expect(requests.current).toBeNull();
 		expect(calls.map((entry) => entry.method)).not.toContain(
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 		);
 	});
 
@@ -334,7 +334,7 @@ describe("self-calls from the application", () => {
 			const { handler, requests, calls, context } = harness();
 			await expect(
 				handler(
-					"eth_signUserOperation",
+					"giano_signUserOperation",
 					[{ sender, callData: execute(DAPP_CONTRACT) }],
 					context,
 				),
@@ -344,7 +344,7 @@ describe("self-calls from the application", () => {
 			});
 			expect(requests.current).toBeNull();
 			expect(calls.map((entry) => entry.method)).not.toContain(
-				"eth_signUserOperation",
+				"giano_signUserOperation",
 			);
 		},
 	);
@@ -371,11 +371,11 @@ describe("self-calls from the application", () => {
 		const { handler, requests, context } = harness();
 		await expect(
 			handler(
-				"eth_sendSignedUserOperation",
+				"giano_sendSignedUserOperation",
 				[{ sender: ACCOUNT, callData: "0x" }],
 				context,
 			),
-		).resolves.toBe("result:eth_sendSignedUserOperation");
+		).resolves.toBe("result:giano_sendSignedUserOperation");
 		expect(requests.current).toBeNull();
 	});
 
@@ -393,8 +393,8 @@ describe("self-calls from the application", () => {
 			"transaction",
 		],
 		[
-			"eth_signUserOperation with a value-only execute to the account",
-			"eth_signUserOperation",
+			"giano_signUserOperation with a value-only execute to the account",
+			"giano_signUserOperation",
 			[{ sender: ACCOUNT, callData: execute(ACCOUNT) }],
 			"sign",
 		],

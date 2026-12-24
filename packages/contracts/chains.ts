@@ -340,36 +340,6 @@ export const bundlerChainSchema: z.ZodObject<
 	.strict();
 export type BundlerChain = z.infer<typeof bundlerChainSchema>;
 
-/**
- * @deprecated wallet-api reads {@link walletApiChainSchema} since the backend chain document
- * gained per-service sections. Kept so existing importers keep compiling.
- */
-type BackendChainDescriptorShape = z.core.util.Extend<
-	ChainDescriptorShape,
-	{
-		bundlerUrl: z.ZodString;
-		entryPoint: z.ZodOptional<z.ZodType<`0x${string}`>>;
-		factory: z.ZodOptional<z.ZodType<`0x${string}`>>;
-		sponsorshipPaymaster: z.ZodOptional<z.ZodType<`0x${string}`>>;
-		policy: z.ZodOptional<z.ZodObject<ChainPolicyShape, z.core.$strict>>;
-	}
->;
-
-export const backendChainDescriptorSchema: z.ZodObject<
-	BackendChainDescriptorShape,
-	z.core.$strip
-> = chainDescriptorSchema.extend({
-	bundlerUrl: z.string().url(),
-	entryPoint: chainAddressSchema.optional(),
-	factory: chainAddressSchema.optional(),
-	sponsorshipPaymaster: chainAddressSchema.optional(),
-	policy: chainPolicySchema.optional(),
-});
-
-export type BackendChainDescriptor = z.infer<
-	typeof backendChainDescriptorSchema
->;
-
 /** wallet-web's extension: what the browser needs; it never learns an endpoint it may not use. */
 type WalletChainDescriptorShape = z.core.util.Extend<
 	ChainDescriptorShape,

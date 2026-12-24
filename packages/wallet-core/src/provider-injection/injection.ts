@@ -1,11 +1,6 @@
-import type { Hash, Hex } from "viem";
-import type {
-	EntryPointVersion,
-	UserOperation,
-} from "viem/account-abstraction";
-import type { GianoEntryPointVersion } from "../giano-entry-point";
+import type { Hex } from "viem";
 import type { ChainType } from "../provider/chain-type";
-import type { CredentialInfo, DecodedUserId, XYVector } from "./types";
+import type { CredentialInfo, XYVector } from "./types";
 
 /**
  * What a connect asks of `getCredentialInfo`. `connectChoice` is the user's choice on the connect
@@ -18,17 +13,13 @@ export type CredentialInfoOptions = {
 	connectChoice?: "existing" | "new" | "other-passkey" | null;
 };
 
-export type GianoProviderInjection<
-	EPVersion extends EntryPointVersion = GianoEntryPointVersion,
-> = {
+/**
+ * What a wallet origin gives the provider: where passkeys are registered and looked up. Only the
+ * hooks the provider calls. The provider submits user operations through its bundler client, so
+ * there is no submission hook.
+ */
+export type GianoProviderInjection = {
 	getNameForCredential(): string | Promise<string>;
-	/**
-	 * Optional. The name a new passkey should carry in the browser's and the password manager's
-	 * picker once its wallet is known. A first passkey's wallet is derived from its own key, so the
-	 * name given at creation cannot carry it. When this is set, the provider asks the browser to rename
-	 * the passkey after creating it, through the WebAuthn Signal API where the browser offers it.
-	 */
-	getNameForWallet?(walletAddress: Hex): string | Promise<string>;
 	/**
 	 * Retrieves credential information for WebAuthn operations.
 	 *
@@ -55,15 +46,15 @@ export type GianoProviderInjection<
 	 * @param credentialName - The name of the credential
 	 * @param challenge - The challenge used to create the credential
 	 * @param credential - The credential created
-	 * @returns Null or a wallet address. Returning a wallet address means
-	 *          that Giano does not proceed to create the smart wallet
-	 *          (the handler took care of that).
+	 *
+	 * Called once the passkey exists, to register it. It returns nothing: the wallet's address is
+	 * always the one derived from the passkey's own key, and what the hook resolves to is ignored.
 	 */
 	onCredentialCreated(
 		credentialName: string,
 		challenge: BufferSource,
 		credential: Omit<PublicKeyCredential, "toJSON">,
-	): null | Hex | Promise<null | Hex>;
+	): void | Promise<void>;
 	/**
 	 * Packs the WebAuthn user handle. Deliberately carries NO chain id (MC-78): the
 	 * credential is valid on every chain the deployment serves, so every field must be
@@ -75,7 +66,6 @@ export type GianoProviderInjection<
 		gianoSmartWalletFactoryAddress: string,
 		chainType: ChainType,
 	): BufferSource | Promise<BufferSource>;
-	decodeUserId(userId: BufferSource): DecodedUserId | Promise<DecodedUserId>;
 	/**
 	 * Signs the credential in.
 	 *
@@ -94,23 +84,6 @@ export type GianoProviderInjection<
 	 */
 	snapshotSession?(): () => void;
 	getPublicKeyByCredentialId(rawId: ArrayBuffer): Promise<XYVector>;
-	onCredentialKey(rawId: ArrayBuffer, xyVector: XYVector): Promise<void>;
-	/**
-	 * Override for sending user operations manually.
-	 * When provided, this function will handle the submission of signed user operations
-	 * instead of sending them directly to the bundler.
-	 *
-	 * @param signedUserOp - The complete signed user operation ready for submission
-	 * @param chainId - The chain the operation was built and signed FOR. The injection is
-	 *                  chain-agnostic (it holds the wallet-api session, MC-76), so the chain
-	 *                  must travel with each submission — the backend resolves it against its
-	 *                  configured registry before any work happens (MC-51).
-	 * @returns Promise that resolves to the user operation hash
-	 */
-	submitUserOperation?: (
-		signedUserOp: UserOperation<EPVersion>,
-		chainId: number,
-	) => Promise<Hash>;
 };
 
 export const isGianoProviderInjection = (
@@ -124,17 +97,11 @@ export const isGianoProviderInjection = (
 
 	return (
 		typeof typed.getNameForCredential === "function" &&
-		(typeof typed.getNameForWallet === "function" ||
-			typeof typed.getNameForWallet === "undefined") &&
 		typeof typed.getCredentialInfo === "function" &&
 		typeof typed.onCredentialCreated === "function" &&
 		typeof typed.encodeUserId === "function" &&
-		typeof typed.decodeUserId === "function" &&
 		typeof typed.onCredentialSignedIn === "function" &&
 		typeof typed.getPublicKeyByCredentialId === "function" &&
-		typeof typed.onCredentialKey === "function" &&
-		(typeof typed.submitUserOperation === "function" ||
-			typeof typed.submitUserOperation === "undefined") &&
 		(typeof typed.snapshotSession === "function" ||
 			typeof typed.snapshotSession === "undefined")
 	);

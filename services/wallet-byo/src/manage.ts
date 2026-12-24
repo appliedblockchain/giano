@@ -91,7 +91,7 @@ export function renderManage(
 					el("button", {
 						className: "secondary",
 						textContent: "Back",
-						onclick: () => flow.back(),
+						onclick: () => flow.dismiss(),
 					}),
 				),
 			);
@@ -163,7 +163,7 @@ export function renderManage(
 						el("button", {
 							textContent: "Back to keys",
 							dataset: { testid: "byo-manage-flow-done" },
-							onclick: () => mgmt.dismissFlow(),
+							onclick: () => flow.dismiss(),
 						}),
 					),
 				);
@@ -185,7 +185,7 @@ export function renderManage(
 					el("button", {
 						textContent: "Back to keys",
 						dataset: { testid: "byo-manage-flow-done" },
-						onclick: () => mgmt.dismissFlow(),
+						onclick: () => flow.dismiss(),
 					}),
 				),
 			);
@@ -229,7 +229,7 @@ export function renderManage(
 						el("button", {
 							className: "secondary",
 							textContent: "Keep it",
-							onclick: () => flow.cancel(),
+							onclick: () => flow.dismiss(),
 						}),
 						el("button", {
 							textContent: "Remove it",
@@ -271,7 +271,7 @@ export function renderManage(
 						el("button", {
 							textContent: flow.endedSession ? "OK" : "Back to keys",
 							dataset: { testid: "byo-manage-flow-done" },
-							onclick: () => mgmt.dismissFlow(),
+							onclick: () => flow.dismiss(),
 						}),
 					),
 				);
@@ -292,7 +292,7 @@ export function renderManage(
 					el("button", {
 						textContent: "Back to keys",
 						dataset: { testid: "byo-manage-flow-done" },
-						onclick: () => mgmt.dismissFlow(),
+						onclick: () => flow.dismiss(),
 					}),
 				),
 			);
@@ -308,7 +308,7 @@ export function renderManage(
 				el("button", {
 					textContent: "Back to keys",
 					dataset: { testid: "byo-manage-flow-done" },
-					onclick: () => mgmt.dismissFlow(),
+					onclick: () => flow.dismiss(),
 				}),
 			),
 		);
@@ -317,8 +317,8 @@ export function renderManage(
 	function render(state: ManagementState): void {
 		root.replaceChildren();
 
-		if (mgmt.flow) {
-			renderFlow(mgmt.flow);
+		if (state.flow) {
+			renderFlow(state.flow);
 			return;
 		}
 

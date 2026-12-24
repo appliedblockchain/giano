@@ -1,9 +1,7 @@
 import type { GianoProviderInjection } from "../injection";
 import {
 	assertCredentialInfo,
-	assertDecodedUserId,
 	assertHexAddress,
-	assertHexHash,
 	assertNonEmptyBufferSource,
 	assertXYVector,
 } from "../types";
@@ -29,24 +27,15 @@ export const resultValidators: {
 		}
 		return name;
 	},
-	getNameForWallet(name) {
-		if (typeof name !== "string" || name.length === 0) {
-			throw new Error("The passkey name must be a non-empty string");
-		}
-		return name;
-	},
 	getCredentialInfo(info) {
 		assertCredentialInfo(info);
 
 		return info;
 	},
-	onCredentialCreated(address) {
-		if (address === null) {
-			return null;
-		}
-		assertHexAddress(address, { descriptor: "The wallet address" });
-
-		return address;
+	onCredentialCreated() {
+		// It returns nothing. Whatever an implementation resolves to is dropped here, so a wallet
+		// address from one written for an earlier release cannot reach the provider.
+		return undefined;
 	},
 	encodeUserId(encodedUserId) {
 		assertNonEmptyBufferSource(encodedUserId, {
@@ -54,11 +43,6 @@ export const resultValidators: {
 		});
 
 		return encodedUserId;
-	},
-	decodeUserId(decoded) {
-		assertDecodedUserId(decoded);
-
-		return decoded;
 	},
 	onCredentialSignedIn(value) {
 		if (typeof value === "boolean") {
@@ -78,19 +62,11 @@ export const resultValidators: {
 
 		return xyVector;
 	},
-	onCredentialKey(result) {
-		return result;
-	},
 	snapshotSession(restore) {
 		if (typeof restore !== "function") {
 			throw new Error("snapshotSession must return a function");
 		}
 		return restore;
-	},
-	submitUserOperation(hash) {
-		assertHexHash(hash, { descriptor: "User operation hash" });
-
-		return hash;
 	},
 });
 

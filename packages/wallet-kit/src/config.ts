@@ -59,10 +59,7 @@ export type WalletConfig = {
 	branding: { name: string; logoUrl?: string };
 };
 
-/**
- * Raw config: either a `chains` array, or the single-chain top-level shorthand. It holds no
- * tenant settings: the dApp allowlist, the RP ID and the branding come from wallet-api.
- */
+/** One entry of a raw config's `chains` list. Only `chainId` is required. */
 export type RawChainEntry = {
 	chainId?: number;
 	name?: string;
@@ -75,8 +72,14 @@ export type RawChainEntry = {
 	nativeCurrency?: unknown;
 };
 
-export type RawWalletConfig = RawChainEntry & {
+/**
+ * Raw config: the `chains` list and what applies to all of them. A wallet that serves one chain
+ * lists one. It holds no tenant settings: the dApp allowlist, the RP ID and the branding come from
+ * wallet-api.
+ */
+export type RawWalletConfig = {
 	passkeyDevicePreference?: PasskeyDevicePreference;
+	/** Required, with at least one entry. */
 	chains?: RawChainEntry[];
 	walletApiUrl?: string;
 	allowTestPaymaster?: boolean;
@@ -97,8 +100,9 @@ export type ResolveWalletConfigOptions = {
 
 /**
  * Validates and normalises a raw wallet configuration (WK-06): failures are fatal and name
- * the chain and the field (MC-42). Both the multi-chain `chains` list and the single-chain
- * top-level shorthand are accepted (MC-88); supplying both is an error, not a merge.
+ * the chain and the field (MC-42). The chains come from the `chains` list only. The former
+ * single-chain shape, with a chain's fields at the top level, is refused with the fields it names:
+ * it is never read as a chain, and never merged into the list.
  *
  * The tenant settings get their defaults: no dApp, `defaultRpId` or the current hostname, and
  * the brand name "Giano". `loadWalletConfig` replaces them with the tenant's.
@@ -108,16 +112,26 @@ export function resolveWalletConfig({
 	production = false,
 	defaultRpId,
 }: ResolveWalletConfigOptions): WalletConfig {
-	const hasScalar =
-		raw.chainId !== undefined ||
-		raw.rpcUrl !== undefined ||
-		raw.bundlerUrl !== undefined;
-	if (raw.chains && hasScalar) {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		throw new Error(
-			"wallet config: `chains` and the top-level chainId/rpcUrl/bundlerUrl shorthand are mutually exclusive",
+			'wallet config: expected an object with a `chains` list, as { "chains": [{ "chainId": 1 }] }',
 		);
 	}
-	const rawChains: RawChainEntry[] = raw.chains ?? [raw];
+	const flat = FORMER_CHAIN_FIELDS.filter(
+		(field) => (raw as Record<string, unknown>)[field] !== undefined,
+	);
+	if (flat.length > 0) {
+		throw new Error(
+			`wallet config: ${flat.map((field) => `\`${field}\``).join(", ")} at the top level ${flat.length === 1 ? "is" : "are"} no longer read. ` +
+				'The single-chain shape was removed: put each chain in the `chains` list, as { "chains": [{ "chainId": 1 }] }',
+		);
+	}
+	const rawChains = raw.chains;
+	if (!Array.isArray(rawChains)) {
+		throw new Error(
+			'wallet config: `chains` is required: the list of chains this wallet serves, as { "chains": [{ "chainId": 1 }] }',
+		);
+	}
 	if (rawChains.length === 0) {
 		throw new Error("wallet config: `chains` must list at least one chain");
 	}
@@ -140,6 +154,22 @@ export function resolveWalletConfig({
 	};
 }
 
+/**
+ * The fields of a chain entry. The removed single-chain shape had them at the top level of the
+ * config, where finding one now is an error.
+ */
+const FORMER_CHAIN_FIELDS = [
+	"chainId",
+	"name",
+	"rpcUrl",
+	"bundlerUrl",
+	"factoryAddress",
+	"sponsorship",
+	"paymasterServiceUrl",
+	"testPaymasterAddress",
+	"nativeCurrency",
+] as const satisfies readonly (keyof RawChainEntry)[];
+
 /** Validates one chain entry; failures are fatal and name the chain and the field (MC-42). */
 function resolveChain(
 	entry: RawChainEntry,
@@ -148,7 +178,7 @@ function resolveChain(
 	seenIds: Set<number>,
 	production: boolean,
 ): WalletChainConfig {
-	if (!entry.chainId) {
+	if (typeof entry !== "object" || entry === null || !entry.chainId) {
 		throw new Error("wallet config: every chain must set chainId");
 	}
 	if (seenIds.has(entry.chainId)) {
@@ -279,7 +309,8 @@ export type TenantWalletConfig = Pick<
 const loaded = new Map<string, WalletConfig>();
 
 /**
- * Convenience loader for the stock wallet (WK-07): fetches `/config.json`, validates it, then
+ * Convenience loader for the stock wallet (WK-07): fetches `/config.json`, validates it (a
+ * `{ "chains": [...] }` document; see `resolveWalletConfig` for what is refused), then
  * reads the tenant's dApp allowlist, branding and rpId from wallet-api's `/v1/tenant-config`,
  * resolved by the page's host. Caches per URL. A tenant whose config lives elsewhere constructs
  * a `WalletConfig` directly, or calls `resolveWalletConfig` on its own raw shape.

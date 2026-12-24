@@ -559,8 +559,8 @@ and is deployed on each one by its first operation there (MC-29).
 - The first operation on any other chain carries `initCode` and deploys as part of itself. This is
   the standard ERC-4337 path and needs no new code — only per-chain `isSmartAccountDeployed`, which
   is already per-client and therefore already correct.
-- `signed_eth_call` already falls back to a plain call when the account is not deployed; that
-  fallback becomes per chain automatically.
+- `giano_signedCall` (`signed_eth_call` before release 10) already falls back to a plain call when
+  the account is not deployed; that fallback becomes per chain automatically.
 - The wallet reports deployment state per chain and does not present "not deployed here" as an error
   (MC-30).
 
@@ -574,22 +574,20 @@ one not carrying it are different operations. §11.1 makes this an explicit prec
 
 ### 5.1 Wire changes
 
-Two optional fields and one new message type. The envelope, the version and the origin pinning are
+Two fields and one new message type. The envelope, the version and the origin pinning are
 untouched.
 
 ```ts
 // dApp → wallet. `chainId` is NEW and REQUIRED (S11). This is a breaking protocol change,
 // affordable only because nothing is deployed (MC-148).
 handshakeMessageSchema.payload = {
-  sdkVersion: string;
-  capabilities: string[];            // default []
+  sdkVersion: string;                // the connector's own package version
   chainId: number;                   // NEW, REQUIRED — the chain the dApp will transact on
 }
 
 // wallet → dApp. Both NEW and REQUIRED.
 handshakeAckMessageSchema.payload = {
-  walletVersion: string;
-  capabilities: string[];
+  walletVersion: string;             // the wallet UI's own version
   chainId: number;                   // NEW — the chain granted; always equals the request
   supportedChainIds: number[];       // NEW — every chain this origin serves
 }
@@ -615,6 +613,20 @@ Adding a member to the discriminated union is safe in both directions: `parseTra
 returns `null` for anything it does not recognise, and an SDK that does not recognise `handshake:nack`
 simply times out its connect — a failure, which is the correct outcome, rather than a false success.
 
+Neither payload has a `capabilities` field. It was sent as an empty list by every release and read by
+none, so it was removed with release 10; a payload that still carries it is accepted and the field is
+dropped.
+
+**A handshake of another protocol version** (the envelope's `giano` field) is answered, not ignored:
+the wallet sends `handshake:nack { reason: 'protocol-version' }` with a message that names both
+versions. That nack alone is stamped with the sender's version, so that the sender can parse it. It
+goes only to the origin the session is pinned to or, before pinning, to an origin on the allowlist.
+The connector fails the connect with the message instead of timing out.
+
+`sdkVersion` and `walletVersion` are the real versions of the two sides: the connector sends its own
+package version, set at build, and a wallet UI passes its own (`createWalletHost({ walletVersion })`).
+Neither has a default.
+
 ### 5.2 Negotiation
 
 On the wallet origin, chain selection happens **once per transport session**, at handshake, and the
@@ -634,7 +646,7 @@ TransportHost.onHandshake(message, origin):
          send handshake:nack { reason: 'unsupported-chain', supportedChainIds }
          do not establish the session; do not process any rpc message
   4. session.chainId = granted.chainId
-  5. send handshake:ack { walletVersion, capabilities, chainId: granted.chainId, supportedChainIds }
+  5. send handshake:ack { walletVersion, chainId: granted.chainId, supportedChainIds }
 ```
 
 Every subsequent `rpc` message on that session is served by `runtimeFor(session.chainId)` (§8.2).
@@ -646,6 +658,7 @@ There is no path by which a request on a session reaches a different chain's run
 |---|---|---|
 | Requested chain not served | `handshake:nack{ unsupported-chain, supportedChainIds }` | `UnsupportedChainError`, code `4902`, with `supportedChainIds` (MC-04) |
 | Origin not allow-listed | `handshake:nack{ origin-not-allowed }` | Existing behaviour, now with a reason instead of silence |
+| The handshake's protocol version is not the wallet's | `handshake:nack{ protocol-version }`, stamped with the sender's version | The connect fails with the wallet's message, which names both versions |
 | `wallet_switchEthereumChain` / `wallet_addEthereumChain` | `rpc:response` error `4200` | `TransportRpcError`, unsupported method (MC-14) |
 | Chain served but its endpoint is down | Session established; the failing request returns `4901` | Retryable, and distinct from `4902`, which never will be (MC-55) |
 
@@ -689,8 +702,7 @@ type CreateGianoWalletProviderParams = {
   transport?: Transport;
   walletApiPath?: string;
   storage?: …;
-  sdkVersion?: string;
-};
+};                                 // no sdkVersion: the connector reports its own package version
 
 type GianoWalletProvider = {
   request: …;  on: …;  removeListener: …;  isConnected: …;  disconnect: …;
@@ -762,32 +774,46 @@ continues to answer from `eth_chainId`, which is now the granted chain.
 
 ### 7.1 Parameters
 
-`createGianoProvider` already accepts `chains: readonly Chain[]` and
-`transports: Record<number, Transport>`. Two singular parameters become per-chain, which is the whole
-change:
+`createGianoProvider` takes one list with everything the provider needs for a chain. Until release 10
+it took three maps keyed by chain id (`transports`, `bundlers`, `factoryAddresses`) beside a `chains`
+list, and nothing checked that the four agreed until a chain was used.
 
 ```ts
+type GianoProviderChain = {
+  chain: Chain;
+  transport: Transport;             // the read transport of this chain's node
+  bundler: BundlerClient;           // every user operation of this chain is submitted through it
+  factoryAddress: Address;
+};
+
 type CreateGianoProviderParams = {
-  initialChainId: number;
-  chains: readonly Chain[];
-  transports: Record<number, Transport> | undefined;
-
-  // WAS: bundler: BundlerClient
-  bundlers: Record<number, BundlerClient>;                 // one per chain
-  // WAS: gianoSmartWalletFactoryAddress: Address
-  factoryAddresses: Record<number, Address>;               // one per chain
-
-  injection: GianoProviderInjection;                        // unchanged, chain-agnostic
+  initialChainId: number;           // must be one of `chains`
+  chains: readonly GianoProviderChain[];
+  injection: GianoProviderInjection;                        // chain-agnostic
   logger?: GianoLogger;
-  // WAS: () => Promise<FeeValues>
+  passkeyDevicePreference?: PasskeyDevicePreference;
   estimateFeesPerGas?: (chainId: number) => Promise<FeeValues>;
 };
+
+const provider = createGianoProvider(params);   // the provider itself, not { provider, … }
 ```
 
-`factoryAddresses` is a map even though §4 guarantees the values are identical. Passing one address
-would encode the invariant in the type where nothing checks it; passing a map keeps the provider
-honest about what it is doing, and means a deployment that is *not* address-identical — a
+The list is checked when the provider is created, not at the first use of a chain. An empty list, a
+chain listed twice, an entry that lacks a field, an `initialChainId` that is not listed, or a chain
+with no fee estimation (neither `estimateFeesPerGas` nor the bundler client's own
+`userOperation.estimateFeesPerGas`) throws there, with the chain id and the field in the message.
+
+`factoryAddress` is per chain even though §4 guarantees the values are identical. Passing one address
+would encode the invariant in the type where nothing checks it; an address per entry keeps the
+provider honest about what it is doing, and means a deployment that is *not* address-identical — a
 single-chain 381185 deployment beside a canonical one — is still expressible.
+
+**The injection** carries only the hooks the provider calls: `getNameForCredential`,
+`getCredentialInfo`, `onCredentialCreated` (it returns nothing: the address is always derived from the
+passkey's own key), `encodeUserId`, `onCredentialSignedIn`, `getPublicKeyByCredentialId` and the
+optional `snapshotSession`. `getNameForWallet`, `decodeUserId`, `onCredentialKey` and
+`submitUserOperation` were removed: the provider submits every operation through the chain's bundler
+client.
 
 ### 7.2 Chain-bound state
 
@@ -816,19 +842,18 @@ never switches after bootstrap (D1):
 ```
 wallet_switchEthereumChain([{ chainId }]):
   1. if chainId === current: return null
-  2. newChain = chains.find(id) or throw
-  3. newTransport = transports[id] or throw
-  4. newBundler  = bundlers[id]  or throw          ← NEW
-  5. newFactory  = factoryAddresses[id] or throw   ← NEW
-  6. smartAccount = null
+  2. entry = chains.find(id) or throw              (transport, bundler and factory come with it:
+                                                    an incomplete entry was refused at construction)
+  3. smartAccount = null
      staticSignature = null; staticSignatureSignedAt = 0; staticSignatureLifetime = 0n   ← NEW
-  7. swap chain, transport, client, bundler, factory
-  8. emit chainChanged
+  4. swap chain, transport, client, bundler, factory
+  5. emit chainChanged
 ```
 
-Steps 4 and 5 throwing rather than falling back is deliberate: a chain configured for reads but not
-for submission is a misconfiguration, and silently keeping the old bundler is exactly the failure
-this fixes.
+Refusing an entry without a bundler or a factory, rather than falling back, is deliberate: a chain
+configured for reads but not for submission is a misconfiguration, and silently keeping the old
+bundler is exactly the failure this fixes. Since release 10 that refusal happens when the provider is
+created.
 
 The cached authenticated-read signature must be cleared because it is produced against a specific
 account on a specific chain and has a bounded lifetime read from that account. Carrying it across a
@@ -875,6 +900,9 @@ later, since the handle is written into the authenticator at registration and ca
 ### 8.1 Configuration
 
 `loadWalletConfig` returns `chains: WalletChainDescriptor[]` plus the deployment-wide keys (§3.3).
+The wallet's config file has the `chains` list and nothing else for a chain: the single-chain shape,
+with a chain's fields at the top level, was removed in release 10 and is refused with a message that
+names the shape to use. A wallet that serves one chain lists one.
 Validation, all fatal (MC-42):
 
 - at least one descriptor;

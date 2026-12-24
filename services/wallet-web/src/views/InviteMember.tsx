@@ -1,4 +1,4 @@
-import type { PendingRequest } from "@appliedblockchain/giano-wallet-kit";
+import type { PendingInvite } from "@appliedblockchain/giano-wallet-kit";
 
 /**
  * The consent screen for `giano_inviteMember` (openspec member-invites): the application asks the
@@ -6,8 +6,8 @@ import type { PendingRequest } from "@appliedblockchain/giano-wallet-kit";
  * to send the member. Nothing becomes an owner here: the admin approves the member's passkey
  * later, from Manage.
  */
-export function InviteMember({ request }: { request: PendingRequest }) {
-	const { label } = request.params as { label: string };
+export function InviteMember({ request }: { request: PendingInvite }) {
+	const { label } = request;
 	return (
 		<>
 			<div className="origin-banner">

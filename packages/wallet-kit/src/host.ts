@@ -8,7 +8,12 @@ import {
 	createHostNewPasskeys,
 	createHostSessionRefused,
 } from "./host/wallet-api-adapters";
-import { createRequestStore, type RequestStore } from "./requests";
+import {
+	createRequestStore,
+	type RequestStore,
+	SCREEN_KINDS,
+	type ScreenKind,
+} from "./requests";
 import type { WalletRuntimes } from "./runtimes";
 
 // The host is split by concern under `host/`: the request handler and its guards (`handler`), one
@@ -43,37 +48,63 @@ export type WalletHost = {
 export type CreateWalletHostOptions = {
 	runtimes: WalletRuntimes;
 	config: WalletConfig;
+	/** The wallet's own version, reported to the application in the handshake. */
 	walletVersion: string;
 	/**
-	 * Shows a 'created' screen after a connect that created a new wallet, before the application
-	 * hears back, so the user can name the new passkey (openspec passkey-naming-ux). Off by default:
-	 * a wallet UI that does not render the 'created' kind connects as before.
+	 * The request kinds this wallet UI renders (see {@link SCREEN_KINDS}). Required: the host raises
+	 * a pending request for these kinds only, so a UI is never handed a request it would show as
+	 * something else.
+	 *
+	 * A method whose screen is missing is refused with 4200: `eth_requestAccounts` without
+	 * `connect`, a transaction without `transaction`, a signature without `sign`,
+	 * `giano_openWalletManagement` without `manage`, `giano_inviteMember` without `invite`,
+	 * `giano_reviewPendingMembers` without `pending-members`.
+	 *
+	 * A notice whose screen is missing is skipped:
+	 * - without `created`, a connect that created a wallet returns with no naming step (openspec
+	 *   passkey-naming-ux);
+	 * - without `account-mismatch`, there is no account selection (openspec
+	 *   account-selection-on-connect): an application's `loginHint` and `prompt` are ignored, and
+	 *   the connect request carries no `offer.selection` and no `approveNewAccount`. Declare it
+	 *   only when the connect screen renders those too;
+	 * - without `refusal`, a refused connect is answered with its error directly.
 	 */
-	nameNewPasskeys?: boolean;
+	screens: readonly ScreenKind[];
 	/**
 	 * Accepts the name an application gives for its user (the connector's `passkeyUserName`): a
 	 * passkey the connect creates is named `<brand> · <name>` (openspec app-passkey-names). Off by
-	 * default: enable it only when the wallet's connect screen shows `connect.newPasskeyName`, so the
+	 * default: enable it only when the wallet's connect screen shows `offer.newPasskeyName`, so the
 	 * user sees the name before the passkey is created.
 	 */
 	appPasskeyNames?: boolean;
 	/**
-	 * Helps the user connect the right account (openspec account-selection-on-connect): the connect
-	 * request says which account is signed in and always offers another passkey and a new account, the
-	 * application's `loginHint` and `prompt` decide what comes first, and a connect that gives another
-	 * account than the expected one shows an 'account-mismatch' screen before the application hears
-	 * back. Off by default: enable it only when the wallet's UI renders `connect.selection`,
-	 * `approveNewAccount` and the 'account-mismatch' kind.
+	 * The wallet origin the links of `giano_inviteMember` point at. Defaults to this page's origin,
+	 * which is the wallet origin when the host runs in the wallet's own page. Give the same value to
+	 * the management controller.
 	 */
-	accountSelection?: boolean;
-	/**
-	 * Serves `giano_reviewPendingMembers` (openspec pending-members-screen): an application opens the
-	 * member invites waiting for approval, without the rest of the management view. Off by default, and
-	 * the method is then unsupported: enable it only when the wallet's UI renders the
-	 * 'pending-members' kind.
-	 */
-	pendingMembers?: boolean;
+	walletOrigin?: string;
 };
+
+/**
+ * Checks the `screens` a wallet UI declared. Missing, or naming a kind the kit does not have, is
+ * a mistake of the UI's code: it fails when the host is created, with the kinds in the message.
+ */
+function declaredScreens(screens: unknown): ReadonlySet<ScreenKind> {
+	const kinds = SCREEN_KINDS.join(", ");
+	if (!Array.isArray(screens)) {
+		throw new Error(
+			`createWalletHost: \`screens\` is required: the request kinds this wallet UI renders, from ${kinds}`,
+		);
+	}
+	const known: ReadonlySet<unknown> = new Set(SCREEN_KINDS);
+	const unknown = screens.filter((screen) => !known.has(screen));
+	if (unknown.length > 0) {
+		throw new Error(
+			`createWalletHost: unknown screen ${unknown.map((screen) => JSON.stringify(screen)).join(", ")}; \`screens\` takes ${kinds}`,
+		);
+	}
+	return new Set(screens as ScreenKind[]);
+}
 
 /**
  * Wires the popup transport to the Giano provider with a consent gate (WK-08):
@@ -83,7 +114,8 @@ export type CreateWalletHostOptions = {
  * - wallet_sendCalls → checked (EIP-5792), then a 'transaction' request carrying every call
  * - personal_sign / eth_sign / eth_signTypedData_v4 → a 'sign' request
  * - giano_openWalletManagement → a 'manage' request (resolves when the view closes)
- * - giano_reviewPendingMembers → a 'pending-members' request, when the wallet has that screen
+ * - giano_reviewPendingMembers → a 'pending-members' request
+ * - a method whose screen the UI did not declare (`screens`) → refused with 4200
  * - giano_inviteMember → an 'invite' request; approval opens a member invite and returns its link
  * - account methods from an origin with no grant → 4100; eth_accounts → [] (WK-34)
  * - giano_restoreAccount → refused; the host alone calls it (WK-34)
@@ -91,7 +123,8 @@ export type CreateWalletHostOptions = {
  * - everything else (read paths) forwards straight to the provider
  * All signing and credential work happens HERE, on the wallet origin — the dApp only
  * ever sees postMessage RPC. The host is headless: it never renders consent, it awaits
- * the decision the UI raises through approve()/reject() (D7, WK-09).
+ * the decision the UI raises through the request's own actions: approve()/reject() for a
+ * consent, close() for a notice (D7, WK-09).
  *
  * The chain is negotiated once per transport session, in the handshake (S1): every request
  * on the session is served by that chain's runtime, resolved lazily on first use (MC-44),
@@ -101,11 +134,11 @@ export function createWalletHost({
 	runtimes,
 	config,
 	walletVersion,
-	nameNewPasskeys = false,
+	screens: declared,
 	appPasskeyNames = false,
-	accountSelection = false,
-	pendingMembers = false,
+	walletOrigin,
 }: CreateWalletHostOptions): WalletHost {
+	const screens = declaredScreens(declared);
 	const requests = createRequestStore();
 
 	let transport: TransportHost;
@@ -114,15 +147,18 @@ export function createWalletHost({
 		requests,
 		grants: createConnectionGrants(),
 		sendEvent: (event, data) => transport.sendEvent(event, data),
-		invites: createHostInvites(config.walletApiUrl),
-		...(nameNewPasskeys
+		screens,
+		// What a screen reads from wallet-api is wired only with its screen.
+		...(screens.has("invite")
+			? { invites: createHostInvites(config.walletApiUrl, walletOrigin) }
+			: {}),
+		...(screens.has("created")
 			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }
 			: {}),
 		...(appPasskeyNames ? { appPasskeyBrand: config.branding.name } : {}),
-		...(accountSelection
+		...(screens.has("account-mismatch")
 			? { accounts: createHostAccounts(config.walletApiUrl) }
 			: { sessionRefused: createHostSessionRefused(config.walletApiUrl) }),
-		pendingMembers,
 	});
 
 	transport = new TransportHost({

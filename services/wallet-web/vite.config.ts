@@ -21,7 +21,13 @@ const serveRuntimeConfig: Connect.NextHandleFunction = (
 	response.end(JSON.stringify(config));
 };
 
+const packageJson = JSON.parse(
+	readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+) as { version: string };
+
 export default defineConfig({
+	// The wallet reports its own version in the transport handshake (`walletVersion`).
+	define: { __WALLET_VERSION__: JSON.stringify(packageJson.version) },
 	plugins: [
 		react(),
 		{

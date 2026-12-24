@@ -38,7 +38,7 @@ export function JoinFlow({
 					approves it, and you can sign in with it.
 				</p>
 				<div className="actions">
-					<button type="button" onClick={() => actions.dismissFlow()}>
+					<button type="button" onClick={flow.dismiss}>
 						Not now
 					</button>
 					<button
@@ -111,7 +111,7 @@ export function JoinFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Close
@@ -133,7 +133,7 @@ export function JoinFlow({
 						type="button"
 						className="primary"
 						onClick={() => {
-							actions.dismissFlow();
+							flow.dismiss();
 							void actions.signIn();
 						}}
 						data-testid="join-sign-in"
@@ -173,7 +173,7 @@ export function JoinFlow({
 				<button
 					type="button"
 					className="primary"
-					onClick={() => actions.dismissFlow()}
+					onClick={flow.dismiss}
 					data-testid="manage-flow-done"
 				>
 					Close
