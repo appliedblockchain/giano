@@ -1,3 +1,5 @@
+> **Historical report.** A point-in-time analysis from 2026-08-25 of contracts 2.0.1, kept for reference. It does not describe the current system; see [`specs/ARCHITECTURE.md`](../../specs/ARCHITECTURE.md) for the current architecture.
+
 # Giano — Architecture Report and Comparison with ERC-4337
 
 **Repository:** `appliedblockchain/giano`
