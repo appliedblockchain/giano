@@ -369,11 +369,16 @@ export const TOOLS = [
 	},
 	{
 		name: "foundry",
-		files: [
-			"e2e/devnet/generate-state.mjs",
-			"e2e/devnet/upgrade-paymaster.mjs",
-		],
+		// The Anvil release both devnet state scripts require.
+		files: ["e2e/devnet/lib.mjs"],
 		pattern: /PINNED_ANVIL_VERSION = "(\d+\.\d+\.\d+)"/,
+		source: { type: "github", repo: "foundry-rs/foundry" },
+	},
+	{
+		name: "foundry",
+		// The forge and anvil release local CI's preflight asks for.
+		files: ["scripts/ci-local.jobs.mjs"],
+		pattern: /const FOUNDRY = "(\d+\.\d+\.\d+)"/,
 		source: { type: "github", repo: "foundry-rs/foundry" },
 	},
 	// The Cosign binary the installer action fetches; its releases are independent of the action's.

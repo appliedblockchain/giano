@@ -399,6 +399,25 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 		],
 	},
 	{
+		id: "spa-parity",
+		ci: ["ci.yml#spa-parity"],
+		paths: [
+			"scripts/spa-parity/",
+			"services/wallet-web/docker/",
+			"services/paymaster-admin/docker/",
+			"services/custom-example/docker/",
+		],
+		// Each fixture is rendered in a container; the test has no dependency to install.
+		needs: { tools: [docker], docker: true },
+		run: [
+			step("Every fixture renders as recorded", [
+				"node",
+				"--test",
+				"scripts/spa-parity/parity.test.mjs",
+			]),
+		],
+	},
+	{
 		id: "generated-drift",
 		exclusive: true,
 		ci: ["ci.yml#generated-drift"],

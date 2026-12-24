@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { createRpc, stateFileFor } from "./lib.mjs";
+import { createRpc, PINNED_ANVIL_VERSION, stateFileFor } from "./lib.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:18545";
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 31337);
@@ -25,8 +25,7 @@ const ANVIL_KEY =
 
 const rpc = createRpc(RPC);
 
-// The Anvil release the devnet state is generated with (e2e/devnet/generate-state.mjs).
-const PINNED_ANVIL_VERSION = "1.7.1";
+// PINNED_ANVIL_VERSION: the Anvil release the devnet state is generated with (lib.mjs).
 const version = await rpc("web3_clientVersion");
 if (!version.includes("anvil") || !version.includes(PINNED_ANVIL_VERSION))
 	throw new Error(`requires the pinned local Anvil ${PINNED_ANVIL_VERSION}`);

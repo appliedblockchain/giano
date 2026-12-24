@@ -36,7 +36,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { prChecksArgs, readPrChecks } from "../../scripts/lib/exec.mjs";
+import { prChecks as readChecks } from "../../scripts/lib/exec.mjs";
 import { ciState, readLedger } from "../../scripts/pr-ledger.mjs";
 import { classify, normalizeRepo, pushTargets } from "./lib/shell-classify.mjs";
 
@@ -208,9 +208,8 @@ function prViewStrict(number, cwd) {
 }
 
 /** The PR's checks; [] when GitHub reports none; throws when `gh` fails. */
-function prChecks(number, cwd) {
-	return readPrChecks(() => JSON.parse(run("gh", prChecksArgs(number), cwd)));
-}
+const prChecks = (number, cwd) =>
+	readChecks(number, { cwd, timeout: 120_000, emptyAnswer: "throw" });
 
 const gitIsAncestor = (cwd) => (older, newer) => {
 	try {

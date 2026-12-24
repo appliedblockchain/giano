@@ -1,7 +1,7 @@
 {
-  "rev": "main",
+  "rev": "worktree: refactoring-breaking-changes (B16)",
   "exit": 0,
-  "stderr": "DEPRECATED: GIANO_CHAIN_ID/GIANO_CHAIN_B_ID are converted to GIANO_CHAINS; they will be removed in the next release.\n",
+  "stderr": "",
   "config": {
     "walletUrl": "https://w.example",
     "otherWalletUrl": "",

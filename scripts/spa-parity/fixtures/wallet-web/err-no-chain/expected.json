@@ -1,7 +1,7 @@
 {
-  "rev": "main",
+  "rev": "worktree: refactoring-breaking-changes (B16)",
   "exit": 2,
-  "stderr": "/entrypoint.sh: line 37: GIANO_CHAIN_ID: GIANO_CHAIN_ID is required (or set GIANO_CHAINS)\n",
+  "stderr": "/entrypoint.sh: line 39: GIANO_CHAINS: GIANO_CHAINS is required: a JSON array of wallet chain descriptors, one entry per chain\n",
   "config": null,
   "conf": null
 }

@@ -198,10 +198,25 @@ deployment now on screen. Reconnecting is one click.
 > currently declares a `sponsorshipPaymaster`. Omit it and the console fails to start, loudly.
 
 `public/config.json` is the dev copy. The container renders `docker/config.json.template` from
-either `GIANO_DEPLOYMENTS` (a JSON array — the general form) or the single-deployment shorthand
-`GIANO_CHAIN_ID` / `GIANO_RPC_URL` / `GIANO_PAYMASTER_ADDRESS` / `GIANO_TIMELOCK_ADDRESS` /
-`GIANO_TIMELOCK_DELAYS` (a JSON object, as `timelockDelays`) / `GIANO_EXPLORER_URL` /
-`GIANO_ENVIRONMENT_LABEL` / `GIANO_REFRESH_SECONDS` / `GIANO_WRITE_GAS_LIMIT`. `addresses` needs `GIANO_DEPLOYMENTS`.
+`GIANO_DEPLOYMENTS`, a JSON array with one entry per chain. A console for one chain passes a list of
+one entry. It is the only form: the single-deployment variables were removed in 10.0.0, and the
+container refuses to start while one of them is set, naming the field that replaces it.
+
+| Removed variable | Field of a `GIANO_DEPLOYMENTS` entry |
+| --- | --- |
+| `GIANO_CHAIN_ID` | `chainId` |
+| `GIANO_RPC_URL` | `rpcUrl` |
+| `GIANO_PAYMASTER_ADDRESS` | `sponsorshipPaymaster` |
+| `GIANO_ENVIRONMENT_LABEL` | `name` |
+| `GIANO_WALLET_RPC_URL` | `paymasterAdmin.walletRpcUrl` |
+| `GIANO_TIMELOCK_ADDRESS` | `paymasterAdmin.timelockAddress` |
+| `GIANO_TIMELOCK_DELAYS` | `paymasterAdmin.timelockDelays` |
+| `GIANO_EXPLORER_URL` | `paymasterAdmin.explorerUrl` |
+| `GIANO_WRITE_GAS_LIMIT` | `paymasterAdmin.writeGasLimit` |
+| `GIANO_REFRESH_SECONDS` | `paymasterAdmin.refreshSeconds` |
+
+`GIANO_RPC_PROXY`, `GIANO_RPC_PROXY_RATE`, `GIANO_CSP_CONNECT_SRC` and `GIANO_WALLET_API_UPSTREAM`
+describe the container, not a chain, and stay.
 
 `GIANO_WALLET_API_UPSTREAM` (e.g. `http://wallet-api:8080`) turns on the platform API (the registry, Admins and sign-in) and gates
 every read: the container proxies `/api/*` to wallet-api on its own origin, drops the browser's

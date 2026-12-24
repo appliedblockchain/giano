@@ -420,29 +420,29 @@ services:
       # condition cannot shadow rule 35 (wallet-byo).
       - "${WALLET_WEB_PORT:-8081}:8080"
     environment:
-      # ── Chain, single-chain shorthand ───────────────────────────────────────────────────
-      # Mutually exclusive with GIANO_CHAINS, enforced twice: the entrypoint exits 1 if both
-      # are given, and the SPA refuses to load. Beware that wallet-web's GIANO_CHAINS uses
+      # ── Chains ──────────────────────────────────────────────────────────────────────────
+      # The wallet's chain list, as in ECS: a JSON array with one entry per chain, here the one
+      # chain this file serves. `chainId` alone is enough for a chain in the contracts registry:
+      # the name and factoryAddress default from it. Beware that wallet-web's GIANO_CHAINS uses
       # DIFFERENT per-chain field names from wallet-api's — `factoryAddress`/`sponsorship`
       # here, `factory`/`sponsorshipPaymaster` there. Same variable name, different schema.
-      GIANO_CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID}
-      # No GIANO_RPC_URL and no GIANO_BUNDLER_URL. The SPA reads through wallet-api's
+      #
+      # No rpcUrl and no bundlerUrl. The SPA reads through wallet-api's
       # /api/v1/rpc/<chainId> and submits through /api/v1/bundler/<chainId> (session-bound,
-      # policy-checked), so the keyed Alchemy URL stays in wallet-api's RPC_URL and never reaches
-      # a browser, and the bundler needs no ALB target or hostname. (R3 closed: the browser did
-      # dial the bundler URL — viem estimates and polls receipts through it in every sponsorship
-      # mode — so the REST endpoint it used to point at left the wallet unable to transact.)
+      # policy-checked), so the keyed Alchemy URL stays in wallet-api's chain document and never
+      # reaches a browser, and the bundler needs no ALB target or hostname. (R3 closed: the browser
+      # did dial the bundler URL — viem estimates and polls receipts through it in every
+      # sponsorship mode — so the REST endpoint it used to point at left the wallet unable to
+      # transact.)
+      #
+      # [literal] `"sponsorship": "service"` routes user operations through wallet-api's ERC-7677
+      # sponsorship endpoint, which is what keeps the bundler private. The alternative,
+      # `test-paymaster`, is a PERMISSIVE fixture that cannot refuse anything — it must never
+      # be used here.
+      GIANO_CHAINS: '[{ "chainId": ${CHAIN_ID:?set CHAIN_ID}, "sponsorship": "service" }]'
       # [literal] Cloud Map in AWS: http://wallet-api.giano-dev.local:8080. nginx proxies
       # /api/ and /.well-known/webauthn here. REQUIRED — the entrypoint exits if unset.
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080
-      # GIANO_FACTORY_ADDRESS unset — defaults from the contracts registry for this chain.
-
-      # ── Sponsorship ─────────────────────────────────────────────────────────────────────
-      # [literal] `service` routes user operations through wallet-api's ERC-7677 sponsorship
-      # endpoint, which is what keeps the bundler private. The alternative,
-      # `test-paymaster`, is a PERMISSIVE fixture that cannot refuse anything — it must never
-      # be used here, and setting GIANO_PAYMASTER_ADDRESS would silently select it.
-      GIANO_SPONSORSHIP_MODE: service
 
       # GIANO_CSP_CONNECT_SRC unset: everything the SPA dials is same-origin now.
     healthcheck:
@@ -597,16 +597,12 @@ services:
   #
   # §16.5 is implemented: there is a Dockerfile, `serve.mjs` no longer reads
   # e2e/devnet/addresses.json or imports ../origins.mjs (absent, every value they defaulted
-  # becomes a required variable that fails loudly), the second chain falls away unless
-  # CHAIN_B_ID is set, and chain names come from the environment.
+  # becomes a required variable that fails loudly), and chain names come from the environment.
   #
   # Chains: the fixture takes CHAINS, a JSON array of { chainId, name }, and serves every chain
-  # in it. Without CHAINS it falls back to the CHAIN_ID / CHAIN_NAME / CHAIN_B_ID / CHAIN_B_NAME
-  # pair. This file sets only CHAIN_ID, and infra/iac sets CHAIN_ID and CHAIN_B_ID. Neither sets
-  # a name, so the consent screens show "chain <id>", such as "chain 84532". The byoui follow-up
-  # of the local-silent-data-chain OpenSpec change moves infra/iac to CHAINS, with a name for
-  # each chain. Setting CHAINS together with any of the pair's four variables makes serve.mjs
-  # refuse to start, so a move to CHAINS removes the pair in the same change.
+  # in it. It is the only form: serve.mjs refuses to start when CHAIN_ID, CHAIN_NAME, CHAIN_B_ID
+  # or CHAIN_B_NAME is set. This file lists its one chain, and infra/iac lists every chain
+  # wallet-web serves.
   #
   # R11 IS CLOSED, and not by a flag. The /bundler proxy is gone from serve.mjs altogether,
   # along with `BYO_BUNDLER_PROXY_ENABLED` and `BUNDLER_UPSTREAM`. What replaced it is the
@@ -642,7 +638,7 @@ services:
       # bundler travel through /api too (wallet-api's /v1/rpc and /v1/bundler relays), so this
       # service has no RPC or bundler variable of any kind.
       WALLET_API_UPSTREAM: http://wallet-api:8080
-      CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID}
+      CHAINS: '[{ "chainId": ${CHAIN_ID:?set CHAIN_ID}, "name": "${CHAIN_NAME:-Base Sepolia}" }]'
       # [literal] The real sponsorship path, through /api/v1/paymaster. `service` mode needs
       # no permissive paymaster fixture, so PAYMASTER_ADDRESS stays unset.
       SPONSORSHIP_MODE: service
@@ -655,9 +651,7 @@ services:
       # this value straight to createGianoProvider. serve.mjs therefore refuses to start
       # without it outside an e2e checkout. `infra/iac` does not set it yet.
       FACTORY_ADDRESS: ${FACTORY_ADDRESS:?set FACTORY_ADDRESS}
-      # CHAIN_B_ID unset: single-chain, and the second chain now falls away rather than being
-      # advertised as a fiction pointing at /rpc-b. To list several chains, replace CHAIN_ID with
-      # CHAINS='[{"chainId":…,"name":"…"},…]'. Never set both: serve.mjs refuses to start.
+      # One chain here. To list several, add entries to CHAINS above.
     healthcheck:
       # The server has no health endpoint of its own; ECS uses `health_check_path = "/"`.
       # CI probes the tenant origin instead, which is the more meaningful check:
@@ -697,18 +691,19 @@ services:
       # → ALB target group, rule 30, host `paymaster.<apex>`.
       - "${PAYMASTER_ADMIN_PORT:-8083}:8080"
     environment:
-      GIANO_CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID}
-      # [ASM] giano-<env>-rpc-url. The keyed endpoint, and it stays server-side: the console
-      # proxies each chain through its own origin, so what reaches config.json is /rpc/<chainId>.
-      # GIANO_RPC_PROXY=false opts out, and then this URL — key and all — is what every browser
-      # that opens the console receives.
-      GIANO_RPC_URL: ${RPC_URL:?set RPC_URL}
-      # ⚠ [tfvar] MUST be set explicitly. The contracts registry has no paymaster entry for
-      # this chain, so an unset value leaves the SDK resolving nothing and the console shows
-      # an empty roster that looks exactly like a bug rather than a misconfiguration.
-      GIANO_PAYMASTER_ADDRESS: ${PAYMASTER_ADDRESS:?set PAYMASTER_ADDRESS}
-      GIANO_ENVIRONMENT_LABEL: ${GIANO_ENVIRONMENT_LABEL:-dev (Base Sepolia)}
-      GIANO_REFRESH_SECONDS: "15"
+      # [ASM] giano-<env>-chains, as in ECS: the SAME chain document wallet-api and the bundler
+      # read as GIANO_CHAINS, so the chain list is authored once. The console reads name, chainId,
+      # rpcUrl, sponsorshipPaymaster and its own `paymasterAdmin` section, and drops every other
+      # field before it serves /config.json.
+      #
+      # The keyed rpcUrl stays server-side: the console proxies each chain through its own origin,
+      # so what reaches config.json is /rpc/<chainId>. GIANO_RPC_PROXY=false opts out, and then
+      # that URL — key and all — is what every browser that opens the console receives.
+      #
+      # ⚠ Each entry MUST name its sponsorshipPaymaster, unless the contracts registry has one for
+      # the chain: otherwise the SDK resolves nothing and the console shows an empty roster that
+      # looks exactly like a bug rather than a misconfiguration.
+      GIANO_DEPLOYMENTS: ${GIANO_CHAINS:?set GIANO_CHAINS}
       # [literal] the Platform area: /api/* proxied to wallet-api over Cloud Map, same-origin,
       # with the browser's Origin removed (specs/PLATFORM-ADMIN-SPECS.md §11.1).
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080

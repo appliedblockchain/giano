@@ -1,0 +1,7 @@
+{
+  "rev": "worktree: refactoring-breaking-changes (B16)",
+  "exit": 1,
+  "stderr": "FATAL: GIANO_CHAIN_ID is no longer read: set chainId in a GIANO_CHAINS entry\nFATAL: GIANO_CHAIN_NAME is no longer read: set name in a GIANO_CHAINS entry\nFATAL: GIANO_RPC_URL is no longer read: set rpcUrl in a GIANO_CHAINS entry\nFATAL: GIANO_CHAIN_B_ID is no longer read: set chainId in a second GIANO_CHAINS entry\nFATAL: GIANO_CHAIN_B_NAME is no longer read: set name in a second GIANO_CHAINS entry\nFATAL: GIANO_RPC_B_URL is no longer read: set rpcUrl in a second GIANO_CHAINS entry\nFATAL: GIANO_TEST_ERC20 is no longer read: set defaultToken in each GIANO_CHAINS entry\nFATAL: GIANO_RPC_UPSTREAM is no longer read: set GIANO_RPC_UPSTREAM_<chainId>, beside the GIANO_CHAINS entry it proxies\n",
+  "config": null,
+  "conf": null
+}

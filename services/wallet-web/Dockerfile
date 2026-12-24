@@ -46,7 +46,6 @@ COPY --from=tools /staging/ /
 COPY --from=build --chown=65532:65532 /repo/services/wallet-web/dist /usr/share/nginx/html
 COPY services/wallet-web/docker/nginx.conf.template /etc/giano/nginx.conf.template
 COPY services/wallet-web/docker/config.json.template /etc/giano/config.json.template
-COPY services/wallet-web/docker/config.multichain.json.template /etc/giano/config.multichain.json.template
 COPY --chmod=0755 services/wallet-web/docker/entrypoint.sh /entrypoint.sh
 EXPOSE 8080
 # Liveness from shell built-ins (nginx is up, config is rendered), with busybox's sh from the base.
