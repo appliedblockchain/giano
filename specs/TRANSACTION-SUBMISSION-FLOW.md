@@ -48,9 +48,9 @@ Key properties visible in the flow:
 
 Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (connector) ·
 `wallet-transport` client/host · `wallet-web/src/host.ts` + `wallet.ts` + `config.ts` ·
-`wallet-core/src/provider.ts` · `account/toGianoSmartAccount.ts` ·
+`wallet-core/src/provider/` · `account/toGianoSmartAccount.ts` ·
 `create-wallet-api-injection.ts` · `wallet-api/src/plugins/tenant.ts` + `plugins/auth.ts` ·
-`wallet-api/src/routes/userops.ts` + `services/userop-policy.ts` + `services/tenants.ts` +
+`wallet-api/src/routes/userops.ts` + `services/userop-policy.ts` + `services/tenant-policy.ts` +
 `services/bundler.ts`.
 
 ```mermaid

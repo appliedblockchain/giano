@@ -62,7 +62,7 @@ Giano has two verifiers:
 
 | Path | What the client asks for | Enforced by wallet-api? | Enforced on chain? |
 | --- | --- | --- | --- |
-| Create passkey (connect) | `'required'`: `wallet-core/src/provider.ts:560-577`, default from `provider-injection/types/credential-info/defaults.ts:14` | No: `wallet-api/src/routes/webauthn.ts:304` | n/a |
+| Create passkey (connect) | `'required'`: `wallet-core/src/provider/connect.ts:271-289`, default from `provider-injection/types/credential-info/defaults.ts:14` | No: `wallet-api/src/routes/webauthn.ts:304` | n/a |
 | Sign in with existing passkey | `'required'`: `wallet-core/src/provider-injection/wallet-api/create-wallet-api-injection.ts:157` | No: `webauthn.ts:504` | n/a |
 | Credential lookup (`getCredential`) | `'required'` default: `wallet-core/src/account/get-credential.ts:28-29` | (same as sign-in) | n/a |
 | Add a passkey (wallet-management claim) | `'required'`: `wallet-core/src/management/create-passkey.ts:56` | No: `wallet-api/src/routes/wallet-management.ts:607` | The owner is then added on chain by an existing owner's signature (below). |

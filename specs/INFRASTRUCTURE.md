@@ -3135,7 +3135,7 @@ fields, the two tenants are:
 
 Both rows are tenants of the **app**, never of the environment: each `walletOrigin` is that tenant's
 own hostname and `rpId` equals its host, because `checkTenantInvariants` requires it of every tenant
-write (`services/wallet-api/src/services/tenants.ts` — decision D1 there). The CNAME model is fully
+write (`services/wallet-api/src/services/tenant-schema.ts` — decision D1 there). The CNAME model is fully
 compatible with that strict rule: the RP ID is still the wallet origin's own host, just the tenant's
 rather than Giano's. Nothing in `wallet.dev.giano.appliedblockchain.dev` appears in either row, and nothing should
 — a tenant row for Giano's own serving hostname is how a passkey ends up bound to infrastructure.
@@ -3717,7 +3717,7 @@ per-tenant allowlist, which is the actual control, is gone. Branding degrades th
 tenant shows one brand name.
 
 There is no server-side backstop today. wallet-api stores `allowed_dapp_origins` per tenant
-(`db/schema.ts`) and writes it on every tenant write (`services/tenants.ts`), but **reads it nowhere** — no
+(`db/schema.ts`) and writes it on every tenant write (`services/tenant-schema.ts`), but **reads it nowhere** — no
 route consults it.
 
 The fix is small because the data already exists per tenant. Add a public, `Host`-resolved endpoint

@@ -132,7 +132,7 @@ item here that another team owns.
 | Chain verifier | `wallet-api/src/services/chain-verify.ts` + `contracts/scripts/doctor.ts` | new / changed | Endpoint identity, EntryPoint, factory address, paymaster presence (§3.5) |
 | Chain negotiation | `wallet-transport/src/{protocol,client,host}.ts` | changed | Two handshake fields, one new message type (§5) |
 | SDK chain declaration | `connector/src/thin/create-giano-wallet-provider.ts` | changed | Declares the chain, confirms the grant, refuses switching (§6) |
-| Per-chain provider | `wallet-core/src/provider.ts` | changed | Bundler, factory and read client resolved per chain; switch defect fixed (§7) |
+| Per-chain provider | `wallet-core/src/provider/` | changed | Bundler, factory and read client resolved per chain; switch defect fixed (§7) |
 | Runtime map | `wallet-web/src/wallet.ts`, `config.ts` | changed | `runtimeFor(chainId)`, lazily built (§8.2) |
 | Consent chain display | `wallet-web/src/views/*` | changed | Chain name on every consent screen (§8.3) |
 | Per-chain services | `wallet-api/src/app.ts` | changed | Bundler service, read client, paymaster reader and sponsorship service per chain (§9.2) |

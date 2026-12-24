@@ -55,8 +55,8 @@ export RPC_URL="${DEPLOY_RPC_URL:-$RPC_URL}"
 : "${PAYMASTER_TENANTS:?provide slug:existing-database-uuid pairs in the selected operator environment}"
 # Per-tenant balance, and the paymaster's EntryPoint stake.
 #
-# STAKE_ETH must be at least 0.1: that is MIN_STAKE_WEI in scripts/doctor.ts, and the doctor
-# reports anything below it as a FAILED check — "deployed but not staked" is treated as a broken
+# STAKE_ETH must be at least 0.1: that is PAYMASTER_MIN_STAKE_WEI in packages/contracts/paymaster.ts,
+# and the doctor reports anything below it as a FAILED check — "deployed but not staked" is treated as a broken
 # deployment, not a warning, because bundlers reject an under-staked validating paymaster and it
 # reads to a client as a bug in their own code. giano-bundler does not check stake, which does not
 # make this optional: it only means Giano's own stack happens not to exercise the rule.
