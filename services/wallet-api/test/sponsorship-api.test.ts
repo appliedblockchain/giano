@@ -1197,6 +1197,27 @@ describe("stub versus data", () => {
 		).toBeGreaterThan(0n);
 	});
 
+	it("labels the decision and signature metrics with the tenant slug, never the tenant id (B4)", async () => {
+		const session = await newSession(`metric-label-${Math.random()}`);
+		const op = candidateOp(session.walletAddress, execute(TOKEN, TRANSFER));
+		const signed = await rpc(session.token, "pm_getPaymasterData", op);
+		expect(signed.result).toBeDefined();
+
+		const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+			.body;
+		const lines = (name: string) =>
+			metrics.split("\n").filter((line) => line.startsWith(`${name}{`));
+		for (const name of [
+			"giano_sponsorship_decisions_total",
+			"giano_sponsorship_signatures_total",
+		]) {
+			expect(lines(name).length).toBeGreaterThan(0);
+			for (const line of lines(name))
+				expect(line).toContain(`tenant="${TENANT_A.slug}"`);
+		}
+		expect(metrics).not.toContain(tenantAId);
+	});
+
 	it("returns a stub whose signature is the same length as a real one", async () => {
 		const session = await newSession(`stublen-${Math.random()}`);
 		const op = candidateOp(session.walletAddress, execute(TOKEN, TRANSFER));

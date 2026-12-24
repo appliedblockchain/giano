@@ -36,6 +36,7 @@ import type {
 	SignerSource,
 } from "./sponsorship-signer.js";
 import { mergePolicy } from "./tenant-policy.js";
+import { UNKNOWN_TENANT_LABEL } from "./tenant-slug.js";
 
 /**
  * The sponsorship decision, end to end.
@@ -57,6 +58,8 @@ export type SponsorshipMethod = "stub" | "data";
 export type SponsorshipRequest = {
 	method: SponsorshipMethod;
 	session: SessionContext;
+	/** The slug of the session's tenant, for the decision event's metric label. */
+	tenantSlug?: string;
 	candidate: CandidateOperation;
 	nonce: bigint;
 	/** Packed as the EntryPoint packs them, because the authorisation signs them in that form. */
@@ -163,6 +166,8 @@ export type SponsorshipServiceOptions = {
 	log?: Pick<FastifyBaseLogger, "error">;
 	onDecision?: (event: {
 		tenantId: string;
+		/** The tenant's slug, the `tenant` label of the decision metrics; `unknown` when not resolved. */
+		tenantSlug: string;
 		method: SponsorshipMethod;
 		outcome: "allowed" | "refused";
 		reason?: string;
@@ -213,6 +218,13 @@ export function createSponsorshipService(
 	const now = options.now ?? (() => Date.now());
 	/** When a chain-policy refusal was last logged at error level (once per interval). */
 	let chainPolicyLoggedAt: number | undefined;
+	/**
+	 * The tenant slug of each request being decided, by its session: every decision of a request is
+	 * recorded from that session, so the event finds the slug without each gate passing it on.
+	 */
+	const slugOf = new WeakMap<SessionContext, string>();
+	const tenantSlugOf = (session: SessionContext) =>
+		slugOf.get(session) ?? UNKNOWN_TENANT_LABEL;
 
 	async function getConfig(
 		tenantId: string,
@@ -270,6 +282,7 @@ export function createSponsorshipService(
 
 		options.onDecision?.({
 			tenantId: args.session.tenantId,
+			tenantSlug: tenantSlugOf(args.session),
 			method: args.method,
 			outcome: args.outcome,
 			reason: args.reason,
@@ -796,6 +809,7 @@ export function createSponsorshipService(
 
 		options.onDecision?.({
 			tenantId: session.tenantId,
+			tenantSlug: tenantSlugOf(session),
 			method,
 			outcome: "allowed",
 			keyId: active.signer.keyId,
@@ -823,6 +837,8 @@ export function createSponsorshipService(
 
 		async decide(request) {
 			const { session, candidate, method } = request;
+			if (request.tenantSlug !== undefined)
+				slugOf.set(session, request.tenantSlug);
 			const tenantId = tenantIdToBytes16(session.tenantId);
 
 			const stopped = await emergencyStopGate(request);

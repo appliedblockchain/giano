@@ -368,6 +368,7 @@ export default async function paymasterRoutes(
 					? "stub"
 					: "data") satisfies SponsorshipMethod,
 				session,
+				tenantSlug: request.tenant?.slug,
 				nonce: BigInt(op.nonce),
 				accountGasLimits: packUints(verificationGasLimit, callGasLimit),
 				gasFees: packUints(maxPriorityFeePerGas, maxFeePerGas),

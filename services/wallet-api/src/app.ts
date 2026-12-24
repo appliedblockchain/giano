@@ -259,12 +259,10 @@ export async function buildApp({
 		chainPolicies,
 		log: app.log,
 		onDecision: (chainId) => (event) => {
-			// Slugs, not uuids, as metric labels: bounded cardinality and readable on a dashboard.
-			// Resolving the slug is a lookup we deliberately skip here — the tenant id is already on
-			// the log line, and a metric that needed a database read per increment would be a
-			// liability on the hot path.
+			// The slug, as on every other metric, so series join by tenant. The event carries it from
+			// the request, so no increment needs a database read.
 			app.metrics.sponsorshipDecisions.inc({
-				tenant: event.tenantId,
+				tenant: event.tenantSlug,
 				method: event.method,
 				outcome: event.outcome,
 				reason: event.reason ?? "",
@@ -272,7 +270,7 @@ export async function buildApp({
 			});
 			if (event.keyId)
 				app.metrics.sponsorshipSignatures.inc({
-					tenant: event.tenantId,
+					tenant: event.tenantSlug,
 					key_id: event.keyId,
 					chain: String(chainId),
 				});
