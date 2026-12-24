@@ -23,6 +23,46 @@
 				"types": "./dist/index.d.ts",
 				"default": "./dist/index.js"
 			}
+		},
+		"./abis": {
+			"import": {
+				"types": "./dist/abis.d.mts",
+				"default": "./dist/abis.mjs"
+			},
+			"require": {
+				"types": "./dist/abis.d.ts",
+				"default": "./dist/abis.js"
+			}
+		},
+		"./addresses": {
+			"import": {
+				"types": "./dist/addresses.d.mts",
+				"default": "./dist/addresses.mjs"
+			},
+			"require": {
+				"types": "./dist/addresses.d.ts",
+				"default": "./dist/addresses.js"
+			}
+		},
+		"./chains": {
+			"import": {
+				"types": "./dist/chains.d.mts",
+				"default": "./dist/chains.mjs"
+			},
+			"require": {
+				"types": "./dist/chains.d.ts",
+				"default": "./dist/chains.js"
+			}
+		},
+		"./timelock": {
+			"import": {
+				"types": "./dist/timelock.d.mts",
+				"default": "./dist/timelock.mjs"
+			},
+			"require": {
+				"types": "./dist/timelock.d.ts",
+				"default": "./dist/timelock.js"
+			}
 		}
 	},
 	"sideEffects": false,
