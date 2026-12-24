@@ -36,14 +36,14 @@
  *
  * That target starts the pinned image for you. To drive it against an anvil you started yourself,
  * run `node e2e/devnet/generate-state.mjs` with that anvil on `RPC_URL` — it will refuse if the
- * version does not match `PINNED_ANVIL_VERSION` below.
+ * version does not match `PINNED_ANVIL_VERSION` (lib.mjs).
  */
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { createRpc, stateFileFor } from "./lib.mjs";
+import { createRpc, PINNED_ANVIL_VERSION, stateFileFor } from "./lib.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(dir, "..", "..");
@@ -60,12 +60,6 @@ const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8545";
  */
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 31337);
 const STATE_FILE = stateFileFor(CHAIN_ID);
-
-/**
- * The anvil version `deploy/docker-compose.devnet.yml` and `services/devnet/Dockerfile` run. Keep the
- * three in step: a state this script writes with any other version may not load there.
- */
-const PINNED_ANVIL_VERSION = "1.7.1";
 
 /** Anvil's deterministic accounts. Never used anywhere real, and the reason this needs no secret. */
 const ANVIL = {
