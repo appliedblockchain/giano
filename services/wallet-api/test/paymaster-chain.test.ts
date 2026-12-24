@@ -6,10 +6,6 @@ import {
 	gianoSmartWalletAbi,
 	gianoSmartWalletFactoryAbi,
 } from "@appliedblockchain/giano-contracts";
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { and, eq } from "drizzle-orm";
 import type { Address, Hex, PublicClient, TransactionReceipt } from "viem";
 import {
@@ -37,7 +33,6 @@ import {
 	tenants,
 	users,
 } from "../src/db/schema.js";
-import { runMigrations } from "../src/migrate.js";
 import {
 	createPaymasterReader,
 	type PaymasterReader,
@@ -64,7 +59,11 @@ import {
 	createLocalSponsorshipSigner,
 	fixedSignerSource,
 } from "../src/services/sponsorship-signer.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The sponsorship path against a real chain.
@@ -242,7 +241,7 @@ const ENTRY_POINT_ABI = [
 ] as const;
 
 describe.skipIf(!hasState)("sponsorship against a real chain", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let db: Db;
 	let pool: { end: () => Promise<void> };
 	let client: PublicClient;
@@ -326,9 +325,8 @@ describe.skipIf(!hasState)("sponsorship against a real chain", () => {
 			);
 		}
 
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri());
-		const created = createDb(container.getConnectionUri());
+		database = await createTestDatabase();
+		const created = createDb(database.getConnectionUri());
 		db = created.db;
 		pool = created.pool;
 		poolRaw = created.pool as unknown as import("pg").Pool;
@@ -449,7 +447,7 @@ describe.skipIf(!hasState)("sponsorship against a real chain", () => {
 	afterAll(async () => {
 		await watcher?.stop();
 		await pool?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 		spawnSync("docker", ["rm", "-f", ANVIL_CONTAINER], { stdio: "ignore" });
 	});
 

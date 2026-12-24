@@ -1,22 +1,21 @@
 import { createHash } from "node:crypto";
 import * as http from "node:http";
 import { GAS_PRICE_ORACLE } from "@appliedblockchain/giano-contracts";
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { privateKeyToAccount } from "viem/accounts";
 import { type BuildAppOptions, buildApp } from "../src/app.js";
 import { type AppConfig, loadConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db/index.js";
-import { runMigrations } from "../src/migrate.js";
 import { bootstrapAdmins } from "../src/services/platform-admins.js";
 import {
 	loadTenantFixtures,
 	parseTenantFixtures,
 } from "../src/services/tenant-fixtures.js";
 import { chainEntry, oneChainEnv, type TestChain } from "./helpers/chains.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * Two tenants for the tests. Tenant A keeps the pre-tenancy test values (origin
@@ -251,7 +250,7 @@ export function createMockBundlerFetch(results: Record<string, unknown> = {}) {
 }
 
 export type TestContext = {
-	container: StartedPostgreSqlContainer;
+	database: TestDatabase;
 	db: Db;
 	pool: { end: () => Promise<void> };
 	rpc: { url: string; close: () => Promise<void> };
@@ -289,9 +288,8 @@ export async function startTestStack(
 	/** Changes to the one chain the stack serves; a GIANO_CHAINS override replaces it whole. */
 	chain: TestChain = {},
 ): Promise<TestContext> {
-	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
-	const databaseUrl = container.getConnectionUri();
-	await runMigrations(databaseUrl);
+	const database = await createTestDatabase();
+	const databaseUrl = database.getConnectionUri();
 
 	const chainState = createMockChainState();
 	const rpc = await startMockRpc(chainState);
@@ -322,7 +320,7 @@ export async function startTestStack(
 	await bootstrapAdmins(db, "test", TEST_ADMINS);
 	const app = await buildApp({ config, db, fetchImpl });
 	return {
-		container,
+		database,
 		db,
 		pool,
 		rpc,
@@ -337,7 +335,7 @@ export async function stopTestStack(ctx: TestContext): Promise<void> {
 	await ctx.app.close();
 	await ctx.pool.end();
 	await ctx.rpc.close();
-	await stopPostgres(ctx.container);
+	await stopPostgres(ctx.database);
 }
 
 // ── Sponsorship fixtures ───────────────────────────────────────────────────────
@@ -489,9 +487,8 @@ export async function startSponsorshipStack(
 		chain?: TestChain;
 	} = {},
 ): Promise<SponsorshipTestContext> {
-	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
-	const databaseUrl = container.getConnectionUri();
-	await runMigrations(databaseUrl);
+	const database = await createTestDatabase();
+	const databaseUrl = database.getConnectionUri();
 
 	const chainState = createMockChainState();
 	const rpc = await startMockRpc(chainState);
@@ -556,7 +553,7 @@ export async function startSponsorshipStack(
 		hsmSignerAdapterFor: options.hsmSignerAdapterFor,
 	});
 	return {
-		container,
+		database,
 		db,
 		pool,
 		rpc,

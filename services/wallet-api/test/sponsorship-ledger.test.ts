@@ -1,8 +1,4 @@
 import assert from "node:assert";
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDb, type Db } from "../src/db/index.js";
@@ -11,13 +7,16 @@ import {
 	sponsorshipReservations,
 	tenants,
 } from "../src/db/schema.js";
-import { runMigrations } from "../src/migrate.js";
 import {
 	createLedgerService,
 	type LedgerService,
 	MAX_LIVE_RESERVATIONS_PER_SENDER,
 } from "../src/services/sponsorship-ledger.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The reservation ledger, against a real Postgres.
@@ -34,7 +33,7 @@ const SENDER = "0x1111111111111111111111111111111111111234";
 const OTHER_SENDER = "0x5555555555555555555555555555555555555555";
 
 describe("reservation ledger", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let db: Db;
 	let pool: { end: () => Promise<void> };
 	let ledger: LedgerService;
@@ -42,9 +41,8 @@ describe("reservation ledger", () => {
 	let tenantB: string;
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri());
-		({ db, pool } = createDb(container.getConnectionUri()));
+		database = await createTestDatabase();
+		({ db, pool } = createDb(database.getConnectionUri()));
 		ledger = createLedgerService(db);
 
 		const rows = await db
@@ -76,7 +74,7 @@ describe("reservation ledger", () => {
 
 	afterAll(async () => {
 		await pool.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	beforeEach(async () => {

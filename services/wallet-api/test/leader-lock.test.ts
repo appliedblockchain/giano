@@ -1,7 +1,3 @@
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -10,7 +6,11 @@ import {
 	type LeaderTenure,
 } from "../src/services/leader-lock.js";
 import { watcherLockKey } from "../src/services/paymaster-watcher.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createEmptyTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The lock a singleton runs under (services/leader-lock.ts), and the name the paymaster watcher
@@ -33,14 +33,14 @@ describe("the paymaster watcher's lock key", () => {
 });
 
 describe("leader lock", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let observer: pg.Pool;
 	const pools: pg.Pool[] = [];
 	const locks: LeaderLock[] = [];
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		observer = new pg.Pool({ connectionString: container.getConnectionUri() });
+		database = await createEmptyTestDatabase();
+		observer = new pg.Pool({ connectionString: database.getConnectionUri() });
 	});
 
 	afterEach(async () => {
@@ -50,12 +50,12 @@ describe("leader lock", () => {
 
 	afterAll(async () => {
 		await observer?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	function contender(key: string) {
 		const pool = new pg.Pool({
-			connectionString: container.getConnectionUri(),
+			connectionString: database.getConnectionUri(),
 		});
 		pools.push(pool);
 		const events: string[] = [];
@@ -175,7 +175,7 @@ describe("leader lock", () => {
 		await holder.lock.start();
 		const tenure = holder.lock.current() as LeaderTenure;
 
-		// Only this test's own session: other files share the server.
+		// Only this database's lock holders: the server is shared with the rest of the run.
 		await observer.query(
 			`SELECT pg_terminate_backend(l.pid) FROM pg_locks l
 			 WHERE l.locktype = 'advisory' AND l.granted AND l.pid <> pg_backend_pid()
