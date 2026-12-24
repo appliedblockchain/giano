@@ -129,3 +129,19 @@ export async function impersonate(
 	await testClient.impersonateAccount({ address });
 	await testClient.setBalance({ address, value: 10n ** 21n });
 }
+
+/**
+ * What every local deployment starts from: CreateX and EntryPoint v0.9 in place, and `deployer`
+ * impersonated and funded. The EntryPoint is sent by `deployer`, so the operator account keeps a
+ * clean nonce.
+ */
+export async function bootLocalChain(
+	publicClient: PublicClient,
+	testClient: TestClient,
+	deployer: Address,
+	log: (line: string) => void,
+): Promise<void> {
+	await installCreateX(publicClient, testClient, log);
+	await installEntryPoint(publicClient, testClient, deployer, log);
+	await impersonate(testClient, deployer);
+}

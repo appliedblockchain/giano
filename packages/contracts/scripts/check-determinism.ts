@@ -29,11 +29,7 @@ import {
 } from "../deploy/config";
 import { create3Address } from "../deploy/create3";
 import { type DeployContext, deployCore } from "../deploy/deploy";
-import {
-	impersonate,
-	installCreateX,
-	installEntryPoint,
-} from "../deploy/local";
+import { bootLocalChain } from "../deploy/local";
 import { CORE_KEYS } from "../deploy/plan";
 import { latestRelease, loadRelease } from "../deploy/release";
 import { ENTRY_POINT_ADDRESS } from "../entrypoint";
@@ -84,9 +80,7 @@ async function check(
 			}
 		}
 		const quiet = () => undefined;
-		await installCreateX(publicClient, testClient, quiet);
-		await installEntryPoint(publicClient, testClient, deployer, quiet);
-		await impersonate(testClient, deployer);
+		await bootLocalChain(publicClient, testClient, deployer, quiet);
 		const release = loadRelease(latestRelease());
 		const ctx: DeployContext = {
 			publicClient,

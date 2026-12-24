@@ -14,15 +14,7 @@
  *   RPC_URL=http://127.0.0.1:8545 pnpm local:deploy        (RPC_URL defaults to that)
  *   PAYMASTER_FUND_ETH=500                                  (the test paymaster's deposit)
  */
-import {
-	createPublicClient,
-	createTestClient,
-	createWalletClient,
-	defineChain,
-	http,
-	type PublicClient,
-	parseEther,
-} from "viem";
+import { parseEther } from "viem";
 import {
 	DEPLOYERS,
 	LOCAL_CHAIN_IDS,
@@ -34,14 +26,11 @@ import {
 	deployTesting,
 	privateTestErc20Wanted,
 } from "../deploy/deploy";
-import {
-	impersonate,
-	installCreateX,
-	installEntryPoint,
-} from "../deploy/local";
+import { bootLocalChain } from "../deploy/local";
 import { deployP256Verifier } from "../deploy/p256";
 import { readRecord, writeRecord } from "../deploy/records";
 import { latestRelease, loadRelease } from "../deploy/release";
+import { openChain, testClientFor, walletFor } from "../deploy/session";
 import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 
 /** Anvil's first default account. Never used anywhere real. */
@@ -51,34 +40,22 @@ const log = (line: string) => console.log(line);
 
 async function main(): Promise<void> {
 	const url = process.env.RPC_URL ?? "http://127.0.0.1:8545";
-	const transport = http(url);
-	const chainId = await createPublicClient({ transport }).getChainId();
-	if (!(LOCAL_CHAIN_IDS as readonly number[]).includes(chainId))
+	const session = await openChain(url, { name: (id) => `local-${id}` });
+	const { chainId, publicClient } = session;
+	if (!session.local)
 		throw new Error(
 			`chain ${chainId} is not a local chain (${LOCAL_CHAIN_IDS.join(", ")})`,
 		);
-	const chain = defineChain({
-		id: chainId,
-		name: `local-${chainId}`,
-		nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-		rpcUrls: { default: { http: [url] } },
-	});
-	const publicClient = createPublicClient({ chain, transport }) as PublicClient;
-	const testClient = createTestClient({ chain, transport, mode: "anvil" });
+	const testClient = testClientFor(session);
 	const release = loadRelease(process.env.RELEASE || latestRelease());
 	log(
 		`Local deployment on chain ${chainId} (${url}), release ${release.version}, deployer ${DEPLOYERS.local} (impersonated)`,
 	);
 
-	await installCreateX(publicClient, testClient, log);
-	// Sent by the impersonated deployer, so anvil account 0 (the operator) keeps a clean nonce.
-	await installEntryPoint(publicClient, testClient, DEPLOYERS.local, log);
-	await impersonate(testClient, DEPLOYERS.local);
-	const walletClient = createWalletClient({
-		chain,
-		transport,
-		account: DEPLOYERS.local,
-	});
+	// The EntryPoint is sent by the impersonated deployer, so anvil account 0 (the operator) keeps a
+	// clean nonce.
+	await bootLocalChain(publicClient, testClient, DEPLOYERS.local, log);
+	const walletClient = walletFor(session, DEPLOYERS.local);
 	const ctx: DeployContext = {
 		publicClient,
 		walletClient,

@@ -98,10 +98,8 @@ import {
 	type Account,
 	type Address,
 	type Chain,
-	createPublicClient,
 	createTestClient,
 	createWalletClient,
-	defineChain,
 	getAddress,
 	http,
 	type LocalAccount,
@@ -205,6 +203,7 @@ import {
 	loadRelease,
 	type Release,
 } from "./release";
+import { type ChainSession, openChain } from "./session";
 import { signedHttp } from "./signed-rpc";
 
 const { positionals, values } = parseArgs({
@@ -495,35 +494,18 @@ function upgraderPrivateKey(): `0x${string}` {
  * `signer` (from rpcSigner) signs every request after the chain id read: the signature covers the
  * chain id, so the first eth_chainId goes unsigned.
  */
-async function connect(signer?: LocalAccount): Promise<{
-	chainId: number;
-	chain: Chain;
-	transport: Transport;
-	publicClient: PublicClient;
-	local: boolean;
-}> {
-	const url = required("rpc");
-	const chainId = await createPublicClient({
-		transport: http(url),
-	}).getChainId();
-	const transport = signer ? signedHttp(url, { chainId, signer }) : http(url);
-	const probe = createPublicClient({ transport });
+async function connect(signer?: LocalAccount): Promise<ChainSession> {
+	const session = await openChain(required("rpc"), { signer });
 	// Before any address is derived: a rehearsal's stand-in deployer only ever answers on a fork.
-	const rehearsal = await activateRehearsal(probe);
+	const rehearsal = await activateRehearsal(session.publicClient);
 	if (rehearsal)
 		log(
 			`REHEARSAL on an anvil fork: stand-in deployer ${rehearsal}; records go to ${deploymentsDir()}`,
 		);
-	const chain = defineChain({
-		id: chainId,
-		name: `chain-${chainId}`,
-		nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-		rpcUrls: { default: { http: [url] } },
-	});
-	const publicClient = createPublicClient({ chain, transport }) as PublicClient;
-	const local = (LOCAL_CHAIN_IDS as readonly number[]).includes(chainId);
-	log(`chain ${chainId} via ${redactRpcUrl(url)}${local ? " (local)" : ""}`);
-	return { chainId, chain, transport, publicClient, local };
+	log(
+		`chain ${session.chainId} via ${redactRpcUrl(session.url)}${session.local ? " (local)" : ""}`,
+	);
+	return session;
 }
 
 function localOnly(local: boolean, what: string): void {
