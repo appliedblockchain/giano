@@ -7,7 +7,7 @@ import {PackedUserOperation} from '@account-abstraction/contracts/interfaces/Pac
 
 import {GianoPaymaster} from '../../src/paymaster/GianoPaymaster.sol';
 import {CreateXFixture} from '../utils/CreateXFixture.sol';
-import {Static} from '../GianoSmartWallet/Static.sol';
+import {EntryPointFixture} from '../utils/EntryPointFixture.sol';
 
 /// @dev Shared fixture for the paymaster suite.
 ///
@@ -18,9 +18,7 @@ import {Static} from '../GianoSmartWallet/Static.sol';
 ///      Every role is held by its own address. That is the only way role-gating tests can say
 ///      anything: if the fixture held them all on one account, "the fee admin cannot collect fees"
 ///      would pass for the wrong reason.
-contract PaymasterTestBase is CreateXFixture {
-    IEntryPoint internal constant ENTRY_POINT = IEntryPoint(0x433709009B8330FDa32311DF1C2AFA402eD8D009);
-
+contract PaymasterTestBase is CreateXFixture, EntryPointFixture {
     /// @dev Stands in for the canonical deployer EOA; the label is the production one.
     address internal canonicalDeployer = makeAddr('canonicalDeployer');
     string internal constant PROXY_LABEL = 'giano.paymaster.proxy';
@@ -63,7 +61,7 @@ contract PaymasterTestBase is CreateXFixture {
     uint16 internal constant PENALTY_BPS = 1000;
 
     function setUp() public virtual {
-        vm.etch(address(ENTRY_POINT), Static.ENTRY_POINT_BYTES);
+        _installEntryPoint();
 
         _installCreateX();
         implementation = new GianoPaymaster();

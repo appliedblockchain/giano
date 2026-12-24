@@ -36,6 +36,7 @@ import {
 	LABELS,
 	type LabelKey,
 	type NetworkClass,
+	OVERRIDE_KEYS,
 	type OverrideKey,
 	selfHostedDeployerAddress,
 } from "./config";
@@ -43,13 +44,9 @@ import { create3Address } from "./create3";
 import { type DeploymentRecord, paymasterProxyDeployBlock } from "./records";
 import { DEV_RELEASE } from "./release";
 
-export const CORE_KEYS = [
-	"walletImplementation",
-	"factory",
-	"paymasterImplementation",
-	"paymasterProxy",
-] as const;
-export type CoreKey = (typeof CORE_KEYS)[number];
+/** The core contracts: the ones a chain profile may override (config.ts OVERRIDE_KEYS). */
+export const CORE_KEYS: typeof OVERRIDE_KEYS = OVERRIDE_KEYS;
+export type CoreKey = OverrideKey;
 
 export { IMPLEMENTATION_SLOT } from "../erc1967";
 

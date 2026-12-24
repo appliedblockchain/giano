@@ -6,9 +6,9 @@ import {Test, console2, stdError} from 'forge-std/Test.sol';
 
 import '../../src/GianoSmartWallet.sol';
 import {MockGianoSmartWallet} from '../mocks/MockGianoSmartWallet.sol';
-import {Static} from './Static.sol';
+import {EntryPointFixture} from '../utils/EntryPointFixture.sol';
 
-contract SmartWalletTestBase is Test {
+contract SmartWalletTestBase is EntryPointFixture {
     GianoSmartWallet public account;
     uint256 signerPrivateKey = 0xa11ce;
     address signer = vm.addr(signerPrivateKey);
@@ -23,7 +23,7 @@ contract SmartWalletTestBase is Test {
     bytes userOpCalldata;
 
     function setUp() public virtual {
-        vm.etch(0x433709009B8330FDa32311DF1C2AFA402eD8D009, Static.ENTRY_POINT_BYTES);
+        _installEntryPoint();
         account = new MockGianoSmartWallet();
         owners.push(abi.encode(signer));
         owners.push(passkeyOwner);

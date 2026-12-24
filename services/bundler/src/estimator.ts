@@ -12,6 +12,7 @@ import {
 	zeroAddress,
 } from "viem";
 import type { ChainType } from "./config.js";
+import { innerCallGas } from "./entrypoint.js";
 import {
 	decodeEntryPointRevert,
 	ERROR_CODES,
@@ -56,8 +57,6 @@ const SIMULATION = {
 	callGasLimit: 6_000_000n,
 	paymasterVerificationGasLimit: 1_000_000n,
 };
-/** `innerHandleOp` refuses to start unless 63/64 of what is left covers the execution limits plus this. */
-const INNER_GAS_OVERHEAD = 10_000n;
 /** EntryPoint v0.9 charges 10% only above 40,000 unused gas per segment. */
 const PENALTY_PERCENT = 10n;
 const MIN_CALL_GAS = 9_000n;
@@ -128,11 +127,7 @@ export function createEstimator(options: {
 		const gas =
 			op.verificationGasLimit +
 			(op.paymasterVerificationGasLimit ?? 0n) +
-			((op.callGasLimit +
-				(op.paymasterPostOpGasLimit ?? 0n) +
-				INNER_GAS_OVERHEAD) *
-				64n) /
-				63n +
+			innerCallGas(op) +
 			1_000_000n;
 		try {
 			const result = await client.call({

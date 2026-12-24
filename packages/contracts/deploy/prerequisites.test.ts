@@ -19,10 +19,9 @@ import {
 	keccak256,
 	type PublicClient,
 } from "viem";
-import { entryPointRuntimeCode } from "../entrypoint";
+import { ENTRY_POINT_ADDRESS, entryPointRuntimeCode } from "../entrypoint";
 import {
 	assertNetworkClass,
-	ENTRY_POINT_V09,
 	flaggedRpcUrls,
 	isMainnetChain,
 	isProductionChain,
@@ -83,7 +82,7 @@ function chain(options: {
 		getCode: async ({ address }: { address: string }) =>
 			address === CREATEX_ADDRESS
 				? options.createX
-				: address === ENTRY_POINT_V09
+				: address === ENTRY_POINT_ADDRESS
 					? options.entryPoint
 					: undefined,
 		call: async () => {
