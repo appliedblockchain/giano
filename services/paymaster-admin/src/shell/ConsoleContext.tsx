@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { Address } from "viem";
 import type { Deployment } from "../config";
+import type { ImplementationRead } from "../hooks/useImplementation";
 import type { TimelockOperationsState } from "../hooks/usePendingOperations";
 import type { TimelockAccess } from "../hooks/useTimelockConfig";
 import type { ConnectedWallet } from "../lib/chain";
@@ -36,6 +37,8 @@ export type ConsoleContextValue = {
 	refresh: () => Promise<void>;
 	/** The block the last refresh read the paymaster at. */
 	block: bigint | undefined;
+	/** The implementation behind the paymaster proxy, read once per refresh, and its retry. */
+	implementation: ImplementationRead;
 	/**
 	 * When the last refresh finished: it changes with every refresh, where `block` stays the same on
 	 * an idle chain or a failed head read. What re-reads with each refresh keys on this.

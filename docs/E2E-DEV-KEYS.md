@@ -224,4 +224,6 @@ cast wallet address --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed
 pnpm paymaster roles   --rpc http://rpc.localhost
 pnpm paymaster signers --rpc http://rpc.localhost
 pnpm paymaster status  --rpc http://rpc.localhost
+pnpm paymaster stake show    --rpc http://rpc.localhost
+pnpm paymaster treasury show --rpc http://rpc.localhost
 ```

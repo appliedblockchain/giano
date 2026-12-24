@@ -42,12 +42,13 @@ replay**:
 | `getOverview()` | everything below, in one consistent snapshot |
 | `getConfig()` | EntryPoint, default fee, overhead allowance, penalty bps, paused |
 | `listTenants()` | every tenant with balance, deficit, effective fee, status |
+| `hasOnChainRoster()` | whether the proxy has the on-chain roster; `false` only on one that predates it |
 | `getTenant(id)` | one tenant — accepts a UUID or a `bytes16` id |
 | `getSolvency()` | `Σ balances + treasury ≤ deposit`, evaluated |
 | `getStakeInfo()` | deposit, stake, unstake delay, unlock time |
 | `getSigners()`, `getRoleHolders()`, `getRolesOf(account)` | authority |
 | `getHealth({ timelock })` | the checks `giano-doctor` runs, same thresholds |
-| `getImplementation()`, `getImplementationCode()` | the proxy's implementation, and the code there |
+| `getImplementation({ code })` | the proxy's implementation: `{ address, source, code? }` |
 | `getSponsorships()`, `watchSponsorships()` | settled sponsorships in a window of blocks — see below |
 | `getAdminEvents({ timelock })` | who changed a role, a fee, a parameter, a signer, the pause state, the code or a tenant, and the timelock's operations, in a window of blocks, newest first |
 | `getTenantSlugs()` | the one field that needs logs — slugs are emitted, not stored |
@@ -64,8 +65,22 @@ Two checks need more than an overview, so `assessHealth(overview, context)` take
   `FEE_ADMIN_ROLE` and `WITHDRAW_ADDRESS_ADMIN_ROLE`, and that no delay is below its published
   value. Without it, one warning says no timelock is configured. The paymaster cannot name its
   timelock, so this is the caller's to pass.
-- `implementation`: the implementation's address and runtime code (`getImplementationCode()`),
-  matched to a contracts release. Code that is no release fails. `getHealth()` reads it itself.
+- `implementation`: the implementation's address, runtime code and source
+  (`getImplementation({ code: true })`), matched to a contracts release. Code that is no release
+  fails. `getHealth()` reads it itself.
+
+`getImplementation()` is the one read of the implementation. It returns the address from the
+ERC-1967 slot with `source: "slot"`, or, on an RPC that refuses `eth_getStorageAt`, from the proxy's
+latest `Upgraded` event with `source: "logs"`, which health reports as not verified. An empty slot
+is returned as the zero address, not thrown: the address is then not a UUPS proxy, and health fails
+that check. The code is read only with `code: true`, so a caller that polls the address fetches the
+code, the size of a contract, only when the address changes.
+
+`listTenants()` reads the on-chain roster. On a proxy that predates it (`hasOnChainRoster()` is
+`false`: the contract answers that `tenantCount` does not exist) the roster is rebuilt from
+`TenantRegistered` logs, which covers one window of blocks. Any other failure of the roster read,
+such as an unreachable RPC, is thrown by both, so a caller never shows part of the roster as the
+whole of it.
 
 ### The reads that are windows
 
@@ -216,7 +231,9 @@ pnpm paymaster:demo --step errors      # just the refusals
 ```
 
 On a local devnet it writes by default; anywhere else it explains each write instead unless you
-pass `--write`. It needs a deployed paymaster — see `packages/contracts` for `deploy:cli core`
+pass `--write`. Its flags are its own: `--rpc`, `--paymaster`, `--private-key`
+(`PAYMASTER_PRIVATE_KEY`, else anvil's key 0 on chain 31337), `--step`, `--list`, `--write` and
+`--read-only`; it refuses any other. It needs a deployed paymaster — see `packages/contracts` for `deploy:cli core`
 and `provision:paymaster`.
 
 ## The management CLI
@@ -227,18 +244,57 @@ and `provision:paymaster`.
 pnpm paymaster status                  # config, funds, solvency, roster
 pnpm paymaster health                  # exits non-zero on any failure — usable as a gate
 pnpm paymaster tenants
-pnpm paymaster fund <tenant-id> 0.5
+pnpm paymaster stake show              # a read: no key needed
+pnpm paymaster treasury show
+pnpm paymaster fund <tenant-id> 0.5 --yes
 pnpm paymaster roles
 pnpm paymaster help
 ```
 
+Each command has one meaning. A command that both shows and changes something takes a subcommand,
+and never reads or writes by how many arguments it was given:
+
+| Command | Reads | Sends |
+| --- | --- | --- |
+| `stake` | `stake show` | `stake add <eth> <unstake-delay-seconds>` |
+| `treasury` | `treasury show` | `treasury withdraw <to> <eth>` |
+| `set-fee` | | `set-fee default <eth>`, `set-fee tenant <tenant-id> <eth>`, `set-fee clear <tenant-id>` |
+| `timelock` | `timelock status`, `timelock pending` | `timelock execute <id>` |
+
+A read needs no key. The forms these replaced (`stake <eth> <delay>`, `treasury <to> <eth>`,
+`set-fee <eth>`, `set-fee <tenant-id> <eth>`, `set-fee <tenant-id> --clear`, and a bare `stake` or
+`treasury`) exit non-zero and name the new form.
+
 Signing is by raw EOA private key (`--private-key`, `PAYMASTER_PRIVATE_KEY`, or anvil's key 0 on
 chain 31337), which is a **development affordance**: a key on a command line is in your shell
-history and your process table. State-changing commands confirm before sending unless `--yes` is
-passed, and warn when signing against a non-local chain.
+history and your process table. The CLI warns when signing against a non-local chain.
+
+A command that sends a transaction sends it only with `--yes` or after a yes at its prompt, which
+shows the chain, the paymaster and the signer. Without a terminal to ask at, it needs `--yes`.
+`--json` prints machine-readable output for scripting and does **not** confirm a write: a script
+passes `--json --yes`.
+
+A flag the command does not define is refused by name before any request is sent, so a mistyped
+`--yse` is an error and not a write without confirmation. The global flags, and the one
+environment variable each reads:
+
+| Flag | Environment | |
+| --- | --- | --- |
+| `--rpc <url>` | `RPC_URL` | default `http://localhost:8545` |
+| `--paymaster <0x..>` | `SPONSORSHIP_PAYMASTER_ADDRESS` | else the contracts registry |
+| `--private-key <0x..>` | `PAYMASTER_PRIVATE_KEY` | else anvil key 0 on chain 31337 |
+| `--timelock <0x..>` | `PAYMASTER_TIMELOCK` | the paymaster's `GianoTimelock` |
+| `--timelock-delays <list>` | `PAYMASTER_TIMELOCK_DELAYS` | published delays for `health`, `minDelay=5m,…` |
+| `--json` | | machine-readable output; it does not confirm a write |
+| `--yes` | | send without asking |
+
+`PAYMASTER_TIMELOCK` and `PAYMASTER_TIMELOCK_DELAYS` are the names `giano-doctor` reads. The former
+names `DEPLOYER_PRIVATE_KEY`, `GIANO_PAYMASTER_TIMELOCK` and `GIANO_PAYMASTER_TIMELOCK_DELAYS` are
+not read: if one is set, the CLI and the walkthrough exit non-zero and name its replacement, so a
+key under the old name is not passed over without a word.
 
 The timelocked commands — `set-fee`, `set-withdraw-address`, `grant`, `revoke` and `upgrade` — take
-`--timelock <address>` (or `GIANO_PAYMASTER_TIMELOCK`). With it they **send nothing and need no
+`--timelock <address>` (or `PAYMASTER_TIMELOCK`). With it they **send nothing and need no
 key**: they print the proposal — operation id, delay, when it would be ready, and the schedule,
 execute and cancel calldata — and `--safe-json <file>` writes the Safe Transaction Builder batch that
 schedules it. `--salt` reproduces a proposal, `--delay 2d` lengthens one. Without `--timelock` they
@@ -246,13 +302,13 @@ send directly, which works only where the key still holds the role (a devnet); a
 told the action is timelocked and to pass `--timelock`.
 
 ```bash
-pnpm paymaster set-fee 0.0002 --timelock 0x… --safe-json schedule.json
+pnpm paymaster set-fee default 0.0002 --timelock 0x… --safe-json schedule.json
+pnpm paymaster set-fee tenant <tenant-id> 0.0003 --timelock 0x…
+pnpm paymaster set-fee clear <tenant-id> --timelock 0x…
 pnpm paymaster timelock status --timelock 0x…            # minDelay, each function's delay, roles held
 pnpm paymaster timelock pending --timelock 0x…           # waiting and ready operations with their ETA (--all, --windows <n>)
-pnpm paymaster timelock execute <id> --timelock 0x…      # rebuild from the logs and execute; needs a key
+pnpm paymaster timelock execute <id> --timelock 0x… --yes   # rebuild from the logs and execute; needs a key
 ```
-
-`--json` prints machine-readable output for scripting.
 
 ## See also
 

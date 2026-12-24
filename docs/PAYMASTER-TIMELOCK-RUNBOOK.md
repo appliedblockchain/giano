@@ -99,8 +99,10 @@ mainnet refuses:
 
 1. **Propose.** Build the proposal without hand-encoding calldata:
    - fees, withdrawal addresses and roles: the `giano-paymaster` CLI with `--timelock <address>`
-     prints the proposal (operation id, delay, schedule / execute / cancel calldata), and with
-     `--safe-json <file>` writes a Safe Transaction Builder batch. paymaster-admin's Timelock
+     (or `PAYMASTER_TIMELOCK`, the name `giano-doctor` reads) prints the proposal (operation id,
+     delay, schedule / execute / cancel calldata), and with `--safe-json <file>` writes a Safe
+     Transaction Builder batch. A fee change is `set-fee default <eth>`,
+     `set-fee tenant <tenant-id> <eth>` or `set-fee clear <tenant-id>`. paymaster-admin's Timelock
      panel builds the same proposal and lets you download the batch.
    - upgrades: `deploy:cli upgrade --contract paymaster --timelock <address> --safe-json upgrade.json`
      deploys the new implementation under its versioned label and writes the proposal.
@@ -112,7 +114,8 @@ mainnet refuses:
 4. **Wait.** `giano-paymaster timelock pending` and the console list operations with their ETA and
    state.
 5. **Execute.** Once ready, any executor sends `execute` (`giano-paymaster timelock execute <id>`,
-   the console's Execute button, or the Safe if executors are restricted to it).
+   which asks before it sends, or takes `--yes`; the console's Execute button; or the Safe if
+   executors are restricted to it).
 6. **Verify.** Run `giano-doctor chain` again after role or delay changes.
 
 To withdraw a proposal while it is pending, a proposer (the Safe) sends the `cancel` calldata the

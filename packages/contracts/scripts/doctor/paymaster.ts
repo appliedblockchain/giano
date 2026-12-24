@@ -74,8 +74,11 @@ export async function readTenantRoster(
 			});
 		}
 		return { rows, source: "chain" };
-	} catch {
-		// Pre-roster deployment (no tenantCount) — fall back to the ids the caller named.
+	} catch (error) {
+		// Pre-roster deployment (no tenantCount: a revert, or no return data) — fall back to the ids
+		// the caller named. Any other failure of the read, such as an unreachable RPC, is thrown.
+		const code = (error as { code?: string }).code;
+		if (code !== "CALL_EXCEPTION" && code !== "BAD_DATA") throw error;
 		const ids = (flags.tenants ?? process.env.PAYMASTER_TENANT_IDS ?? "")
 			.split(",")
 			.map((t) => t.trim())
