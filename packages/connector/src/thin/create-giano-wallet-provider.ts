@@ -5,6 +5,7 @@ import {
 	invalidParamsReason,
 	isNotConnectedError,
 	loginHintOf,
+	PopupManager,
 	RPC_ERRORS,
 	TransportClient,
 	TransportError,
@@ -75,7 +76,8 @@ export type GianoWalletProvider = {
 	 * gesture. Takes NO parameters and resolves with NO data by design (WM-39, WM-40): the
 	 * application cannot pre-fill anything, preselect a credential, or learn the owner set —
 	 * its entire power is showing the user their own wallet's management screen. Resolves
-	 * when the user closes the view; rejects with 4001 if they dismiss it.
+	 * when the user closes the view; rejects with 4001 if they dismiss it. Called again while the
+	 * view is open, it brings the view to the front and settles with it.
 	 */
 	openWalletManagement: () => Promise<void>;
 	/**
@@ -85,8 +87,10 @@ export type GianoWalletProvider = {
 	 * {@link openWalletManagement}, it takes no parameters and resolves with no data: the application
 	 * does not learn who is waiting or what the user decided.
 	 *
-	 * Rejects with 4001 when the user closes the window, and 4200 when the wallet has no such screen:
-	 * open the management interface instead.
+	 * Rejects with 4001 when the user closes the window, and 4200 when the wallet has no such screen.
+	 * The application can then offer the management interface, but from a new click: this call has
+	 * used the user gesture, so a popup opened from its `catch` is usually blocked. Called again while
+	 * the screen is open, it brings the screen to the front and settles with it.
 	 */
 	reviewPendingMembers: () => Promise<void>;
 	/**
@@ -296,10 +300,12 @@ export function createGianoWalletProvider(
 	// The chain the dApp already declares to the SDK goes onto the wire with the handshake
 	// (MC-02, MC-12): the wallet origin grants it or refuses the connection outright with the
 	// chains it does serve. The transport client itself asserts granted === requested (MC-06).
+	const popupManager = new PopupManager({ url: walletUrl });
 	const transportClient = new TransportClient({
 		walletUrl,
 		chainId: chain.id,
 		sdkVersion,
+		popupManager,
 	});
 
 	transportClient.on("accountsChanged", (accounts) => {
@@ -329,7 +335,23 @@ export function createGianoWalletProvider(
 		clearSession(error);
 	});
 
+	/** How many requests the wallet has not answered yet: all of them share one popup. */
+	let unanswered = 0;
+
 	const requestViaWallet = async <T>(
+		method: string,
+		requestParams: unknown,
+		options?: { timeoutMs?: number | null },
+	): Promise<T> => {
+		unanswered += 1;
+		try {
+			return await sendToWallet<T>(method, requestParams, options);
+		} finally {
+			unanswered -= 1;
+		}
+	};
+
+	const sendToWallet = async <T>(
 		method: string,
 		requestParams: unknown,
 		options?: { timeoutMs?: number | null },
@@ -550,18 +572,51 @@ export function createGianoWalletProvider(
 		return toCallsStatus(id, batchChainId, receipt);
 	};
 
+	/** The wallet's view that is open now, if one is. */
+	let openedView: { method: string; closed: Promise<void> } | null = null;
+
 	/**
-	 * Opens one of the wallet's own views. Deliberately parameterless (WM-39) and result-discarding
-	 * (WM-40). No timeout: the user may spend as long as they need in the view (adding a device alone
-	 * can take the whole lifetime of its pairing code), and a timeout here reported a failure for
-	 * changes that went through. Closing the popup still ends the request.
+	 * Opens one of the wallet's own views. Result-discarding (WM-40), and parameterless (WM-39): the
+	 * wallet refuses any parameters a `request` came with. No timeout: the user may spend as long as
+	 * they need in the view (adding a device alone can take the whole lifetime of its pairing code),
+	 * and a timeout here reported a failure for changes that went through. Closing the popup still
+	 * ends the request, as the user's rejection (4001).
+	 *
+	 * Asked for again while it is open, as when its popup is hidden behind the application, the view
+	 * comes to the front and both calls settle with it. A second request would be refused.
 	 */
-	const openView = async (method: string): Promise<void> => {
-		try {
-			await requestViaWallet<void>(method, undefined, { timeoutMs: null });
-		} finally {
-			transportClient.dismissPopup();
+	const openView = (method: string, requestParams?: unknown): Promise<void> => {
+		const plain =
+			requestParams === undefined ||
+			requestParams === null ||
+			(Array.isArray(requestParams) && requestParams.length === 0);
+		if (plain && openedView?.method === method) {
+			popupManager.current?.focus();
+			return openedView.closed;
 		}
+		const view = { method, closed: Promise.resolve() };
+		if (plain && openedView === null) openedView = view;
+		view.closed = (async () => {
+			try {
+				await requestViaWallet<void>(method, requestParams, {
+					timeoutMs: null,
+				});
+			} catch (error) {
+				if (error instanceof TransportError && error.code === "POPUP_CLOSED") {
+					throw new TransportRpcError(
+						RPC_ERRORS.USER_REJECTED,
+						"the user closed the wallet window",
+					);
+				}
+				throw error;
+			} finally {
+				if (openedView === view) openedView = null;
+				// The popup is shared: a view refused because the user is busy with another request
+				// must not close the popup they are working in.
+				if (unanswered === 0) transportClient.dismissPopup();
+			}
+		})();
+		return view.closed;
 	};
 
 	const provider: GianoWalletProvider = {
@@ -643,6 +698,12 @@ export function createGianoWalletProvider(
 						// re-open a fresh popup and the wallet silently restores the account.
 						transportClient.dismissPopup();
 					}
+				}
+				// The wallet's own views, opened as by the functions above: no timeout, nothing returned.
+				case "giano_openWalletManagement":
+				case "giano_reviewPendingMembers": {
+					await openView(method, requestParams);
+					return null as T;
 				}
 				case "wallet_revokePermissions": {
 					provider.disconnect();

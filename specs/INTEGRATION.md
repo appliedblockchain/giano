@@ -741,7 +741,17 @@ your app does not have to be connected. Like `openWalletManagement()`, it takes 
 id included, and resolves with no data when the admin closes the screen (WM-39, WM-40). It rejects with
 `4001` when they close the window, and with `4200` when the wallet has no such screen (a wallet UI of
 its own that did not enable it). An older wallet release rejects it too, as an unknown request. In both
-cases, call `openWalletManagement()` instead.
+cases, offer the management interface instead, **from a new click**: the first call has used the user
+gesture, and the browser usually blocks a popup opened from your `catch` (`POPUP_BLOCKED`).
+
+```ts
+try {
+  await provider.reviewPendingMembers();
+} catch (error) {
+  if (error.code === 4001) return; // the admin closed the window
+  showManageButton(); // its click handler calls provider.openWalletManagement()
+}
+```
 
 **What your app learns:** the link and its expiry. Not the owner set and not the names. Holding the
 token, your app can also read the invite's state (`open`, `waiting`, `approved`, `declined` or

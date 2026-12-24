@@ -94,7 +94,9 @@ await provider.reviewPendingMembers(); // only the members waiting for the user'
 Call them from a user gesture. Both take nothing and resolve with nothing when the user closes the screen:
 your application does not learn who is waiting or what the user decided. `reviewPendingMembers()` opens
 the review at once when one member is waiting, and rejects with `4200` when the wallet has no such
-screen. See `specs/INTEGRATION.md`, "Member invites".
+screen. Offer `openWalletManagement()` from a new click then: the browser usually blocks a popup opened
+from the `catch`. Both reject with `4001` when the user closes the window. See `specs/INTEGRATION.md`,
+"Member invites".
 
 ### Help the user reach the right account
 

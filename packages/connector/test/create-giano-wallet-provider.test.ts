@@ -5,7 +5,7 @@ import type { CreateGianoWalletProviderParams } from "../src";
 /** What the provider did with the popup transport, in order. */
 const popup = vi.hoisted(() => ({
 	events: [] as string[],
-	requests: [] as { method: string; params: unknown }[],
+	requests: [] as { method: string; params: unknown; options: unknown }[],
 	answer: (async () => undefined) as (
 		method: string,
 		params: unknown,
@@ -21,9 +21,9 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 			popup.events.push("connect");
 			this.isConnected = true;
 		}
-		async request(method: string, params: unknown) {
+		async request(method: string, params: unknown, options: unknown) {
 			popup.events.push(`request:${method}`);
-			popup.requests.push({ method, params });
+			popup.requests.push({ method, params, options });
 			return popup.answer(method, params);
 		}
 		on() {
@@ -36,13 +36,17 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 			this.isConnected = false;
 		}
 	}
-	return { ...(await original<object>()), TransportClient };
+	class PopupManager {
+		current = { focus: () => popup.events.push("focus") };
+	}
+	return { ...(await original<object>()), TransportClient, PopupManager };
 });
 
 const {
 	createGianoConnector,
 	createGianoWalletProvider,
 	GIANO_CAPABILITIES,
+	TransportError,
 	TransportRpcError,
 } = await import("../src");
 
@@ -631,10 +635,131 @@ describe("the wallet's own views", () => {
 				asked === method ? [{ label: "Maria", status: "filled" }] : HEX_CHAIN;
 			const { provider } = build();
 			await expect(provider[view]()).resolves.toBeUndefined();
-			expect(popup.requests.at(-1)).toEqual({ method, params: undefined });
+			expect(popup.requests.at(-1)).toEqual({
+				method,
+				params: undefined,
+				options: { timeoutMs: null },
+			});
 			expect(popup.events.at(-1)).toBe("dismiss");
 		},
 	);
+
+	const views = [
+		["giano_openWalletManagement"],
+		["giano_reviewPendingMembers"],
+	] as const;
+
+	it.each(views)(
+		"%s through request() has no timeout either, and returns nothing",
+		async (method) => {
+			popup.answer = async () => [{ label: "Maria", status: "filled" }];
+			const { provider, readPath } = build();
+			await expect(provider.request({ method })).resolves.toBeNull();
+			expect(popup.requests).toEqual([
+				{ method, params: undefined, options: { timeoutMs: null } },
+			]);
+			expect(popup.events.at(-1)).toBe("dismiss");
+			expect(readPath).not.toHaveBeenCalled();
+		},
+	);
+
+	it("passes parameters given to request() on, for the wallet to refuse", async () => {
+		popup.answer = async () => {
+			throw new TransportRpcError(4200, "no parameters");
+		};
+		const { provider } = build();
+		const params = [{ id: "invite-1" }];
+		await expect(
+			provider.request({ method: "giano_reviewPendingMembers", params }),
+		).rejects.toMatchObject({ code: 4200 });
+		expect(popup.requests[0].params).toBe(params);
+	});
+
+	it.each(views)(
+		"%s rejects with 4001 when the user closes the window",
+		async (method) => {
+			popup.answer = async () => {
+				throw new TransportError("POPUP_CLOSED", "the wallet popup was closed");
+			};
+			const { provider } = build();
+			const closed =
+				method === "giano_reviewPendingMembers"
+					? provider.reviewPendingMembers()
+					: provider.openWalletManagement();
+			await expect(closed).rejects.toMatchObject({ code: 4001 });
+			await expect(provider.request({ method })).rejects.toMatchObject({
+				code: 4001,
+			});
+		},
+	);
+
+	it("does not report another transport failure as the user's rejection", async () => {
+		popup.answer = async () => {
+			throw new TransportError("DISCONNECTED", "wallet closed the session");
+		};
+		const { provider } = build();
+		await expect(provider.reviewPendingMembers()).rejects.toMatchObject({
+			code: "DISCONNECTED",
+		});
+	});
+
+	/** A wallet that shows one request at a time, as the real one does, until `close` is called. */
+	function busyWallet() {
+		let close = () => {};
+		let busy = false;
+		popup.answer = (_method) => {
+			if (busy)
+				return Promise.reject(
+					new TransportRpcError(-32603, "another request is already pending"),
+				);
+			busy = true;
+			return new Promise((resolve) => {
+				close = () => {
+					busy = false;
+					resolve(null);
+				};
+			});
+		};
+		return { close: () => close() };
+	}
+
+	it("asked for again while open, comes to the front and settles with the open one", async () => {
+		const wallet = busyWallet();
+		const { provider } = build();
+		const first = provider.reviewPendingMembers();
+		const second = provider.reviewPendingMembers();
+		const third = provider.request({ method: "giano_reviewPendingMembers" });
+		await vi.waitFor(() => expect(popup.requests).toHaveLength(1));
+		expect(popup.events.filter((event) => event === "focus")).toHaveLength(2);
+		expect(popup.events).not.toContain("dismiss");
+
+		wallet.close();
+		await expect(first).resolves.toBeUndefined();
+		await expect(second).resolves.toBeUndefined();
+		await expect(third).resolves.toBeNull();
+		expect(popup.requests).toHaveLength(1);
+		expect(popup.events.filter((event) => event === "dismiss")).toHaveLength(1);
+
+		// Closed: the next call opens it again.
+		const again = provider.reviewPendingMembers();
+		await vi.waitFor(() => expect(popup.requests).toHaveLength(2));
+		wallet.close();
+		await expect(again).resolves.toBeUndefined();
+	});
+
+	it("refused because another view is open, leaves that view's popup open", async () => {
+		const wallet = busyWallet();
+		const { provider } = build();
+		const review = provider.reviewPendingMembers();
+		await vi.waitFor(() => expect(popup.requests).toHaveLength(1));
+		await expect(provider.openWalletManagement()).rejects.toMatchObject({
+			code: -32603,
+		});
+		expect(popup.events).not.toContain("dismiss");
+		wallet.close();
+		await expect(review).resolves.toBeUndefined();
+		expect(popup.events.at(-1)).toBe("dismiss");
+	});
 
 	it("closes the popup when the wallet refuses the view", async () => {
 		popup.answer = async (method) => {
