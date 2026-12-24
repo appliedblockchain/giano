@@ -14,7 +14,8 @@ import {
 
 /**
  * Renders the kit's `invite` flow (openspec member-invites): the admin reviews a member's passkey
- * set up from an invite, with no live fingerprint comparison, and approves or declines it.
+ * set up from an invite, with no live fingerprint comparison, and approves or declines it. A tenant
+ * can skip the fingerprint altogether; the member's details and the warning are always shown.
  * Approving signs `addOwnerPublicKey` with the admin's passkey on every network.
  */
 export function InviteFlow({
@@ -54,14 +55,20 @@ export function InviteFlow({
 						</span>
 					</div>
 				) : null}
-				<p>Fingerprint of their passkey:</p>
-				<div
-					className="data-box"
-					style={{ fontSize: 20, textAlign: "center", letterSpacing: 2 }}
-					data-testid="invite-confirm-fingerprint"
-				>
-					{flow.fingerprint}
-				</div>
+				{/* The tenant may skip the check (openspec invite-fingerprint-option): the warning then
+				    speaks of no fingerprint either. */}
+				{flow.fingerprintCheck ? (
+					<>
+						<p>Fingerprint of their passkey:</p>
+						<div
+							className="data-box"
+							style={{ fontSize: 20, textAlign: "center", letterSpacing: 2 }}
+							data-testid="invite-confirm-fingerprint"
+						>
+							{flow.fingerprint}
+						</div>
+					</>
+				) : null}
 				<div className="error" data-testid="invite-confirm-warning">
 					{flow.warning}
 				</div>

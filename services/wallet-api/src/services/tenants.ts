@@ -151,6 +151,12 @@ export const memberInvitesSchema = z
 			.min(MEMBER_INVITE_TTL.min)
 			.max(MEMBER_INVITE_TTL.max)
 			.default(MEMBER_INVITE_TTL.default),
+		/**
+		 * Whether the member and the admin are shown the passkey's fingerprint to compare (openspec
+		 * invite-fingerprint-option). On unless a platform admin turns it off, for a tenant that trusts
+		 * its own delivery of the links: off, nothing tells the admin that someone else used the link.
+		 */
+		fingerprintCheck: z.boolean().default(true),
 	})
 	.strict();
 
@@ -158,8 +164,8 @@ export type MemberInvites = z.infer<typeof memberInvitesSchema>;
 
 /**
  * A PATCH of `memberInvites` names only what changes: the rest stays as stored. The full schema's
- * `ttlSeconds` default would otherwise fill an absent field, so turning invites off and on again
- * would reset the lifetime to 7 days.
+ * defaults would otherwise fill an absent field, so turning invites off and on again would reset the
+ * lifetime to 7 days and turn the fingerprint check back on.
  */
 const memberInvitesPatchSchema = z
 	.object({
@@ -169,16 +175,21 @@ const memberInvitesPatchSchema = z
 			.int()
 			.min(MEMBER_INVITE_TTL.min)
 			.max(MEMBER_INVITE_TTL.max),
+		fingerprintCheck: z.boolean(),
 	})
 	.partial()
 	.strict();
 
-/** A stored value read back: anything that does not parse means invites off. */
+/** A stored value read back: anything that does not parse means invites off, and the check on. */
 export function memberInvitesOf(raw: unknown): MemberInvites {
 	const parsed = memberInvitesSchema.safeParse(raw);
 	return parsed.success
 		? parsed.data
-		: { enabled: false, ttlSeconds: MEMBER_INVITE_TTL.default };
+		: {
+				enabled: false,
+				ttlSeconds: MEMBER_INVITE_TTL.default,
+				fingerprintCheck: true,
+			};
 }
 
 /**
@@ -261,6 +272,7 @@ export const tenantFieldsSchema = z
 		memberInvites: memberInvitesSchema.default({
 			enabled: false,
 			ttlSeconds: MEMBER_INVITE_TTL.default,
+			fingerprintCheck: true,
 		}),
 	})
 	.strict();
@@ -398,7 +410,7 @@ export function validateTenantUpdate(
 	const parsed = tenantFieldsSchema.safeParse({
 		...storedFields(stored),
 		...patch,
-		// Merged field by field, so a patch of `enabled` alone keeps the stored lifetime.
+		// Merged field by field, so a patch of `enabled` alone keeps the rest as stored.
 		...(patch.memberInvites
 			? {
 					memberInvites: {

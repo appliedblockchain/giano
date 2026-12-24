@@ -442,7 +442,11 @@ function RegistryCard({ detail }: { detail: TenantDetail }) {
 				<Item label="Member invites">
 					<span data-testid="tenant-member-invites">
 						{tenant.memberInvites?.enabled
-							? `on: invites live ${formatDays(tenant.memberInvites.ttlSeconds)}, approved without a live fingerprint check`
+							? `on: invites live ${formatDays(tenant.memberInvites.ttlSeconds)}, ${
+									tenant.memberInvites.fingerprintCheck === false
+										? "approved with no fingerprint check"
+										: "approved without a live fingerprint check"
+								}`
 							: "off"}
 					</span>
 				</Item>

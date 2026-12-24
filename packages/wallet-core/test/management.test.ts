@@ -204,6 +204,22 @@ describe("management API: member invites (openspec member-invites)", () => {
 		).toBe("Bearer session-token");
 	});
 
+	it.each([
+		[{ status: "waiting", fingerprintCheck: false }, false],
+		[{ status: "waiting", fingerprintCheck: true }, true],
+		// A wallet-api from before the option: the check stays on.
+		[{ status: "waiting" }, true],
+	])(
+		"reads whether to show the fingerprint from %j",
+		async (answer, fingerprintCheck) => {
+			const { api } = recording(answer);
+			expect(await api.readInvite("secret-token-123456789")).toEqual({
+				state: "waiting",
+				fingerprintCheck,
+			});
+		},
+	);
+
 	it("lists invites and reads a status by token, the token in the body", async () => {
 		const listed = recording({ invites: [{ id: "i-1" }] });
 		expect(await listed.api.listInvites()).toEqual([{ id: "i-1" }]);

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { CHAINS } from "../origins.mjs";
 import {
@@ -308,6 +308,57 @@ test.describe("paymaster-admin", () => {
 			"admin-event-TenantFunded",
 			"admin-event-TenantRegistered",
 		]);
+	});
+
+	test("member invites are turned on with their fingerprint check, which only an explicit choice turns off", async ({
+		page,
+	}) => {
+		const slug = `invites-${Date.now()}`;
+		const created = await platformCall("POST", "/v1/platform/tenants", {
+			body: {
+				slug,
+				walletOrigin: `http://wallet-${slug}.localhost`,
+				rpName: "Member invites E2E",
+				openRegistration: true,
+			},
+			headers: { authorization: `Bearer ${await platformSignIn()}` },
+		});
+		expect(created.status).toBe(201);
+		const row = page.getByTestId(`tenant-row-${slug}`);
+		await expect(row).toBeVisible({ timeout: 30_000 });
+		await row.getByRole("link", { name: slug }).click();
+		const summary = page.getByTestId("tenant-member-invites");
+		await expect(summary).toHaveText("off");
+
+		const edit = async (change: (dialog: Locator) => Promise<void>) => {
+			await page.getByRole("button", { name: /Edit/ }).first().click();
+			const dialog = page.getByRole("dialog", { name: `Edit ${slug}` });
+			await change(dialog);
+			await dialog.getByRole("button", { name: "Save" }).click();
+			await expect(dialog).toHaveCount(0);
+		};
+		const check = (dialog: Locator) =>
+			dialog.getByRole("checkbox", {
+				name: "Fingerprint check on member invites",
+			});
+
+		await edit(async (dialog) => {
+			// The option belongs to the invites: with them off, there is nothing to check.
+			await expect(check(dialog)).toHaveCount(0);
+			await dialog.getByTestId("edit-member-invites").click();
+			await expect(check(dialog)).toBeChecked();
+			await expect(
+				dialog.getByTestId("edit-invite-fingerprint-risk"),
+			).toContainText("full control");
+		});
+		await expect(summary).toContainText("without a live fingerprint check");
+
+		await edit(async (dialog) => {
+			await dialog.getByTestId("edit-invite-fingerprint-check").click();
+			await expect(check(dialog)).not.toBeChecked();
+		});
+		await expect(summary).toContainText("approved with no fingerprint check");
+		await expect(page.getByTestId("tenant-history")).toContainText("update");
 	});
 
 	test("a tenant's older history stays loaded across the console's refreshes", async ({

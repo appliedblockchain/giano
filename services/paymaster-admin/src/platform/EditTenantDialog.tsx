@@ -39,6 +39,8 @@ type Form = {
 	memberInvites: boolean;
 	/** How long a member invite lives, in whole hours, as typed. */
 	inviteHours: string;
+	/** Whether the member and the admin compare the passkey's fingerprint. */
+	inviteFingerprintCheck: boolean;
 };
 
 /** wallet-api's bounds on an invite's life (openspec member-invites): one hour to thirty days. */
@@ -61,6 +63,7 @@ const toForm = (tenant: PlatformTenant): Form => ({
 			(tenant.memberInvites?.ttlSeconds ?? INVITE_HOURS.default * 3600) / 3600,
 		),
 	),
+	inviteFingerprintCheck: tenant.memberInvites?.fingerprintCheck ?? true,
 });
 
 /** The typed lifetime in seconds, or null when it is not a whole number of hours within the bounds. */
@@ -157,9 +160,10 @@ export function EditTenantDialog({
 	const inviteTtl = inviteTtlSeconds(form.inviteHours);
 	const inviteTtlInvalid = form.memberInvites && inviteTtl === null;
 	/**
-	 * The invite switch is the security setting: it is sent only when changed from what the form
-	 * opened with, so a save after a 412 never undoes another admin's change to it without the
-	 * platform admin touching it. A wallet-api from before invites never sees the field either.
+	 * The invite switch and its fingerprint check are the security settings: each is sent only when
+	 * changed from what the form opened with, so a save after a 412 never undoes another admin's
+	 * change to it without the platform admin touching it. A wallet-api from before either never sees
+	 * the field.
 	 */
 	const invitesPatch = () => {
 		const start = opened.current?.form;
@@ -168,12 +172,18 @@ export function EditTenantDialog({
 			form.memberInvites &&
 			inviteTtl !== null &&
 			inviteTtl !== inviteTtlSeconds(start?.inviteHours ?? "");
-		if (!enabledChanged && !ttlChanged) return {};
+		const checkChanged =
+			form.memberInvites &&
+			form.inviteFingerprintCheck !== start?.inviteFingerprintCheck;
+		if (!enabledChanged && !ttlChanged && !checkChanged) return {};
 		return {
 			memberInvites: {
 				enabled: form.memberInvites,
 				...(form.memberInvites && inviteTtl !== null
 					? { ttlSeconds: inviteTtl }
+					: {}),
+				...(checkChanged
+					? { fingerprintCheck: form.inviteFingerprintCheck }
 					: {}),
 			},
 		};
@@ -333,6 +343,40 @@ export function EditTenantDialog({
 													: fieldError("memberInvites")}
 											</Field.ErrorText>
 										</Field.Root>
+									)}
+									{form.memberInvites && (
+										<>
+											<Checkbox.Root
+												checked={form.inviteFingerprintCheck}
+												onCheckedChange={(event) =>
+													setForm({
+														...form,
+														inviteFingerprintCheck: event.checked === true,
+													})
+												}
+												data-testid="edit-invite-fingerprint-check"
+											>
+												<Checkbox.HiddenInput />
+												<Checkbox.Control />
+												<Checkbox.Label>
+													Fingerprint check on member invites
+												</Checkbox.Label>
+											</Checkbox.Root>
+											<Text
+												fontSize="sm"
+												color={
+													form.inviteFingerprintCheck ? "fg.muted" : "red.fg"
+												}
+												data-testid="edit-invite-fingerprint-risk"
+											>
+												The member and the admin compare a fingerprint of the
+												passkey. Without it, nothing on the admin's screen shows
+												that someone else used the link first, and approving
+												that passkey gives it full control of the wallet. Turn
+												it off only for a tenant that trusts how it delivers its
+												links.
+											</Text>
+										</>
 									)}
 								</Stack>
 								<PolicyFields

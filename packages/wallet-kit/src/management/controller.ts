@@ -17,6 +17,7 @@ import {
 	type RegistryCredential,
 	readOwnerSet,
 	type SponsorshipRefusalReason,
+	type TenantCapabilities,
 	type UnsavedAddition,
 	type WalletManagementApi,
 } from "@appliedblockchain/giano-wallet-core";
@@ -132,6 +133,14 @@ export const INVITE_APPROVAL_WARNING: string =
 	"remove other owners. You were not shown its fingerprint live, so confirm it with the member by " +
 	"another channel before you approve.";
 
+/**
+ * What the admin is told instead when the tenant skips the fingerprint check (openspec
+ * invite-fingerprint-option): the fingerprint is not shown, so the text does not mention one.
+ */
+export const INVITE_APPROVAL_WARNING_NO_FINGERPRINT: string =
+	"Approving makes this passkey an owner with full control of the account: it can sign anything and " +
+	"remove other owners. Approve it only if you invited this member and the details above look right.";
+
 export type ManagementChainStatus = {
 	chainId: number;
 	chainName: string;
@@ -181,7 +190,7 @@ export type ManagementState = {
 	 */
 	errorCode?: string;
 	/** What the session's tenant allows for member invites; null before load or from an older wallet-api. */
-	memberInvites: { enabled: boolean; ttlSeconds: number } | null;
+	memberInvites: TenantCapabilities["memberInvites"] | null;
 	/** The admin's member invites that are open or waiting for approval, newest first. */
 	pendingInvites: PendingInviteRow[];
 	/**
@@ -372,6 +381,11 @@ export type ManagementFlow =
 			step: "confirm";
 			invite: PendingInviteRow;
 			fingerprint: string;
+			/**
+			 * False when the tenant skips the fingerprint check: do not show `fingerprint`, nor ask the
+			 * admin to compare it. `warning` is then INVITE_APPROVAL_WARNING_NO_FINGERPRINT.
+			 */
+			fingerprintCheck: boolean;
 			/** INVITE_APPROVAL_WARNING, or the tenant's own wording. */
 			warning: string;
 			approve: () => void;
@@ -417,6 +431,8 @@ export type ManagementFlow =
 			step: "waiting";
 			/** The fingerprint of the passkey this device created; null when it was created earlier. */
 			fingerprint: string | null;
+			/** False when the tenant skips the fingerprint check: do not show `fingerprint`. */
+			fingerprintCheck: boolean;
 			label: string | null;
 			walletAddress: Hex | null;
 	  }
@@ -601,7 +617,7 @@ type Me = {
 	externalUserId: string;
 	walletAddress: Hex;
 	credentialId: string;
-	tenant?: { memberInvites: { enabled: boolean; ttlSeconds: number } };
+	tenant?: TenantCapabilities;
 };
 
 function inviteRow(invite: MemberInvite): PendingInviteRow {
@@ -2168,12 +2184,17 @@ export function createManagementController({
 			return;
 		const generation = ++flowGeneration;
 		const publicKey = invite.publicKey;
+		// The tenant's setting now, not when the invite was made. Only an explicit false skips it.
+		const checked = me.tenant?.memberInvites.fingerprintCheck !== false;
 		setFlow({
 			type: "invite",
 			step: "confirm",
 			invite,
 			fingerprint: invite.fingerprint,
-			warning: INVITE_APPROVAL_WARNING,
+			fingerprintCheck: checked,
+			warning: checked
+				? INVITE_APPROVAL_WARNING
+				: INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
 			approve: () => void approveInvite(generation, invite, publicKey),
 			decline: () => {
 				// Only from the confirm screen: once Approve or Decline was pressed, a second press
@@ -2360,13 +2381,14 @@ export function createManagementController({
 		setFlow({ type: "join", step: "checking" });
 		void (async () => {
 			try {
-				const state = await api.inviteStatus(inviteToken);
+				const { state, fingerprintCheck } = await api.readInvite(inviteToken);
 				if (generation !== flowGeneration) return;
 				if (state === "open") {
 					setFlowIf(generation, {
 						type: "join",
 						step: "ready",
-						start: () => void createForInvite(generation, inviteToken),
+						start: () =>
+							void createForInvite(generation, inviteToken, fingerprintCheck),
 					});
 					return;
 				}
@@ -2391,6 +2413,7 @@ export function createManagementController({
 						type: "join",
 						step: "waiting",
 						fingerprint: here === "unknown" ? null : here.fingerprint,
+						fingerprintCheck,
 						// The label the claim gave when the passkey was set up, remembered with it.
 						label: here === "unknown" ? null : here.label,
 						walletAddress: null,
@@ -2416,7 +2439,11 @@ export function createManagementController({
 		})();
 	}
 
-	async function createForInvite(generation: number, inviteToken: string) {
+	async function createForInvite(
+		generation: number,
+		inviteToken: string,
+		fingerprintCheck: boolean,
+	) {
 		if (generation !== flowGeneration) return;
 		setFlow({ type: "join", step: "creating" });
 		try {
@@ -2448,6 +2475,7 @@ export function createManagementController({
 				type: "join",
 				step: "waiting",
 				fingerprint: deposited.fingerprint,
+				fingerprintCheck,
 				label: deposited.label,
 				walletAddress: deposited.walletAddress ?? null,
 			});
@@ -2482,8 +2510,9 @@ export function createManagementController({
 		const tick = async () => {
 			if (generation !== flowGeneration) return stopPolling();
 			let state: MemberInviteState | null = null;
+			let fingerprintCheck = true;
 			try {
-				state = await api.inviteStatus(inviteToken);
+				({ state, fingerprintCheck } = await api.readInvite(inviteToken));
 			} catch (err) {
 				if (generation !== flowGeneration) return stopPolling();
 				const code = (err as { code?: unknown }).code;
@@ -2510,6 +2539,14 @@ export function createManagementController({
 				await forgetInviteJoin(inviteToken);
 				setFlowIf(generation, { type: "join", step: state });
 			} else {
+				// The admin is shown the setting of now, so the member's screen follows it: a check turned
+				// on while they wait needs the fingerprint here to compare with.
+				if (
+					flow?.type === "join" &&
+					flow.step === "waiting" &&
+					flow.fingerprintCheck !== fingerprintCheck
+				)
+					setFlowIf(generation, { ...flow, fingerprintCheck });
 				next();
 			}
 		};

@@ -86,6 +86,8 @@ export default async function credentialRoutes(
 							memberInvites: z.object({
 								enabled: z.boolean(),
 								ttlSeconds: z.number(),
+								/** Whether the admin is asked to compare a member's fingerprint. */
+								fingerprintCheck: z.boolean(),
 							}),
 						}),
 					}),

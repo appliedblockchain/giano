@@ -35,10 +35,12 @@ const LABEL = "Maria (maria@example.com)";
 
 let platformToken: string;
 
-/** The tenant's switch as it was before these tests, restored after them. */
-let invitesBefore = false;
+type InviteSettings = { enabled: boolean; fingerprintCheck: boolean };
 
-async function readInvites(): Promise<boolean> {
+/** The tenant's settings as they were before these tests, restored after them. */
+let invitesBefore: InviteSettings = { enabled: false, fingerprintCheck: true };
+
+async function readInvites(): Promise<InviteSettings> {
 	const read = await platformCall(
 		"GET",
 		`/v1/platform/tenants/${tenant.slug}`,
@@ -47,10 +49,13 @@ async function readInvites(): Promise<boolean> {
 		},
 	);
 	expect(read.status).toBe(200);
-	return (
-		read.json<{ tenant: { memberInvites?: { enabled: boolean } } }>().tenant
-			.memberInvites?.enabled ?? false
-	);
+	const { memberInvites } = read.json<{
+		tenant: { memberInvites: InviteSettings };
+	}>().tenant;
+	return {
+		enabled: memberInvites.enabled,
+		fingerprintCheck: memberInvites.fingerprintCheck,
+	};
 }
 
 const escapeRegExp = (value: string) =>
@@ -75,7 +80,9 @@ async function inviteStatus(token: string, origin = tenant.walletUrl) {
 	};
 }
 
-async function setInvites(enabled: boolean) {
+const setInvites = (enabled: boolean) => patchInvites({ enabled });
+
+async function patchInvites(memberInvites: Partial<InviteSettings>) {
 	const read = await platformCall(
 		"GET",
 		`/v1/platform/tenants/${tenant.slug}`,
@@ -89,7 +96,7 @@ async function setInvites(enabled: boolean) {
 		"PATCH",
 		`/v1/platform/tenants/${tenant.slug}`,
 		{
-			body: { memberInvites: { enabled } },
+			body: { memberInvites },
 			headers: {
 				authorization: `Bearer ${platformToken}`,
 				"if-match": `"${version}"`,
@@ -149,11 +156,11 @@ test.describe("member invites (PS-3)", () => {
 	test.beforeAll(async () => {
 		platformToken = await platformSignIn();
 		invitesBefore = await readInvites();
-		await setInvites(true);
+		await patchInvites({ enabled: true, fingerprintCheck: true });
 	});
 
 	test.afterAll(async () => {
-		await setInvites(invitesBefore);
+		await patchInvites(invitesBefore);
 	});
 
 	test.afterEach(async () => {
@@ -406,6 +413,60 @@ test.describe("member invites (PS-3)", () => {
 		}
 		const token = new URL(inviteUrl).hash.replace("#invite=", "");
 		expect((await inviteStatus(token)).body.status).toBe("open");
+	});
+
+	test("with the fingerprint check off, neither side sees one, and only the admin's passkey adds the member (openspec invite-fingerprint-option)", async ({
+		page,
+		browser,
+	}) => {
+		await patchInvites({ fingerprintCheck: false });
+		try {
+			const admin = await connectWallet(page, tenant);
+			const m = await openInvite(
+				browser,
+				await invite(page, admin.credentials),
+			);
+			member = m.context;
+			await m.wallet.getByTestId("join-create-passkey").click();
+			await expect(m.wallet.getByTestId("join-waiting")).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(m.wallet.getByTestId("join-label")).toHaveText(LABEL);
+			await expect(m.wallet.getByTestId("join-fingerprint")).toHaveCount(0);
+			await expect(m.wallet.locator("body")).not.toContainText(/fingerprint/i);
+
+			const manage = await openManagePopup(page, admin.credentials);
+			await manage.getByTestId("manage-review-member").click();
+			// Everything else the admin decides by is still there.
+			await expect(manage.getByTestId("invite-confirm-label")).toHaveText(
+				LABEL,
+			);
+			await expect(manage.locator("body")).toContainText("Set up on");
+			await expect(manage.getByTestId("invite-confirm-warning")).toContainText(
+				"full control",
+			);
+			await expect(
+				manage.getByTestId("invite-confirm-fingerprint"),
+			).toHaveCount(0);
+			await expect(manage.locator("body")).not.toContainText(/fingerprint/i);
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners.length,
+				"nothing is added before the admin approves",
+			).toBeLessThan(2);
+
+			await manage.getByTestId("invite-approve-member").click();
+			await expect(manage.getByTestId("invite-done-note")).toBeVisible({
+				timeout: 90_000,
+			});
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners,
+			).toHaveLength(2);
+			await expect(m.wallet.getByTestId("join-approved")).toBeVisible({
+				timeout: 90_000,
+			});
+		} finally {
+			await patchInvites({ fingerprintCheck: true });
+		}
 	});
 
 	test.describe("the app opens the pending members (openspec pending-members-screen)", () => {

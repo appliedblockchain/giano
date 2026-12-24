@@ -755,7 +755,8 @@ try {
 
 **What your app learns:** the link and its expiry. Not the owner set and not the names. Holding the
 token, your app can also read the invite's state (`open`, `waiting`, `approved`, `declined` or
-`expired`) from `POST /v1/wallet/pending-additions/invite/status`, as the member's screen does.
+`expired`) from `POST /v1/wallet/pending-additions/invite/status`, as the member's screen does, and
+whether the fingerprint check is on.
 
 **Identity:** an approved member's passkey is a credential of the wallet's user, so `/v1/me`
 returns that user's `externalUserId` for every member. The member's passkey is named after your
@@ -773,10 +774,26 @@ member can wait up to twice the lifetime for approval. Removing a passkey or rev
 sessions closes the admin's open invites. Tell your admins to confirm the fingerprint with the
 member by another channel, such as a call, before approving.
 
+**Without the fingerprint check.** If your admins will not make that call, a Giano platform admin can
+turn the check off for your tenant (`memberInvites.fingerprintCheck: false`). It is on by default, and
+your app cannot change it. With it off, the member's screen shows no fingerprint and only says that it
+waits for approval, and the admin's review shows none either. The admin still sees your label, the
+device, browser and passkey provider, when the passkey was set up, and a warning that approving gives
+full control, and still approves with their own passkey.
+
+What you accept: anyone who gets the link before the member can submit their own passkey. With the
+check, the admin can notice, because the fingerprints differ. Without it, nothing on the admin's screen
+says so, and approving gives that person full control of the wallet. Ask for it only if you trust how you
+deliver the links: your email provider, its logs and the member's inbox. What still protects you: a link
+works once, expires, can be cancelled, and adds nothing until the admin approves. A member whose link was
+already used is told to warn the admin. Adding a device in real time (level 0) always keeps its
+fingerprint comparison.
+
 **For a bring-your-own wallet**, the same steps are `POST /v1/wallet/pending-additions` with
 `{ kind: "invite", label }`, `GET /v1/wallet/pending-additions?kind=invite`, the claim and fill
 endpoints with `{ inviteToken }`, `POST /v1/wallet/pending-additions/invite/status`, and the
-existing complete and decline endpoints. wallet-kit packages them: the host answers
+existing complete and decline endpoints. `/v1/me` tells the admin's screen whether to show the
+fingerprint (`tenant.memberInvites.fingerprintCheck`), and the status endpoint tells the member's. wallet-kit packages them: the host answers
 `giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
 `cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`. To
 answer `giano_reviewPendingMembers`, see `pendingMembers` in `packages/wallet-kit/README.md`.
