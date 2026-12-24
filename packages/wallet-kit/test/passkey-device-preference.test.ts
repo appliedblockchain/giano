@@ -25,6 +25,11 @@ import {
 	type WalletRuntimes,
 } from "../src/runtimes";
 import { pendingOf } from "./helpers";
+import {
+	chainIdentity,
+	fakeRuntime,
+	fakeRuntimes,
+} from "./support/fake-runtime";
 
 // Pass-through spies: the real functions run, and the test reads what the runtimes passed them.
 vi.mock("@appliedblockchain/giano-wallet-core", async (importOriginal) => {
@@ -339,15 +344,14 @@ function realRuntime(
 		}),
 		logger: { debug: () => {}, warn: () => {}, error: () => {} },
 	});
-	return {
-		chainId,
-		chainName: `Chain ${chainId}`,
+	return fakeRuntime({
+		...chainIdentity(chainId),
 		factoryAddress: FACTORY,
 		injection,
 		provider: gianoProvider,
 		isAccountDeployed: async () => true,
 		checkSponsorship: vi.fn(async () => preflight),
-	} as unknown as WalletRuntime;
+	});
 }
 
 function realRuntimes(
@@ -362,16 +366,14 @@ function realRuntimes(
 			realRuntime(chainId, preference, injection, preflights[chainId]),
 		]),
 	);
-	const runtimes: WalletRuntimes = {
-		servedChainIds: [31337, 31338],
+	const runtimes = fakeRuntimes({
+		chainIds: [31337, 31338],
 		runtimeFor: (chainId) => {
 			const runtime = byChain.get(chainId);
 			if (!runtime) throw new Error(`does not serve ${chainId}`);
 			return runtime;
 		},
-		descriptorFor: (chainId) =>
-			({ chainId, name: `Chain ${chainId}` }) as never,
-	};
+	});
 	return { runtimes, submitUserOperation };
 }
 

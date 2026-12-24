@@ -2,19 +2,23 @@
  * The 'created' screen after a connect that created a wallet (openspec passkey-naming-ux D2).
  */
 import { describe, expect, it, vi } from "vitest";
-import { createConnectionGrants } from "../src/grants";
+import { createConnectionGrants } from "../../src/grants";
 import {
 	createHostNewPasskeys,
 	createHostRequestHandler,
 	type HostNewPasskeys,
-} from "../src/host";
-import { createRequestStore, type PasskeyCreatedNotice } from "../src/requests";
-import type {
-	NewPasskeyRegistration,
-	WalletRuntime,
-	WalletRuntimes,
-} from "../src/runtimes";
-import { pendingOf } from "./helpers";
+} from "../../src/host";
+import {
+	createRequestStore,
+	type PasskeyCreatedNotice,
+} from "../../src/requests";
+import type { NewPasskeyRegistration } from "../../src/runtimes";
+import { pendingOf } from "../helpers";
+import {
+	chainIdentity,
+	fakeRuntime,
+	fakeRuntimes,
+} from "../support/fake-runtime";
 
 const WALLET = "0x897c000000000000000000000000000000002b83" as const;
 const DAPP = "https://app.test";
@@ -37,9 +41,8 @@ function harness(options: {
 }) {
 	let registration: NewPasskeyRegistration | null = options.stale ?? null;
 	let connects = 0;
-	const runtime = {
-		chainId: 31337,
-		chainName: "Chain 31337",
+	const runtime = fakeRuntime({
+		...chainIdentity(31337),
 		injection: {
 			getSessionToken: () => null,
 			isWalletApiUrl: () => false,
@@ -58,9 +61,9 @@ function harness(options: {
 				return undefined;
 			}),
 		},
-	} as unknown as WalletRuntime;
-	const runtimes: WalletRuntimes = {
-		servedChainIds: [31337],
+	});
+	const runtimes = fakeRuntimes({
+		chainIds: [31337],
 		runtimeFor: () => runtime,
 		descriptorFor: () => ({}) as never,
 		takeRegistration: () => {
@@ -68,7 +71,7 @@ function harness(options: {
 			registration = null;
 			return taken;
 		},
-	};
+	});
 	const requests = createRequestStore();
 	const handler = createHostRequestHandler({
 		runtimes,
@@ -233,12 +236,12 @@ describe("createHostNewPasskeys", () => {
 		);
 		try {
 			const api = createHostNewPasskeys("https://api.test", 20);
-			const runtime = {
+			const runtime = fakeRuntime({
 				injection: {
 					getSessionToken: () => "tok",
 					onUnauthorized: vi.fn(),
 				},
-			} as unknown as WalletRuntime;
+			});
 			await expect(api.credential(runtime, "cred-1")).resolves.toBeNull();
 		} finally {
 			vi.unstubAllGlobals();
