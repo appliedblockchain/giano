@@ -585,6 +585,13 @@ export function createHostRequestHandler({
 
 		const runtime = runtimeForSession(context.chainId);
 
+		// openspec app-sign-out: the connected application gets the value that ends this session, to use
+		// on its own sign-out. It can do nothing else, so the user is not asked. Null when signed out.
+		if (method === "giano_getSignOutHandle") {
+			requireGrant(context.dappOrigin);
+			return runtime.injection.getSignOutHandle();
+		}
+
 		// WM-54/WM-55: opening the management view, or only its pending members (openspec
 		// pending-members-screen). Neither accepts parameters (WM-39: nothing pre-filled, nothing
 		// preselected) and both return nothing (WM-40: no owner set, no names, no invites, no outcome

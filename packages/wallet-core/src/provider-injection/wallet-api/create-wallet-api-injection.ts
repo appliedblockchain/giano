@@ -112,6 +112,12 @@ export type WalletApiInjection = GianoProviderInjection & {
 	 */
 	logoutAll(): Promise<boolean>;
 	/**
+	 * The session's sign-out handle (openspec app-sign-out): a value that can end this one session
+	 * and do nothing else, for the wallet to give to a connected application. Null when signed out,
+	 * and when wallet-api has none to give (an older one, or a failed call). Never rejects.
+	 */
+	getSignOutHandle(): Promise<string | null>;
+	/**
 	 * Ends the session because wallet-api refused it (401). The other clients that send the
 	 * session on their own (management API, paymaster client, bundler transport) call this, so a
 	 * refused session ends in one place whichever request found out. Given the token the refused
@@ -460,6 +466,17 @@ export function createWalletApiInjection(
 			);
 			endSession("logout-all");
 			return confirmed;
+		},
+
+		getSignOutHandle: async () => {
+			if (!sessionToken) return null;
+			return api<{ handle: string }>("/v1/sessions/sign-out-handle", {
+				method: "POST",
+				auth: true,
+			}).then(
+				({ handle }) => handle,
+				() => null,
+			);
 		},
 
 		onUnauthorized: unauthorized,

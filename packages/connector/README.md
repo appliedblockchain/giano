@@ -126,6 +126,30 @@ const provider = createGianoWalletProvider({
 
 See `specs/INTEGRATION.md`, "Reaching the right account".
 
+### Sign the user out
+
+The user has two sessions: yours, and Giano's on the wallet origin. `disconnect()` ends yours alone, so
+on a shared browser the next person finds the previous user's Giano account signed in. End both on your
+own sign-out:
+
+```ts
+const { ended } = await provider.signOut();
+```
+
+- It opens no popup and needs no user gesture, so it also works on an inactivity timeout. The request
+  survives a redirect started right after the call.
+- Your application is always disconnected. `ended` is `false` when the end of the Giano session could not
+  be confirmed: the wallet service did not answer, or the wallet is older than this feature. Tell the
+  user, or call `signOut()` again.
+- It ends the session on this browser only. **Applications that share the wallet share the session**, so
+  the user is signed out of Giano for all of them.
+- With a provider for each chain, call `signOut()` on one and `disconnect()` on the others.
+- Your origin must be in the tenant's `corsOrigins`, as for transaction receipts. Without it, the session
+  ends but `ended` is `false`, because the browser hides the answer.
+- wagmi's `disconnect` calls `disconnect()`. Call `provider.signOut()` yourself for a full sign-out.
+
+See `specs/INTEGRATION.md`, "Signing the user out".
+
 ### Name the user's passkey
 
 The user's password manager shows a new passkey under your wallet's brand, for example "Portafino".
