@@ -226,10 +226,14 @@ export async function buildApp({
 	const environmentSigner = config.SPONSORSHIP_ENABLED
 		? parseSignerKeyRef(config.SPONSORSHIP_SIGNER_KEY_REF)
 		: undefined;
-	// loadConfig refuses it; this is for a config that was built another way.
+	// loadConfig refuses both; these are for a config that was built another way.
 	if (environmentSigner === "invalid")
 		throw new Error(
 			`SPONSORSHIP_SIGNER_KEY_REF must be ${SIGNER_KEY_REF_FORMATS}`,
+		);
+	if (environmentSigner?.kind === "hsm" && config.GIANO_KEY_CUSTODY === "tee")
+		throw new Error(
+			"SPONSORSHIP_SIGNER_KEY_REF must be a 32-byte hex private key created inside the TEE when GIANO_KEY_CUSTODY=tee: a KMS key is outside the TEE",
 		);
 	const sponsorshipSigner = config.SPONSORSHIP_ENABLED
 		? createSponsorshipSignerStore({

@@ -411,6 +411,9 @@ const envSchema = z
 		 * stands. Only GIANO_ENVIRONMENT=reference (a self-hosted install) accepts it: Giano's own
 		 * environments keep the refusal.
 		 *
+		 * With `tee` and sponsorship enabled, wallet-api refuses to start with a KMS key, in every
+		 * deployment class: that key is outside the TEE (openspec tee-service-keys, design D1).
+		 *
 		 * wallet-api does not create the key, and cannot check the claim. Only the operator of the TEE
 		 * can make it true. Setting it on an ordinary host gives the key no protection at all.
 		 */
@@ -427,7 +430,7 @@ const envSchema = z
 		 * makes each signature, and this process never sees the key. A key ARN, never an alias ARN: the
 		 * key's address is cached for the life of the process, and an alias can be moved to another key
 		 * while it runs. The region comes from the ARN, and the credentials from the runtime role (the ECS
-		 * task role), never from static keys.
+		 * task role), never from static keys. Refused in a TEE (GIANO_KEY_CUSTODY above).
 		 *
 		 * `local`: a 32-byte hex private key, held in this process and never stored in the database. It is
 		 * refused for a production deployment, because this key authorises spending against customer funds
@@ -441,8 +444,8 @@ const envSchema = z
 		 * The active signer can be stored in the database (openspec hsm-signing-keys, design D3). This
 		 * variable names the signer while none is stored; once a platform admin switches it, the stored
 		 * signer decides, and a changed variable only logs a warning. A stored local signer still takes its
-		 * key from here. In a TEE (GIANO_KEY_CUSTODY=tee), each replica always signs with the signer this
-		 * variable names (openspec sponsorship-signer-self-hosted, design D1).
+		 * key from here. In a TEE (GIANO_KEY_CUSTODY=tee), each replica always signs with the local key in
+		 * this variable (openspec sponsorship-signer-self-hosted, design D1).
 		 */
 		SPONSORSHIP_SIGNER_KEY_REF: z.string().optional(),
 		/**
@@ -871,6 +874,15 @@ const envSchema = z
 					message:
 						`must be ${SIGNER_KEY_REF_FORMATS}. ` +
 						"An alias ARN is refused: a rotation changes the key ARN and never moves an alias",
+				});
+			} else if (signerKey?.kind === "hsm" && env.GIANO_KEY_CUSTODY === "tee") {
+				// In every deployment class: the custody claim is the same in each (openspec tee-service-keys,
+				// design D1). The value is not echoed.
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["SPONSORSHIP_SIGNER_KEY_REF"],
+					message:
+						"must be a 32-byte hex private key created inside the TEE when GIANO_KEY_CUSTODY=tee: a KMS key is outside the TEE",
 				});
 			} else if (
 				// The key that authorises spending customer funds must not sit in this process where the

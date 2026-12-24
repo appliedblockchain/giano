@@ -59,7 +59,7 @@ services:
       # Your own paymaster-admin: its hostname (no scheme, port or path), which becomes the
       # platform admin sign-in (SIWE) domain, and the addresses of its first platform admins
       # (comma-separated). Set both here and on `init`. Unset: no console, as above. Its Sponsorship
-      # signer tab can switch the sponsorship signer, except in a TEE (GIANO_KEY_CUSTODY below).
+      # signer tab can check and switch the sponsorship signer, except in a TEE (GIANO_KEY_CUSTODY below).
       GIANO_CONSOLE_DOMAIN: ${GIANO_CONSOLE_DOMAIN:-}
       GIANO_BOOTSTRAP_ADMINS: ${GIANO_BOOTSTRAP_ADMINS:-}
       # What this deployment IS, as distinct from how the image was built. Required, with no
@@ -69,8 +69,8 @@ services:
       # `tee` only when wallet-api runs inside a measured trusted execution environment, and you create
       # the sponsorship key inside it: it lets a production deployment use a local key.
       # wallet-api does not create the key. Never set it on an ordinary host. Always set it in a TEE:
-      # the environment then chooses the sponsorship signer, and no admin can switch to a key outside
-      # the TEE.
+      # the environment then chooses the sponsorship signer, no admin can switch to a key outside the
+      # TEE, and wallet-api refuses to start with a KMS key.
       GIANO_KEY_CUSTODY: ${GIANO_KEY_CUSTODY:-}
       # The peers allowed to set X-Forwarded-For: IPs, CIDRs, loopback, linklocal or uniquelocal,
       # never `true`. Name your TLS proxy and this project's Docker network (wallet-web's nginx

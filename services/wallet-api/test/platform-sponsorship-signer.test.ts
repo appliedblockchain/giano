@@ -808,23 +808,27 @@ describe("a self-hosted install in a TEE (reference)", () => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
 	const helpers = stackHelpers(() => ctx);
+	const kmsAdapterFor = vi.fn(hsmSignerAdapterFor);
 
 	beforeAll(async () => {
 		// A production-class self-hosted install in a TEE with a local key, and a console.
-		ctx = await startSponsorshipStack({
-			...PLATFORM_ENV,
-			GIANO_ENVIRONMENT: "reference",
-			GIANO_CONSOLE_DOMAIN: "console.example.com",
-			GIANO_DEPLOYMENT_CLASS: "production",
-			GIANO_KEY_CUSTODY: "tee",
-			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
-			// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
-			USEROP_ALLOWED_TARGETS: "any",
-			USEROP_ALLOWED_PAYMASTERS: "any",
-			USEROP_MAX_FEE_PER_GAS: "100000000000",
-			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
-			SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
-		});
+		ctx = await startSponsorshipStack(
+			{
+				...PLATFORM_ENV,
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.example.com",
+				GIANO_DEPLOYMENT_CLASS: "production",
+				GIANO_KEY_CUSTODY: "tee",
+				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
+				// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
+				USEROP_ALLOWED_TARGETS: "any",
+				USEROP_ALLOWED_PAYMASTERS: "any",
+				USEROP_MAX_FEE_PER_GAS: "100000000000",
+				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
+			},
+			{ hsmSignerAdapterFor: kmsAdapterFor },
+		);
 		token = await platformSignIn(ctx.app, ADMIN);
 	}, 180_000);
 
@@ -848,7 +852,51 @@ describe("a self-hosted install in a TEE (reference)", () => {
 		expect(await ctx.db.select().from(sponsorshipSignerHistory)).toEqual([]);
 	});
 
-	it("still reads the signer and checks a key", async () => {
+	it("refuses every check with the switch's 409, and probes no key", async () => {
+		const store = ctx.app.sponsorshipSigner;
+		if (!store) throw new Error("no sponsorship signer store");
+		const probe = vi.spyOn(store, "probe");
+		try {
+			for (const body of [
+				{ kind: "local" },
+				{ kind: "hsm", keyRef: KEY_ARN },
+			]) {
+				const response = await check(ctx.app, token, body);
+				expect(response.statusCode).toBe(409);
+				expect(response.json()).toEqual(
+					(await put(ctx.app, token, body, 0)).json(),
+				);
+				expect(response.json()).toMatchObject({
+					error: "environment-chooses-signer",
+				});
+				expect(response.json().message).toMatch(
+					/the environment chooses the sponsorship signer, so a key cannot be checked or switched here/,
+				);
+			}
+			expect(probe).not.toHaveBeenCalled();
+			expect(kmsAdapterFor).not.toHaveBeenCalled();
+		} finally {
+			probe.mockRestore();
+		}
+	});
+
+	it("still needs a session and a valid body for a check", async () => {
+		const noSession = await call(
+			ctx.app,
+			"POST",
+			"/v1/platform/sponsorship-signer/check",
+			undefined,
+			{ payload: { kind: "local" } },
+		);
+		expect(noSession.statusCode).toBe(401);
+		const badBody = await check(ctx.app, token, {
+			kind: "hsm",
+			keyRef: "not-an-arn",
+		});
+		expect(badBody.statusCode).toBe(400);
+	});
+
+	it("still reads the signer, its health and its registration", async () => {
 		const local = privateKeyToAccount(
 			TEST_SPONSORSHIP_SIGNER_KEY,
 		).address.toLowerCase();
@@ -856,13 +904,9 @@ describe("a self-hosted install in a TEE (reference)", () => {
 			environmentChoosesSigner: true,
 			version: 0,
 			signer: { kind: "local", address: local, source: "environment" },
+			health: "ok",
+			chains: [{ chainId: 31337, registered: true }],
 			local: { available: true, address: local },
-		});
-		const response = await check(ctx.app, token, { kind: "local" });
-		expect(response.statusCode).toBe(200);
-		expect(response.json()).toMatchObject({
-			address: local,
-			probe: { passed: true },
 		});
 	});
 

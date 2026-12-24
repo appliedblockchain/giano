@@ -11,8 +11,8 @@ first. Two kinds of install rotate with the environment instead, as
 [`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing key") says:
 
 - a Self-Hosted Deployment with no paymaster-admin and no stored signer;
-- an install in a TEE (`GIANO_KEY_CUSTODY=tee`), where the environment always chooses the signer and
-  wallet-api refuses a switch in the tab.
+- a self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`), where the environment always chooses the signer
+  and wallet-api refuses to check or switch a key in the tab. It has its own steps there ("In a TEE").
 
 The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key inventory is in
 [`key-ceremony.md`](key-ceremony.md#inventory).
@@ -65,7 +65,8 @@ The steps under "Rotate" and "Switch back" apply, with these differences:
   key in the *Sponsorship signer* tab. Without paymaster-admin, set `SPONSORSHIP_SIGNER_KEY_REF` and
   restart wallet-api.
 - **In a TEE, set `GIANO_KEY_CUSTODY=tee`.** Without it, a platform admin can switch to a key outside
-  the TEE. If a signer is already stored, read the next section before you set it.
+  the TEE. With it, wallet-api accepts only a local key, and refuses to start with a KMS key. If a
+  signer is already stored, read the next section before you set it.
 
 ### Set `GIANO_KEY_CUSTODY=tee` after a switch
 
@@ -73,8 +74,8 @@ With this variable, wallet-api ignores the stored signer and signs with the envi
 the restart. If that address is not a signer on a paymaster, sponsorship fails on that chain. So follow
 these steps in order:
 
-1. Check that `SPONSORSHIP_SIGNER_KEY_REF` holds the key inside the TEE, and not a KMS key ARN. With
-   no key, wallet-api does not start.
+1. Check that `SPONSORSHIP_SIGNER_KEY_REF` holds the key created inside the TEE. With a KMS key ARN, or
+   with no key, wallet-api does not start.
 2. Register that key's address on every paymaster (step 3 of "Rotate"), if it is not registered.
 3. Set the variable and restart every replica. wallet-api logs a warning that the stored signer is not
    used.

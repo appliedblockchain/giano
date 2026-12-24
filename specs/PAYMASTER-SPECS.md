@@ -1293,7 +1293,7 @@ key in paymaster-admin's *Sponsorship signer* tab, and the stored key comes befo
 `infra/iac` workspaces (a Hosted Deployment), and to a Self-Hosted Deployment
 (`GIANO_ENVIRONMENT=reference`) that runs paymaster-admin with `GIANO_CONSOLE_DOMAIN`. With no stored
 key, the environment's key signs. In a TEE (`GIANO_KEY_CUSTODY=tee`), the environment always chooses the
-key, and wallet-api refuses a switch.
+key, and wallet-api refuses to check or switch a key.
 
 secp256k1 signing is what HSM-backed services support best, and the recovered address is what the
 contract's signer set holds — no new curve work, and `ecrecover` stays the on-chain check.
@@ -1320,6 +1320,11 @@ to wallet-api there, so the key never leaves the VM unencrypted and no person ho
 custody an HSM gives, by other means. wallet-api does not create the key and cannot check the claim:
 only the TEE's operator can make it true. On an ordinary host it changes nothing about the key, so it
 must never be set there. Giano's own environments refuse the value.
+
+In that configuration a KMS key is refused instead: it is outside the TEE. With sponsorship enabled,
+wallet-api refuses it at config load, in every deployment class.
+[`docs/key-ceremony.md`](../docs/key-ceremony.md#keys-of-a-self-hosted-tee-install) gives the rule for all
+the service keys of a self-hosted TEE install.
 
 `giano-doctor chain` cannot corroborate this today: it reads the chain, so it asserts the on-chain
 signer *set* and not which key the service is actually signing with. Closing that gap means having it
@@ -1548,8 +1553,8 @@ New `wallet-api` environment, following the existing zod-validated conventions:
 | `SPONSORSHIP_ENABLED` | Deployment-wide master switch; off means the routes 404 and nothing is signed |
 | `PAYMASTER_ADDRESS` | The sponsorship paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. No default — it must be stated, and it is what gates the signer (§9.1) |
-| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs in a measured TEE that creates and keeps the sponsorship key, so R-66 accepts a local key (§9.1) |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer: a KMS key ARN, or a 32-byte hex private key. The format gives the kind. A private key is refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66), unless `GIANO_KEY_CUSTODY=tee`. With no key, wallet-api refuses to start in a TEE; elsewhere it starts and refuses sponsorship |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs in a measured TEE that creates and keeps the sponsorship key, so R-66 accepts a local key, and wallet-api refuses a KMS key in every class (§9.1) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer: a KMS key ARN, or a 32-byte hex private key. The format gives the kind. A private key is refused when `GIANO_DEPLOYMENT_CLASS=production` (R-66), unless `GIANO_KEY_CUSTODY=tee`. A KMS key is refused with `GIANO_KEY_CUSTODY=tee`. With no key, wallet-api refuses to start in a TEE; elsewhere it starts and refuses sponsorship |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | The platform cost cap on wallet-management operations (§6.3). A tenant may lower it, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window; minutes, not hours (R-07) |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Slightly above the validity window (§7.4) |
@@ -1637,7 +1642,8 @@ It earns its place because the TypeScript ↔ Solidity boundary is the one place
 mistake is both easy and invisible — a byte offset off by one, an EIP-712 field in the wrong order, a
 `uint48` where the contract reads a `uint128`. None of it shows up in a unit test on either side, and
 on chain it surfaces as `BadPaymasterData` or a bare `AA34`, after a tenant has funded a balance. It
-belongs in the runbook after every deploy, every implementation upgrade and every key rotation.
+belongs in the runbook after every deploy, every implementation upgrade and every key rotation. It reads
+the raw private key, so in a self-hosted TEE install it runs only inside the TEE.
 
 ---
 

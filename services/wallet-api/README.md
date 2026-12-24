@@ -180,8 +180,9 @@ signs with the key in this process's environment, and only when that key has the
 - **Self-hosted installs follow the same rule.** With its own admin app (`GIANO_CONSOLE_DOMAIN`), a
   Self-Hosted Deployment switches in the console. While no signer is stored, it can rotate its key by
   changing `SPONSORSHIP_SIGNER_KEY_REF` and rolling wallet-api, as before.
-- **Except in a TEE.** With `GIANO_KEY_CUSTODY=tee`, each replica signs with the signer its environment
-  names, the stored signer is never used or written, and a switch through the API is refused with `409`.
+- **Except in a TEE.** With `GIANO_KEY_CUSTODY=tee`, each replica signs with the local key in its
+  environment, and the stored signer is never used or written. wallet-api refuses to start with a KMS key,
+  which is outside the TEE. Through the API, a check and a switch are refused with `409` for every key.
   Otherwise an admin could move the key outside the TEE. If another signer is stored, wallet-api logs a
   warning at boot that it is not used.
 - **One key for each request.** A sponsorship request reads the stored signer once (or with none, takes
@@ -254,7 +255,7 @@ example). Highlights:
 | `DATABASE_URL` | required |
 | `GIANO_ENVIRONMENT` | required: `dev`, `stg`, `prd`, `reference`, `e2e`, `local-infra`, `local-dev`, `local-sepolia` or `test`. Selects the entry in `src/environments.ts`: the console host every platform admin sign-in message names (`siweDomain`/`siweUri`, changed only by a release, never stored; on `reference` set by `GIANO_CONSOLE_DOMAIN`), the init step's bootstrap platform admins, and whether this is a local stack. An environment with no console host registers no platform route |
 | `GIANO_CONSOLE_DOMAIN`, `GIANO_BOOTSTRAP_ADMINS` | `reference` only (refused elsewhere): a self-hosted install's console host (lowercase hostname) and its bootstrap platform admins (comma-separated `0x` addresses, written into an empty table). Without `GIANO_CONSOLE_DOMAIN`, `reference` runs no console; the admins need it |
-| `GIANO_KEY_CUSTODY` | `tee`, `reference` only: wallet-api runs in a measured TEE where the operator created the sponsorship key, so a production deployment accepts a `local` key. Unset elsewhere; setting it on an ordinary host protects nothing |
+| `GIANO_KEY_CUSTODY` | `tee`, `reference` only: wallet-api runs in a measured TEE where the operator created the sponsorship key, so a production deployment accepts a `local` key. With sponsorship enabled, a KMS key then refuses the start, in every deployment class. Unset elsewhere; setting it on an ordinary host protects nothing |
 | `RUN_MIGRATIONS` | `true` = apply `migrations/*.sql` before listening. `false` in every compose file and on AWS, where the init step runs them (also: `node dist/migrate.js` one-shot) |
 | `TENANT_FIXTURES` | **read only by the init step (`node dist/init.js`), only on a local-stack environment, never by the API**; init refuses to start if it is set anywhere else (which no longer reads the retired `TENANTS_SEED` either). JSON array of tenants, each created if its slug is missing and otherwise left untouched. Per tenant: `slug`, `id?` (pinned, for a tenant pre-registered on a devnet paymaster), `walletOrigin`, `rpId?` (defaults to and must equal the walletOrigin host — **irreversible per tenant**), `rpName`, `expectedOrigins?`, `allowedDappOrigins?`, `corsOrigins?`, `openRegistration?`, `adminKeys?` (plaintext in, stored sha256-hashed), `policy?` (partial `USEROP_*` overrides, bigints as decimal strings, plus `relayRateLimitPerMinute`), `branding?` |
 | `GIANO_CHAINS` + `BUNDLER_BASE_URL` | the chains served: the backend chain document (`packages/contracts/chains.ts`) giano-bundler reads too; each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another bundler |

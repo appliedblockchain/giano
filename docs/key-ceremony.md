@@ -5,7 +5,9 @@ is produced by the [ABIP-8 Key Generation Ceremony](https://app.notion.com/p/app
 The ceremony is run by **DevOps only**: the development team never has access to these keys, and
 neither do clients. The canonical deployer keys are the exception. They only pay deployment gas and
 hold no authority, so the development team creates them and keeps them in 1Password
-([below](#canonical-deployers)). This page is the Giano-specific part: which keys exist, where each one lives,
+([below](#canonical-deployers)). The service keys of a self-hosted TEE install are the other exception:
+the operator creates them inside the TEE, with no ceremony
+([below](#keys-of-a-self-hosted-tee-install)). This page is the Giano-specific part: which keys exist, where each one lives,
 and what to do with it. For how a ceremony itself is run (the clean VM, `multichain-keygen --rng
 openssl`, quiet mode, the Notion record template), read ABIP-8. This page does not restate it.
 
@@ -20,8 +22,8 @@ scope. Whoever adds a key to a service or tool adds it here in the same PR.
 | Key | What it signs, or the role it holds | ABIP-8 scope | Where it lives | Consumed by |
 |-----|-------------------------------------|--------------|----------------|-------------|
 | **Canonical deployers**, one for **mainnet** and one for **testnet** (`DEPLOYER_PRIVATE_KEY` / `CANONICAL_DEPLOYER_PRIVATE_KEY` for the deploy tooling) | Own the canonical CREATE3 salts of their network class, so they decide *where* Giano's contracts land on a chain of that class. They pay the deployment gas and nothing else: no role, no funds and no authority on any deployed contract (`ROLE_ADMIN` is a separate key). | **Out of scope.** They are not hot keys: they are never deployed to a live environment and are used only from the deploying shell, for each chain adoption and for every upgrade target of their class (a mainnet upgrade target must come from the mainnet deployer). They hold only a gas float. A leak is still serious: see [Loss or leak](#canonical-deployers). | 1Password, provided by the development team. Two independent keys, never one key or two derived from a common seed. | the deploy tooling, run by the development team. Never a service, never a client deployment. The Helm deployer Job runs **without** them and only verifies. |
-| **Sponsorship signer** (the key stored in paymaster-admin's *Sponsorship signer* tab; before the first switch, `SPONSORSHIP_SIGNER_KEY_REF`) | Signs paymaster sponsorship data, i.e. authorises spending the operator's gas. Holds no funds. | Production: in scope. Testnet `dev` and `stg`: out of scope. | Hosted Deployment: a KMS key from the workspace's pool, generated inside KMS by the Terraform ([form 2](#form-2-a-key-generated-inside-kms)) and never exported. Before a workspace's first switch, it signs with a local key in Secrets Manager. Each workspace's store: [below](#sponsorship-signer-by-workspace). Self-hosted: inside AWS KMS (a key ARN in `SPONSORSHIP_SIGNER_KEY_REF`), or a local key. wallet-api refuses a local key in the `production` class, unless `GIANO_KEY_CUSTODY=tee` (self-hosted `reference` installs only): wallet-api runs inside a measured TEE, and the operator creates the key inside that VM and passes it to wallet-api there (it never leaves the VM unencrypted, and no person holds it). wallet-api does not create the key and cannot check the claim. | wallet-api |
-| **Bundler executor** (`BUNDLER_EXECUTOR_PRIVATE_KEYS`) | Submits and **pays gas for** every `handleOps` transaction; funded on each chain. | Production: in scope. `dev` (Base Sepolia, Ethereum Sepolia): out of scope. | 1Password `secrets-<env>` field `alto-executor-key` (Alto-era name), mirrored to Secrets Manager; `prd` uses the `Giano prd` vault | giano-bundler |
+| **Sponsorship signer** (the key stored in paymaster-admin's *Sponsorship signer* tab; before the first switch, `SPONSORSHIP_SIGNER_KEY_REF`) | Signs paymaster sponsorship data, i.e. authorises spending the operator's gas. Holds no funds. | Production: in scope, but a self-hosted TEE install creates it [inside the TEE](#keys-of-a-self-hosted-tee-install), with no ceremony. Testnet `dev` and `stg`: out of scope. | Hosted Deployment: a KMS key from the workspace's pool, generated inside KMS by the Terraform ([form 2](#form-2-a-key-generated-inside-kms)) and never exported. Before a workspace's first switch, it signs with a local key in Secrets Manager. Each workspace's store: [below](#sponsorship-signer-by-workspace). Self-hosted, outside a TEE: inside AWS KMS (a key ARN in `SPONSORSHIP_SIGNER_KEY_REF`), or a local key, which wallet-api refuses in the `production` class. Self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`): a local key inside the TEE only. wallet-api refuses to start with a KMS key there. | wallet-api |
+| **Bundler executor** (`BUNDLER_EXECUTOR_PRIVATE_KEYS`) | Submits and **pays gas for** every `handleOps` transaction; funded on each chain. | Production: in scope, but a self-hosted TEE install creates it [inside the TEE](#keys-of-a-self-hosted-tee-install), with no ceremony. `dev` (Base Sepolia, Ethereum Sepolia): out of scope. | Hosted Deployment: 1Password `secrets-<env>` field `alto-executor-key` (Alto-era name), mirrored to Secrets Manager; `prd` uses the `Giano prd` vault. Self-hosted TEE install: inside the TEE | giano-bundler |
 | **Paymaster `ROLE_ADMIN`**, and the TimelockController's **proposer/executor** keys | Grants every other paymaster role (`SIGNER_ADMIN`, `FEE_ADMIN`, `FEE_COLLECTOR`, `STAKE_ADMIN`, `TENANT_ADMIN`, `PARAM_ADMIN`, `PAUSER`, `UPGRADER`). In production it is a TimelockController, whose proposer and executor keys are the real signers. | Production: in scope (every key that can propose or execute). `dev`: a developer-held EOA on testnets, out of scope. | Production: DevOps secret store, one ceremony per key. Testnets: one EOA, 1Password item "Giano testnet admin" (`0x033178C012FAAB6977FE3b760e5Ca9BBAb4F3030`): the bootstrap `ROLE_ADMIN` (profile `roleAdmin`) and the timelock's proposer and canceller | the timelock; `provision:paymaster` and `upgrade --execute` (`UPGRADER_PRIVATE_KEY`) only on a devnet or a first-run testnet |
 | **Immediate paymaster role holders** (`ROLE_HOLDER_SIGNER_ADMIN`, `ROLE_HOLDER_PARAM_ADMIN`, `ROLE_HOLDER_PAUSER`, `ROLE_HOLDER_STAKE_ADMIN`, `ROLE_HOLDER_TENANT_ADMIN`, `ROLE_HOLDER_FEE_COLLECTOR` name their addresses for `contracts:provision`) | One role each, sent directly rather than through the timelock: signer admin, parameter admin, pauser, stake admin, tenant admin, fee collector ([runbook §1](PAYMASTER-TIMELOCK-RUNBOOK.md#1-the-topology)). A leak is bounded to its role (runbook §5). | Production: in scope, one key or Safe per role. Testnet `dev`: out of scope (developer-held, or `PAYMASTER_GRANT_ALL_TO` on a testnet). | Production: DevOps secret store, or a Safe. Testnets: all six on the testnet admin key (`PAYMASTER_GRANT_ALL_TO`, item "Giano testnet admin") | the paymaster-admin and the giano-paymaster CLI |
 | **Paymaster operator** (`DEPLOYER_PRIVATE_KEY` in `provision:paymaster` and the paymaster-sdk CLI) | Stakes the paymaster and funds tenants' sponsorship balances. The same variable name as the canonical deployer's, but a different account. | Production: in scope (moves mainnet value). Testnets and devnets: out of scope. | Production: DevOps secret store. Testnets: the testnet admin key, 1Password item "Giano testnet admin" (it is the profiles' `roleAdmin`, so it provisions) | `provision:paymaster`, the paymaster-sdk CLI |
@@ -30,7 +32,42 @@ scope. Whoever adds a key to a service or tool adds it here in the same PR.
 Giano has no production environment yet (`infra/versions.json` `prd` is empty), and the mainnet
 canonical deployer is not configured yet (`DEPLOYERS.mainnet` is `null` in
 `packages/contracts/deploy/config.ts`; the testnet one is set). No in-scope key exists today. Every
-key in scope above is created by a ceremony when it is first needed.
+key in scope above is created by a ceremony when it is first needed, except the keys that the next
+section covers.
+
+### Keys of a self-hosted TEE install
+
+This rule is for a self-hosted install that runs inside a measured trusted execution environment, with
+`GIANO_KEY_CUSTODY=tee` (`GIANO_ENVIRONMENT=reference` only). **The operator creates each service key
+inside the TEE, and the key never leaves the TEE unencrypted.** A service key is a key that a running
+service of the install signs with. The TEE is the only place to create and use such a key.
+
+These keys need no ABIP-8 ceremony and no ceremony record, in the `production` class too. The operator
+creates each key inside the TEE and passes it to its service there. Do not use form 1 or form 2 for it.
+
+| Key | Covered by the rule | Who enforces it |
+|-----|---------------------|-----------------|
+| Sponsorship signer (`SPONSORSHIP_SIGNER_KEY_REF`) | Yes | wallet-api refuses to start with a KMS key. The operator creates the local key inside the TEE. |
+| Bundler executors (`BUNDLER_EXECUTOR_PRIVATE_KEYS`) | Yes | The operator. |
+| The install's own deployer key (`SELF_HOSTED=true`), when the install creates it inside the TEE | Yes | The operator. No running service reads it. |
+| Canonical deployers | No | Applied Blockchain holds them, and never gives them to a client. |
+| Bootstrap Key, and any other holder of `ROLE_ADMIN` | No | It holds authority over the contracts, and stays with its holder outside the TEE. |
+| Timelock proposer and executor keys | No | They are the real signers of the role admin in production, and stay with their holders outside the TEE. |
+| Immediate role holders: signer admin, parameter admin, pauser, stake admin, tenant admin, fee collector | No | Each holds authority over the contracts, and stays with its holder outside the TEE. |
+| Paymaster operator | No | No running service signs with it. It stays outside the TEE. |
+| Platform admins' keys | No | Each admin holds a wallet. |
+
+A key that the rule does not cover follows the same rules as outside a TEE. An in-scope production key,
+for example the paymaster operator's, still comes from a ceremony.
+
+**What wallet-api enforces.** With sponsorship enabled, wallet-api refuses to start with a KMS key, in
+every deployment class. It also refuses to check a key or switch the signer in paymaster-admin. It
+enforces nothing else. It cannot check that it runs in a TEE, or where a local key was created. The
+operator is responsible for the rest of the rule. On an ordinary host, `GIANO_KEY_CUSTODY=tee` gives a
+key no protection, so never set it there.
+
+To replace the sponsorship signer of a TEE install, follow "Rotate the signing key", "In a TEE", in
+[`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md).
 
 ### Sponsorship signer by workspace
 
@@ -92,13 +129,15 @@ stored in 1Password:
 
 ## Runbook
 
-An in-scope key comes from one of two ceremony forms. Both are ABIP-8 ceremonies, and both end with
+An in-scope key comes from one of two ceremony forms, unless a self-hosted TEE install creates it
+[inside the TEE](#keys-of-a-self-hosted-tee-install). Both are ABIP-8 ceremonies, and both end with
 the same record and the same publication (steps 3 to 5).
 
 ### Form 1: a key from `multichain-keygen`
 
 For the bundler executor, the timelock proposer and executor keys, the immediate role holders and
-the paymaster operator. DevOps:
+the paymaster operator. Not for the bundler executor of a self-hosted TEE install: its operator creates
+that key [inside the TEE](#keys-of-a-self-hosted-tee-install). DevOps:
 
 1. **Runs the ceremony** as ABIP-8 describes, on a clean VM, with `multichain-keygen generate --type evm
    --rng openssl --quiet`. Do not use HD or mnemonic derivation, unless an approved exception is
@@ -156,11 +195,16 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
      platform admin and sign in with it: the console reads nothing before that.
    - **Bundler executor and operator:** fund the address on each chain, and watch its balance
      (`giano.chain.balance`).
-5. **Rotate** a key that was generated outside a ceremony, or that the development team has seen. Do it
-   with a new ceremony, then move every on-chain role to the new address, then destroy the old key
-   (ABIP-8 "Migration / Adoption"). For the sponsorship signer, switch to another key of the pool with
-   the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md). A key beyond the pool is a Terraform change
-   and a new form 2 record.
+5. **Rotate** an in-scope key that was generated outside a ceremony, or that the development team has
+   seen. Do it with a new ceremony, then move every on-chain role to the new address, then destroy the
+   old key (ABIP-8 "Migration / Adoption"). For the sponsorship signer, switch to another key of the
+   pool with the [rotation runbook](SPONSORSHIP-SIGNER-RUNBOOK.md). A key beyond the pool is a
+   Terraform change and a new form 2 record.
+
+   A service key of a [self-hosted TEE install](#keys-of-a-self-hosted-tee-install) needs no ceremony,
+   so do not rotate it only because it has none. Replace it when it was created outside the TEE, when it
+   left the TEE unencrypted, or when a person has seen it. The operator creates the new key inside the
+   TEE, with no ceremony, moves to its address, and destroys the old key.
 
 ## What the repository does to keep it this way
 
@@ -174,7 +218,8 @@ leaves KMS: no one sees it, so no clean VM is needed. DevOps:
   `specs/INFRASTRUCTURE.md` §13.1, `specs/INTEGRATION.md`, `specs/DEVELOPER-GUIDE.md` and
   `specs/CHAIN-ADOPTION.md`. On local chains, `--impersonate` (or `DEPLOYER_IMPERSONATE=true`) needs no
   key at all.
-- wallet-api refuses an in-process sponsorship signer in the `production` deployment class.
+- wallet-api refuses an in-process sponsorship signer in the `production` deployment class, except in a
+  self-hosted TEE install (`GIANO_KEY_CUSTODY=tee`). There it refuses a KMS key, in every class.
 - The key policy of each sponsorship signer key in `infra/iac/kms.tf` grants `kms:Sign` to
   wallet-api's task role only, and `prevent_destroy` keeps a plan from deleting a key. This has two
   limits. A key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself

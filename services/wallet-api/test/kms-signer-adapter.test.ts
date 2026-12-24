@@ -359,6 +359,36 @@ describe("the stock entry point's signer (src/index.ts)", () => {
 		}
 	});
 
+	it("refuses a KMS key in a TEE in buildApp too, for a config that did not come from loadConfig", async () => {
+		const config = {
+			...loadConfig(
+				env({
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_KEY_CUSTODY: "tee",
+					SPONSORSHIP_SIGNER_KEY_REF: KEY,
+				}),
+			),
+			SPONSORSHIP_SIGNER_KEY_REF: KEY_ARN,
+		};
+		const { db, pool } = createDb(config.DATABASE_URL);
+		try {
+			const error = await buildApp({
+				config,
+				db,
+				seedChainPolicies: false,
+			}).then(
+				() => undefined,
+				(reason: Error) => reason,
+			);
+			expect(error?.message).toMatch(
+				/SPONSORSHIP_SIGNER_KEY_REF .* when GIANO_KEY_CUSTODY=tee: a KMS key is outside the TEE/,
+			);
+			expect(error?.message).not.toContain(KEY_ARN);
+		} finally {
+			await pool.end();
+		}
+	});
+
 	it("starts with no key in every environment outside a TEE, and refuses it in a TEE", () => {
 		for (const environment of [
 			"test",
