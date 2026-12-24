@@ -380,6 +380,31 @@ export function createHostRequestHandler({
 	};
 
 	/**
+	 * True while a connect reads who is signed in, before its screen. The screen is already the
+	 * connect's: another request is refused, as it is once the connect screen shows, and cannot take
+	 * the screen and make the connect fail.
+	 */
+	let openingConnect = false;
+	const refuseWhileConnectOpens = () => {
+		if (!openingConnect) return;
+		throw new TransportRpcError(
+			RPC_ERRORS.INTERNAL,
+			"another request is already pending",
+		);
+	};
+
+	/** Resolves once the request on screen ends. Another one can take the screen first: check again. */
+	const screenEnds = (): Promise<void> =>
+		new Promise((resolve) => {
+			// Called at once with the request on screen, then at each change.
+			const unsubscribe = requests.subscribe((pending) => {
+				if (pending) return;
+				unsubscribe();
+				resolve();
+			});
+		});
+
+	/**
 	 * The 'created' screen, shown after a connect that created a wallet and before the application
 	 * hears back (the popup closes once it does). Naming is optional and never fails the connect. The
 	 * step offers no way into the management view: the application's request is still waiting, and
@@ -418,7 +443,9 @@ export function createHostRequestHandler({
 	/**
 	 * The 'account-mismatch' screen: the account just signed in with is not the one the application
 	 * expects. Resolves with the user's answer: "primary" tries another passkey, "alternative"
-	 * connects this account anyway. Rejects (4001) when they cancel.
+	 * connects this account anyway. Rejects (4001) when they cancel. The connect no longer holds the
+	 * screen, and the user has already signed in, so this waits for another request's screen to end
+	 * instead of failing the connect.
 	 */
 	const askAboutAccount = async (
 		runtime: WalletRuntime,
@@ -437,6 +464,8 @@ export function createHostRequestHandler({
 					? current
 					: { address, credential: null },
 		};
+		// No await between the last check and taking the screen.
+		while (requests.current) await screenEnds();
 		return requests.requestConsent({
 			kind: "account-mismatch",
 			method,
@@ -561,6 +590,7 @@ export function createHostRequestHandler({
 					"the management interface accepts no parameters from the application",
 				);
 			}
+			refuseWhileConnectOpens();
 			await requests.requestConsent({
 				kind: "manage",
 				method,
@@ -623,6 +653,7 @@ export function createHostRequestHandler({
 					{ reason: INVITES_NOT_ENABLED_REASON },
 				);
 			}
+			refuseWhileConnectOpens();
 			await requests.requestConsent({
 				kind: "invite",
 				method,
@@ -693,14 +724,24 @@ export function createHostRequestHandler({
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const hints = connectHintsOf(accounts ? params : undefined);
 		let connect: ConnectOffer | undefined;
+		let sessionRefused = false;
+		if (needsConsent) refuseWhileConnectOpens();
 		if (method === "eth_requestAccounts") {
 			let signedIn = !!runtime.injection.getSessionToken();
 			let account: SignedInAccount | null = null;
 			if (accounts && signedIn) {
-				const current = await accounts.current(runtime);
+				openingConnect = true;
+				let current: Awaited<ReturnType<HostAccounts["current"]>>;
+				try {
+					current = await accounts.current(runtime);
+				} finally {
+					openingConnect = false;
+				}
 				// A session wallet-api refuses is no session: the screen must not offer to continue it.
-				if (current === "signed-out") signedIn = false;
-				else account = current;
+				if (current === "signed-out") {
+					signedIn = false;
+					sessionRefused = true;
+				} else account = current;
 			}
 			const offer = connectOfferFor(signedIn);
 			connect = withNewPasskeyName(
@@ -780,7 +821,12 @@ export function createHostRequestHandler({
 				if (connect) {
 					// Held from the sign-in to the user's answer about its account (see relay).
 					checkingAccount = hints.loginHint !== null;
-					result = await signIn(connectChoiceFor(connect, decision));
+					const choice = connectChoiceFor(connect, decision);
+					// The provider can still hold the refused session's account, which it would give for
+					// "existing" with no passkey prompt. The user chose to sign in, so it is replaced.
+					result = await signIn(
+						sessionRefused && choice === "existing" ? "other-passkey" : choice,
+					);
 				} else {
 					result = await runtime.provider.request({
 						method,

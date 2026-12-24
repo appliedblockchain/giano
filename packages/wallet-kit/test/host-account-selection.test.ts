@@ -103,17 +103,25 @@ function harness({
 		appPasskeyBrand,
 		...(enabled ? { accounts } : {}),
 	});
+	const send = (method: string, params?: unknown) =>
+		handler(method, params, { dappOrigin: DAPP, chainId: 31337 });
 	const connect = (hints?: Record<string, unknown>) =>
-		handler("eth_requestAccounts", hints ? [hints] : undefined, {
-			dappOrigin: DAPP,
-			chainId: 31337,
-		});
+		send("eth_requestAccounts", hints ? [hints] : undefined);
 	/** Waits for a screen of this kind and returns it. */
 	const screen = async (kind: string) => {
 		await vi.waitFor(() => expect(requests.current?.kind).toBe(kind));
 		return pendingOf(requests);
 	};
-	return { connect, screen, signIns, requests, grants, accounts, sendEvent };
+	return {
+		send,
+		connect,
+		screen,
+		signIns,
+		requests,
+		grants,
+		accounts,
+		sendEvent,
+	};
 }
 
 beforeEach(() => localStorage.removeItem(HELD_FLAG));
@@ -233,6 +241,45 @@ describe("what the connect screen is told", () => {
 		});
 		pending.reject();
 		await expect(call).rejects.toThrow();
+	});
+
+	it("asks for a passkey when signing in after a refused session, whose account the provider may still hold", async () => {
+		const { connect, screen, signIns } = harness({
+			signedIn: "signed-out",
+			connects: [MARIA],
+		});
+		const call = connect();
+		// "Sign in with my passkey", on a device not known to hold one.
+		(await screen("connect")).approveAlternative?.();
+		await expect(call).resolves.toEqual([MARIA]);
+		expect(signIns).toEqual([{ choice: "other-passkey" }]);
+	});
+
+	it("keeps the screen for the connect while it reads who is signed in", async () => {
+		const { send, connect, screen, accounts } = harness({
+			signedIn: ana,
+			connected: true,
+		});
+		let answer: (account: SignedInAccount) => void = () => {};
+		vi.mocked(accounts.current).mockReturnValueOnce(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
+		const call = connect();
+		await vi.waitFor(() => expect(accounts.current).toHaveBeenCalledOnce());
+		await expect(
+			send("personal_sign", ["0x68656c6c6f", ANA]),
+		).rejects.toMatchObject({ code: RPC_ERRORS.INTERNAL });
+		await expect(send("giano_openWalletManagement")).rejects.toMatchObject({
+			code: RPC_ERRORS.INTERNAL,
+		});
+		await expect(connect()).rejects.toMatchObject({
+			code: RPC_ERRORS.INTERNAL,
+		});
+		answer(ana);
+		(await screen("connect")).approve();
+		await expect(call).resolves.toEqual([ANA]);
 	});
 
 	it("still offers to continue a session whose account cannot be read", async () => {
@@ -362,6 +409,30 @@ describe("an account the application did not expect", () => {
 		(await screen("connect")).approve();
 		(await screen("account-mismatch")).approveAlternative?.();
 		await expect(call).resolves.toEqual([NEW]);
+	});
+
+	it("waits for another request's screen, and does not fail the connect", async () => {
+		const { send, connect, screen, accounts } = harness({ connects: [ANA] });
+		let answer: (account: SignedInAccount) => void = () => {};
+		vi.mocked(accounts.current).mockReturnValueOnce(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
+		const call = connect({ loginHint: MARIA });
+		(await screen("connect")).approve();
+		// Signed in; the screen is free while the host reads the account.
+		await vi.waitFor(() => expect(accounts.current).toHaveBeenCalledOnce());
+		const manage = send("giano_openWalletManagement");
+		const view = await screen("manage");
+		answer(accountOf(ANA, "a"));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect((await screen("manage")).kind).toBe("manage");
+		view.approve();
+		await expect(manage).resolves.toBeNull();
+
+		(await screen("account-mismatch")).approveAlternative?.();
+		await expect(call).resolves.toEqual([ANA]);
 	});
 
 	it("is not checked for an account the application asked to create", async () => {
