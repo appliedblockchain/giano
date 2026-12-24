@@ -2922,7 +2922,7 @@ ABIP-8 scope ([`docs/key-ceremony.md`](../docs/key-ceremony.md) names the items,
 allows). Load the testnet key from its 1Password item into the deploying shell's environment only —
 never into a file in the repository, a dotenv or this environment's secrets — and never use the
 mainnet key here. Anyone can check the result without a key: `deploy:cli core` with no
-`DEPLOYER_PRIVATE_KEY` verifies every contract and its code, and sends nothing.
+`CANONICAL_DEPLOYER_PRIVATE_KEY` verifies every contract and its code, and sends nothing.
 
 ```
 # anyone, no key, nothing sent: the whole path on a fork of each chain (deploy/contracts/README.md, "Rehearsal")
@@ -4463,7 +4463,7 @@ rather than a paragraph.
 A chain operation, not an infrastructure one, done twice
 ([§13.1](#131-the-canonical-contracts-must-be-deployed-on-both-chains)). The development team runs
 it with the **testnet** Canonical Deployer's key, loaded from its 1Password item into the deploying
-shell's environment (`DEPLOYER_PRIVATE_KEY`) only, never into a file or this environment's secrets
+shell's environment (`CANONICAL_DEPLOYER_PRIVATE_KEY`) only, never into a file or this environment's secrets
 ([`docs/key-ceremony.md`](../docs/key-ceremony.md)); the mainnet key is never used here:
 
 ```bash

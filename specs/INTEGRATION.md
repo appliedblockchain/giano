@@ -118,12 +118,12 @@ chain (`getGianoDeployment(chainId)`): every chain of a class normally shares th
 addresses of that class's canonical deployer, so testnet and mainnet addresses differ. Only the
 class's canonical deployer can deploy to those addresses; both deployer keys are development-team
 keys kept in 1Password (`docs/key-ceremony.md`) and are never given to a client deployment.
-**Never put `DEPLOYER_PRIVATE_KEY` in a client's secret.**
+**Never put a canonical deployer's key (`CANONICAL_DEPLOYER_PRIVATE_KEY`) in a client's secret.**
 Adopting a new chain is a request to Applied Blockchain; the Job fails on a chain where a contract is
 missing.
 
 **Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
-chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
+chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `CANONICAL_DEPLOYER_PRIVATE_KEY`
 on the deployer (`core --self-hosted`). That key becomes the chain's deployer, so its
 own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
 be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet

@@ -74,8 +74,7 @@ mainnet refuses:
    can run one early) or list the Safe to restrict it.
 2. `pnpm contracts:timelock --chain <profile> --env-file <operator-file>` deploys the
    `GianoTimelock` with the profile's delays and saves its address in the profile. It signs with
-   the current `ROLE_ADMIN` key (`ROLE_ADMIN_PRIVATE_KEY`, or `DEPLOYER_PRIVATE_KEY` as provisioning
-   uses).
+   the current `ROLE_ADMIN` key (`ROLE_ADMIN_PRIVATE_KEY`, the one provisioning uses).
 3. `pnpm contracts:handoff --chain <profile> --env-file <operator-file>` first checks the timelock
    against the profile, and refuses on any difference before sending anything: its code must be a
    release's `GianoTimelock`, its proposers, executors and delays the published ones, and on a
