@@ -3,7 +3,7 @@ import {
 	INVITE_JOIN_WINDOW_MS,
 	inviteJoinOnDevice,
 	recordInviteJoin,
-} from "../src/passkey-on-device";
+} from "../src/invite-joins";
 
 const TOKEN = "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx";
 

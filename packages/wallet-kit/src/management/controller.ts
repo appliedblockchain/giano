@@ -28,17 +28,19 @@ import {
 	failureCode,
 	SPONSORSHIP_UNAVAILABLE,
 } from "../failure-code";
-import { inviteUrl, isInviteToken } from "../invites";
-import { pairingUrl } from "../pairing";
-import { isPasskeyPromptCancelled } from "../passkey-cancelled";
 import {
 	forgetInviteJoin,
 	INVITE_JOIN_WINDOW_MS,
 	inviteJoinOnDevice,
+	recordInviteJoin,
+} from "../invite-joins";
+import { inviteUrl, isInviteToken } from "../invites";
+import { pairingUrl } from "../pairing";
+import { isPasskeyPromptCancelled } from "../passkey-cancelled";
+import { passkeyName } from "../passkey-name";
+import {
 	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
-	passkeyName,
-	recordInviteJoin,
 } from "../passkey-on-device";
 import type { SponsorshipPreflight, WalletRuntimes } from "../runtimes";
 import {

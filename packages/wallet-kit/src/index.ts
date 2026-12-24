@@ -97,12 +97,12 @@ export {
 } from "./management/repair";
 // ── the link a second device opens to join a wallet (PS-2) ──
 export { claimCodeFromUrl, pairingUrl } from "./pairing";
+export { passkeyName } from "./passkey-name";
 export {
 	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
 	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
-	passkeyName,
 } from "./passkey-on-device";
 // ── how a consent screen shows a personal_sign / eth_sign message ──
 export {

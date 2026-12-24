@@ -28,7 +28,8 @@ import {
 import type { WalletConfig } from "./config";
 import { type ConnectionGrants, createConnectionGrants } from "./grants";
 import { inviteUrl } from "./invites";
-import { hasPasskeyOnDevice, passkeyName } from "./passkey-on-device";
+import { passkeyName } from "./passkey-name";
+import { hasPasskeyOnDevice } from "./passkey-on-device";
 import {
 	type AccountMismatchNotice,
 	type ConnectOffer,
