@@ -24,6 +24,7 @@ export function createAddFlow(
 		deposit,
 		config,
 		pollIntervalMs,
+		walletOrigin,
 		poller,
 		unsavedNames,
 		setFlow,
@@ -37,6 +38,12 @@ export function createAddFlow(
 		bindAdded,
 		doneWithSave,
 	} = shared;
+
+	/** The link the new device opens, or null when there is no origin to point it at. */
+	function pairingLink(claimCode: string): string | null {
+		const origin = walletOrigin ?? globalThis.location.origin;
+		return !origin || origin === "null" ? null : pairingUrl(origin, claimCode);
+	}
 
 	function startAdd(mode: "this-device" | "second-device") {
 		if (!ctx.me || ctx.flow) return;
@@ -101,12 +108,10 @@ export function createAddFlow(
 						type: "add",
 						step: "claim-code",
 						claimCode: slot.claimCode,
-						// This controller runs on the wallet origin, which is what the new device opens.
-						// None on an opaque origin ("null"): typing the code still works.
-						pairingUrl:
-							globalThis.location.origin === "null"
-								? null
-								: pairingUrl(globalThis.location.origin, slot.claimCode),
+						// The new device opens the wallet origin: the configured one, else this page's, as
+						// this controller runs there. None on an opaque origin ("null"): typing the code
+						// still works.
+						pairingUrl: pairingLink(slot.claimCode),
 						expiresAt: slot.expiresAt,
 					});
 					startPolling(generation, slot.id);

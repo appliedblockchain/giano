@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createHostInvites } from "../../src/host/wallet-api-adapters";
 import { pendingOf } from "../helpers";
 import { harness } from "../support/host-harness";
 
@@ -119,5 +120,15 @@ describe("giano_inviteMember (openspec member-invites)", () => {
 		).rejects.toMatchObject({ code: 4200 });
 		expect(requests.current).toBeNull();
 		expect(invites.open).not.toHaveBeenCalled();
+	});
+
+	it("points invite links at the configured wallet origin, and at the page's origin without one (KIT-7)", () => {
+		expect(globalThis.location.origin).not.toBe("https://wallet.example");
+		expect(
+			createHostInvites("/api", "https://wallet.example").walletOrigin(),
+		).toBe("https://wallet.example");
+		expect(createHostInvites("/api").walletOrigin()).toBe(
+			globalThis.location.origin,
+		);
 	});
 });

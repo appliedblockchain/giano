@@ -560,7 +560,11 @@ export type CreateManagementControllerOptions = {
 	config: Pick<WalletConfig, "walletApiUrl" | "branding">;
 	/** How often the authorising device polls an open handoff slot (D8 phase 5). */
 	pollIntervalMs?: number;
-	/** The origin invite links point at. Defaults to this page's origin, the wallet origin. */
+	/**
+	 * The wallet origin: where every link the controller hands out points, the invite links and the
+	 * pairing links alike. Defaults to this page's origin, which is the wallet origin when the
+	 * controller runs in the wallet's own page.
+	 */
 	walletOrigin?: string;
 	/** Testing seams only — never set in production code. */
 	internals?: {

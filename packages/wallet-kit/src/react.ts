@@ -38,6 +38,8 @@ export type WalletKitContextValue = {
 	config: WalletConfig;
 	runtimes: WalletRuntimes;
 	host: WalletHost;
+	/** The wallet origin the provider was given, when it was given one. */
+	walletOrigin?: string;
 };
 
 const WalletKitContext = createContext<WalletKitContextValue | null>(null);
@@ -52,6 +54,12 @@ export type WalletHostProviderProps = {
 	screens: readonly ScreenKind[];
 	/** See {@link CreateWalletHostOptions.appPasskeyNames}. Off by default. */
 	appPasskeyNames?: boolean;
+	/**
+	 * See {@link CreateWalletHostOptions.walletOrigin}. Also given to the management controller of
+	 * {@link useManagement}, so the host's invite links and the controller's invite and pairing
+	 * links point at the same origin.
+	 */
+	walletOrigin?: string;
 	children: ReactNode;
 };
 
@@ -71,6 +79,7 @@ export function WalletHostProvider({
 	walletVersion,
 	screens,
 	appPasskeyNames = false,
+	walletOrigin,
 	children,
 }: WalletHostProviderProps): FunctionComponentElement<
 	ProviderProps<WalletKitContextValue | null>
@@ -88,8 +97,16 @@ export function WalletHostProvider({
 				walletVersion,
 				screens: stableScreens,
 				appPasskeyNames,
+				walletOrigin,
 			}),
-		[runtimes, config, walletVersion, stableScreens, appPasskeyNames],
+		[
+			runtimes,
+			config,
+			walletVersion,
+			stableScreens,
+			appPasskeyNames,
+			walletOrigin,
+		],
 	);
 
 	useEffect(() => {
@@ -99,7 +116,7 @@ export function WalletHostProvider({
 
 	return createElement(
 		WalletKitContext.Provider,
-		{ value: { config, runtimes, host } },
+		{ value: { config, runtimes, host, walletOrigin } },
 		children,
 	);
 }
@@ -131,10 +148,10 @@ export type UseManagementResult = {
  * Returns the controller's state (re-rendered on change; the flow is `state.flow`) and its actions.
  */
 export function useManagement(): UseManagementResult {
-	const { config, runtimes } = useWalletKit();
+	const { config, runtimes, walletOrigin } = useWalletKit();
 	const controller = useMemo(
-		() => createManagementController({ runtimes, config }),
-		[runtimes, config],
+		() => createManagementController({ runtimes, config, walletOrigin }),
+		[runtimes, config, walletOrigin],
 	);
 	const [state, setState] = useState<ManagementState>(controller.state);
 

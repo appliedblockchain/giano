@@ -77,6 +77,12 @@ export type CreateWalletHostOptions = {
 	 * user sees the name before the passkey is created.
 	 */
 	appPasskeyNames?: boolean;
+	/**
+	 * The wallet origin the links of `giano_inviteMember` point at. Defaults to this page's origin,
+	 * which is the wallet origin when the host runs in the wallet's own page. Give the same value to
+	 * the management controller.
+	 */
+	walletOrigin?: string;
 };
 
 /**
@@ -130,6 +136,7 @@ export function createWalletHost({
 	walletVersion,
 	screens: declared,
 	appPasskeyNames = false,
+	walletOrigin,
 }: CreateWalletHostOptions): WalletHost {
 	const screens = declaredScreens(declared);
 	const requests = createRequestStore();
@@ -143,7 +150,7 @@ export function createWalletHost({
 		screens,
 		// What a screen reads from wallet-api is wired only with its screen.
 		...(screens.has("invite")
-			? { invites: createHostInvites(config.walletApiUrl) }
+			? { invites: createHostInvites(config.walletApiUrl, walletOrigin) }
 			: {}),
 		...(screens.has("created")
 			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }

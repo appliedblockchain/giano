@@ -46,8 +46,10 @@ describe("renaming and lifecycle", () => {
 		);
 	});
 
-	it("gives device A the pairing link for the new device, on the wallet origin (PS-2)", async () => {
-		const h = harness();
+	it("gives device A the pairing link for the new device, on the configured wallet origin (PS-2, KIT-7)", async () => {
+		// The page these tests run in is not the wallet origin the controller was given.
+		expect(globalThis.location.origin).not.toBe("https://wallet.example");
+		const h = harness({ walletOrigin: "https://wallet.example" });
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "claim-code"));
@@ -56,8 +58,40 @@ describe("renaming and lifecycle", () => {
 			{ type: "add"; step: "claim-code" }
 		>;
 		expect(step.pairingUrl).toBe(
-			`${globalThis.location.origin}/#claim=${step.claimCode}`,
+			`https://wallet.example/#claim=${step.claimCode}`,
 		);
+		h.controller.state.flow?.dismiss();
+	});
+
+	it.each([
+		// Only the origin of what was configured: a path or a trailing slash is not part of the link.
+		["https://keys.tenant.example/wallet/", "https://keys.tenant.example"],
+		// Nothing configured: this page's origin, as the controller runs on the wallet origin.
+		[null, globalThis.location.origin],
+	])(
+		"builds the pairing link on the wallet origin %s (KIT-7)",
+		async (walletOrigin, expected) => {
+			const h = harness({ walletOrigin });
+			await h.controller.load();
+			h.controller.startAddSecondDevice();
+			await settle(flowIs(h, "add", "claim-code"));
+			expect(h.controller.state.flow).toMatchObject({
+				claimCode: "AB3D9KFM",
+				pairingUrl: `${expected}/#claim=AB3D9KFM`,
+			});
+			h.controller.state.flow?.dismiss();
+		},
+	);
+
+	it("gives no pairing link from an opaque wallet origin: the code can still be typed (KIT-7)", async () => {
+		const h = harness({ walletOrigin: "null" });
+		await h.controller.load();
+		h.controller.startAddSecondDevice();
+		await settle(flowIs(h, "add", "claim-code"));
+		expect(h.controller.state.flow).toMatchObject({
+			claimCode: "AB3D9KFM",
+			pairingUrl: null,
+		});
 		h.controller.state.flow?.dismiss();
 	});
 

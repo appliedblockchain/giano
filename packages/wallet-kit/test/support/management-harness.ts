@@ -67,7 +67,8 @@ export function harness({
 	session = "token" as string | null,
 	invitesEnabled = false,
 	invites = [] as MemberInvite[],
-	walletOrigin = "https://wallet.example",
+	/** Null gives the controller none, so it falls back to the page's origin. */
+	walletOrigin = "https://wallet.example" as string | null,
 	inviteStates = ["open"] as MemberInviteState[],
 	/** What /v1/me says of the fingerprint check, and what the invite's status tells the member. */
 	fingerprintCheck = { tenant: {}, member: true } as {
@@ -292,7 +293,7 @@ export function harness({
 		runtimes,
 		config: { walletApiUrl: "/api", branding: { name: "Test Wallet" } },
 		pollIntervalMs: 5,
-		walletOrigin,
+		walletOrigin: walletOrigin ?? undefined,
 		internals: {
 			api,
 			depositPasskey: realDeposit ? undefined : depositPasskey,
