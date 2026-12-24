@@ -144,5 +144,14 @@ export {
 	type SignInMessageDisplay,
 	type SignInMessageRequest,
 } from "./sign-in-message";
+// ── the review gate of a request that makes calls: nothing approvable before every call is
+// described and the sponsorship pre-flight has answered (WK-13…WK-15) ──
+export {
+	createTransactionReview,
+	type TransactionReview,
+	type TransactionReviewOptions,
+	type TransactionReviewState,
+	type TransactionReviewStatus,
+} from "./transaction-review";
 // ── how a consent screen shows an eth_signTypedData_v4 payload ──
 export { describeTypedData, type TypedDataDisplay } from "./typed-data";
