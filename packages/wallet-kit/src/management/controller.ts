@@ -23,7 +23,11 @@ import {
 } from "@appliedblockchain/giano-wallet-core";
 import { type Address, getAddress, type Hex, isAddress } from "viem";
 import type { WalletConfig } from "../config";
-import { failureCode, SPONSORSHIP_UNAVAILABLE } from "../failure-code";
+import {
+	errorInfo,
+	failureCode,
+	SPONSORSHIP_UNAVAILABLE,
+} from "../failure-code";
 import { inviteUrl, isInviteToken } from "../invites";
 import { pairingUrl } from "../pairing";
 import { isPasskeyPromptCancelled } from "../passkey-cancelled";
@@ -41,8 +45,16 @@ import {
 	applyOwnerChange,
 	type ChainProgress,
 	clearAccount,
+	type OwnerChangeOutcome,
 	OwnerChangeStopError,
 } from "./apply-owner-change";
+import {
+	listsAddressOwner,
+	ownerKey,
+	passkeyOwnerKey,
+	sameOwner,
+} from "./owner-key";
+import { createPoller } from "./poll";
 import {
 	type ManagementPreflight,
 	preflightManagementOnAnyChain,
@@ -688,6 +700,15 @@ export const FINAL_JOIN_CODES: ReadonlySet<string> = new Set([
  */
 export const CLAIM_EXPIRED_GRACE_MS: number = 10 * 60_000;
 
+/**
+ * How a device waiting for another's decision polls: each wait doubles, up to 15 times the first.
+ * The endpoints it asks share the per-IP ceremony rate limit.
+ */
+const POLL_BACKOFF = (intervalMs: number) => ({
+	factor: 2,
+	capMs: intervalMs * 15,
+});
+
 export function createManagementController({
 	runtimes,
 	config,
@@ -734,10 +755,8 @@ export function createManagementController({
 	let pendingEndedSession = false;
 	/** The open pending-addition slot, declined if the flow is abandoned before it settles. */
 	let activeSlot: { id: string; settled: boolean } | null = null;
-	let pollTimer:
-		| ReturnType<typeof setInterval>
-		| ReturnType<typeof setTimeout>
-		| null = null;
+	/** The one poll timer, shared by every flow. */
+	const poller = createPoller();
 
 	const listeners = new Set<(state: ManagementState) => void>();
 	let state = computeState();
@@ -785,27 +804,21 @@ export function createManagementController({
 
 		const byOwnerBytes = new Map(
 			credentials.map((credential) => [
-				publicKeyOwnerBytes(
-					credential.publicKeyX,
-					credential.publicKeyY,
-				).toLowerCase(),
+				passkeyOwnerKey(credential.publicKeyX, credential.publicKeyY),
 				credential,
 			]),
 		);
 		const unsavedByOwnerBytes = new Map(
 			unsaved.map((addition) => [
-				publicKeyOwnerBytes(
-					addition.publicKey.x,
-					addition.publicKey.y,
-				).toLowerCase(),
+				passkeyOwnerKey(addition.publicKey.x, addition.publicKey.y),
 				addition,
 			]),
 		);
 		const owners: OwnerRow[] = (referenceSet?.set.owners ?? []).map((owner) => {
-			const credential = byOwnerBytes.get(owner.ownerBytes.toLowerCase());
+			const credential = byOwnerBytes.get(ownerKey(owner.ownerBytes));
 			const pending = credential
 				? undefined
-				: unsavedByOwnerBytes.get(owner.ownerBytes.toLowerCase());
+				: unsavedByOwnerBytes.get(ownerKey(owner.ownerBytes));
 			return {
 				kind: owner.kind,
 				fingerprint: owner.fingerprint,
@@ -829,7 +842,7 @@ export function createManagementController({
 		// WM-04: registry rows the chain does not back are shown as NOT owners, never omitted.
 		const onChain = new Set(
 			(referenceSet?.set.owners ?? []).map((owner) =>
-				owner.ownerBytes.toLowerCase(),
+				ownerKey(owner.ownerBytes),
 			),
 		);
 		const registryRows: OwnerRow[] = referenceSet
@@ -837,10 +850,7 @@ export function createManagementController({
 					.filter(
 						(credential) =>
 							!onChain.has(
-								publicKeyOwnerBytes(
-									credential.publicKeyX,
-									credential.publicKeyY,
-								).toLowerCase(),
+								passkeyOwnerKey(credential.publicKeyX, credential.publicKeyY),
 							),
 					)
 					.map((credential) => {
@@ -917,13 +927,15 @@ export function createManagementController({
 		};
 	}
 
-	function stopPolling() {
-		if (pollTimer) {
-			// One timer at a time, from setInterval or setTimeout: clearInterval clears either.
-			clearInterval(pollTimer);
-			pollTimer = null;
-		}
-	}
+	const stopPolling = poller.stop;
+
+	/** The id a new passkey is registered under: a fresh one, never the session's user. */
+	const newPasskeyUserId = () =>
+		runtime.injection.encodeUserId(
+			crypto.randomUUID().replace(/-/g, ""),
+			runtime.factoryAddress,
+			ChainType.EVM,
+		);
 
 	function resetToSignedOut() {
 		me = null;
@@ -1019,7 +1031,7 @@ export function createManagementController({
 							chainId,
 							chainName: chainRuntime.chainName,
 							set: null,
-							error: (err as Error).message,
+							error: errorInfo(err).message,
 						};
 					}
 				}),
@@ -1055,9 +1067,7 @@ export function createManagementController({
 				);
 			}
 		} catch (err) {
-			const message = (err as Error).message;
-			const status = (err as { status?: number }).status;
-			const code = (err as { code?: unknown }).code;
+			const { message, status, code } = errorInfo(err);
 			// Only wallet-api's refusal of the session signs the user out, not any message that
 			// happens to mention a session. A sign-in that replaced the session while this load
 			// was in flight is not a refusal: the new session's own load fills the view.
@@ -1094,7 +1104,7 @@ export function createManagementController({
 		} catch (err) {
 			// a refused session already moved the user to sign-in with its own notice
 			if (!isSessionEndedError(err)) {
-				error = (err as Error).message;
+				error = errorInfo(err).message;
 				errorCode = failureCode(err);
 				log("action failed", { code: errorCode, message: error });
 			}
@@ -1139,6 +1149,98 @@ export function createManagementController({
 		back: () => dismissFlow(),
 	});
 
+	/**
+	 * What every owner change does with the pre-flight's answer, before any passkey prompt (WM-68,
+	 * WK-13): true when the change can go on. Otherwise the flow was dismissed while checking, or
+	 * the session ended (which signs the user out), or the flow now shows why it stopped: a refusal,
+	 * or `preflightStop`'s reason as the error step of `type`. `label` names the flow in the log; a
+	 * flow that gives none logs nothing.
+	 */
+	function passPreflight(
+		generation: number,
+		preflight: ManagementPreflight,
+		type: "add" | "address" | "repair" | "invite",
+		label?: string,
+	): boolean {
+		if (generation !== flowGeneration) return false; // the flow was dismissed while checking
+		if (preflight.state === "session-ended") {
+			endRefusedSession();
+			return false;
+		}
+		if (preflight.state === "refused") {
+			if (label) log(`${label}: sponsorship refused before consent`, preflight);
+			setFlowIf(generation, refusedFlow(preflight));
+			return false;
+		}
+		// Stopped before any passkey prompt: a ceremony now could only end in every chain
+		// failing (WM-68).
+		const stop = preflightStop(preflight);
+		if (stop) {
+			if (label) log(`${label}: stopped before consent`, preflight);
+			setFlowIf(generation, { type, step: "error", ...stop });
+			return false;
+		}
+		return true;
+	}
+
+	/** Shows an owner change's per-chain progress on the applying step of its flow (WM-44). */
+	const progressTo =
+		(
+			generation: number,
+			type: "add" | "address" | "repair" | "remove" | "invite",
+		) =>
+		(rows: ChainProgress[]) => {
+			if (flow?.type === type && flow.step === "applying")
+				setFlowIf(generation, { ...flow, chains: rows });
+		};
+
+	/**
+	 * Shows the last step of a flow that added a passkey on-chain and then saved it in wallet-api
+	 * (`bindAdded`): done, or not saved, with a retry of the save.
+	 */
+	function doneWithSave(
+		generation: number,
+		type: "add" | "invite",
+		outcome: OwnerChangeOutcome,
+		slotId: string,
+		nameOf: () => string,
+		saved: boolean,
+	) {
+		// One retry at a time: a second click while one runs is ignored, so a slow failure can
+		// never replace the success screen of a retry that finished first.
+		let retrying = false;
+		const done = (saveFailed: boolean): ManagementFlow => ({
+			type,
+			step: "done",
+			// Not done until the new passkey can sign in: the registry must know it too.
+			ok: outcome.ok && !saveFailed,
+			chains: outcome.progress,
+			appliedChainIds: outcome.appliedChainIds,
+			refusal: outcome.refusal,
+			...(saveFailed
+				? {
+						saveFailed: true,
+						retrying,
+						retrySave: () => {
+							if (retrying) return;
+							retrying = true;
+							setFlowIf(generation, done(true));
+							void (async () => {
+								const retried = await bindAdded(
+									slotId,
+									outcome.appliedChainIds,
+									nameOf,
+								);
+								retrying = false;
+								setFlowIf(generation, done(!retried));
+							})();
+						},
+					}
+				: {}),
+		});
+		setFlowIf(generation, done(!saved));
+	}
+
 	// ── the add flows (WM-14, WM-18…WM-23) ──────────────────────────────────────────
 
 	function startAdd(mode: "this-device" | "second-device") {
@@ -1154,24 +1256,8 @@ export function createManagementController({
 					runtimes,
 					walletAddress: wallet,
 				});
-				if (generation !== flowGeneration) return; // the flow was dismissed while checking
-				if (preflight.state === "session-ended") {
-					endRefusedSession();
+				if (!passPreflight(generation, preflight, "add", `add(${mode})`))
 					return;
-				}
-				if (preflight.state === "refused") {
-					log(`add(${mode}): sponsorship refused before consent`, preflight);
-					setFlowIf(generation, refusedFlow(preflight));
-					return;
-				}
-				// Stopped before any passkey prompt: a ceremony now could only end in every chain
-				// failing (WM-68).
-				const stop = preflightStop(preflight);
-				if (stop) {
-					log(`add(${mode}): stopped before consent`, preflight);
-					setFlowIf(generation, { type: "add", step: "error", ...stop });
-					return;
-				}
 				const slot = await api.openPendingAddition();
 				if (generation !== flowGeneration) {
 					// Dismissed while opening: the slot must not stay claimable. A cancel, not a
@@ -1186,11 +1272,7 @@ export function createManagementController({
 					// WM-14: the same pending-addition machinery as the cross-device flow with the
 					// handoff collapsed — this device opens the slot, creates the credential and
 					// deposits it itself.
-					const userId = await runtime.injection.encodeUserId(
-						crypto.randomUUID().replace(/-/g, ""),
-						runtime.factoryAddress,
-						ChainType.EVM,
-					);
+					const userId = await newPasskeyUserId();
 					const deposited = await deposit({
 						api,
 						claimCode: slot.claimCode,
@@ -1239,12 +1321,12 @@ export function createManagementController({
 				setFlowIf(generation, {
 					type: "add",
 					step: "error",
-					message: (err as Error).message,
+					message: errorInfo(err).message,
 					code: failureCode(err),
 				});
 				log(`add(${mode}): failed`, {
 					code: failureCode(err),
-					message: (err as Error).message,
+					message: errorInfo(err).message,
 				});
 			}
 		})();
@@ -1254,52 +1336,57 @@ export function createManagementController({
 	// awake at the same time by design.
 	function startPolling(generation: number, slotId: string) {
 		stopPolling();
-		pollTimer = setInterval(() => {
-			void (async () => {
-				try {
-					const slot = await api.getPendingAddition(slotId);
-					if (generation !== flowGeneration) return stopPolling();
-					if (slot.status === "filled" && slot.publicKey) {
-						stopPolling();
-						// WM-20: recomputed from x,y AS RECEIVED — never trusted from the backend's own claim.
-						const fingerprint = ownerFingerprint(
-							publicKeyOwnerBytes(slot.publicKey.x, slot.publicKey.y),
-						);
-						log("add(second-device): key deposited", { fingerprint });
-						toConfirmFingerprint(
-							generation,
-							slotId,
-							slot.publicKey,
-							fingerprint,
-							"second-device",
-							slot.addedFrom ?? null,
-						);
-					} else if (slot.status === "expired") {
-						stopPolling();
-						activeSlot = null;
-						setFlowIf(generation, { type: "add", step: "expired" }); // WM-23: distinct from a network failure
-					} else if (slot.status === "declined" || slot.status === "consumed") {
-						// Settled elsewhere (another tab, or a retry): nothing more can arrive.
-						stopPolling();
-						activeSlot = null;
-						setFlowIf(generation, {
-							type: "add",
-							step: "error",
-							message:
-								slot.status === "declined"
-									? "This pending addition was declined. Start again for a new code."
-									: "This pending addition was already used. Start again for a new code.",
-						});
+		poller.start({
+			intervalMs: pollIntervalMs,
+			tick: () =>
+				void (async () => {
+					try {
+						const slot = await api.getPendingAddition(slotId);
+						if (generation !== flowGeneration) return stopPolling();
+						if (slot.status === "filled" && slot.publicKey) {
+							stopPolling();
+							// WM-20: recomputed from x,y AS RECEIVED — never trusted from the backend's own claim.
+							const fingerprint = ownerFingerprint(
+								publicKeyOwnerBytes(slot.publicKey.x, slot.publicKey.y),
+							);
+							log("add(second-device): key deposited", { fingerprint });
+							toConfirmFingerprint(
+								generation,
+								slotId,
+								slot.publicKey,
+								fingerprint,
+								"second-device",
+								slot.addedFrom ?? null,
+							);
+						} else if (slot.status === "expired") {
+							stopPolling();
+							activeSlot = null;
+							setFlowIf(generation, { type: "add", step: "expired" }); // WM-23: distinct from a network failure
+						} else if (
+							slot.status === "declined" ||
+							slot.status === "consumed"
+						) {
+							// Settled elsewhere (another tab, or a retry): nothing more can arrive.
+							stopPolling();
+							activeSlot = null;
+							setFlowIf(generation, {
+								type: "add",
+								step: "error",
+								message:
+									slot.status === "declined"
+										? "This pending addition was declined. Start again for a new code."
+										: "This pending addition was already used. Start again for a new code.",
+							});
+						}
+					} catch (err) {
+						if (errorInfo(err).code === "pending-expired") {
+							stopPolling();
+							activeSlot = null;
+							setFlowIf(generation, { type: "add", step: "expired" });
+						}
 					}
-				} catch (err) {
-					if ((err as { code?: string }).code === "pending-expired") {
-						stopPolling();
-						activeSlot = null;
-						setFlowIf(generation, { type: "add", step: "expired" });
-					}
-				}
-			})();
-		}, pollIntervalMs);
+				})(),
+		});
 	}
 
 	function toConfirmFingerprint(
@@ -1354,10 +1441,7 @@ export function createManagementController({
 			walletAddress: me.walletAddress,
 			label: "add-owner",
 			buildData: async () => encodeAddOwnerPublicKey(publicKey.x, publicKey.y),
-			onProgress: (rows) => {
-				if (flow?.type === "add" && flow.step === "applying")
-					setFlowIf(generation, { ...flow, chains: rows });
-			},
+			onProgress: progressTo(generation, "add"),
 		});
 		let saved = true;
 		if (outcome.appliedChainIds.length > 0) {
@@ -1368,39 +1452,7 @@ export function createManagementController({
 			const typed = nameOf().trim();
 			if (!saved && typed) unsavedNames.set(slotId, typed);
 		}
-		// One retry at a time: a second click while one runs is ignored, so a slow failure can
-		// never replace the success screen of a retry that finished first.
-		let retrying = false;
-		const done = (saveFailed: boolean): ManagementFlow => ({
-			type: "add",
-			step: "done",
-			// Not done until the new passkey can sign in: the registry must know it too.
-			ok: outcome.ok && !saveFailed,
-			chains: outcome.progress,
-			appliedChainIds: outcome.appliedChainIds,
-			refusal: outcome.refusal,
-			...(saveFailed
-				? {
-						saveFailed: true,
-						retrying,
-						retrySave: () => {
-							if (retrying) return;
-							retrying = true;
-							setFlowIf(generation, done(true));
-							void (async () => {
-								const retried = await bindAdded(
-									slotId,
-									outcome.appliedChainIds,
-									nameOf,
-								);
-								retrying = false;
-								setFlowIf(generation, done(!retried));
-							})();
-						},
-					}
-				: {}),
-		});
-		setFlowIf(generation, done(!saved));
+		doneWithSave(generation, "add", outcome, slotId, nameOf, saved);
 	}
 
 	/**
@@ -1423,13 +1475,13 @@ export function createManagementController({
 		} catch (err) {
 			// Only this session binds its own slot, so "already used" means an earlier attempt
 			// saved it and its answer was lost on the way back.
-			if ((err as { code?: unknown }).code === "pending-consumed") {
+			if (errorInfo(err).code === "pending-consumed") {
 				log("add: the passkey was already saved by an earlier attempt", slotId);
 				return true;
 			}
 			log(
 				"add: saving the passkey failed after on-chain success — offering a retry",
-				(err as Error).message,
+				errorInfo(err).message,
 			);
 			return false;
 		}
@@ -1468,26 +1520,8 @@ export function createManagementController({
 				runtimes,
 				walletAddress: wallet,
 			});
-			if (generation !== flowGeneration) return;
-			if (preflight.state === "session-ended") {
-				endRefusedSession();
+			if (!passPreflight(generation, preflight, "address", "add-address"))
 				return;
-			}
-			if (preflight.state === "refused") {
-				log("add-address: sponsorship refused before consent", preflight);
-				setFlowIf(generation, refusedFlow(preflight));
-				return;
-			}
-			const stop = preflightStop(preflight);
-			if (stop) {
-				log("add-address: stopped before consent", preflight);
-				setFlowIf(generation, {
-					type: "address",
-					step: "error",
-					...stop,
-				});
-				return;
-			}
 			toAddressInput(generation, "", null);
 		})();
 	}
@@ -1535,12 +1569,8 @@ export function createManagementController({
 					const reachable = chainSets.filter((row) => row.set?.deployed);
 					if (
 						reachable.length > 0 &&
-						reachable.every((row) =>
-							row.set?.owners.some(
-								(owner) =>
-									owner.kind === "address" &&
-									owner.address?.toLowerCase() === candidate.toLowerCase(),
-							),
+						reachable.every(
+							(row) => !!row.set && listsAddressOwner(row.set, candidate),
 						)
 					) {
 						inputError = "already-owner";
@@ -1593,17 +1623,11 @@ export function createManagementController({
 				// Read from THIS chain, now: a chain that already lists the address is skipped, so a
 				// repair of the other chains does not revert with AlreadyOwner here.
 				const set = await readOwnerSet(chainRuntime.publicClient, wallet);
-				const listed = set.owners.some(
-					(owner) =>
-						owner.kind === "address" &&
-						owner.address?.toLowerCase() === address.toLowerCase(),
-				);
-				return listed ? null : encodeAddOwnerAddress(address);
+				return listsAddressOwner(set, address)
+					? null
+					: encodeAddOwnerAddress(address);
 			},
-			onProgress: (rows) => {
-				if (flow?.type === "address" && flow.step === "applying")
-					setFlowIf(generation, { ...flow, chains: rows });
-			},
+			onProgress: progressTo(generation, "address"),
 		});
 		if (outcome.appliedChainIds.length > 0) {
 			flowDirty = true;
@@ -1617,7 +1641,7 @@ export function createManagementController({
 					chainIds: outcome.appliedChainIds,
 				})
 				.catch((err) =>
-					log("add-address: audit write failed", (err as Error).message),
+					log("add-address: audit write failed", errorInfo(err).message),
 				);
 		}
 		setFlowIf(generation, {
@@ -1645,22 +1669,7 @@ export function createManagementController({
 				runtimes,
 				walletAddress: wallet,
 			});
-			if (generation !== flowGeneration) return;
-			if (preflight.state === "session-ended") {
-				endRefusedSession();
-				return;
-			}
-			if (preflight.state === "refused") {
-				log("repair: sponsorship refused before consent", preflight);
-				setFlowIf(generation, refusedFlow(preflight));
-				return;
-			}
-			const stop = preflightStop(preflight);
-			if (stop) {
-				log("repair: stopped before consent", preflight);
-				setFlowIf(generation, { type: "repair", step: "error", ...stop });
-				return;
-			}
+			if (!passPreflight(generation, preflight, "repair", "repair")) return;
 			toRepairConfirm(generation, plan);
 		})();
 	}
@@ -1704,13 +1713,11 @@ export function createManagementController({
 				"the account's list of passkeys could not be checked, so this passkey was not added",
 			);
 		}
-		const wanted = ownerBytes.toLowerCase();
+		const wanted = ownerKey(ownerBytes);
 		const row = rows.find(
 			(credential) =>
-				publicKeyOwnerBytes(
-					credential.publicKeyX,
-					credential.publicKeyY,
-				).toLowerCase() === wanted,
+				passkeyOwnerKey(credential.publicKeyX, credential.publicKeyY) ===
+				wanted,
 		);
 		if (row?.removedAt)
 			throw new OwnerChangeStopError(
@@ -1757,10 +1764,8 @@ export function createManagementController({
 					// read from THIS chain now: a network that lists it since is skipped (AlreadyOwner).
 					if (!planned.has(chainRuntime.chainId)) return null;
 					const set = await readOwnerSet(chainRuntime.publicClient, wallet);
-					const listed = set.owners.some(
-						(owner) =>
-							owner.ownerBytes.toLowerCase() ===
-							step.owner.ownerBytes.toLowerCase(),
+					const listed = set.owners.some((owner) =>
+						sameOwner(owner.ownerBytes, step.owner.ownerBytes),
 					);
 					if (listed) return null;
 					// The plan's registry state is from the last load. Another device may have removed
@@ -1780,10 +1785,7 @@ export function createManagementController({
 						"this owner's encoding is not supported, so it was not added",
 					);
 				},
-				onProgress: (rows) => {
-					if (flow?.type === "repair" && flow.step === "applying")
-						setFlowIf(generation, { ...flow, chains: rows });
-				},
+				onProgress: progressTo(generation, "repair"),
 			});
 			if (outcome.refusal && !refusal) refusal = outcome.refusal;
 			const ok = outcome.progress.every(
@@ -1813,7 +1815,7 @@ export function createManagementController({
 						detail: "repair: added on networks where it was missing",
 					})
 					.catch((err) =>
-						log("repair: audit write failed", (err as Error).message),
+						log("repair: audit write failed", errorInfo(err).message),
 					);
 			}
 			// A failed network (a dismissed passkey prompt, a revert) stops the run: the next owner
@@ -1869,10 +1871,8 @@ export function createManagementController({
 				// WM-29: the index is read from THIS chain, now — never carried over from the
 				// list render or from another chain, where indices can differ.
 				const set = await readOwnerSet(chainRuntime.publicClient, wallet);
-				const found = set.owners.find(
-					(candidate) =>
-						candidate.ownerBytes.toLowerCase() ===
-						owner.ownerBytes.toLowerCase(),
+				const found = set.owners.find((candidate) =>
+					sameOwner(candidate.ownerBytes, owner.ownerBytes),
 				);
 				if (!found) return null; // not an owner on this chain — nothing to remove here
 				if (set.owners.length === 1) {
@@ -1885,10 +1885,7 @@ export function createManagementController({
 				}
 				return encodeRemoveOwnerAtIndex(found.index, found.ownerBytes);
 			},
-			onProgress: (rows) => {
-				if (flow?.type === "remove" && flow.step === "applying")
-					setFlowIf(generation, { ...flow, chains: rows });
-			},
+			onProgress: progressTo(generation, "remove"),
 		});
 
 		let endedSession = false;
@@ -1903,7 +1900,7 @@ export function createManagementController({
 				} catch (err) {
 					log(
 						"remove-owner: registry mark failed — the chain change stands; the registry will show the divergence",
-						(err as Error).message,
+						errorInfo(err).message,
 					);
 					// The passkey in use can no longer sign: end the session here even though
 					// wallet-api did not confirm it (WM-30), rather than keep a session that fails.
@@ -1921,7 +1918,7 @@ export function createManagementController({
 						chainIds: outcome.appliedChainIds,
 					})
 					.catch((err) =>
-						log("remove-owner: audit write failed", (err as Error).message),
+						log("remove-owner: audit write failed", errorInfo(err).message),
 					);
 			}
 		}
@@ -1970,11 +1967,7 @@ export function createManagementController({
 		if (generation !== flowGeneration) return;
 		setFlow({ type: "claim", step: "depositing" });
 		try {
-			const userId = await runtime.injection.encodeUserId(
-				crypto.randomUUID().replace(/-/g, ""),
-				runtime.factoryAddress,
-				ChainType.EVM,
-			);
+			const userId = await newPasskeyUserId();
 			const deposited = await deposit({
 				api,
 				claimCode: code,
@@ -2004,15 +1997,15 @@ export function createManagementController({
 			// The passkey prompt dismissed is the user's choice, not a connection problem.
 			const apiCode = isPasskeyPromptCancelled(err)
 				? "cancelled"
-				: ((err as { code?: string }).code ?? "network");
-			log("claim: failed", { code: apiCode, message: (err as Error).message });
+				: ((errorInfo(err).code as string | undefined) ?? "network");
+			log("claim: failed", { code: apiCode, message: errorInfo(err).message });
 			// WM-23: an expired, unknown or already-used code is refused with a machine-readable
 			// reason the view keys its copy off — visibly different from a network failure.
 			setFlowIf(generation, {
 				type: "claim",
 				step: "error",
 				code: apiCode,
-				message: (err as Error).message,
+				message: errorInfo(err).message,
 				// A network failure, a cancelled prompt and an unknown code (likely a typo, to correct)
 				// keep the code; a code that was used, declined or expired needs a new one.
 				retry: () =>
@@ -2050,12 +2043,7 @@ export function createManagementController({
 		// it may be a newer flow's by then.
 		if (generation !== flowGeneration) return;
 		stopPolling();
-		let delay = pollIntervalMs;
 		let expiredAt: number | null = null;
-		const next = () => {
-			pollTimer = setTimeout(() => void tick(), delay);
-			delay = Math.min(delay * 2, pollIntervalMs * 15);
-		};
 		const settle = (step: "approved" | "declined") => {
 			stopPolling();
 			log(`claim: the other device's decision: ${step}`);
@@ -2063,14 +2051,14 @@ export function createManagementController({
 			if (step === "approved") markPasskeyOnDevice();
 			setFlowIf(generation, { type: "claim", step, walletAddress });
 		};
-		const tick = async () => {
+		const tick = async (next: () => void) => {
 			if (generation !== flowGeneration) return;
 			try {
 				await api.claimPendingAddition(code);
 				// Open again cannot happen once filled; treat it as still waiting.
 			} catch (err) {
 				if (generation !== flowGeneration) return;
-				const apiCode = (err as { code?: unknown }).code;
+				const apiCode = errorInfo(err).code;
 				if (apiCode === "pending-consumed") return settle("approved");
 				if (apiCode === "pending-declined") return settle("declined");
 				if (apiCode === "pending-expired") {
@@ -2098,7 +2086,11 @@ export function createManagementController({
 			if (generation !== flowGeneration) return;
 			next();
 		};
-		next();
+		poller.start({
+			intervalMs: pollIntervalMs,
+			backoff: POLL_BACKOFF(pollIntervalMs),
+			tick: (next) => void tick(next),
+		});
 	}
 
 	/**
@@ -2154,7 +2146,7 @@ export function createManagementController({
 		} catch (err) {
 			if (isSessionEndedError(err)) throw err;
 			invitesKnown = false;
-			log("invites could not be listed", (err as Error).message);
+			log("invites could not be listed", errorInfo(err).message);
 			return invites;
 		}
 	}
@@ -2269,20 +2261,7 @@ export function createManagementController({
 			runtimes,
 			walletAddress: wallet,
 		});
-		if (generation !== flowGeneration) return;
-		if (preflight.state === "session-ended") {
-			endRefusedSession();
-			return;
-		}
-		if (preflight.state === "refused") {
-			setFlowIf(generation, refusedFlow(preflight));
-			return;
-		}
-		const stop = preflightStop(preflight);
-		if (stop) {
-			setFlowIf(generation, { type: "invite", step: "error", ...stop });
-			return;
-		}
+		if (!passPreflight(generation, preflight, "invite")) return;
 		// The list may be old: read the invite again, and sign only for the key on screen, still
 		// waiting. Cancelled, declined or expired since, it is never written on-chain.
 		const changed = await inviteChangedSince(invite, publicKey);
@@ -2334,10 +2313,7 @@ export function createManagementController({
 			walletAddress: wallet,
 			label: "add-owner",
 			buildData: async () => encodeAddOwnerPublicKey(publicKey.x, publicKey.y),
-			onProgress: (rows) => {
-				if (flow?.type === "invite" && flow.step === "applying")
-					setFlowIf(generation, { ...flow, chains: rows });
-			},
+			onProgress: progressTo(generation, "invite"),
 		});
 		let saved = true;
 		if (outcome.appliedChainIds.length > 0) {
@@ -2345,36 +2321,7 @@ export function createManagementController({
 			// The label names the passkey (wallet-api's default for an invite).
 			saved = await bindAdded(invite.id, outcome.appliedChainIds, () => "");
 		}
-		let retrying = false;
-		const done = (saveFailed: boolean): ManagementFlow => ({
-			type: "invite",
-			step: "done",
-			ok: outcome.ok && !saveFailed,
-			chains: outcome.progress,
-			appliedChainIds: outcome.appliedChainIds,
-			refusal: outcome.refusal,
-			...(saveFailed
-				? {
-						saveFailed: true,
-						retrying,
-						retrySave: () => {
-							if (retrying) return;
-							retrying = true;
-							setFlowIf(generation, done(true));
-							void (async () => {
-								const retried = await bindAdded(
-									invite.id,
-									outcome.appliedChainIds,
-									() => "",
-								);
-								retrying = false;
-								setFlowIf(generation, done(!retried));
-							})();
-						},
-					}
-				: {}),
-		});
-		setFlowIf(generation, done(!saved));
+		doneWithSave(generation, "invite", outcome, invite.id, () => "", saved);
 	}
 
 	/**
@@ -2394,7 +2341,7 @@ export function createManagementController({
 			return "This invite changed since it was listed: it was cancelled, declined or expired. Nothing was added.";
 		} catch (err) {
 			if (isSessionEndedError(err)) return "session-ended";
-			const code = (err as { code?: unknown }).code;
+			const { code } = errorInfo(err);
 			if (code === "invites-not-enabled")
 				return "Member invites were turned off for this account. Nothing was added.";
 			return "The invite could not be checked, so nothing was added. Try again.";
@@ -2414,7 +2361,7 @@ export function createManagementController({
 			return tenant?.memberInvites.fingerprintCheck === false ? "off" : "on";
 		} catch (err) {
 			if (isSessionEndedError(err)) return "session-ended";
-			log("invite: the settings could not be read", (err as Error).message);
+			log("invite: the settings could not be read", errorInfo(err).message);
 			return "unknown";
 		}
 	}
@@ -2428,7 +2375,7 @@ export function createManagementController({
 				endRefusedSession();
 				return;
 			}
-			log("invite: decline failed", (err as Error).message);
+			log("invite: decline failed", errorInfo(err).message);
 			flowDirty = true;
 			setFlowIf(generation, {
 				type: "invite",
@@ -2535,11 +2482,7 @@ export function createManagementController({
 		if (generation !== flowGeneration) return;
 		setFlow({ type: "join", step: "creating" });
 		try {
-			const userId = await runtime.injection.encodeUserId(
-				crypto.randomUUID().replace(/-/g, ""),
-				runtime.factoryAddress,
-				ChainType.EVM,
-			);
+			const userId = await newPasskeyUserId();
 			const deposited = await deposit({
 				api,
 				inviteToken,
@@ -2590,12 +2533,7 @@ export function createManagementController({
 	 */
 	function pollInvite(generation: number, inviteToken: string) {
 		stopPolling();
-		let delay = pollIntervalMs;
-		const next = () => {
-			pollTimer = setTimeout(() => void tick(), delay);
-			delay = Math.min(delay * 2, pollIntervalMs * 15);
-		};
-		const tick = async () => {
+		const tick = async (next: () => void) => {
 			if (generation !== flowGeneration) return stopPolling();
 			let state: MemberInviteState | null = null;
 			let fingerprintCheck = true;
@@ -2603,8 +2541,7 @@ export function createManagementController({
 				({ state, fingerprintCheck } = await api.readInvite(inviteToken));
 			} catch (err) {
 				if (generation !== flowGeneration) return stopPolling();
-				const code = (err as { code?: unknown }).code;
-				const status = (err as { status?: unknown }).status;
+				const { code, status } = errorInfo(err);
 				if (status === 404 || code === "invites-not-enabled") {
 					stopPolling();
 					joinError(generation, inviteToken, err);
@@ -2638,17 +2575,21 @@ export function createManagementController({
 				next();
 			}
 		};
-		next();
+		poller.start({
+			intervalMs: pollIntervalMs,
+			backoff: POLL_BACKOFF(pollIntervalMs),
+			tick: (next) => void tick(next),
+		});
 	}
 
 	function joinError(generation: number, inviteToken: string, err: unknown) {
 		const code = failureCode(err);
-		log("join: failed", { code, message: (err as Error).message });
+		log("join: failed", { code, message: errorInfo(err).message });
 		setFlowIf(generation, {
 			type: "join",
 			step: "error",
 			code,
-			message: (err as Error).message,
+			message: errorInfo(err).message,
 			...(FINAL_JOIN_CODES.has(code)
 				? {}
 				: {
@@ -2670,10 +2611,7 @@ export function createManagementController({
 	async function loadUnsaved() {
 		const registered = new Set(
 			credentials.map((credential) =>
-				publicKeyOwnerBytes(
-					credential.publicKeyX,
-					credential.publicKeyY,
-				).toLowerCase(),
+				passkeyOwnerKey(credential.publicKeyX, credential.publicKeyY),
 			),
 		);
 		const keys = new Map<string, { x: Hex; y: Hex }>();
@@ -2682,9 +2620,9 @@ export function createManagementController({
 				if (
 					owner.kind === "passkey" &&
 					owner.publicKey &&
-					!registered.has(owner.ownerBytes.toLowerCase())
+					!registered.has(ownerKey(owner.ownerBytes))
 				)
-					keys.set(owner.ownerBytes.toLowerCase(), owner.publicKey);
+					keys.set(ownerKey(owner.ownerBytes), owner.publicKey);
 		unsavedUnknown = false;
 		if (keys.size === 0) {
 			unsaved = [];
@@ -2694,7 +2632,7 @@ export function createManagementController({
 			unsaved = await api.listUnsavedAdditions([...keys.values()].slice(0, 50));
 		} catch (err) {
 			if (isSessionEndedError(err)) throw err;
-			log("unsaved passkeys could not be listed", (err as Error).message);
+			log("unsaved passkeys could not be listed", errorInfo(err).message);
 			unsaved = [];
 			unsavedUnknown = true;
 		}
@@ -2706,18 +2644,15 @@ export function createManagementController({
 	): Promise<boolean> {
 		const addition = unsaved.find(
 			(candidate) =>
-				publicKeyOwnerBytes(
-					candidate.publicKey.x,
-					candidate.publicKey.y,
-				).toLowerCase() === row.ownerBytes.toLowerCase(),
+				passkeyOwnerKey(candidate.publicKey.x, candidate.publicKey.y) ===
+				ownerKey(row.ownerBytes),
 		);
 		if (!me || !addition) return false;
 		// The chains that list it now: wallet-api binds only what a named chain confirms.
 		const chainIds = chainSets
 			.filter((chain) =>
-				chain.set?.owners.some(
-					(owner) =>
-						owner.ownerBytes.toLowerCase() === row.ownerBytes.toLowerCase(),
+				chain.set?.owners.some((owner) =>
+					sameOwner(owner.ownerBytes, row.ownerBytes),
 				),
 			)
 			.map((chain) => chain.chainId);
@@ -2732,10 +2667,10 @@ export function createManagementController({
 			});
 		} catch (err) {
 			// Only this session binds its own slot: "already used" means an earlier attempt saved it.
-			if ((err as { code?: unknown }).code !== "pending-consumed") {
+			if (errorInfo(err).code !== "pending-consumed") {
 				// A refused session already moved the user to sign-in with its own notice.
 				if (!isSessionEndedError(err))
-					log("saving an unsaved passkey failed", (err as Error).message);
+					log("saving an unsaved passkey failed", errorInfo(err).message);
 				return false;
 			}
 		}
