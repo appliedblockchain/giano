@@ -1,6 +1,6 @@
 import type { GianoPaymasterClient } from "@appliedblockchain/giano-paymaster-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Address } from "viem";
+import { type Address, zeroAddress } from "viem";
 import { describeError } from "../lib/format";
 
 /**
@@ -21,9 +21,16 @@ export function useImplementation(
 	const read = useCallback(async () => {
 		const current = ++generation.current;
 		try {
-			const found = await client.getImplementation();
+			const { address } = await client.getImplementation();
 			if (generation.current !== current) return;
-			setImplementation(found);
+			// An empty slot is not a proxy: say so, rather than show 0x000… as the implementation.
+			if (address === zeroAddress) {
+				setError(
+					`${client.address} has no ERC-1967 implementation: it is not a UUPS proxy`,
+				);
+				return;
+			}
+			setImplementation(address);
 			setError(undefined);
 		} catch (cause) {
 			if (generation.current === current) setError(describeError(cause));

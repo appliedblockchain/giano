@@ -69,7 +69,7 @@ export function useHealth({
 		void (async () => {
 			try {
 				// The slot as it is: an empty one is a finding (not a UUPS proxy), not a failed read.
-				const { address, source } = await client.readImplementationWithSource();
+				const { address, source } = await client.getImplementation();
 				if (
 					address === known.current?.address &&
 					source === known.current.source
