@@ -48,3 +48,14 @@ export function createPoller(): Poller {
 		},
 	};
 }
+
+/**
+ * How a device waiting for another's decision polls: each wait doubles, up to 15 times the first.
+ * The endpoints it asks share the per-IP ceremony rate limit.
+ */
+export const POLL_BACKOFF = (
+	intervalMs: number,
+): { factor: number; capMs: number } => ({
+	factor: 2,
+	capMs: intervalMs * 15,
+});
