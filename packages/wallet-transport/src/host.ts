@@ -35,8 +35,8 @@ export type RequestHandler = (
 ) => Promise<unknown>;
 
 export type TransportHostOptions = {
-	walletVersion?: string;
-	capabilities?: string[];
+	/** The wallet's own version, sent in the handshake ack. Never a placeholder. */
+	walletVersion: string;
 	/**
 	 * Origins allowed to connect. Empty list (or unset) = NO origin may connect —
 	 * the host fails closed. The literal entry '*' allows any origin (dev only; it
@@ -69,7 +69,8 @@ export class TransportHost {
 	private readonly hostWindow: Window;
 	private pinnedOrigin: string | null = null;
 	private pinnedSource: MessageEventSource | null = null;
-	private sdkVersion = "unknown";
+	/** The version the connected SDK reported in its handshake; read only once a session exists. */
+	private sdkVersion = "";
 	private sessionChainId: number | null = null;
 	private started = false;
 	private readonly onMessage = (event: MessageEvent) =>
@@ -166,7 +167,63 @@ export class TransportHost {
 		);
 	}
 
+	/**
+	 * Whether `event` may hold the session: the pinned origin and window once one is pinned, an
+	 * allowed origin before that. Pins nothing.
+	 */
+	private mayHoldSession(event: MessageEvent): boolean {
+		if (this.pinnedOrigin)
+			return (
+				event.origin === this.pinnedOrigin && event.source === this.pinnedSource
+			);
+		return !!event.source && this.isAllowedOrigin(event.origin);
+	}
+
+	/**
+	 * Answers a handshake sent with a protocol version this host does not speak. Such a message
+	 * fails the envelope schema, so without this the sender would only time out. Looked at before
+	 * parsing, and answered only to the origin that holds, or may hold, the session: the pinned
+	 * origin once there is one, an allowed origin before that. Any other origin gets silence.
+	 *
+	 * The nack is stamped with the SENDER's version, so that the sender can parse it. Nothing is
+	 * pinned and no session exists afterwards.
+	 */
+	private refuseOtherProtocolVersion(event: MessageEvent): boolean {
+		const raw = event.data as
+			| { giano?: unknown; id?: unknown; type?: unknown }
+			| null
+			| undefined;
+		if (typeof raw !== "object" || raw === null) return false;
+		if (raw.type !== "handshake") return false;
+		const version = raw.giano;
+		if (
+			typeof version !== "number" ||
+			!Number.isInteger(version) ||
+			version === PROTOCOL_VERSION
+		)
+			return false;
+		if (!this.mayHoldSession(event)) return true;
+		const id =
+			typeof raw.id === "string" && raw.id.length >= 10 && raw.id.length <= 64
+				? raw.id
+				: ulid();
+		(event.source as Window).postMessage(
+			{
+				giano: version,
+				id,
+				type: "handshake:nack",
+				payload: {
+					reason: "protocol-version" satisfies HandshakeNackReason,
+					message: `this wallet speaks version ${PROTOCOL_VERSION} of the Giano transport protocol, not version ${version}: update the connector or the wallet so both are on the same major`,
+				},
+			},
+			{ targetOrigin: event.origin },
+		);
+		return true;
+	}
+
 	private async handleMessage(event: MessageEvent): Promise<void> {
+		if (this.refuseOtherProtocolVersion(event)) return;
 		const message = parseTransportMessage(event.data);
 		if (!message) return;
 
@@ -229,8 +286,7 @@ export class TransportHost {
 				id: message.id,
 				type: "handshake:ack",
 				payload: {
-					walletVersion: this.options.walletVersion ?? "0.0.0",
-					capabilities: this.options.capabilities ?? [],
+					walletVersion: this.options.walletVersion,
 					chainId: requested,
 					supportedChainIds: this.options.servedChainIds,
 				},

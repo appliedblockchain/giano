@@ -20,7 +20,8 @@ import { ReviewPendingMembers } from "./views/ReviewPendingMembers";
 import { ReviewTransaction } from "./views/ReviewTransaction";
 import { SignMessage } from "./views/SignMessage";
 
-const WALLET_VERSION = import.meta.env.VITE_WALLET_VERSION ?? "0.1.0";
+// This package's own version, set by Vite at build (vite.config.ts); it goes into the handshake.
+const WALLET_VERSION = __WALLET_VERSION__;
 
 /**
  * The stock wallet origin: the kit's runtimes and host behind Giano's own pixels. All of

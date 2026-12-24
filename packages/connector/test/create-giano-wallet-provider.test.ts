@@ -12,6 +12,8 @@ const popup = vi.hoisted(() => ({
 	) => Promise<unknown>,
 	/** The wallet's events, as the newest provider listens to them. */
 	handlers: new Map<string, (data: unknown) => void>(),
+	/** The options each transport client was created with. */
+	clientOptions: [] as Record<string, unknown>[],
 }));
 
 // The popup transport is the one part that needs a browser: everything else runs as shipped.
@@ -19,6 +21,9 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 	class TransportClient {
 		isConnected = false;
 		supportedChainIds: readonly number[] = [];
+		constructor(options: Record<string, unknown>) {
+			popup.clientOptions.push(options);
+		}
 		async connect() {
 			popup.events.push("connect");
 			this.isConnected = true;
@@ -1049,5 +1054,19 @@ describe("the wallet's own views", () => {
 			code: 4200,
 		});
 		expect(popup.events.at(-1)).toBe("dismiss");
+	});
+});
+
+describe("the version the connector reports (B8)", () => {
+	it("sends its own package version as sdkVersion, with no option to send another", async () => {
+		const { version } = (await import("../package.json", {
+			with: { type: "json" },
+		})) as unknown as { version: string };
+		popup.clientOptions.length = 0;
+		build();
+		expect(popup.clientOptions).toHaveLength(1);
+		expect(popup.clientOptions[0].sdkVersion).toBe(version);
+		expect(version).toMatch(/^\d+\.\d+\.\d+/);
+		expect(popup.clientOptions[0]).not.toHaveProperty("capabilities");
 	});
 });

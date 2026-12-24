@@ -5,6 +5,7 @@ import {
 	type PendingRequest,
 	type TransactionReview,
 } from "@appliedblockchain/giano-wallet-kit";
+import packageJson from "../package.json" with { type: "json" };
 import { walletConfig } from "./config";
 import { renderManage } from "./manage";
 import { render } from "./views";
@@ -19,7 +20,12 @@ import { render } from "./views";
 
 const config = walletConfig();
 const runtimes = createWalletRuntimes(config);
-const host = createWalletHost({ runtimes, config, walletVersion: "0.1.0-byo" });
+// The wallet's own version goes into the transport handshake: this package's, never a constant.
+const host = createWalletHost({
+	runtimes,
+	config,
+	walletVersion: packageJson.version,
+});
 const root = (() => {
 	const element = document.getElementById("view");
 	if (!element) throw new Error("#view is missing from the page");

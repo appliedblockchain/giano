@@ -1,9 +1,4 @@
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-	readonly VITE_WALLET_VERSION?: string;
-}
-
-interface ImportMeta {
-	readonly env: ImportMetaEnv;
-}
+/** The `version` of this package's `package.json`, substituted by Vite (`define` in vite.config.ts). */
+declare const __WALLET_VERSION__: string;

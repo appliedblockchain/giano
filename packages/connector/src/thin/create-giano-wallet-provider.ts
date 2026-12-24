@@ -11,6 +11,7 @@ import {
 } from "@appliedblockchain/giano-wallet-transport";
 import type { Chain, EIP1193Parameters, Transport } from "viem";
 import { createPublicClient, http } from "viem";
+import { SDK_VERSION } from "../version";
 import { createConnectOptions } from "./connect-options";
 import { getCallsStatus, getCapabilities } from "./eip5792";
 import { toHexChainId } from "./encoding";
@@ -34,7 +35,6 @@ export type CreateGianoWalletProviderParams = {
 	walletApiPath?: string;
 	/** Persistence for session resume; defaults to localStorage. */
 	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-	sdkVersion?: string;
 	/**
 	 * Who the user is, in words they recognise, such as their email: a passkey the connect creates is
 	 * named `<wallet brand> · <passkeyUserName>` in the user's password manager. The wallet shows the
@@ -187,12 +187,7 @@ const SIGN_OUT_TIMEOUT_MS = 10_000;
 export function createGianoWalletProvider(
 	params: CreateGianoWalletProviderParams,
 ): GianoWalletProvider {
-	const {
-		walletUrl,
-		chain,
-		sdkVersion = "1.0.0",
-		walletApiPath = "/api",
-	} = params;
+	const { walletUrl, chain, walletApiPath = "/api" } = params;
 	const walletOrigin = new URL(walletUrl).origin;
 	const storage =
 		params.storage ??
@@ -247,7 +242,8 @@ export function createGianoWalletProvider(
 	const transportClient = new TransportClient({
 		walletUrl,
 		chainId: chain.id,
-		sdkVersion,
+		// This package's own version, always: there is no option to send another.
+		sdkVersion: SDK_VERSION,
 		popupManager,
 	});
 

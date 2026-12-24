@@ -36,6 +36,23 @@ const libraryDefaults: LibraryDefaults = {
 	dts: { generator: "oxc" },
 };
 
+/**
+ * The name a package's sources use for their own version: `declare const __GIANO_PACKAGE_VERSION__:
+ * string`. The build replaces it with the `version` of the package's `package.json`, so what a
+ * package reports about itself (the connector's `sdkVersion` in the handshake) is the version that
+ * was published, not a constant someone has to remember to edit.
+ *
+ * Spread the result into the package's `libraryConfig` options, and give the same `define` to the
+ * package's vitest config so its tests run the same substitution.
+ */
+export function packageVersionDefine(version: string): {
+	define: { __GIANO_PACKAGE_VERSION__: string };
+} {
+	if (!/^\d+\.\d+\.\d+/.test(version))
+		throw new Error(`not a package version: ${JSON.stringify(version)}`);
+	return { define: { __GIANO_PACKAGE_VERSION__: JSON.stringify(version) } };
+}
+
 /** The shared library build, with `options` (at least `entry`) laid over it. */
 export function libraryConfig<T extends { entry: Record<string, string> }>(
 	options: T,
