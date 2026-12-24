@@ -43,7 +43,7 @@ item is one commit named after its id. The survey's line references predate #496
 - [x] 4.3 Compose: `docker-compose.reference.yml`, `docker-compose.chain.yml` and `docker-compose.infrastructure.aws.yml` pass documents; verify with `docker compose config` for each file and the env examples updated
 - [x] 4.4 Helm: `config.chains` required, scalar values removed with a `fail` message, deployer job reads its chain from the list; verify with `helm template` for a one-chain and a two-chain values file and for a values file that still sets a removed value
 - [x] 4.5 Terraform comments and `specs/INFRASTRUCTURE.md`, `specs/DEVELOPER-GUIDE.md`, `specs/CHAIN-ADOPTION.md`, `specs/ARCHITECTURE.md`, `specs/DEMO-SPECS.md`, `e2e/README.md` and the service READMEs; verify with `git grep` for each removed variable name outside the refusal code and its tests
-- [ ] 4.6 Run the main e2e suite and `pnpm test:demo` locally on the stack built from the branch; verify that both pass
+- [x] 4.6 Run the main e2e suite and `pnpm test:demo` locally on the stack built from the branch; verify that both pass (run in CI at f29965fb, legs `main 1/2`, `main 2/2` and `reference demo`: Docker was unavailable on the development machine)
 
 ## 5. Paymaster SDK, CLI and console
 
@@ -69,7 +69,7 @@ item is one commit named after its id. The survey's line references predate #496
 
 - [x] 8.1 Add one `major` changeset for the fixed group with the breaks listed per package, and an upgrade section in `specs/INTEGRATION.md` for integrators and in `specs/DEVELOPER-GUIDE.md` for operators; verify with `pnpm changeset status` reporting 10.0.0
 - [x] 8.2 Run `openspec validate refactoring-breaking-changes --strict`, `pnpm lint`, `node scripts/check-pinned-versions.mjs` and the typecheck and tests of every package; verify that all pass and record the counts for the PR description
-- [ ] 8.3 Push the branch and open the draft PR on top of #496 with `gh stack submit`, titled `feat!: breaking refactorings from the codebase survey (G70)`, labelled `ci:full`, with the hazards of design D3 and D9 and the deployment order in the description; verify that the PR's base is `chore/refactoring-opportunities` and that its CI is green
+- [x] 8.3 Push the branch and open the draft PR on top of #496 with `gh stack submit`, titled `feat!: breaking refactorings from the codebase survey (G70)`, labelled `ci:full`, with the hazards of design D3 and D9 and the deployment order in the description; verify that the PR's base is `chore/refactoring-opportunities` and that its CI is green
 
 ## Workflow follow-up
 
