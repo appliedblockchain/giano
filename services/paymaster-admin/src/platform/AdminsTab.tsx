@@ -10,7 +10,7 @@ import {
 	Table,
 	Text,
 } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { LuLogOut, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { AddressInput, useAddressInput } from "../components/inputs";
 import { InlineError, StatusText } from "../components/status";
@@ -20,6 +20,7 @@ import {
 	notifySuccess,
 	SectionCard,
 } from "../components/ui";
+import { usePlatformRead } from "../hooks/usePlatformRead";
 import { describeError } from "../lib/format";
 import type {
 	PlatformAdminHistoryEntry,
@@ -39,39 +40,43 @@ const ID_PATTERN = /^[a-z0-9-]{1,64}$/;
  * last platform admin, so the deployment always has someone who can administer it.
  */
 export function AdminsTab() {
-	const { run, session } = usePlatform();
-	const [admins, setAdmins] = useState<PlatformAdminRow[]>();
+	const { session } = usePlatform();
 	const [history, setHistory] = useState<PlatformAdminHistoryEntry[]>([]);
-	const [loading, setLoading] = useState(false);
-	const [loadError, setLoadError] = useState<string>();
 	const [adding, setAdding] = useState(false);
 	const [removing, setRemoving] = useState<PlatformAdminRow>();
 	// Bumped by every load: Your sessions reloads with the admins, so one refresh updates both.
 	const [revision, setRevision] = useState(0);
 
-	const load = useCallback(async () => {
-		setLoading(true);
-		setRevision((current) => current + 1);
-		try {
+	const {
+		value,
+		loading,
+		error: loadError,
+		load,
+	} = usePlatformRead(
+		async (run) => {
 			const [list, changes] = await Promise.all([
 				run((api) => api.admins()),
 				run((api) => api.platformAdminHistory()),
 			]);
-			if (!list || !changes) return; // the session ended; the area is back on sign-in
-			if (!list.ok) return setLoadError(list.error.message);
-			setLoadError(undefined);
-			setAdmins(list.value.admins);
-			if (changes.ok) setHistory(changes.value.entries);
-		} catch (cause) {
-			setLoadError(cause instanceof Error ? cause.message : String(cause));
-		} finally {
-			setLoading(false);
-		}
-	}, [run]);
-
-	useEffect(() => {
-		void load();
-	}, [load]);
+			if (!list || !changes) return undefined; // the session ended; the area is back on sign-in
+			if (!list.ok) return list;
+			return {
+				ok: true,
+				value: {
+					admins: list.value.admins,
+					// A refused history read keeps the entries already shown.
+					changes: changes.ok ? changes.value.entries : undefined,
+				},
+			};
+		},
+		{
+			onStart: () => setRevision((current) => current + 1),
+			onRead: (read) => {
+				if (read.changes) setHistory(read.changes);
+			},
+		},
+	);
+	const admins = value?.admins;
 
 	const me = session?.admin.address.toLowerCase();
 	// B6, read where wallet-api reports it: an older one lists admins without these fields (D11).
@@ -282,30 +287,20 @@ function YourSessions({
 	onChanged: () => void;
 }) {
 	const { run } = usePlatform();
-	const [sessions, setSessions] = useState<PlatformAdminSession[]>();
 	const [served, setServed] = useState(true);
-	const [error, setError] = useState<string>();
 	const [ending, setEnding] = useState<string>();
-
-	const load = useCallback(async () => {
-		try {
-			const result = await run((api) => api.adminSessions(adminId));
-			if (!result) return;
-			if (result.ok) {
-				setSessions(result.value.sessions);
-				setError(undefined);
-			} else if (result.error.status === 404) setServed(false);
-			else setError(result.error.message);
-		} catch (cause) {
-			// A network failure, or a proxy's non-JSON 5xx: run rethrows all but a lost session.
-			setError(describeError(cause));
-		}
-	}, [run, adminId]);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is a trigger: reload with the admins
-	useEffect(() => {
-		void load();
-	}, [load, revision]);
+	const { value, error, load } = usePlatformRead(
+		(read) => read((api) => api.adminSessions(adminId)),
+		{
+			key: adminId,
+			// reload with the admins
+			trigger: revision,
+			onRefused: (refusal) => {
+				if (refusal.status === 404) setServed(false);
+			},
+		},
+	);
+	const sessions = value?.sessions;
 
 	const end = async (session: PlatformAdminSession) => {
 		setEnding(session.id);

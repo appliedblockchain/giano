@@ -10,9 +10,12 @@ import {
 	Table,
 	Text,
 } from "@chakra-ui/react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { LuRefreshCw } from "react-icons/lu";
 import { notifySuccess, SectionCard } from "../components/ui";
+import { usePlatformHistory } from "../hooks/usePlatformHistory";
+import { usePlatformRead } from "../hooks/usePlatformRead";
+import { describeError } from "../lib/format";
 import type {
 	ApiResult,
 	SponsorshipSignerChain,
@@ -30,7 +33,6 @@ import {
 	previousSignerNote,
 	registrationLabel,
 	type SignerForm,
-	SignerReads,
 	type SwitchOutcome,
 	sameInput,
 	signerFormInput,
@@ -48,56 +50,36 @@ import { actorLabel } from "./shared";
 const log = (message: string, data?: unknown) =>
 	console.log(`[paymaster-admin] sponsorship signer: ${message}`, data ?? "");
 
-const failure = (cause: unknown) =>
-	cause instanceof Error ? cause.message : String(cause);
-
 /**
  * The sponsorship signer (openspec hsm-signing-keys, design D6): the key wallet-api signs each
  * sponsorship with. The stored signer comes first, then the environment's; a platform admin checks a
  * key here and switches to it. wallet-api checks the key and each paymaster again before it stores it.
  */
 export function SponsorshipSignerTab() {
-	const { run } = usePlatform();
-	const [view, setView] = useState<SponsorshipSignerView>();
-	const [loading, setLoading] = useState(false);
-	const [loadError, setLoadError] = useState<string>();
-
 	// A Refresh that started before a switch can answer after it: its older view must not replace the
 	// switch's answer.
-	const [reads] = useState(() => new SignerReads());
-
-	const load = useCallback(async () => {
-		const ticket = reads.start();
-		setLoading(true);
-		try {
-			const result = await run((api) => api.sponsorshipSigner());
-			if (!result) return; // the session ended; the area is back on sign-in
-			if (!reads.current(ticket)) return log("dropped a stale read");
-			if (!result.ok) {
-				console.error(
-					"[paymaster-admin] sponsorship signer: could not read",
-					result.error,
-				);
-				return setLoadError(result.error.message);
-			}
-			setLoadError(undefined);
-			setView(result.value);
-			log("read", result.value);
-		} catch (cause) {
-			if (!reads.current(ticket)) return log("dropped a stale read", cause);
+	const {
+		value: view,
+		setValue: setView,
+		loading,
+		error: loadError,
+		setError: setLoadError,
+		load,
+		invalidate,
+	} = usePlatformRead((run) => run((api) => api.sponsorshipSigner()), {
+		onRead: (read) => log("read", read),
+		onRefused: (error) =>
+			console.error(
+				"[paymaster-admin] sponsorship signer: could not read",
+				error,
+			),
+		onFailed: (cause) =>
 			console.error(
 				"[paymaster-admin] sponsorship signer: could not read",
 				cause,
-			);
-			setLoadError(failure(cause));
-		} finally {
-			setLoading(false);
-		}
-	}, [run, reads]);
-
-	useEffect(() => {
-		void load();
-	}, [load]);
+			),
+		onStale: (...cause) => log("dropped a stale read", ...cause),
+	});
 
 	return (
 		<Stack gap="4">
@@ -146,7 +128,7 @@ export function SponsorshipSignerTab() {
 				<SwitchCard
 					view={view}
 					onSwitched={(next) => {
-						reads.switched();
+						invalidate();
 						setLoadError(undefined);
 						setView(next);
 					}}
@@ -392,7 +374,7 @@ function SwitchCard({
 				"[paymaster-admin] sponsorship signer: check failed",
 				cause,
 			);
-			setCheckError(failure(cause));
+			setCheckError(describeError(cause));
 		} finally {
 			setChecking(false);
 		}
@@ -595,7 +577,7 @@ function ConfirmSwitchDialog({
 				"[paymaster-admin] sponsorship signer: switch failed",
 				cause,
 			);
-			const outcome = switchUnanswered(failure(cause));
+			const outcome = switchUnanswered(describeError(cause));
 			setUnknown(outcome);
 			return onOutcome(outcome);
 		}
@@ -681,63 +663,18 @@ function ConfirmSwitchDialog({
  * reads the history again, and the answers to the old one's reads go nowhere.
  */
 function SignerHistory() {
-	const { run } = usePlatform();
-	const [entries, setEntries] = useState<SponsorshipSignerHistoryEntry[]>();
-	const [next, setNext] = useState<string | null>(null);
-	const [loadingMore, setLoadingMore] = useState(false);
-	const [error, setError] = useState<string>();
-
-	const read = useCallback(
-		async (before?: string) => {
-			let result:
-				| ApiResult<{
-						entries: SponsorshipSignerHistoryEntry[];
-						next: string | null;
-				  }>
-				| undefined;
-			try {
-				result = await run((api) => api.sponsorshipSignerHistory(before));
-			} catch (cause) {
-				// run() rethrows a network or decoding failure: show it, never leave "Reading…"
-				console.error(
-					"[paymaster-admin] sponsorship signer: could not read the history",
-					cause,
-				);
-				return setError(failure(cause));
-			}
-			if (!result) return;
-			if (!result.ok) {
-				console.error(
-					"[paymaster-admin] sponsorship signer: could not read the history",
-					result.error,
-				);
-				return setError(result.error.message);
-			}
-			setError(undefined);
-			setEntries((current) =>
-				before
-					? [...(current ?? []), ...result.value.entries]
-					: result.value.entries,
-			);
-			setNext(result.value.next);
-			log("history read", { before, count: result.value.entries.length });
-		},
-		[run],
-	);
-
-	useEffect(() => {
-		void read();
-	}, [read]);
-
-	const loadMore = async () => {
-		if (!next) return;
-		setLoadingMore(true);
-		try {
-			await read(next);
-		} finally {
-			setLoadingMore(false);
-		}
-	};
+	const { entries, next, loadingMore, error, loadMore } =
+		usePlatformHistory<SponsorshipSignerHistoryEntry>(
+			(api, before) => api.sponsorshipSignerHistory(before),
+			{
+				onRead: (page) => log("history read", page),
+				onFailed: (detail) =>
+					console.error(
+						"[paymaster-admin] sponsorship signer: could not read the history",
+						detail,
+					),
+			},
+		);
 	const failed = error && (
 		<Text fontSize="sm" color="red.fg">
 			Could not read the history: {error}
