@@ -9,7 +9,7 @@
 # Local-only: the infrastructure and e2e stacks build it. .github/workflows/docker.yml does not
 # build or publish it, so the container-images checks of published images do not cover it. It
 # follows ABIP-2 anyway: digest-pinned Docker Hardened Images (the digests of
-# e2e/wallet-byo/Dockerfile), -dev to install and the runtime variant to run. The runtime has no
+# services/wallet-byo/Dockerfile), -dev to install and the runtime variant to run. The runtime has no
 # shell; it runs as node (1000:1000).
 
 FROM dhi.io/node:26-alpine3.23-dev@sha256:01923da62465b82d1b6beec0a3265cf88b1e221b7b7bed6b59459a2619a502ba AS build

@@ -5,7 +5,7 @@ wallet-api session, gates consent, and now serves wallet management — is not a
 few hundred lines of load-bearing orchestration sitting between a handful of published primitives
 and whatever the tenant chooses to render. Today that orchestration exists **twice**: once in
 Giano's stock wallet (`services/wallet-web`, React) and once, re-written by hand, in the
-bring-your-own-UI reference (`e2e/wallet-byo`, vanilla TypeScript). A tenant building its own wallet
+bring-your-own-UI reference (`services/wallet-byo`, vanilla TypeScript). A tenant building its own wallet
 UI has no third option but to write it a third time.
 
 This document specifies **wallet-kit** — a single framework-agnostic package that packages that
@@ -63,7 +63,7 @@ and carries none of it.
 
 The stock wallet and the BYO reference duplicate the same logic:
 
-| Layer | Stock (`services/wallet-web`) | BYO reference (`e2e/wallet-byo`) |
+| Layer | Stock (`services/wallet-web`) | BYO reference (`services/wallet-byo`) |
 |---|---|---|
 | Per-chain runtime: bundler client, fee-before-paymaster ordering, paymaster hooks, provider, sponsorship pre-flight | `src/wallet.ts` | `src/runtime.ts` — *"Vanilla-TS port of wallet.ts — the whole SDK surface a BYO UI needs"* |
 | Transport host + consent gate + `giano_openWalletManagement` | `src/host.ts` | `src/main.ts` |
@@ -125,7 +125,7 @@ Giano's wallet and a tenant's wallet become the same logic behind different pixe
 - **Config loading and validation** with fatal, field-named errors.
 - Optional **thin framework adapters** (a React-hooks entry point) that expose the headless core as
   idiomatic state — additive, never required.
-- **Migration** of both `services/wallet-web` and `e2e/wallet-byo` onto the kit, which is what
+- **Migration** of both `services/wallet-web` and `services/wallet-byo` onto the kit, which is what
   proves it is sufficient for two visibly different UIs.
 - The kit's surface **documented** in the tenant integration guide (extends WM-62).
 
@@ -190,7 +190,7 @@ that happens to be shippable.
 ### D4 — Every Giano-built Wallet Origin app uses the kit
 
 There is no Wallet Origin app Giano ships that is deliberately kept off the kit. The Stock Wallet
-(`services/wallet-web`) and the reference BYO Wallet (`e2e/wallet-byo`) both build on it, and
+(`services/wallet-web`) and the reference BYO Wallet (`services/wallet-byo`) both build on it, and
 any future Giano-built Wallet Origin app does too. The kit is not a stock-only convenience with the
 reference re-implementing around it — it is the one way a Giano wallet origin is built, which is the
 whole point: Giano's wallet and a tenant's wallet are the same logic behind different pixels.
@@ -391,7 +391,7 @@ not offer.
 **WK-30** — `services/wallet-web` MUST be migrated onto the kit, so Giano's own wallet is the kit's
 first consumer and its React views are the kit's first rendering (D4).
 
-**WK-31** — The `e2e/wallet-byo` reference MUST be migrated onto the kit's **core** (framework-free),
+**WK-31** — The `services/wallet-byo` reference MUST be migrated onto the kit's **core** (framework-free),
 and MUST remain covered by the same end-to-end scenarios as the stock wallet — proving the kit drives
 a visibly different UI (WM-61), not only Giano's.
 

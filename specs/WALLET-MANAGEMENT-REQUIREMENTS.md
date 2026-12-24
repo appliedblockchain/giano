@@ -745,7 +745,7 @@ popup-blocked path reports it, not as a wallet error.
 interface against the same API, with no Giano-specific privilege and no access to the stock
 interface.
 
-**WM-61** — The bring-your-own-UI reference (`e2e/wallet-byo`) MUST implement viewing, adding and
+**WM-61** — The bring-your-own-UI reference (`services/wallet-byo`) MUST implement viewing, adding and
 removing credentials, and MUST be covered by the same end-to-end scenarios as the stock interface.
 An API that only the stock interface can drive is not a supported API.
 

@@ -121,7 +121,7 @@ Two things this changes for the better:
   rate-limitable and auditable — closing the gap in the table in §1.
 - **The wallet SPA stops needing a bundler URL.** `config.json` loses `bundlerUrl`, the per-tenant
   edge loses its `/bundler` route, and one CORS/proxy surface disappears per tenant. The
-  bring-your-own-UI contract (`e2e/wallet-byo/src/config.ts`) shrinks correspondingly.
+  bring-your-own-UI contract (`services/wallet-byo/src/config.ts`) shrinks correspondingly.
 
 One thing it changes for the worse: **estimation accuracy becomes Giano's problem, per chain.**
 The flow document already notes `verificationGasLimit ≥ 800k` for WebAuthn validation, and the

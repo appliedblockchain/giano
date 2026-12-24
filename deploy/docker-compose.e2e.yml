@@ -8,7 +8,7 @@
 # method, which the tests use on 31337 and 31338. Two tenants, created by the init service:
 #   - "stock": Giano's stock UI at http://wallet.localhost (wallet-web container)
 #   - "byo":   a tenant-built UI at http://wallet-byo.localhost (host-side fixture,
-#              e2e/wallet-byo/serve.mjs, proxying /api to the published wallet-api port)
+#              services/wallet-byo/serve.mjs, proxying /api to the published wallet-api port)
 # No origin here carries a port: the ports published below are loopback targets for portless,
 # which serves every name on port 80. e2e/origins.mjs owns the name/port table and
 # e2e/portless-setup.mjs registers the routes.
@@ -192,7 +192,7 @@ services:
       sd-gateway:
         condition: service_healthy
     ports:
-      # published for the host-side BYO wallet proxy (e2e/wallet-byo/serve.mjs) and as the
+      # published for the host-side BYO wallet proxy (services/wallet-byo/serve.mjs) and as the
       # loopback target for portless's http://api.localhost.
       # NOTE: collides with giano-dev's 8080 — the two stacks already collide on 8545/4337.
       - "8080:8080"

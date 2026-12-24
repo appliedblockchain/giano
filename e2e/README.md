@@ -8,7 +8,7 @@ tenants against one shared backend, over four browser origins:
 | http://app.localhost | `stock` | dApp fixture, `dapp/` (thin SDK only) |
 | http://wallet.localhost | `stock` | Giano's stock `wallet-web` container |
 | http://app-byo.localhost | `byo` | the same dApp fixture, pointed at the other wallet |
-| http://wallet-byo.localhost | `byo` | tenant-built wallet fixture, `wallet-byo/` |
+| http://wallet-byo.localhost | `byo` | tenant-built wallet fixture, `../services/wallet-byo/` |
 
 Plus the service endpoints, useful when poking at the stack by hand:
 
@@ -252,7 +252,7 @@ path has not yet run against a deployment: dev has a default token on both chain
 [`origins.mjs`](./origins.mjs) is the single source of truth — the name/port table, and the
 `ORIGINS` map built from it. Everything reads from there:
 
-- the fixtures (`dapp/serve.mjs`, `wallet-byo/serve.mjs`), for what they listen on and what they
+- the fixtures (`dapp/serve.mjs`, `../services/wallet-byo/serve.mjs`), for what they listen on and what they
   bake into their bundles;
 - [`playwright.config.ts`](./playwright.config.ts), for `baseURL` and the `webServer` entries;
 - the tests, via `tests/helpers.ts`;

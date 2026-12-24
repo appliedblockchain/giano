@@ -89,7 +89,7 @@ jobs:
         # custom-example and custom-example-byoui, differing only in GIANO_WALLET_URL and
         # GIANO_APP_LABEL — which is why infra/iac has six ECR repositories for seven
         # services. giano-wallet-byo is tenant `byoui`'s wallet origin, the reference SPA a
-        # real BYO tenant copies; it lives under e2e/ because it is also the e2e fixture, and
+        # real BYO tenant copies; it is also the e2e fixture (the e2e suite runs it from source), and
         # it is the only published image Giano would not run in a real deployment — a real
         # BYO tenant hosts its own UI, so it is deployed in dev only (infra/iac
         # var.byo_wallet_enabled). giano-devnet and giano-contracts-deployer are GHCR only:
@@ -110,7 +110,7 @@ jobs:
               "dockerfile": "services/custom-example/Dockerfile",
               "ecr": "example" },
             { "name": "giano-wallet-byo",
-              "dockerfile": "e2e/wallet-byo/Dockerfile",
+              "dockerfile": "services/wallet-byo/Dockerfile",
               "ecr": "wallet-byo" },
             { "name": "giano-bundler",
               "dockerfile": "services/bundler/Dockerfile",

@@ -73,7 +73,7 @@ flowchart TB
     subgraph T2["TENANT 'byo' · BRING YOUR OWN UI"]
         direction TB
         T2_APP["dApp — app.b.example<br/><i>giano-connector</i>"]
-        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-kit<br/>reference implementation: e2e/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
+        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-kit<br/>reference implementation: services/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
         T2_APP -->|"popup postMessage · handshake carries chainId"| T2_WEB
     end
   end

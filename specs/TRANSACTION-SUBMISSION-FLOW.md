@@ -9,7 +9,7 @@ The backend is **multi-tenant** (see
 one Postgres, one bundler and one chain serve many tenants, where
 **tenant ≡ wallet origin ≡ WebAuthn RP ID**, one to one. The trace below follows
 tenant `stock` (wallet origin `wallet.a.example`, stock `wallet-web` UI). A
-bring-your-own-UI tenant (`byo`, reference `e2e/wallet-byo/`) walks the identical
+bring-your-own-UI tenant (`byo`, reference `services/wallet-byo/`) walks the identical
 path — only the SPA's authorship and the edge implementation differ.
 
 Key properties visible in the flow:
@@ -229,7 +229,7 @@ this flow:
 
 Load-bearing consequence for a bring-your-own-UI tenant: its edge must forward `Origin`
 **untouched** on `/api`, or the relay's Origin↔session cross-check has nothing to resolve.
-(`e2e/wallet-byo/serve.mjs` documents this, and preserves the browser `Host` for the ROR
+(`services/wallet-byo/serve.mjs` documents this, and preserves the browser `Host` for the ROR
 document.)
 
 ## Where the chain is decided, validated and recorded

@@ -16,7 +16,7 @@
 // CHAIN_B_ID such as "00" or "-1" used to drop the second chain without a word. Now it stops the
 // service at start-up.
 //
-// In a devnet checkout (../devnet/addresses.json and ../origins.mjs present) and with no chain
+// In a devnet checkout (../../e2e/devnet/addresses.json and ../../e2e/origins.mjs present) and with no chain
 // variable set, the list is every devnet chain, from CHAINS in e2e/origins.mjs: Devnet A (31337),
 // Devnet B (31338) and Devnet SD (Silent Data) (31339). With only some of the pair's variables
 // set, the pair applies, with the devnet's ids and names for the ones left unset, as before
@@ -110,7 +110,7 @@ function fromPair(env, devnet) {
 		throw new ChainsConfigError(
 			"CHAIN_ID is required — the chain this wallet origin serves, e.g. 84532 " +
 				"(or set CHAINS, a JSON array of { chainId, name })\n" +
-				"       (it defaults only in an e2e checkout, from ../devnet/addresses.json)",
+				"       (it defaults only in an e2e checkout, from ../../e2e/devnet/addresses.json)",
 		);
 	}
 	const rawBId = trimmed(env.CHAIN_B_ID) ?? (devnet ? "31338" : "");
@@ -140,9 +140,9 @@ function fromPair(env, devnet) {
  * The chain list from the environment.
  *
  * @param {Record<string, string | undefined>} env usually process.env
- * @param {{ chainId?: number } | null} devnet ../devnet/addresses.json, or null outside a checkout
+ * @param {{ chainId?: number } | null} devnet ../../e2e/devnet/addresses.json, or null outside a checkout
  * @param {Record<string, { chainId: number, name: string }> | null} localChains CHAINS from
- *   ../origins.mjs, or null outside a checkout
+ *   ../../e2e/origins.mjs, or null outside a checkout
  * @returns {{ chainId: number, name: string }[]}
  * @throws {ChainsConfigError} when the configuration is refused
  */

@@ -1,10 +1,10 @@
-// node --test e2e/wallet-byo/chains.test.mjs
+// node --test services/wallet-byo/chains.test.mjs
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CHAINS as LOCAL_CHAINS } from "../origins.mjs";
+import { CHAINS as LOCAL_CHAINS } from "../../e2e/origins.mjs";
 import { ChainsConfigError, resolveChains } from "./chains.mjs";
 
-/** The part of ../devnet/addresses.json that resolveChains reads. */
+/** The part of ../../e2e/devnet/addresses.json that resolveChains reads. */
 const DEVNET = { chainId: 31337 };
 
 /** Asserts a refusal whose message contains every one of `names`. */

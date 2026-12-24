@@ -11,7 +11,7 @@ const DEMO = process.env.DEMO === "1";
  *  - tenant "stock": dApp http://app.localhost     → wallet http://wallet.localhost
  *                    (Giano's stock wallet-web container)
  *  - tenant "byo":   dApp http://app-byo.localhost → wallet http://wallet-byo.localhost
- *                    (tenant-built vanilla-TS fixture, e2e/wallet-byo/)
+ *                    (tenant-built vanilla-TS fixture, services/wallet-byo/)
  * Those names are served by portless on port 80 (see origins.mjs and portless-setup.mjs),
  * which is why no origin here carries a port.
  * WebAuthn uses the CDP virtual authenticator on the popup page — Chromium-only.
@@ -77,7 +77,7 @@ export default defineConfig({
 		},
 		{
 			// tenant B wallet origin (BYO UI + /api proxy to the wallet-api container)
-			command: "node wallet-byo/serve.mjs",
+			command: "node ../services/wallet-byo/serve.mjs",
 			env: {
 				BYO_WALLET_PORT: String(portOf("wallet-byo")),
 				WALLET_API_UPSTREAM:

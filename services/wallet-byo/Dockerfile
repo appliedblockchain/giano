@@ -1,5 +1,5 @@
 # giano-wallet-byo — build from the REPO ROOT:
-#   docker build -f e2e/wallet-byo/Dockerfile -t ghcr.io/appliedblockchain/giano-wallet-byo .
+#   docker build -f services/wallet-byo/Dockerfile -t ghcr.io/appliedblockchain/giano-wallet-byo .
 #
 # Tenant `byoui`'s wallet origin: the framework-free SPA a real BYO tenant copies
 # (DEVELOPER-GUIDE.md §5.5b). §16.5 of specs/INFRASTRUCTURE.md.
@@ -21,8 +21,8 @@
 # esbuild, compiled from source with a current Go (G25). The prebuilt esbuild binaries on npm are
 # built with an older Go (0.25.4 with Go 1.23.8), whose standard library has High and Critical
 # advisories that fail the image scan, and Trivy cannot read the Go version of newer ones, so they
-# hide findings rather than fix them. The version, 0.28.2, must match the e2e workspace's esbuild
-# (e2e/package.json), because the JS API refuses a binary whose --version differs. `go install` fetches the
+# hide findings rather than fix them. The version, 0.28.2, must match this package's esbuild
+# (services/wallet-byo/package.json), because the JS API refuses a binary whose --version differs. `go install` fetches the
 # module through the Go module proxy and checks it against the Go checksum database, so a tampered
 # source fails the build. CGO is off, so the binary is static and runs on the musl runtime.
 FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:8b95a5e0101b0561f92ebfeada8f19e3e699d778a70891a3927b4f3e0f329c37 AS esbuild
@@ -41,17 +41,18 @@ COPY packages/wallet-transport/package.json packages/wallet-transport/package.js
 COPY packages/wallet-kit/package.json packages/wallet-kit/package.json
 COPY packages/tx-describe/package.json packages/tx-describe/package.json
 COPY packages/connector/package.json packages/connector/package.json
-COPY e2e/package.json e2e/package.json
-# The SPA's dependencies (esbuild, viem, wallet-kit) are all devDependencies of the e2e
-# workspace, so this install cannot be --prod. wallet-kit brings in wallet-core and wallet-transport.
-RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-e2e...
+COPY services/wallet-byo/package.json services/wallet-byo/package.json
+# The SPA's dependencies are esbuild, viem and wallet-kit. The install cannot be --prod: the
+# workspace packages are built below, and that needs their devDependencies. wallet-kit brings in
+# wallet-core and wallet-transport.
+RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-wallet-byo...
 COPY packages/contracts packages/contracts
 COPY packages/wallet-core packages/wallet-core
 COPY packages/wallet-transport packages/wallet-transport
 COPY packages/tx-describe packages/tx-describe
 COPY packages/wallet-kit packages/wallet-kit
 COPY packages/connector packages/connector
-COPY e2e/wallet-byo e2e/wallet-byo
+COPY services/wallet-byo services/wallet-byo
 # TypeScript is a type-only optional peer of viem, ox and abitype. pnpm links it to them because
 # the workspace has it as a devDependency, so this image would ship it. Nothing loads it at
 # runtime, and its native compiler (a Go binary) carries Go stdlib advisories that fail the image
@@ -78,7 +79,7 @@ COPY --from=build --chown=1000:1000 /repo /repo
 # The esbuild JS package finds its binary here instead of in the removed @esbuild/<platform> package.
 COPY --from=esbuild /go/bin/esbuild /usr/local/bin/esbuild
 ENV ESBUILD_BINARY_PATH=/usr/local/bin/esbuild
-WORKDIR /repo/e2e/wallet-byo
+WORKDIR /repo/services/wallet-byo
 # Matches var.container_port, and means the image runs correctly with no environment at all
 # beyond the endpoints it cannot guess.
 ENV BYO_WALLET_PORT=8080

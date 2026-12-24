@@ -7,7 +7,7 @@
 // It runs in two contexts, and everything conditional below is because of that (§16.5):
 //
 //   host-side, in the e2e stack   `pnpm -F @appliedblockchain/giano-e2e wallet-byo`, with
-//                                 ../origins.mjs and ../devnet/addresses.json present. Every
+//                                 ../../e2e/origins.mjs and ../../e2e/devnet/addresses.json present. Every
 //                                 default comes from those, so the fixture needs no env.
 //   containerised, as a service   neither file exists — they are devnet artefacts with no
 //                                 business in an image — so every value comes from the
@@ -19,7 +19,7 @@
 // CHAIN_B_NAME. A missing name is "chain <id>". Setting CHAINS together with any of these four
 // variables is refused at start-up, as are an empty list, an id that is not a positive
 // integer, a repeated id and an empty name. In a devnet checkout with no chain variable, the
-// list is every devnet chain, from CHAINS in ../origins.mjs: Devnet A (31337), Devnet B (31338)
+// list is every devnet chain, from CHAINS in ../../e2e/origins.mjs: Devnet A (31337), Devnet B (31338)
 // and Devnet SD (Silent Data) (31339).
 //
 // The start-up esbuild bundle is deliberately kept: it is why this image is
@@ -40,19 +40,22 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 // file uncontainerisable: the process crashed at start-up on files that only exist in a
 // checkout. Absent, every default they used to supply becomes a required variable instead.
 
-/** ../origins.mjs — the portless name/port table. Absent in a container. */
+/** ../../e2e/origins.mjs — the portless name/port table. Absent in a container. */
 let origins = null;
 try {
-	origins = await import("../origins.mjs");
+	origins = await import("../../e2e/origins.mjs");
 } catch {
 	// not a devnet checkout; env supplies the endpoints
 }
 
-/** ../devnet/addresses.json — the baked devnet contract addresses. Absent in a container. */
+/** ../../e2e/devnet/addresses.json — the baked devnet contract addresses. Absent in a container. */
 let devnet = null;
 try {
 	devnet = JSON.parse(
-		fs.readFileSync(path.join(dir, "..", "devnet", "addresses.json"), "utf8"),
+		fs.readFileSync(
+			path.join(dir, "..", "..", "e2e", "devnet", "addresses.json"),
+			"utf8",
+		),
 	);
 } catch {
 	// not a devnet checkout; env supplies the addresses
@@ -63,7 +66,7 @@ function required(value, name, why) {
 	if (value === undefined || value === null || value === "") {
 		console.error(`FATAL: ${name} is required — ${why}`);
 		console.error(
-			"       (it defaults only in an e2e checkout, from ../origins.mjs or ../devnet/addresses.json)",
+			"       (it defaults only in an e2e checkout, from ../../e2e/origins.mjs or ../../e2e/devnet/addresses.json)",
 		);
 		process.exit(1);
 	}
@@ -110,7 +113,7 @@ const factoryAddress = required(
 	"the account factory this wallet derives addresses from, e.g. 0x26dC…",
 );
 
-// In a devnet checkout, tenant byo's dApps: DAPP_ORIGINS.byo in ../origins.mjs, the fixture dApp and
+// In a devnet checkout, tenant byo's dApps: DAPP_ORIGINS.byo in ../../e2e/origins.mjs, the fixture dApp and
 // the reference demo (`pnpm demo:byo`). A test keeps it in step with wallet-api's TENANT_FIXTURES.
 const allowedDappOrigins = required(
 	process.env.BYO_ALLOWED_DAPP_ORIGINS ??

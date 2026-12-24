@@ -87,7 +87,7 @@ per-chain account instance costs nothing structurally.
 | Settings shows a bare chain id, no name | `src/views/Settings.tsx:73` |
 | Consent screens (`ReviewTransaction`) do not display which chain is being approved | `src/views/ReviewTransaction.tsx` |
 
-The same pins exist in the BYO-wallet reference (`e2e/wallet-byo/src/config.ts`), which tenants are
+The same pins exist in the BYO-wallet reference (`services/wallet-byo/src/config.ts`), which tenants are
 told to copy — so its shape is effectively public API.
 
 ### 2.4 Layer 3 — `wallet-transport` (the dApp ↔ wallet wire)

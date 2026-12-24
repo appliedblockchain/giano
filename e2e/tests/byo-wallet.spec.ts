@@ -11,7 +11,7 @@ import {
 
 /**
  * Tenant "byo" end-to-end: the SAME shared backend as tenant "stock", but the wallet
- * origin serves a tenant-BUILT UI (e2e/wallet-byo/, framework-free) instead of Giano's
+ * origin serves a tenant-BUILT UI (services/wallet-byo/, framework-free) instead of Giano's
  * wallet-web. Every assertion on the distinct labels ("Unlock with passkey",
  * "Confirm"/"Decline", "Sign it") is proof that a different UI ran the flow — if the
  * stock UI were accidentally served on this origin, this whole file fails.

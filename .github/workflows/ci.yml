@@ -40,7 +40,7 @@ jobs:
         run: pnpm exec biome ci --error-on-warnings .
       - name: BYO wallet fixture chain list (CHAINS and the CHAIN_ID / CHAIN_B_ID pair)
         # Needs no build, so it runs before the builds and fails early.
-        run: node --test e2e/wallet-byo/chains.test.mjs
+        run: node --test services/wallet-byo/chains.test.mjs
       - name: E2E tenant allowlists (DAPP_ORIGINS and TENANT_FIXTURES)
         # Needs no build either.
         run: node --test e2e/tenant-fixtures.test.mjs

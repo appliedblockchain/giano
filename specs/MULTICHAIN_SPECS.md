@@ -942,7 +942,7 @@ Shows chain name and id, the account address, and whether the account is deploye
 
 ### 8.5 The bring-your-own-wallet reference
 
-`e2e/wallet-byo/src/config.ts` takes the same `chains` array from its build-time environment, and its
+`services/wallet-byo/src/config.ts` takes the same `chains` array from its build-time environment, and its
 runtime takes the same `runtimeFor` shape (MC-45). Its configuration shape is effectively public API
 — tenants copy it — so it must not lag the stock wallet, and §14.4 exercises it with two chains
 (MC-129).
