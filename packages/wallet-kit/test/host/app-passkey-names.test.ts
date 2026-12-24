@@ -37,12 +37,12 @@ describe("the name an application gives for its user (openspec app-passkey-names
 				session: state === "session" ? "tok" : null,
 			});
 			const call = handler("eth_requestAccounts", NAMED, context);
-			expect(requests.current?.connect?.primary).toBe(state);
-			expect(requests.current?.connect?.newPasskeyName).toBe(
+			expect(pendingOf(requests, "connect").offer.primary).toBe(state);
+			expect(pendingOf(requests, "connect").offer.newPasskeyName).toBe(
 				shown ? FULL : undefined,
 			);
 			if (decision === "primary") pendingOf(requests).approve();
-			else pendingOf(requests).approveAlternative?.();
+			else pendingOf(requests, "connect").approveAlternative?.();
 			await call;
 			expect(connectCall(runtime)?.slice(1)).toEqual(
 				passed ? [{ passkeyName: FULL }] : [],
@@ -53,7 +53,9 @@ describe("the name an application gives for its user (openspec app-passkey-names
 	it("is ignored when the wallet did not enable it", async () => {
 		const { handler, requests, context, runtime } = harness();
 		const call = handler("eth_requestAccounts", NAMED, context);
-		expect(requests.current?.connect).not.toHaveProperty("newPasskeyName");
+		expect(pendingOf(requests, "connect").offer).not.toHaveProperty(
+			"newPasskeyName",
+		);
 		pendingOf(requests).approve();
 		await call;
 		expect(connectCall(runtime)).toHaveLength(1);
@@ -71,7 +73,9 @@ describe("the name an application gives for its user (openspec app-passkey-names
 			appPasskeyBrand: BRAND,
 		});
 		const call = handler("eth_requestAccounts", params, context);
-		expect(requests.current?.connect).not.toHaveProperty("newPasskeyName");
+		expect(pendingOf(requests, "connect").offer).not.toHaveProperty(
+			"newPasskeyName",
+		);
 		pendingOf(requests).approve();
 		await expect(call).resolves.toEqual(["0xabc"]);
 		expect(connectCall(runtime)).toHaveLength(1);

@@ -69,3 +69,19 @@ export function assertOwnAddress(given: string, own: string): void {
 		throw new GianoAddressMismatchError();
 	}
 }
+
+/**
+ * The provider does not serve the method: it is neither one of its own nor a chain read it
+ * forwards. `code` is EIP-1193's 4200 "Unsupported method", which is what a wallet answers the
+ * application with. The method was not sent to the chain's node.
+ */
+export class GianoUnsupportedMethodError extends GianoError {
+	override readonly name: string = "GianoUnsupportedMethodError";
+	readonly code = 4200 as const;
+	readonly method: string;
+
+	constructor(method: string, options?: GianoErrorOptions) {
+		super(`${method} is not supported by this wallet`, options);
+		this.method = method;
+	}
+}

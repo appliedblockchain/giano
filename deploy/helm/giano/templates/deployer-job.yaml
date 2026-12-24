@@ -1,4 +1,5 @@
 {{- if .Values.deployer.enabled }}
+{{- $chain := include "giano.deployerChain" . | fromJson }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -21,10 +22,11 @@ spec:
         - name: deployer
           image: {{ include "giano.image" (dict "root" . "name" .Values.deployer.image) }}
           env:
+            # the chain to verify: the config.chains entry with deployer.chainId, or the first entry
             - name: RPC_URL
-              value: {{ .Values.config.rpcUrl | quote }}
+              value: {{ $chain.rpcUrl | quote }}
             - name: CHAIN_ID
-              value: {{ .Values.config.chainId | quote }}
+              value: {{ int64 $chain.chainId | quote }}
             - name: ROLE_ADMIN
               value: {{ required "deployer.roleAdmin is required (the paymaster ROLE_ADMIN)" .Values.deployer.roleAdmin | quote }}
             - name: ACCEPT_UNVERIFIED_IMPLEMENTATION
@@ -43,5 +45,5 @@ spec:
             - name: DEPLOYMENT_RECORD_JSON
               value: {{ . | quote }}
             {{- end }}
-          # No Secret: without DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
+          # No Secret: without CANONICAL_DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
 {{- end }}

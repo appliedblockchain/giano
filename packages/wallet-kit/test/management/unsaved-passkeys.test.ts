@@ -74,16 +74,16 @@ describe("saving a passkey whose save failed, from the owner list", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "confirm-fingerprint" }
 		>;
 		confirm.setName("Work laptop");
-		(h.controller.flow as typeof confirm).approve();
+		(h.controller.state.flow as typeof confirm).approve();
 		await settle(flowIs(h, "add", "done"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "add"; step: "done" }
 				>
@@ -94,7 +94,7 @@ describe("saving a passkey whose save failed, from the owner list", () => {
 		(h.api.listUnsavedAdditions as ReturnType<typeof vi.fn>).mockResolvedValue([
 			{ ...unsavedB, id: "slot-1" },
 		]);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		await settle(() =>
 			h.controller.state.owners.some((owner) => owner.unsaved),
 		);

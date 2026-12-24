@@ -74,8 +74,7 @@ mainnet refuses:
    can run one early) or list the Safe to restrict it.
 2. `pnpm contracts:timelock --chain <profile> --env-file <operator-file>` deploys the
    `GianoTimelock` with the profile's delays and saves its address in the profile. It signs with
-   the current `ROLE_ADMIN` key (`ROLE_ADMIN_PRIVATE_KEY`, or `DEPLOYER_PRIVATE_KEY` as provisioning
-   uses).
+   the current `ROLE_ADMIN` key (`ROLE_ADMIN_PRIVATE_KEY`, the one provisioning uses).
 3. `pnpm contracts:handoff --chain <profile> --env-file <operator-file>` first checks the timelock
    against the profile, and refuses on any difference before sending anything: its code must be a
    release's `GianoTimelock`, its proposers, executors and delays the published ones, and on a
@@ -99,8 +98,10 @@ mainnet refuses:
 
 1. **Propose.** Build the proposal without hand-encoding calldata:
    - fees, withdrawal addresses and roles: the `giano-paymaster` CLI with `--timelock <address>`
-     prints the proposal (operation id, delay, schedule / execute / cancel calldata), and with
-     `--safe-json <file>` writes a Safe Transaction Builder batch. paymaster-admin's Timelock
+     (or `PAYMASTER_TIMELOCK`, the name `giano-doctor` reads) prints the proposal (operation id,
+     delay, schedule / execute / cancel calldata), and with `--safe-json <file>` writes a Safe
+     Transaction Builder batch. A fee change is `set-fee default <eth>`,
+     `set-fee tenant <tenant-id> <eth>` or `set-fee clear <tenant-id>`. paymaster-admin's Timelock
      panel builds the same proposal and lets you download the batch.
    - upgrades: `deploy:cli upgrade --contract paymaster --timelock <address> --safe-json upgrade.json`
      deploys the new implementation under its versioned label and writes the proposal.
@@ -112,7 +113,8 @@ mainnet refuses:
 4. **Wait.** `giano-paymaster timelock pending` and the console list operations with their ETA and
    state.
 5. **Execute.** Once ready, any executor sends `execute` (`giano-paymaster timelock execute <id>`,
-   the console's Execute button, or the Safe if executors are restricted to it).
+   which asks before it sends, or takes `--yes`; the console's Execute button; or the Safe if
+   executors are restricted to it).
 6. **Verify.** Run `giano-doctor chain` again after role or delay changes.
 
 To withdraw a proposal while it is pending, a proposer (the Safe) sends the `cancel` calldata the

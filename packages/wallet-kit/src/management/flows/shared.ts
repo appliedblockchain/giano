@@ -4,7 +4,11 @@ import type { WalletRuntime } from "../../runtimes";
 import type { ChainProgress, OwnerChangeOutcome } from "../apply-owner-change";
 import { type FlowContext, log } from "../flow-context";
 import type { ManagementPreflight } from "../preflight";
-import type { ManagementFlow, SponsorshipRefusal } from "../types";
+import {
+	KIT_MESSAGE_CODE,
+	type ManagementFlowStep,
+	type SponsorshipRefusal,
+} from "../types";
 
 /** The steps more than one flow takes: the pre-flight gate, the per-chain progress, the save of an added passkey. */
 export type SharedSteps = {
@@ -39,7 +43,7 @@ export type SharedSteps = {
 };
 
 export function createSharedSteps(ctx: FlowContext): SharedSteps {
-	const { api, runtime, setFlowIf, endRefusedSession, dismissFlow } = ctx;
+	const { api, runtime, setFlowIf, endRefusedSession } = ctx;
 
 	/** The id a new passkey is registered under: a fresh one, never the session's user. */
 	const newPasskeyUserId = () =>
@@ -57,7 +61,7 @@ export function createSharedSteps(ctx: FlowContext): SharedSteps {
 	 */
 	const preflightStop = (
 		preflight: ManagementPreflight,
-	): { message: string; code?: string } | null =>
+	): { message: string; code: string } | null =>
 		preflight.state === "unavailable"
 			? {
 					message: `Sponsorship could not be checked right now, so nothing was sent and no passkey was used. Try again in a moment. (${preflight.message})`,
@@ -67,20 +71,22 @@ export function createSharedSteps(ctx: FlowContext): SharedSteps {
 				? {
 						message:
 							"This device could not load your account, so nothing was sent and no passkey was used. Sign out, sign in again, then retry.",
+						code: KIT_MESSAGE_CODE,
 					}
 				: preflight.state === "not-deployed"
 					? {
 							message:
 								"Your account is not deployed on any network yet, so the change could not apply anywhere. Nothing was sent and no passkey was used. Retry once the account has been deployed on a network.",
+							code: KIT_MESSAGE_CODE,
 						}
 					: null;
 
-	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlow => ({
+	const refusedFlow = (refusal: SponsorshipRefusal): ManagementFlowStep => ({
 		type: "refused",
+		step: "refused",
 		reason: refusal.reason,
 		message: refusal.message,
 		ruleResults: refusal.ruleResults,
-		back: () => dismissFlow(),
 	});
 
 	/**
@@ -175,7 +181,7 @@ export function createSharedSteps(ctx: FlowContext): SharedSteps {
 		// One retry at a time: a second click while one runs is ignored, so a slow failure can
 		// never replace the success screen of a retry that finished first.
 		let retrying = false;
-		const done = (saveFailed: boolean): ManagementFlow => ({
+		const done = (saveFailed: boolean): ManagementFlowStep => ({
 			type,
 			step: "done",
 			// Not done until the new passkey can sign in: the registry must know it too.

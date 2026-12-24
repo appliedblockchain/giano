@@ -5,7 +5,7 @@
   "config": {
     "walletUrl": "http://wallet.byo.giano.localhost",
     "otherWalletUrl": "http://wallet.stock.giano.localhost",
-    "appLabel": "tenant byo — a tenant-built wallet UI",
+    "appLabel": "tenant byo — a BYO Wallet",
     "chains": [
       {
         "chainId": 31337,

@@ -1,11 +1,131 @@
-export * from "./account";
-export * from "./giano-entry-point";
-export * from "./giano-error";
-export * from "./logger";
-export * from "./management";
-export * from "./passkey-device-preference";
-export * from "./paymaster";
-export * from "./provider";
-export * from "./provider-injection";
-export * from "./send-calls";
-export * from "./signal-passkey-name";
+// The public API of wallet-core, name by name. A name is added here on purpose: what a source file
+// exports for the package's other files is not public until it is listed, and
+// `test/exports.test.ts` fails when this list changes without its own.
+export {
+	ensureSmartAccountIsDeployed,
+	GianoAccountOwnerError,
+	type GianoSmartAccount,
+	type GianoSmartAccountImplementation,
+	getWebAuthnAccount,
+	isSmartAccountDeployed,
+	SmartAccountDeploymentError,
+	type ToGianoSmartAccountParameters,
+	type ToGianoSmartAccountReturnType,
+	toGianoSmartAccount,
+	WaitForSmartAccountDeploymentError,
+	type WaitForSmartAccountDeploymentErrorType,
+	type WaitForSmartAccountDeploymentParameters,
+	WaitForSmartAccountDeploymentTimeoutError,
+	waitForSmartAccountDeployment,
+} from "./account";
+export {
+	GianoError,
+	type GianoErrorOptions,
+} from "./giano-error";
+export {
+	defaultGianoLogger,
+	type GianoLogger,
+} from "./logger";
+export {
+	addressOwnerBytes,
+	type CreateWalletManagementApiOptions,
+	classifyOwnerBytes,
+	createWalletManagementApi,
+	type DepositedPasskey,
+	type DepositPasskeyParameters,
+	depositPasskeyIntoPendingAddition,
+	encodeAddOwnerAddress,
+	encodeAddOwnerPublicKey,
+	encodeRemoveOwnerAtIndex,
+	InvalidP256PublicKeyError,
+	type MemberInvite,
+	type MemberInviteState,
+	type OnChainOwner,
+	type OwnerKind,
+	type OwnerSet,
+	ownerFingerprint,
+	ownerSetsDiverge,
+	type P256Coordinates,
+	type P256PublicKeyInput,
+	type PasskeyAddedFrom,
+	type PasskeyStorage,
+	type PendingAddition,
+	PendingAdditionKeyMismatchError,
+	type PendingAdditionRoute,
+	type PendingAdditionStatus,
+	parseP256PublicKey,
+	publicKeyOwnerBytes,
+	type RegistryCredential,
+	readOwnerSet,
+	type TenantCapabilities,
+	type UnsavedAddition,
+	type WalletManagementApi,
+	WalletManagementApiError,
+} from "./management";
+export {
+	type PasskeyDevicePreference,
+	passkeyCredentialCreate,
+	passkeyCredentialGet,
+	resolvePasskeyDevicePreference,
+} from "./passkey-device-preference";
+export {
+	createErc7677PaymasterClient,
+	type Erc7677PaymasterClient,
+	type Erc7677PaymasterClientOptions,
+	isRetryableRefusal,
+	isSponsorshipRefusalReason,
+	type PaymasterHookParams,
+	type PaymasterResult,
+	type PaymasterUserOperation,
+	SPONSORSHIP_REFUSAL_REASONS,
+	type SponsorshipCheck,
+	type SponsorshipRefusalReason,
+	SponsorshipRefusedError,
+	type SponsorshipRuleResult,
+} from "./paymaster";
+export {
+	ChainType,
+	type CreateGianoProviderParams,
+	createGianoProvider,
+	type FeeValues,
+	GianoAddressMismatchError,
+	GianoChainMismatchError,
+	type GianoConnectOptions,
+	GianoNotConnectedError,
+	type GianoProvider,
+	type GianoProviderChain,
+	GianoUnsupportedMethodError,
+	PROVIDER_CHAIN_READ_METHODS,
+	PROVIDER_METHOD_ALIASES,
+	type ProviderRequestMethod,
+	toPersonalMessageBytes,
+} from "./provider";
+export {
+	type ConnectChoice,
+	type CreateWalletApiInjectionOptions,
+	type CredentialInfo,
+	type CredentialInfoCreate,
+	type CredentialInfoOptions,
+	type CredentialInfoUse,
+	type CredentialInfoUserPick,
+	createWalletApiInjection,
+	type GianoProviderInjection,
+	isSessionEndedError,
+	SessionEndedError,
+	type SessionEndReason,
+	type WalletApiInjection,
+} from "./provider-injection";
+export {
+	checkSendCallsRequest,
+	MAX_BATCH_CALLS,
+	SEND_CALLS_ERRORS,
+	SEND_CALLS_VERSION,
+	type SendCallsCall,
+	type SendCallsCapability,
+	type SendCallsErrorCode,
+	type SendCallsRequest,
+	type SendCallsRequestCall,
+	SendCallsRequestError,
+	type SendCallsResponse,
+} from "./send-calls";
+export { WalletApiError } from "./wallet-api/error";

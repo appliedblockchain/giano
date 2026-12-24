@@ -1,5 +1,5 @@
 import type {
-	PendingRequest,
+	PendingTransaction,
 	RequestCall,
 	SponsorshipPreflight,
 	TransactionDescription,
@@ -59,7 +59,7 @@ export function ReviewTransaction({
 	request,
 	runtime,
 }: {
-	request: PendingRequest;
+	request: PendingTransaction;
 	runtime: WalletRuntime;
 }) {
 	// The gate is the kit's: it asks the runtime for the descriptions and the pre-flight, and says

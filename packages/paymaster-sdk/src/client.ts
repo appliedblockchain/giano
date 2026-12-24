@@ -4,6 +4,10 @@
  * list of writes. This module is what the rest of the package, and its tests, import.
  */
 export { GianoPaymasterClient } from "./paymaster/client";
+export type {
+	ImplementationReadOptions,
+	PaymasterImplementation,
+} from "./paymaster/implementation";
 export {
 	ERC1967_IMPLEMENTATION_SLOT,
 	IMPLEMENTATION_LOG_REQUESTS_PER_READ,

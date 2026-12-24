@@ -264,8 +264,10 @@ MUST refuse the permissive test paymaster in a production build unless explicitl
 ### 4.2 Configuration
 
 **WK-06** — The kit MUST validate configuration and fail fatally on a bad or incomplete chain
-entry, naming the chain and the field (MC-42). It MUST accept both the multi-chain list and the
-single-chain shorthand, and MUST reject supplying both.
+entry, naming the chain and the field (MC-42). It MUST read the chains from the `chains` list only: a
+wallet that serves one chain lists one. It MUST refuse the former single-chain shape (a chain's
+fields at the top level of the configuration) with a message that names the fields found and the
+shape to use. *(Changed in release 10: the kit accepted the single-chain shorthand before.)*
 
 **WK-07** — Configuration MUST be supplied by the host, not fetched by the kit from a fixed
 location: a tenant's deployment decides where its config lives. The kit MAY offer a helper that
@@ -367,6 +369,12 @@ the core's subscriptions as hooks and adding no capability the core lacks (D2).
 **WK-25** — The kit MUST follow the repository's fixed-version release policy and its
 wallet-api/wallet-web/SDK compatibility ordering (COMPATIBILITY.md), and MUST NOT require a
 wallet-api newer than the one a tenant runs.
+
+> **Release 10.** This holds inside a major release, not across the boundary of release 10. A kit of
+> release 10 needs a wallet-api of release 10: it reads wallet-api's failure codes from the
+> session-bound bundler relay, and its connector sends the `giano_*` method names. Upgrade wallet-api
+> first, then the wallet UI, then the applications: a wallet of release 10 still accepts the former
+> method names from a connector of release 9.
 
 **WK-26** — The kit MUST NOT reach a standard EIP-1193 method or the `giano_`-namespaced transport
 convention differently from how the stock wallet does; the management open path stays `giano_`-namespaced (WM-55).

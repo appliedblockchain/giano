@@ -70,6 +70,64 @@ package enters the dependency tree, when the build imports a package the manifes
 declare, or when the built package cannot load and sign a UserOperation in a Node process with
 no DOM globals.
 
+## Create the provider
+
+`createGianoProvider` takes one `chains` list, with everything the provider needs for a chain in one
+entry, and returns the provider:
+
+```ts
+import { createGianoProvider } from "@appliedblockchain/giano-wallet-core";
+
+const provider = createGianoProvider({
+  initialChainId: base.id,
+  chains: [{ chain: base, transport: http(rpcUrl), bundler, factoryAddress }],
+  injection,
+});
+```
+
+The list is checked when the provider is created. An empty list, a chain listed twice, an entry
+without one of its four fields, an `initialChainId` that is not listed, or a chain with no fee
+estimation throws there, and the message names the chain and the field. For the fees, give the
+provider `estimateFeesPerGas(chainId)`, or give each bundler client its own
+`userOperation.estimateFeesPerGas`.
+
+The provider submits every user operation through the `bundler` of the current chain. The injection
+(`GianoProviderInjection`) has only the hooks the provider calls: `getNameForCredential`,
+`getCredentialInfo`, `onCredentialCreated`, `encodeUserId`, `onCredentialSignedIn`,
+`getPublicKeyByCredentialId` and the optional `snapshotSession`.
+
+Giano's own RPC methods are named `giano_*` (`giano_prepareUserOperation`,
+`giano_signUserOperation`, `giano_sendSignedUserOperation`, `giano_signedCall`,
+`giano_waitForUserOperationReceipt`). The provider refuses a method it does not serve with the
+error `4200`; it forwards the read methods of the chain's node by a fixed list.
+
+## Handle a wallet-api failure
+
+Every failed call to wallet-api throws a `WalletApiError`, or one of its subclasses
+(`WalletManagementApiError`, `SponsorshipRefusedError`). Compare its `code`: wallet-api's own code
+when it sent one, `no-session` when the call needed a session and there was none,
+`session-replaced` when a sign-in replaced the session while the call was in flight, and otherwise
+the HTTP status as text. `status` is the HTTP status, when there was a response.
+
+```ts
+import { WalletApiError } from "@appliedblockchain/giano-wallet-core";
+
+try {
+  await api.completePendingAddition(id, { chainIds });
+} catch (error) {
+  if (error instanceof WalletApiError && error.code === "pending-expired") showExpired();
+  else throw error;
+}
+```
+
+A session that wallet-api refused is a `SessionEndedError`, not a `WalletApiError`: sign in again.
+
+## What the package exports
+
+The entry point exports a fixed list of names, pinned by `test/exports.test.ts`. The helpers the
+package uses inside (the signature wrapping, the DER parser, the assertion functions) are not part
+of it.
+
 ## Suggest using a phone
 
 Set `passkeyDevicePreference: "prefer-mobile"` on both `createGianoProvider`

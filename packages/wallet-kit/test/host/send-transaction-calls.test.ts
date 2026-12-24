@@ -31,8 +31,8 @@ describe("the calls of an eth_sendTransaction consent", () => {
 		const call = handler("eth_sendTransaction", params, context);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
 		expect(requests.current?.kind).toBe("transaction");
-		expect(requests.current?.calls).toEqual([expected]);
-		expect(requests.current?.params).toBe(params);
+		expect(pendingOf(requests, "transaction").calls).toEqual([expected]);
+		expect(pendingOf(requests, "transaction").params).toBe(params);
 		pendingOf(requests).approve();
 		await call;
 		// Forwarded as the application sent it, as before.
@@ -59,7 +59,7 @@ describe("the calls of an eth_sendTransaction consent", () => {
 		const { handler, requests, context } = harness();
 		const call = handler("personal_sign", ["0x68690a", ACCOUNT], context);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
-		expect(requests.current?.calls).toBeUndefined();
+		expect(pendingOf(requests, "sign").calls).toBeUndefined();
 		pendingOf(requests).reject();
 		await call.catch(() => undefined);
 	});

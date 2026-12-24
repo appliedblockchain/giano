@@ -1,8 +1,10 @@
+import assert from "node:assert";
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
 import { encodeFunctionData } from "viem";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { RELAY, type RelayAnswer, sendUserOperation } from "./helpers/relay.js";
 import {
 	createMockBundlerFetch,
 	startTestStack,
@@ -124,6 +126,16 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		await app?.close();
 	});
 
+	/** The refusal of a send the bundler did not confirm: -32023 with the hash to poll in `data`. */
+	const unknownOutcome = (answer: RelayAnswer) => {
+		expect(answer.status).toBe(200);
+		expect(answer.error?.code).toBe(RELAY.bundler);
+		expect(answer.error?.data?.reason).toBe("send-outcome-unknown");
+		const userOperationHash = answer.error?.data?.userOperationHash;
+		assert(userOperationHash, "expected the hash to poll in error.data");
+		return { userOperationHash };
+	};
+
 	const statusOf = async (hash: string) => {
 		const res = await app.inject({
 			method: "GET",
@@ -134,42 +146,24 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		return (res.json() as { status: string }).status;
 	};
 
-	it("REST: answers 504 with the hash to poll, and does not record the op as failed", async () => {
+	it("answers send-outcome-unknown with the hash to poll, and does not record the op as failed", async () => {
 		onChain = false;
 		const op = makeOp(0x100);
-		const res = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(res.statusCode).toBe(504);
-		const body = res.json() as {
-			error: string;
-			message: string;
-			userOperationHash: string;
-		};
-		expect(body).toMatchObject({ error: "send-outcome-unknown" });
-		expect(body.message).toContain("may still be included");
+		const res = await sendUserOperation(app, sessionToken, op);
+		const body = unknownOutcome(res);
+		expect(res.error?.message).toContain("may still be included");
 		expect(body.userOperationHash).toMatch(/^0x[0-9a-f]{64}$/);
 
 		// Not on chain yet: still unconfirmed, never failed.
 		expect(await statusOf(body.userOperationHash)).toBe("accepted");
 
 		// Sending the same op again reaches the bundler again. While it still holds the send, the
-		// outcome stays unknown: never a `duplicate: true` that no bundler confirmed.
+		// outcome stays unknown: never an accepted hash that no bundler confirmed.
 		const sendsBefore = sends;
-		const again = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(again.statusCode).toBe(504);
-		expect(again.json()).toMatchObject({
-			error: "send-outcome-unknown",
-			userOperationHash: body.userOperationHash,
-		});
+		const again = await sendUserOperation(app, sessionToken, op);
+		expect(unknownOutcome(again).userOperationHash).toBe(
+			body.userOperationHash,
+		);
 		expect(sends).toBe(sendsBefore + 1);
 		expect(await statusOf(body.userOperationHash)).toBe("accepted");
 
@@ -185,14 +179,8 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		calldataHidden = true;
 		sendAnswer = "hold";
 		try {
-			const res = await app.inject({
-				method: "POST",
-				url: "/v1/userops",
-				headers: { authorization: `Bearer ${sessionToken}` },
-				payload: { userOperation: makeOp(0x1a0) },
-			});
-			expect(res.statusCode).toBe(504);
-			const { userOperationHash } = res.json() as { userOperationHash: string };
+			const res = await sendUserOperation(app, sessionToken, makeOp(0x1a0));
+			const { userOperationHash } = unknownOutcome(res);
 			expect(await statusOf(userOperationHash)).toBe("accepted");
 
 			// Mined: eth_getUserOperationByHash still answers null, the receipt does not.
@@ -204,43 +192,27 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		}
 	});
 
-	it("resends an unconfirmed op the bundler lost, and answers duplicate once it accepts it", async () => {
+	it("resends an unconfirmed op the bundler lost, and answers its hash once the bundler accepts it", async () => {
 		onChain = false;
 		sendAnswer = "hold";
 		const op = makeOp(0x102);
-		const first = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(first.statusCode).toBe(504);
-		const { userOperationHash } = first.json() as { userOperationHash: string };
+		const first = await sendUserOperation(app, sessionToken, op);
+		const { userOperationHash } = unknownOutcome(first);
 
 		// The bundler restarted and lost its queue; it now accepts the resend.
 		sendAnswer = "accept";
 		const sendsBefore = sends;
-		const again = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
+		const again = await sendUserOperation(app, sessionToken, op);
 		sendAnswer = "hold";
-		expect(again.statusCode).toBe(200);
-		expect(again.json()).toEqual({ userOperationHash, duplicate: true });
+		expect(again.error).toBeUndefined();
+		expect(again.hash).toBe(userOperationHash);
 		expect(sends).toBe(sendsBefore + 1);
 		expect(await statusOf(userOperationHash)).toBe("submitted");
 
 		// Once the bundler has accepted it, a further resend is the plain duplicate, with no send.
-		const third = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(third.statusCode).toBe(200);
-		expect(third.json()).toEqual({ userOperationHash, duplicate: true });
+		const third = await sendUserOperation(app, sessionToken, op);
+		expect(third.error).toBeUndefined();
+		expect(third.hash).toBe(userOperationHash);
 		expect(sends).toBe(sendsBefore + 1);
 	});
 
@@ -248,26 +220,16 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		onChain = false;
 		sendAnswer = "hold";
 		const op = makeOp(0x103);
-		const first = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(first.statusCode).toBe(504);
-		const { userOperationHash } = first.json() as { userOperationHash: string };
+		const first = await sendUserOperation(app, sessionToken, op);
+		const { userOperationHash } = unknownOutcome(first);
 
 		// The first send may still land, so a refused resend says nothing about it.
 		sendAnswer = "refuse";
-		const again = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
+		const again = await sendUserOperation(app, sessionToken, op);
 		sendAnswer = "hold";
-		expect(again.statusCode).toBe(502);
-		expect(again.json()).toMatchObject({ error: "bundler", code: -32602 });
+		// The bundler's own refusal, with the bundler's code.
+		expect(again.error?.code).toBe(-32602);
+		expect(again.hash).toBeUndefined();
 		expect(await statusOf(userOperationHash)).toBe("accepted");
 	});
 
@@ -291,23 +253,13 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		});
 		try {
 			const op = makeOp(0x104);
-			const post = () =>
-				raceApp.inject({
-					method: "POST",
-					url: "/v1/userops",
-					headers: { authorization: `Bearer ${sessionToken}` },
-					payload: { userOperation: op },
-				});
+			const post = () => sendUserOperation(raceApp, sessionToken, op);
 			const first = post();
 			await vi.waitFor(() => expect(firstSend.answer).toBeDefined());
 
 			const resend = await post();
-			expect(resend.statusCode).toBe(200);
-			const { userOperationHash, duplicate } = resend.json() as {
-				userOperationHash: string;
-				duplicate?: boolean;
-			};
-			expect(duplicate).toBe(true);
+			const userOperationHash = resend.hash;
+			assert(userOperationHash, "expected the resend to be accepted");
 			expect(await statusOf(userOperationHash)).toBe("submitted");
 
 			firstSend.answer?.(
@@ -319,7 +271,7 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 					}),
 				),
 			);
-			expect((await first).statusCode).toBe(502);
+			expect((await first).error?.code).toBe(-32602);
 			expect(await statusOf(userOperationHash)).toBe("submitted");
 		} finally {
 			await raceApp.close();
@@ -330,29 +282,17 @@ describe("a send the bundler does not confirm in time (G37)", () => {
 		onChain = false;
 		sendAnswer = "drop";
 		const op = makeOp(0x105);
-		const res = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
+		const res = await sendUserOperation(app, sessionToken, op);
 		sendAnswer = "hold";
 		// The connection may have dropped after the bundler took the operation.
-		expect(res.statusCode).toBe(504);
-		const body = res.json() as { error: string; userOperationHash: string };
-		expect(body.error).toBe("send-outcome-unknown");
+		const body = unknownOutcome(res);
 		expect(await statusOf(body.userOperationHash)).toBe("accepted");
 
 		// So a resend still reaches the bundler, and settles it once the bundler accepts it.
 		sendAnswer = "accept";
-		const again = await app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
+		const again = await sendUserOperation(app, sessionToken, op);
 		sendAnswer = "hold";
-		expect(again.statusCode).toBe(200);
+		expect(again.hash).toBe(body.userOperationHash);
 		expect(await statusOf(body.userOperationHash)).toBe("submitted");
 	});
 

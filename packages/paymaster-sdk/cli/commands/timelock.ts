@@ -4,6 +4,7 @@ import type { Hex } from "viem";
 import { formatDuration, PaymasterSdkError } from "../../src/index";
 import { count, isBytes32, requireAddress } from "../args";
 import { type Command, submit } from "../context";
+import { WINDOWS_FLAG } from "../flags";
 import { bullet, emit, heading, ok, pad, warn } from "../output";
 import {
 	printOperation,
@@ -18,6 +19,7 @@ export const timelockCommands: Record<string, Command> = {
 		summary:
 			"propose upgrading the paymaster (UPGRADER_ROLE, timelocked; proposal only)",
 		timelocked: true,
+		flags: [{ flag: "--call <0x..>", help: "calldata the upgrade runs" }],
 		// Deploying the implementation and a key-held upgrade are the deploy CLI's job
 		// (`deploy:cli upgrade`); this is only the proposal, so it sends nothing either way.
 		run: async (context) => {
@@ -40,6 +42,10 @@ export const timelockCommands: Record<string, Command> = {
 		usage: "timelock status | pending [--all] [--windows <n>] | execute <id>",
 		summary:
 			"the timelock's delays, its operations with their ETA, or execute a ready one",
+		flags: [
+			{ flag: "--all", help: "with pending: done and cancelled ones too" },
+			WINDOWS_FLAG,
+		],
 		writes: (args) => args.positional[0] === "execute",
 		run: async (context) => {
 			const timelock = requireTimelock(context);

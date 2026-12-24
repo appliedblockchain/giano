@@ -20,9 +20,9 @@ describe("a passkey that is not an owner on the session's chain (QA-1 bug 5)", (
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("refusal"));
 		expect(requests.current).toMatchObject({
 			chainName: "Chain 31337",
-			params: { reason: NOT_AN_OWNER_REASON },
+			notice: { reason: NOT_AN_OWNER_REASON },
 		});
-		pendingOf(requests).approve();
+		pendingOf(requests, "refusal").close();
 		await expect(call).rejects.toMatchObject({
 			code: RPC_ERRORS.UNAUTHORIZED,
 			data: { reason: NOT_AN_OWNER_REASON },
@@ -51,7 +51,7 @@ describe("a passkey that is not an owner on the session's chain (QA-1 bug 5)", (
 		expect(announced).toMatchObject([
 			{ code: RPC_ERRORS.UNAUTHORIZED, data: { reason: NOT_AN_OWNER_REASON } },
 		]);
-		pendingOf(requests).approve();
+		pendingOf(requests, "refusal").close();
 		await expect(call).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
 	});
 });

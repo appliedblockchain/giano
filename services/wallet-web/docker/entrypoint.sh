@@ -7,16 +7,36 @@ set -eu
 
 # Runtime config injection: one published image serves every deployment (MC-41).
 #
-# Two shapes, mutually exclusive (§3.4):
-#   GIANO_CHAINS     JSON array of wallet chain descriptors, passed through verbatim (MC-94):
+#   GIANO_CHAINS     JSON array of wallet chain descriptors, passed through verbatim (MC-94). A
+#                    deployment with one chain passes a list of one entry:
 #                    [{ "chainId": 8453, "name": "Base", "factoryAddress": "0x…", "sponsorship": "service" }]
-#   GIANO_CHAIN_ID   single-chain shorthand, e.g. 8453 (MC-88)
 #
-# No node or bundler URL is needed in either shape: the SPA reads through wallet-api's relays
+# No node or bundler URL is needed: the SPA reads through wallet-api's relays
 # (/api/v1/rpc/<chainId>, /api/v1/bundler/<chainId>), so the chain endpoints stay in wallet-api.
-# GIANO_RPC_URL / GIANO_BUNDLER_URL are accepted only as explicit overrides to dial a node or
-# bundler directly (development), and then must be CORS-enabled and safe to publish.
+# An entry's rpcUrl / bundlerUrl are explicit overrides to dial a node or bundler directly
+# (development); they must then be CORS-enabled and safe to publish, and their origins go in
+# GIANO_CSP_CONNECT_SRC.
 
+# The single-chain variables were removed in 10.0.0. One that is still set stops the container,
+# naming the field of a GIANO_CHAINS entry that replaces it: starting anyway would serve a chain
+# list that differs from what the environment says.
+GIANO_REMOVED=""
+removed() {
+  echo "FATAL: $1 is no longer read: set $2 in the GIANO_CHAINS entry" >&2
+  GIANO_REMOVED=1
+}
+[ -z "${GIANO_CHAIN_ID:-}" ] || removed GIANO_CHAIN_ID chainId
+[ -z "${GIANO_RPC_URL:-}" ] || removed GIANO_RPC_URL rpcUrl
+[ -z "${GIANO_BUNDLER_URL:-}" ] || removed GIANO_BUNDLER_URL bundlerUrl
+[ -z "${GIANO_FACTORY_ADDRESS:-}" ] || removed GIANO_FACTORY_ADDRESS factoryAddress
+[ -z "${GIANO_PAYMASTER_ADDRESS:-}" ] || removed GIANO_PAYMASTER_ADDRESS testPaymasterAddress
+[ -z "${GIANO_SPONSORSHIP_MODE:-}" ] || removed GIANO_SPONSORSHIP_MODE sponsorship
+[ -z "${GIANO_PAYMASTER_SERVICE_URL:-}" ] || removed GIANO_PAYMASTER_SERVICE_URL paymasterServiceUrl
+[ -z "${GIANO_NATIVE_CURRENCY_SYMBOL:-}" ] || removed GIANO_NATIVE_CURRENCY_SYMBOL nativeCurrency.symbol
+[ -z "${GIANO_NATIVE_CURRENCY_DECIMALS:-}" ] || removed GIANO_NATIVE_CURRENCY_DECIMALS nativeCurrency.decimals
+[ -z "$GIANO_REMOVED" ] || exit 1
+
+: "${GIANO_CHAINS:?GIANO_CHAINS is required: a JSON array of wallet chain descriptors, one entry per chain}"
 # wallet-api base URL nginx proxies /api and /.well-known/webauthn to, e.g. http://wallet-api:8080
 : "${GIANO_WALLET_API_UPSTREAM:?GIANO_WALLET_API_UPSTREAM is required (e.g. http://wallet-api:8080)}"
 # base URL the SPA calls wallet-api on; /api = same-origin through nginx
@@ -30,39 +50,11 @@ case "$GIANO_PASSKEY_DEVICE_PREFERENCE" in
   *) echo "GIANO_PASSKEY_DEVICE_PREFERENCE must be browser-default or prefer-mobile" >&2; exit 1 ;;
 esac
 # extra CSP connect-src entries, space-separated; only needed when a node/bundler is dialled directly
-export GIANO_CSP_CONNECT_SRC="${GIANO_CSP_CONNECT_SRC:-${GIANO_RPC_URL:-} ${GIANO_BUNDLER_URL:-}}"
+export GIANO_CSP_CONNECT_SRC="${GIANO_CSP_CONNECT_SRC:-}"
 
-if [ -n "${GIANO_CHAINS:-}" ]; then
-  if [ -n "${GIANO_CHAIN_ID:-}" ] || [ -n "${GIANO_RPC_URL:-}" ] || [ -n "${GIANO_BUNDLER_URL:-}" ]; then
-    echo "GIANO_CHAINS and GIANO_CHAIN_ID/GIANO_RPC_URL/GIANO_BUNDLER_URL are mutually exclusive — supply one, not both" >&2
-    exit 1
-  fi
-  export GIANO_CHAINS
-  envsubst '${GIANO_CHAINS} ${GIANO_WALLET_API_URL} ${GIANO_PASSKEY_DEVICE_PREFERENCE}' \
-    < /etc/giano/config.multichain.json.template > /usr/share/nginx/html/config.json
-else
-  : "${GIANO_CHAIN_ID:?GIANO_CHAIN_ID is required (or set GIANO_CHAINS)}"
-  # empty = wallet-api's relays (see above)
-  export GIANO_RPC_URL="${GIANO_RPC_URL:-}"
-  export GIANO_BUNDLER_URL="${GIANO_BUNDLER_URL:-}"
-  # empty = from the contracts registry for GIANO_CHAIN_ID
-  export GIANO_FACTORY_ADDRESS="${GIANO_FACTORY_ADDRESS:-}"
-  # service | test-paymaster | off. Defaults to test-paymaster when GIANO_PAYMASTER_ADDRESS (the
-  # permissive dev paymaster) is set, otherwise to the ERC-7677 sponsorship service.
-  if [ -n "${GIANO_PAYMASTER_ADDRESS:-}" ]; then
-    export GIANO_SPONSORSHIP_MODE="${GIANO_SPONSORSHIP_MODE:-test-paymaster}"
-  else
-    export GIANO_SPONSORSHIP_MODE="${GIANO_SPONSORSHIP_MODE:-service}"
-  fi
-  export GIANO_PAYMASTER_ADDRESS="${GIANO_PAYMASTER_ADDRESS:-}"
-  export GIANO_PAYMASTER_SERVICE_URL="${GIANO_PAYMASTER_SERVICE_URL:-${GIANO_WALLET_API_URL}/v1/paymaster}"
-  # what `value` is denominated in on this chain; the review screen names it (defaults: ETH, 18).
-  # In the GIANO_CHAINS shape, set "nativeCurrency": { "symbol", "decimals" } on the descriptor instead.
-  export GIANO_NATIVE_CURRENCY_SYMBOL="${GIANO_NATIVE_CURRENCY_SYMBOL:-ETH}"
-  export GIANO_NATIVE_CURRENCY_DECIMALS="${GIANO_NATIVE_CURRENCY_DECIMALS:-18}"
-
-  envsubst < /etc/giano/config.json.template > /usr/share/nginx/html/config.json
-fi
+export GIANO_CHAINS
+envsubst '${GIANO_CHAINS} ${GIANO_WALLET_API_URL} ${GIANO_PASSKEY_DEVICE_PREFERENCE}' \
+  < /etc/giano/config.json.template > /usr/share/nginx/html/config.json
 
 # The nameserver nginx re-resolves the wallet-api upstream through — per request, not once at config
 # load (nginx.conf.template). The VPC resolver under ECS, Docker's embedded DNS under compose;

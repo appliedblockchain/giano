@@ -4,11 +4,14 @@ import { encodeFunctionData } from "viem";
 import { describe, expect, it } from "vitest";
 import {
 	checkWalletManagementCap,
+	namesRemovedAllowlist,
 	parseSponsorshipConfig,
+	ruleCreateSchema,
 	type SponsorshipConfig,
 	type SponsorshipRule,
 	sponsorshipConfigSchema,
 	walletManagementEnabled,
+	withoutStoredAllowlist,
 } from "../src/services/sponsorship-config.js";
 import {
 	type BalanceView,
@@ -83,27 +86,20 @@ function config(overrides: Partial<SponsorshipConfig> = {}): SponsorshipConfig {
 	return sponsorshipConfigSchema.parse({
 		enabled: true,
 		maxCostPerTxWei: (10n ** 17n).toString(),
-		allowlist: [{ contract: TOKEN, functions: [TRANSFER] }],
 		...overrides,
 	});
 }
 
-/** One rule per allowlist entry of a config, with a stable id, as the service would read them. */
-function rulesOf(cfg: SponsorshipConfig): SponsorshipRule[] {
-	return (cfg.allowlist ?? []).map((entry) => ({
-		id: `rule-${entry.contract}`,
-		contract: entry.contract,
-		functions: entry.functions,
-	}));
-}
+/** A rule with a stable id, as the service would read it. */
+const rule = (
+	contract: Address,
+	functions: SponsorshipRule["functions"],
+): SponsorshipRule => ({ id: `rule-${contract}`, contract, functions });
 
-/**
- * Evaluates with the rules taken from the config's allowlist, unless the test gives its own, so the
- * tests can keep describing a tenant's rules as one list.
- */
+/** Evaluates with one rule, the token's transfer, unless the test gives its own rules. */
 function evaluate(overrides: Partial<EvaluationInput> = {}) {
 	const cfg = overrides.config ?? config();
-	const rules = overrides.rules ?? rulesOf(cfg);
+	const rules = overrides.rules ?? [rule(TOKEN, [TRANSFER])];
 	return evaluateSponsorship({
 		candidate,
 		balance: generousBalance,
@@ -190,6 +186,7 @@ describe("deny by default", () => {
 				enabled: true,
 				maxCostPerTxWei: "1000000000000000000",
 			},
+			rules: [],
 		});
 		expect(decision.allowed).toBe(false);
 		expect(decision.reason).toBe("no-sponsorship-config");
@@ -204,8 +201,8 @@ describe("deny by default", () => {
 		expect(decision.reason).toBe("no-sponsorship-config");
 	});
 
-	it("never reads the deprecated allowlist mirror", () => {
-		// The mirror lists the token, but no active rule does: the token is not allowed.
+	it("allows nothing the given rules do not name", () => {
+		// The tenant has active rules, but none for the token: the token is not allowed.
 		const decision = evaluate({ rules: [], hasActiveRules: true });
 		expect(decision.allowed).toBe(false);
 		expect(decision.reason).toBe("contract-not-allowed");
@@ -244,7 +241,7 @@ describe("allowlists", () => {
 
 	it("accepts any function when the entry says 'all'", () => {
 		const decision = evaluate({
-			config: config({ allowlist: [{ contract: TOKEN, functions: "all" }] }),
+			rules: [rule(TOKEN, "all")],
 			candidate: { ...candidate, callData: execute(TOKEN, APPROVE) },
 		});
 		expect(decision.allowed).toBe(true);
@@ -267,12 +264,7 @@ describe("allowlists", () => {
 
 	it("allows a batch where every call is permitted", () => {
 		const decision = evaluate({
-			config: config({
-				allowlist: [
-					{ contract: TOKEN, functions: [TRANSFER] },
-					{ contract: OTHER, functions: "all" },
-				],
-			}),
+			rules: [rule(TOKEN, [TRANSFER]), rule(OTHER, "all")],
 			candidate: {
 				...candidate,
 				callData: executeBatch([
@@ -743,26 +735,20 @@ describe("audit trail", () => {
 });
 
 describe("configuration schema", () => {
-	it("normalises a function signature to a selector at write time", () => {
-		const parsed = sponsorshipConfigSchema.parse({
-			enabled: true,
-			maxCostPerTxWei: "1",
-			allowlist: [
-				{ contract: TOKEN, functions: ["transfer(address,uint256)"] },
-			],
+	it("normalises a rule's function signature to a selector at write time", () => {
+		const parsed = ruleCreateSchema.parse({
+			contract: TOKEN,
+			functions: ["transfer(address,uint256)"],
 		});
-		expect(parsed.allowlist?.[0].functions).toEqual([TRANSFER]);
+		expect(parsed.functions).toEqual([TRANSFER]);
 	});
 
-	it("lowercases addresses so matching never depends on checksum casing", () => {
-		const parsed = sponsorshipConfigSchema.parse({
-			enabled: true,
-			maxCostPerTxWei: "1",
-			allowlist: [
-				{ contract: TOKEN.toUpperCase().replace("0X", "0x"), functions: "all" },
-			],
+	it("lowercases a rule's address so matching never depends on checksum casing", () => {
+		const parsed = ruleCreateSchema.parse({
+			contract: TOKEN.toUpperCase().replace("0X", "0x"),
+			functions: "all",
 		});
-		expect(parsed.allowlist?.[0].contract).toBe(TOKEN.toLowerCase());
+		expect(parsed.contract).toBe(TOKEN.toLowerCase());
 	});
 
 	it("requires a cap once enabled, and no rule", () => {
@@ -771,8 +757,7 @@ describe("configuration schema", () => {
 		const paths = result.success
 			? []
 			: result.error.issues.map((i) => i.path.join("."));
-		expect(paths).toContain("maxCostPerTxWei");
-		expect(paths).not.toContain("allowlist");
+		expect(paths).toEqual(["maxCostPerTxWei"]);
 		expect(
 			sponsorshipConfigSchema.safeParse({ enabled: true, maxCostPerTxWei: "1" })
 				.success,
@@ -785,7 +770,6 @@ describe("configuration schema", () => {
 		const parsed = sponsorshipConfigSchema.parse({
 			enabled: true,
 			maxCostPerTxWei: "1",
-			allowlist: [{ contract: TOKEN, functions: "all" }],
 		});
 		expect(parsed.walletManagement).toBeUndefined();
 		expect(walletManagementEnabled(parsed)).toBe(true);
@@ -795,7 +779,6 @@ describe("configuration schema", () => {
 		const parsed = sponsorshipConfigSchema.parse({
 			enabled: true,
 			maxCostPerTxWei: "1",
-			allowlist: [{ contract: TOKEN, functions: "all" }],
 			walletManagement: { maxCostPerTxWei: "5" },
 		});
 		expect(parsed.walletManagement?.enabled).toBe(true);
@@ -817,7 +800,6 @@ describe("configuration schema", () => {
 		const stored = {
 			enabled: true,
 			maxCostPerTxWei: "1",
-			allowlist: [{ contract: TOKEN, functions: "all" }],
 			walletManagement: { enabled: true, maxCostPerTxWei: "999" },
 		};
 		expect(parseSponsorshipConfig(stored).ok).toBe(true);
@@ -825,18 +807,7 @@ describe("configuration schema", () => {
 
 	it('has no way to express "any contract"', () => {
 		expect(
-			sponsorshipConfigSchema.safeParse({
-				enabled: true,
-				maxCostPerTxWei: "1",
-				allowlist: ["*"],
-			}).success,
-		).toBe(false);
-		expect(
-			sponsorshipConfigSchema.safeParse({
-				enabled: true,
-				maxCostPerTxWei: "1",
-				allowlist: [{ contract: "*", functions: "all" }],
-			}).success,
+			ruleCreateSchema.safeParse({ contract: "*", functions: "all" }).success,
 		).toBe(false);
 	});
 
@@ -844,22 +815,23 @@ describe("configuration schema", () => {
 		const result = sponsorshipConfigSchema.safeParse({
 			enabled: true,
 			maxCostPerTxWei: "1",
-			allowlist: [{ contract: TOKEN, functions: "all" }],
 			sponsorEverything: true,
 		});
 		expect(result.success).toBe(false);
 	});
 
-	it("rejects a duplicate contract instead of picking a winner", () => {
+	// The settings have no `allowlist`: as a request body the schema refuses it like any unknown key
+	// (the routes answer with a message that names the rules routes).
+	it("has no allowlist field", () => {
 		const result = sponsorshipConfigSchema.safeParse({
 			enabled: true,
 			maxCostPerTxWei: "1",
-			allowlist: [
-				{ contract: TOKEN, functions: [TRANSFER] },
-				{ contract: TOKEN, functions: "all" },
-			],
+			allowlist: [{ contract: TOKEN, functions: "all" }],
 		});
 		expect(result.success).toBe(false);
+		expect(namesRemovedAllowlist({ allowlist: [] })).toBe(true);
+		expect(namesRemovedAllowlist({ enabled: true })).toBe(false);
+		expect(namesRemovedAllowlist(null)).toBe(false);
 	});
 
 	it("rejects a wei value that is not a decimal string", () => {
@@ -867,14 +839,12 @@ describe("configuration schema", () => {
 			sponsorshipConfigSchema.safeParse({
 				enabled: true,
 				maxCostPerTxWei: "0x1",
-				allowlist: [{ contract: TOKEN, functions: "all" }],
 			}).success,
 		).toBe(false);
 		expect(
 			sponsorshipConfigSchema.safeParse({
 				enabled: true,
 				maxCostPerTxWei: -1,
-				allowlist: [{ contract: TOKEN, functions: "all" }],
 			}).success,
 		).toBe(false);
 	});
@@ -884,7 +854,7 @@ describe("configuration schema", () => {
 	it("degrades an unparseable stored configuration to deny-all", () => {
 		const parsed = parseSponsorshipConfig({
 			enabled: true,
-			allowlist: "everything",
+			maxCostPerTxWei: "plenty",
 		});
 		expect(parsed.ok).toBe(false);
 		expect(parsed.config).toEqual({ enabled: false });
@@ -892,78 +862,32 @@ describe("configuration schema", () => {
 	});
 
 	it("accepts a valid stored configuration unchanged", () => {
-		const stored = {
-			enabled: true,
-			maxCostPerTxWei: "1000",
-			allowlist: [{ contract: TOKEN, functions: "all" }],
-		};
+		const stored = { enabled: true, maxCostPerTxWei: "1000" };
 		const parsed = parseSponsorshipConfig(stored);
 		expect(parsed.ok).toBe(true);
-		expect(parsed.config.enabled).toBe(true);
-	});
-});
-
-describe("the rules that allowed a decision", () => {
-	const TOKEN_RULE: SponsorshipRule = {
-		id: "11111111-1111-4111-8111-111111111111",
-		contract: TOKEN,
-		functions: [TRANSFER],
-	};
-	const OTHER_RULE: SponsorshipRule = {
-		id: "22222222-2222-4222-8222-222222222222",
-		contract: OTHER,
-		functions: "all",
-	};
-
-	it("names the rule that allowed the call", () => {
-		const decision = evaluate({ rules: [TOKEN_RULE] });
-		expect(decision.allowed).toBe(true);
-		expect(decision.ruleIds).toEqual([TOKEN_RULE.id]);
+		expect(parsed.config).toEqual(stored);
 	});
 
-	it("names each rule of a batch once, in call order", () => {
-		const decision = evaluate({
-			candidate: {
-				...candidate,
-				callData: executeBatch([
-					{ target: OTHER, data: APPROVE },
-					{ target: TOKEN, data: TRANSFER },
-					{ target: OTHER, data: TRANSFER },
-				]),
-			},
-			rules: [TOKEN_RULE, OTHER_RULE],
-		});
-		expect(decision.allowed).toBe(true);
-		expect(decision.ruleIds).toEqual([OTHER_RULE.id, TOKEN_RULE.id]);
-	});
-
-	it("names no rule for wallet management alone", () => {
-		const decision = evaluate({
-			candidate: { ...candidate, callData: execute(WALLET, ADD_OWNER) },
-			rules: [TOKEN_RULE],
-		});
-		expect(decision.allowed).toBe(true);
-		expect(decision.ruleIds).toEqual([]);
-	});
-
-	it("does not name a rule whose functions refused the call", () => {
-		const decision = evaluate({
-			candidate: { ...candidate, callData: execute(TOKEN, APPROVE) },
-			rules: [TOKEN_RULE],
-		});
-		expect(decision.reason).toBe("function-not-allowed");
-		expect(decision.ruleIds).toEqual([]);
-	});
-
-	it("matches a rule whatever the case of its contract", () => {
-		const decision = evaluate({
-			rules: [
-				{
-					...TOKEN_RULE,
-					contract: TOKEN.toUpperCase().replace("0X", "0x") as Address,
-				},
-			],
-		});
-		expect(decision.allowed).toBe(true);
-	});
+	// A row an earlier release wrote: its `allowlist` is ignored, whatever it holds, and is not a
+	// reason to deny (design D3 of refactoring-breaking-changes).
+	it.each([
+		[[{ contract: TOKEN, functions: "all" }]],
+		[[]],
+		["everything"],
+		[[{ contract: TOKEN }, { contract: TOKEN }]],
+	])(
+		"ignores the allowlist a stored configuration still holds: %j",
+		(allowlist) => {
+			const parsed = parseSponsorshipConfig({
+				enabled: true,
+				maxCostPerTxWei: "1000",
+				allowlist,
+			});
+			expect(parsed.ok).toBe(true);
+			expect(parsed.config).toEqual({ enabled: true, maxCostPerTxWei: "1000" });
+			expect(withoutStoredAllowlist({ enabled: false, allowlist })).toEqual({
+				enabled: false,
+			});
+		},
+	);
 });

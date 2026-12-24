@@ -213,6 +213,7 @@ export function computeState(data: ManagementData): ManagementState {
 		busy: data.busy,
 		error: data.error,
 		...(data.errorCode ? { errorCode: data.errorCode } : {}),
+		flow: data.flow,
 		memberInvites: data.me?.tenant?.memberInvites ?? null,
 		pendingInvites: data.invites,
 		pendingInvitesKnown: data.invitesKnown,

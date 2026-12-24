@@ -62,7 +62,8 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
 
 - **wallet-api** — see `services/wallet-api/README.md` and
   `deploy/docker-compose.reference.yml` for the full env matrix. Key values: `DATABASE_URL`,
-  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
+  `GIANO_CHAINS` (the chains it serves, one entry each; required, also for one chain) with
+  `BUNDLER_BASE_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
   has no console host, so it registers no platform route, unless you run your own console:
@@ -71,14 +72,14 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   other environment refuses them. Neither tenants nor platform admins are configuration: both are
   rows. For a production class with a local sponsorship key inside a measured TEE, see
   `GIANO_KEY_CUSTODY` in the sponsorship variables of `specs/DEVELOPER-GUIDE.md`.
-- **wallet-web** — `GIANO_CHAIN_ID`, `GIANO_WALLET_API_UPSTREAM`,
-  `GIANO_FACTORY_ADDRESS`/`GIANO_PAYMASTER_ADDRESS` (default from the contracts registry). The
+- **wallet-web** — `GIANO_CHAINS` (a list, one entry per chain; the factory and paymaster of an
+  entry default from the contracts registry) and `GIANO_WALLET_API_UPSTREAM`. The
   wallet reads the dApp allowlist, the RP ID and the brand name of the tenant that owns its host
   from wallet-api's `/api/v1/tenant-config`: set them on the tenant in the console. No variable
   sets them. On a host that is no tenant, or if that request fails, the wallet accepts no dApp.
   No node or bundler URL: the wallet uses wallet-api's
-  `/api/v1/rpc/<chainId>` and `/api/v1/bundler/<chainId>` relays (`GIANO_RPC_URL` /
-  `GIANO_BUNDLER_URL` exist only to dial them directly in development).
+  `/api/v1/rpc/<chainId>` and `/api/v1/bundler/<chainId>` relays (an entry's `rpcUrl` and
+  `bundlerUrl` exist only to dial them directly in development).
 - **bundler** (optional in-stack, `giano-bundler`) — `GIANO_CHAINS`, the same backend chain
   document wallet-api reads (`packages/contracts/chains.ts`; each RPC needs `eth_call` state
   overrides, not `debug_traceCall`), and `BUNDLER_EXECUTOR_PRIVATE_KEYS` (from a secret, funded on
@@ -90,8 +91,12 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   answers null. The bundler checks at start-up that the lookup RPC serves the same chain, and waits
   until it does (see `packages/contracts/chains.ts`).
 
-`ENTRYPOINT_ADDRESS`/`FACTORY_ADDRESS` default from
-`@appliedblockchain/giano-contracts` for known chains; set them explicitly for others.
+A chain's `entryPoint` and `walletApi.factory` in `GIANO_CHAINS` default from
+`@appliedblockchain/giano-contracts` for known chains; set them explicitly for others. wallet-api
+names a chain in no other way: it refuses to start while `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`,
+`ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`, `IMPLEMENTATION_ADDRESS`, `SPONSORSHIP_PAYMASTER_ADDRESS`,
+`USEROP_ALLOWED_TARGETS` or `USEROP_ALLOWED_PAYMASTERS` is set, and names the `GIANO_CHAINS` field
+to set instead.
 
 ## 4. Database
 
@@ -118,12 +123,12 @@ chain (`getGianoDeployment(chainId)`): every chain of a class normally shares th
 addresses of that class's canonical deployer, so testnet and mainnet addresses differ. Only the
 class's canonical deployer can deploy to those addresses; both deployer keys are development-team
 keys kept in 1Password (`docs/key-ceremony.md`) and are never given to a client deployment.
-**Never put `DEPLOYER_PRIVATE_KEY` in a client's secret.**
+**Never put a canonical deployer's key (`CANONICAL_DEPLOYER_PRIVATE_KEY`) in a client's secret.**
 Adopting a new chain is a request to Applied Blockchain; the Job fails on a chain where a contract is
 missing.
 
 **Your own contracts on a chain you serve alone (BR-25).** A self-hosted install that serves one
-chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `DEPLOYER_PRIVATE_KEY`
+chain can deploy its own contracts with its own key: `SELF_HOSTED=true` and `CANONICAL_DEPLOYER_PRIVATE_KEY`
 on the deployer (`core --self-hosted`). That key becomes the chain's deployer, so its
 own CREATE3 addresses are the expected ones, on a testnet or a mainnet, with no wizard. It must not
 be a Giano canonical deployer. The result is a wallet universe of its own: your users' wallet
@@ -180,9 +185,9 @@ contract; the operator runbook is in
 2. **Fund the balance.** `GET /v1/admin/sponsorship/balance` with the tenant's admin key returns the
    paymaster address and the exact call (`depositFor(<tenantId>)`). A bare transfer to the paymaster
    is rejected — funds must be attributable to one tenant, and a plain transfer carries no tenant.
-3. **Switch sponsorship on.** `PUT /v1/admin/sponsorship` holds the settings. Until they are
-   written the tenant sponsors nothing; that is the intended default, not a fault.
-4. **Say which contracts to sponsor.** `POST /v1/admin/sponsorship/rules`, once per contract.
+3. **Switch sponsorship on.** `PUT /v1/admin/sponsorship?chainId=` holds the settings. Until they
+   are written the tenant sponsors nothing; that is the intended default, not a fault.
+4. **Say which contracts to sponsor.** `POST /v1/admin/sponsorship/rules?chainId=`, once per contract.
    Until a rule is active the tenant sponsors nothing, wallet management included.
 
 ```json
@@ -197,10 +202,14 @@ contract; the operator runbook is in
 { "contract": "0xYourToken", "functions": ["transfer(address,uint256)"] }
 ```
 
-`GET /v1/admin/sponsorship` returns a `version`, also as an `ETag`. Send it back as
-`If-Match: "3"` on a `PUT` or `PATCH`: a write from a stale version is refused with `412`, with the
-current version, so a concurrent edit is never lost. A write without `If-Match` is still accepted,
-and is deprecated.
+Every request names its chain with `?chainId=`, also on a deployment that serves one chain; one
+without it is refused with `400 chain-required` and the list of served chains.
+
+`GET /v1/admin/sponsorship` returns a `version`, also as an `ETag`; it is `0` while no settings are
+stored. Send it back as `If-Match: "3"` on every `PUT` or `PATCH`: a write from a stale version is
+refused with `412 version-mismatch`, with the current version, so a concurrent edit is never lost,
+and a write without `If-Match` is refused with `428 precondition-required`. Writing a rule does not
+change the settings' version.
 
 There is deliberately no way to express "any contract". `functions: "all"` covers allowing a
 contract without enumerating its ABI. Function signatures are normalised to selectors on write, so
@@ -213,9 +222,14 @@ rule:
 | Endpoint | Does |
 | --- | --- |
 | `POST /v1/admin/sponsorship/rules` | Creates a rule: `201`. `409 duplicate-contract` when the contract already has an active rule, `409 rule-limit-reached` at the limit (`SPONSORSHIP_MAX_RULES_PER_CHAIN` active rules per chain, 1000 by default) |
-| `GET /v1/admin/sponsorship/rules` | Active rules, newest first, a page at a time (`cursor`, `limit`); filters `contract`, `clientReference`, `includeExpired=true` |
+| `GET /v1/admin/sponsorship/rules` | Active rules, newest first, a page at a time; filters `contract`, `clientReference`, `includeExpired=true` |
 | `GET` / `PATCH` / `DELETE /v1/admin/sponsorship/rules/:id` | Reads one rule; changes its `functions` or `expiresAt` (`null` removes the expiry); removes it |
-| `GET /v1/admin/sponsorship/rules/events` | Who created, changed or removed which rule, and when |
+| `GET /v1/admin/sponsorship/rules/events` | Who created, changed or removed which rule, and when, a page at a time |
+
+Every list here, and every other list or history the admin API returns (the settings' `/history`,
+`/spend`, `/decisions`, a transaction mapping's `/history`), pages the same way: `?cursor=&limit=`,
+answered with the entries and a `nextCursor`, which is `null` on the last page. Send the cursor
+back as it came. Any other paging parameter, such as `before`, is refused with `400`.
 
 A rule may carry a `clientReference` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`), such as
 the id of the payment it is for. A create that repeats a reference returns the existing rule with
@@ -243,10 +257,12 @@ into it), or check what was deployed before relying on the rule: otherwise someo
 first at the predicted address, with their own initial state, and your rule sponsors calls to
 it.
 
-**Deprecated: `allowlist` in the settings.** For one minor release, `PUT` and `PATCH
-/v1/admin/sponsorship` still accept an `allowlist` array, and `GET` still returns one. It covers
-the rules with neither a `clientReference` nor an `expiresAt`: a write replaces exactly those
-rules, and refuses a contract that already has another kind of rule. Move to the rules endpoints.
+**The settings do not say which contracts are sponsored.** The rules do, and only the rules. A
+`PUT` or `PATCH /v1/admin/sponsorship` whose body has an `allowlist` field is refused with `400`,
+with a message that names `/v1/admin/sponsorship/rules`, and `GET` returns none. To install a set
+of contracts, write the settings, then create one rule per contract: a `409 duplicate-contract`
+answer carries the existing rule, whose `functions` a `PATCH /v1/admin/sponsorship/rules/:id`
+replaces.
 
 **Wallet management is sponsored, and you do not configure it.** Transactions the wallet makes to
 itself to add or remove an owner (a passkey or an address), for example during recovery, are covered
@@ -315,6 +331,17 @@ tenant's relay and sponsorship budgets. The trade-offs, and why the stock wallet
 sessions, and what a stolen one is worth". The tenant is taken from the session, never from the
 request — so a session cannot be used to spend another tenant's balance — and the sender must be
 that session's own wallet.
+
+**The relay is the one way to submit.** A signed operation goes to wallet-api as
+`eth_sendUserOperation` on `/api/v1/bundler/<chainId>`, which is what the bundler client above
+does; there is no REST submission route, and no relay URL without a chain. A refusal is a JSON-RPC
+error in an HTTP `200`: `-32602` for a malformed operation (the message names the fields), `-32010`
+for another chain or EntryPoint, `-32020` when the relay policy refuses it (`error.data.reason` is
+the rule), `-32021` over the rate limit, `-32022` for an operation another tenant or user already
+sent, and `-32023` when the bundler did not answer. With `error.data.reason: "send-outcome-unknown"`
+the bundler may still land the operation: poll `error.data.userOperationHash` rather than treat it
+as failed. The bundler's own refusal comes back with the bundler's code and message. Sending the
+same operation again returns the same hash.
 
 **Refusals are expected outcomes, not errors.** Each carries a stable `error.data.reason` your UI
 should key off (never the message, which may be reworded):
@@ -525,8 +552,8 @@ if (user?.walletAddress && address.toLowerCase() !== user.walletAddress.toLowerC
 - **Together.** With `prompt: 'create'`, `loginHint` is ignored: a new account is never the one you
   expect.
 
-A wallet UI of your own must enable this: see the `accountSelection` option in
-`packages/wallet-kit/README.md`. A wallet that did not enable it ignores both values.
+A wallet UI of your own must enable this: declare the `account-mismatch` screen, as described in
+`packages/wallet-kit/README.md`. A wallet that did not declare it ignores both values.
 
 ### Signing the user out (`signOut`)
 
@@ -682,7 +709,9 @@ viem's `sendCalls` then fails, or, with `experimental_fallback`, sends one `eth_
 per call: several approvals, not atomic. Upgrade the wallet origin with the connector.
 
 `eth_sendTransaction` is unchanged. It still returns a user operation hash, to be awaited with
-`waitForUserOperationReceipt`. For a batch, use `wallet_getCallsStatus`.
+`giano_waitForUserOperationReceipt` (`waitForUserOperationReceipt` before release 10; see
+[`DEVELOPER-GUIDE.md`](./DEVELOPER-GUIDE.md) §4.2, "Method names"). For a batch, use
+`wallet_getCallsStatus`.
 
 ### Wallet management (opening it from your app)
 
@@ -845,7 +874,8 @@ existing complete and decline endpoints. `/v1/me` tells the admin's screen wheth
 fingerprint (`tenant.memberInvites.fingerprintCheck`), and the status endpoint tells the member's. wallet-kit packages them: the host answers
 `giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
 `cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`. To
-answer `giano_reviewPendingMembers`, see `pendingMembers` in `packages/wallet-kit/README.md`.
+answer `giano_reviewPendingMembers`, declare the `pending-members` screen: see
+`packages/wallet-kit/README.md`.
 
 ### Transaction descriptions on the review screen
 
@@ -936,9 +966,9 @@ copy and the framework choice stay yours. The full API contract with usage examp
 
 | Surface | What it gives you |
 |---|---|
-| `loadWalletConfig()` / `resolveWalletConfig({ raw })` | Validated `WalletConfig` — fatal, field-named errors; the single-chain shorthand and the `chains` list both accepted; the permissive test paymaster refused in production builds unless opted in (WK-05, WK-06) |
+| `loadWalletConfig()` / `resolveWalletConfig({ raw })` | Validated `WalletConfig` — fatal, field-named errors; the chains come from the `chains` list only (the former single-chain shape is refused, with the shape to use); the permissive test paymaster refused in production builds unless opted in (WK-05, WK-06) |
 | `createWalletRuntimes(config)` | Per-chain runtimes (read client, bundler, fee estimation, paymaster hooks, provider, `checkSponsorship` pre-flight, `describeTransaction` human-readable summary), built lazily, memoised, over **one** shared wallet-api session (WK-01…WK-05) |
-| `createWalletHost({ runtimes, config, walletVersion })` | The popup transport wired with origin pinning, chain negotiation and the consent gate; the pending request is subscribable state with `approve()`/`reject()` — a rejection becomes EIP-1193 `4001`; only an origin the user connected can read or use the account, others get `[]` / `4100` (WK-08…WK-12, WK-34) |
+| `createWalletHost({ runtimes, config, walletVersion, screens })` | The popup transport wired with origin pinning, chain negotiation and the consent gate; `screens` is the list of request kinds your UI renders, and the host raises no other (a method whose screen is missing is refused with `4200`); the pending request is subscribable state, a union on `kind` with `approve()`/`reject()` on a request for consent and `close()` on a notice or a screen — a rejection becomes EIP-1193 `4001`; only an origin the user connected can read or use the account, others get `[]` / `4100` (WK-08…WK-12, WK-34) |
 | `createManagementController({ runtimes, config })` | The whole of wallet management as a headless state machine: the owner set read from the chain, rename, add (this device / second device / EOA), remove, claim — every ordering invariant held inside (WK-16…WK-21) |
 | `@appliedblockchain/giano-wallet-kit/react` | `WalletHostProvider`, `usePendingRequest()`, `useManagement()` — the same core as hooks; optional, the core is framework-free (WK-22, WK-23) |
 
@@ -950,38 +980,44 @@ import { loadWalletConfig, createWalletRuntimes, createWalletHost } from '@appli
 
 const config   = await loadWalletConfig();                 // or resolveWalletConfig({ raw: yourShape })
 const runtimes = createWalletRuntimes(config);
-const host     = createWalletHost({ runtimes, config, walletVersion: '1.0.0' });
+const host     = createWalletHost({
+  runtimes, config,
+  walletVersion: packageJson.version,                      // your wallet UI's own version
+  screens: ['connect', 'transaction', 'sign', 'manage', 'invite', 'refusal'],   // the cases below
+});
 
 host.requests.subscribe((pending) => {
   if (!pending) return renderIdle();
   switch (pending.kind) {
-    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.connect below
+    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.offer below
     case 'transaction': return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
     case 'sign':        return renderSign(pending);
-    case 'manage':      return renderManagement(pending);   // mount createManagementController(...)
-    case 'invite':      return renderInvite(pending);       // params: { label }
-    case 'refusal':     return renderRefusal(pending);      // not consent: why the wallet refused; approve() or reject() closes it
-    default: {
-      const unhandled: never = pending.kind;                // a kind added in a later release fails to compile here
-      return unhandled;
-    }
+    case 'manage':      return renderManagement(pending);   // mount createManagementController(...); pending.close() when the user leaves
+    case 'invite':      return renderInvite(pending);       // pending.label
+    case 'refusal':     return renderRefusal(pending);      // not consent: pending.notice says why; close() closes it
+    default:            return renderIdle();                // a kind you did not declare is never raised
   }
 });
 
 host.start();
 ```
 
-Switch over `pending.kind` exhaustively, as above. A chain of `if`s compiles when a release adds a
-kind, and the new kind then falls through to whatever your last branch renders: a `refusal` shown
-as a signature request, say.
+Declare in `screens` exactly the kinds you render. The host raises no other kind, so a release that
+adds one cannot reach a branch that shows it as something else: a method that needs a screen you did
+not declare is refused with `4200`, and an optional step (the naming of a new passkey, the
+account-mismatch question, the refusal notice) is skipped. `createWalletHost` throws when `screens`
+is missing or names an unknown kind. Each kind is one member of the `PendingRequest` union, with its
+own payload and actions, so a view narrows on `kind` and needs no cast (`PendingRequestOf<'sign'>`
+is the member of one kind).
 
 - **`refusal`** is not a request for consent. The wallet refused a request the user already
-  approved, and tells the user why before the application hears of it. Its `params` are a
+  approved, and tells the user why before the application hears of it. Its `notice` is a
   `RefusalNotice`; today the one reason is `not-an-owner-on-chain`, a passkey that is not an owner
-  of the wallet on the session's chain. Show the reason with a single close button; `approve()` and
-  `reject()` both just close it, and the application then gets EIP-1193 `4100` with
-  `data.reason: "not-an-owner-on-chain"`.
-- **`pending.connect`** says what the connect's buttons do (`ConnectOffer`). Under a session,
+  of the wallet on the session's chain. Show the reason with a single close button that calls
+  `close()`; the application then gets EIP-1193 `4100` with
+  `data.reason: "not-an-owner-on-chain"`. If you do not declare the screen, the application gets
+  that answer at once.
+- **`pending.offer`** says what the connect's buttons do (`ConnectOffer`). Under a session,
   `primary: "session"` continues with the session's passkey, and the alternative,
   `"other-passkey"`, signs in with any passkey the device holds and **replaces the session**: word
   it so the user knows they leave the current wallet (stock wallet-web: "Use another passkey").
@@ -994,7 +1030,9 @@ wallet-api injection; in management, the chain is written before the registry bi
 index is re-read per chain immediately before use, the cross-device fingerprint is recomputed from
 the key as received, and the last owner cannot be removed. The kit ships **no user-facing copy**:
 refusals and flow errors carry machine-readable reasons (`SponsorshipRefusalReason`,
-`AddressInputError`, claim error codes) that your UI keys its own wording off.
+`AddressInputError`, the `code` of a flow's `error` step) that your UI keys its own wording off.
+Every step of every management flow has `dismiss()`, the one way out of it, and the flow is part of
+the controller's state (`state.flow`).
 
 The kit adds no privileged path: it is a thin layer over `giano-wallet-core`,
 `giano-wallet-transport` and the documented endpoints above, which remain directly drivable

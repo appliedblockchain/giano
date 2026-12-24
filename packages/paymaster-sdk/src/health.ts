@@ -60,7 +60,7 @@ export type HealthContext = {
 	/**
 	 * The runtime code at the implementation, matched to a contracts release. `source: "logs"`: the
 	 * address was read from the proxy's `Upgraded` logs, not from the implementation slot, and a
-	 * release there is a warning (`GianoPaymasterClient.readImplementationWithSource`).
+	 * release there is a warning (`GianoPaymasterClient.getImplementation`).
 	 */
 	implementation?: {
 		address: Address;

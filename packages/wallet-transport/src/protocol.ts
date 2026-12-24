@@ -47,8 +47,9 @@ export const readyMessageSchema: z.ZodObject<
 > = z.object({ ...base, type: z.literal("ready") });
 
 /**
- * dApp → wallet: start a session; carries SDK version, requested capabilities and the
- * chain the dApp will transact on. `chainId` is REQUIRED: naming the chain is mandatory
+ * dApp → wallet: start a session; carries the SDK's package version and the chain the dApp will
+ * transact on. A peer of an earlier release also sends `capabilities`, which is ignored: the
+ * schema strips unknown keys. `chainId` is REQUIRED: naming the chain is mandatory
  * and there is no default chain anywhere in the system (MC-11). A handshake without one
  * is refused with `handshake:nack { reason: 'chain-required' }` — this is a breaking
  * protocol change, affordable exactly once because nothing is deployed (MC-148).
@@ -60,7 +61,6 @@ export const handshakeMessageSchema: z.ZodObject<
 			payload: z.ZodObject<
 				{
 					sdkVersion: z.ZodString;
-					capabilities: z.ZodDefault<z.ZodArray<z.ZodString>>;
 					chainId: z.ZodOptional<z.ZodNumber>;
 				},
 				z.core.$strip
@@ -73,14 +73,13 @@ export const handshakeMessageSchema: z.ZodObject<
 	type: z.literal("handshake"),
 	payload: z.object({
 		sdkVersion: z.string(),
-		capabilities: z.array(z.string()).default([]),
 		/** The chain the dApp will transact on, fixed for the life of the session (MC-01, MC-02). */
 		chainId: z.number().int().positive().optional(),
 	}),
 });
 
 /**
- * wallet → dApp: session accepted; carries wallet version, granted capabilities, the chain
+ * wallet → dApp: session accepted; carries the wallet's version, the chain
  * GRANTED for this session (always equal to the requested one — a mismatch is a nack, not
  * an ack) and every chain this wallet origin serves (MC-05).
  */
@@ -91,7 +90,6 @@ export const handshakeAckMessageSchema: z.ZodObject<
 			payload: z.ZodObject<
 				{
 					walletVersion: z.ZodString;
-					capabilities: z.ZodDefault<z.ZodArray<z.ZodString>>;
 					chainId: z.ZodNumber;
 					supportedChainIds: z.ZodArray<z.ZodNumber>;
 				},
@@ -105,7 +103,6 @@ export const handshakeAckMessageSchema: z.ZodObject<
 	type: z.literal("handshake:ack"),
 	payload: z.object({
 		walletVersion: z.string(),
-		capabilities: z.array(z.string()).default([]),
 		chainId: z.number().int().positive(),
 		supportedChainIds: z.array(z.number().int().positive()),
 	}),
@@ -116,6 +113,10 @@ export const handshakeAckMessageSchema: z.ZodObject<
  * `supportedChainIds` is present for 'unsupported-chain' and 'chain-required', so an
  * integrator can diagnose a refusal without access to the wallet origin's configuration
  * (MC-04). There is deliberately no other endpoint enumerating served chains (MC-13).
+ *
+ * 'protocol-version' answers a handshake whose envelope version the wallet does not speak. That
+ * nack alone is stamped with the SENDER's version, not {@link PROTOCOL_VERSION}, so the sender can
+ * parse it.
  */
 export const handshakeNackMessageSchema: z.ZodObject<
 	MessageShape<

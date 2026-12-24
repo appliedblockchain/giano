@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TransportClient } from "../src/client";
-import { isNotConnectedError, TransportRpcError } from "../src/errors";
+import {
+	HandshakeRefusedError,
+	isNotConnectedError,
+	TransportRpcError,
+} from "../src/errors";
 import { type RequestContext, TransportHost } from "../src/host";
 import { PopupManager } from "../src/popup-manager";
 import {
@@ -215,6 +219,7 @@ describe("chain negotiation", () => {
 		const client = new TransportClient({
 			walletUrl: `${WALLET}/connect`,
 			chainId: 31337,
+			sdkVersion: "1.0.0-test",
 			listenWindow: pair.dappWindow as unknown as Window,
 			popupManager,
 			handshakeTimeoutMs: 500,
@@ -240,6 +245,207 @@ describe("chain negotiation", () => {
 			requestedChainId: 31337,
 		});
 		expect(client.isConnected).toBe(false);
+	});
+
+	describe("a protocol version the host does not speak (B8)", () => {
+		/** Every message the dApp window receives from the popup. */
+		const received = (pair: ReturnType<typeof createWindowPair>) => {
+			const messages: Record<string, unknown>[] = [];
+			pair.dappWindow.addEventListener("message", (event) => {
+				messages.push(event.data as Record<string, unknown>);
+			});
+			return messages;
+		};
+		const handshakeV2 = {
+			giano: 2,
+			id: "01OTHERVERSIONHANDSHAKE000",
+			type: "handshake",
+			payload: { sdkVersion: "11.0.0", chainId: 31337 },
+		};
+
+		it("answers the handshake with a protocol-version nack stamped with the sender's version", async () => {
+			const { pair, host } = setup();
+			host.start();
+			const messages = received(pair);
+			pair.popupHandle.postMessage(handshakeV2, WALLET);
+			await flush();
+			expect(messages).toEqual([
+				{
+					giano: 2,
+					id: handshakeV2.id,
+					type: "handshake:nack",
+					payload: {
+						reason: "protocol-version",
+						message: expect.stringContaining("version 1"),
+					},
+				},
+			]);
+			// No session, and nothing pinned: no rpc is served afterwards.
+			expect(host.chainId).toBeNull();
+			expect(host.dappOrigin).toBeNull();
+		});
+
+		it("does not answer an origin that is not allowed", async () => {
+			const { pair, host } = setup({
+				allowedOrigins: ["https://other.example"],
+			});
+			host.start();
+			const messages = received(pair);
+			pair.popupHandle.postMessage(handshakeV2, WALLET);
+			await flush();
+			expect(messages).toEqual([]);
+		});
+
+		it("once an origin is pinned, does not answer any other origin", async () => {
+			const { pair, connect, host } = setup();
+			await connect();
+			const answered = vi.fn();
+			const attacker = new FakeWindow("https://evil.example.com");
+			(attacker as unknown as { postMessage: unknown }).postMessage = answered;
+			pair.popupWindow.receive(handshakeV2, attacker);
+			await flush();
+			expect(answered).not.toHaveBeenCalled();
+			expect(host.dappOrigin).toBe(DAPP);
+
+			// The pinned origin itself is answered, and its session carries on.
+			const messages = received(pair);
+			pair.popupHandle.postMessage(handshakeV2, WALLET);
+			await flush();
+			expect(messages).toMatchObject([
+				{
+					giano: 2,
+					type: "handshake:nack",
+					payload: { reason: "protocol-version" },
+				},
+			]);
+			expect(host.chainId).toBe(31337);
+		});
+
+		it("leaves anything that is not a handshake unanswered, as before", async () => {
+			const { pair, host } = setup();
+			host.start();
+			const messages = received(pair);
+			pair.popupHandle.postMessage(
+				{ ...handshakeV2, type: "rpc", payload: { method: "eth_accounts" } },
+				WALLET,
+			);
+			pair.popupHandle.postMessage({ ...handshakeV2, giano: "2" }, WALLET);
+			await flush();
+			expect(messages).toEqual([]);
+		});
+
+		it("the client reports the nack as a refused handshake, without waiting for the timeout", async () => {
+			vi.useFakeTimers();
+			const { pair, client } = setup();
+			const connected = client.connect();
+			const outcome = connected.catch((error: unknown) => error);
+			// A wallet that does not speak this client's version answers in the client's version.
+			pair.dappWindowHandle.postMessage(
+				{
+					giano: PROTOCOL_VERSION,
+					id: "01PROTOCOLVERSIONNACK00000",
+					type: "handshake:nack",
+					payload: {
+						reason: "protocol-version",
+						message: "this wallet speaks version 2",
+					},
+				},
+				DAPP,
+			);
+			// No timer has advanced: the handshake timeout (500ms here) has not run.
+			const error = await outcome;
+			expect(error).toBeInstanceOf(HandshakeRefusedError);
+			expect(error).toMatchObject({
+				code: "HANDSHAKE_REFUSED",
+				reason: "protocol-version",
+			});
+			expect(client.isConnected).toBe(false);
+		});
+	});
+
+	describe("what the handshake carries (B8)", () => {
+		it("carries each side's version and no capabilities field", async () => {
+			const onConnected = vi.fn();
+			const { pair, client, host } = setup({ onConnected });
+			const fromDapp: Record<string, unknown>[] = [];
+			pair.popupWindow.addEventListener("message", (event) => {
+				fromDapp.push(event.data as Record<string, unknown>);
+			});
+			const fromWallet: Record<string, unknown>[] = [];
+			pair.dappWindow.addEventListener("message", (event) => {
+				fromWallet.push(event.data as Record<string, unknown>);
+			});
+			const connected = client.connect();
+			host.start();
+			await connected;
+			expect(fromDapp.find((m) => m.type === "handshake")?.payload).toEqual({
+				sdkVersion: "1.0.0-test",
+				chainId: 31337,
+			});
+			expect(
+				fromWallet.find((m) => m.type === "handshake:ack")?.payload,
+			).toEqual({
+				walletVersion: "2.0.0-test",
+				chainId: 31337,
+				supportedChainIds: [31337, 31338],
+			});
+			expect(onConnected).toHaveBeenCalledWith(
+				expect.objectContaining({ sdkVersion: "1.0.0-test" }),
+			);
+		});
+
+		it("accepts a client of an earlier release that still sends capabilities, and ignores the field", async () => {
+			const onConnected = vi.fn();
+			const { pair, host } = setup({ onConnected });
+			host.start();
+			const acks: unknown[] = [];
+			pair.dappWindow.addEventListener("message", (event) => {
+				const data = event.data as { type?: string; payload?: unknown };
+				if (data?.type === "handshake:ack") acks.push(data.payload);
+			});
+			pair.popupHandle.postMessage(
+				{
+					giano: PROTOCOL_VERSION,
+					id: "01EARLIERCLIENTHANDSHAKE00",
+					type: "handshake",
+					payload: { sdkVersion: "9.8.0", capabilities: [], chainId: 31337 },
+				},
+				WALLET,
+			);
+			await flush();
+			expect(host.chainId).toBe(31337);
+			expect(acks).toEqual([
+				{
+					walletVersion: "2.0.0-test",
+					chainId: 31337,
+					supportedChainIds: [31337, 31338],
+				},
+			]);
+			expect(onConnected).toHaveBeenCalledWith(
+				expect.objectContaining({ sdkVersion: "9.8.0" }),
+			);
+		});
+
+		it("a client accepts an ack from a wallet of an earlier release that still sends capabilities", async () => {
+			const { pair, client } = setup();
+			const connected = client.connect();
+			pair.dappWindowHandle.postMessage(
+				{
+					giano: PROTOCOL_VERSION,
+					id: "01EARLIERWALLETACK00000000",
+					type: "handshake:ack",
+					payload: {
+						walletVersion: "9.8.0",
+						capabilities: [],
+						chainId: 31337,
+						supportedChainIds: [31337],
+					},
+				},
+				DAPP,
+			);
+			await connected;
+			expect(client.isConnected).toBe(true);
+		});
 	});
 
 	it("exposes the granted chain on the request context — what hosts route runtimes by", async () => {

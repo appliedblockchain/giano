@@ -17,7 +17,7 @@ pnpm contracts:doctor --chain base-sepolia --env-file deploy/contracts/base-sepo
 ```
 
 For Ethereum Sepolia choose `--chain ethereum-sepolia` and its own operator environment file.
-For another EVM chain add a validated JSON profile under `deploy/chains/` or supply `--config <file>`.
+For another EVM chain add a validated JSON profile under `deploy/chains/` or supply `--chain-config <file>`.
 The profile fixes chain identity, the released code and paymaster parameters. It references an RPC
 environment variable; a keyed URL never needs to be copied into a tracked file. Operator files are
 dotenv data, not shell scripts. Existing exported variables take precedence over their contents.

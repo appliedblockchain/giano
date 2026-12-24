@@ -1,9 +1,118 @@
-export * from "./admin-events";
-export * from "./client";
-export * from "./errors";
-export * from "./health";
-export * from "./log-window";
-export * from "./roles";
-export * from "./tenant-id";
-export * from "./timelock";
-export * from "./types";
+// The public API of paymaster-sdk, name by name. A name is added here on purpose: what a source
+// file exports for the package's other files is not public until it is listed, and
+// `test/exports.test.ts` fails when this list changes without its own.
+export {
+	type AdminEvent,
+	type AdminEventKind,
+	ENTRYPOINT_ADMIN_EVENTS,
+	PAYMASTER_ADMIN_EVENTS,
+	PAYMASTER_OTHER_EVENTS,
+	TIMELOCK_ADMIN_EVENTS,
+	TIMELOCK_OTHER_EVENTS,
+} from "./admin-events";
+export {
+	GianoPaymasterClient,
+	type ImplementationReadOptions,
+	type PaymasterClientConfig,
+	type PaymasterImplementation,
+	type PaymasterPublicClient,
+	type PaymasterWalletClient,
+	type TenantListOptions,
+} from "./client";
+export {
+	ExceedsTreasuryError,
+	InsufficientTenantBalanceError,
+	MissingRoleError,
+	NotWithdrawAddressError,
+	PaymasterPausedError,
+	PaymasterRevertError,
+	PaymasterSdkError,
+	type PaymasterSdkErrorOptions,
+	type RoleNameLookup,
+	SignerRequiredError,
+	TenantAlreadyRegisteredError,
+	TenantInDeficitError,
+	TimelockOperationStateError,
+	UnknownTenantError,
+} from "./errors";
+export {
+	assessHealth,
+	type HealthContext,
+	type HealthTimelock,
+	LOW_DEPOSIT_WEI,
+	MIN_STAKE_WEI,
+} from "./health";
+export {
+	type BlockRange,
+	DEFAULT_LOG_WINDOW,
+	type Page,
+	type Windowed,
+} from "./log-window";
+export {
+	DEFAULT_ADMIN_ROLE,
+	isTimelockedRole,
+	PAYMASTER_ROLE_NAMES,
+	PAYMASTER_ROLES,
+	type PaymasterRoleName,
+	ROLE_DESCRIPTIONS,
+	type RoleDescription,
+	roleName,
+} from "./roles";
+export {
+	isTenantIdHex,
+	isTenantUuid,
+	type TenantIdHex,
+	toTenantId,
+	toTenantUuid,
+} from "./tenant-id";
+export {
+	type DecodedTimelockCall,
+	encodeTimelockCall,
+	encodeTimelockProposal,
+	formatDuration,
+	GianoTimelockClient,
+	type ProposeOptions,
+	parseDelayList,
+	parseDuration,
+	type SafeTransactionBatch,
+	safeTransactionBatch,
+	TIMELOCK_ROLE_NAMES,
+	TIMELOCK_ROLES,
+	TIMELOCKED_FUNCTION_NAMES,
+	TIMELOCKED_OPERATIONS,
+	TIMELOCKED_ROLES,
+	type TimelockCall,
+	type TimelockCallBuilders,
+	type TimelockCallSpec,
+	type TimelockCallTargets,
+	type TimelockClientConfig,
+	type TimelockConfig,
+	type TimelockDelays,
+	type TimelockedFunctionName,
+	type TimelockedOperation,
+	type TimelockFunctionDelay,
+	type TimelockOperation,
+	type TimelockOperationCall,
+	type TimelockOperationState,
+	type TimelockOperationsOptions,
+	type TimelockProposal,
+	type TimelockProposalDraft,
+	type TimelockRoleName,
+	timelockCalls,
+	timelockDelays,
+	timelockRoleName,
+} from "./timelock";
+export type {
+	HealthCheck,
+	HealthLevel,
+	HealthReport,
+	PaymasterConfig,
+	PaymasterOverview,
+	RoleHolders,
+	Solvency,
+	SponsorshipRecord,
+	StakeInfo,
+	Tenant,
+	TenantView,
+	WriteResult,
+} from "./types";

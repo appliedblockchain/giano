@@ -12,6 +12,8 @@ const popup = vi.hoisted(() => ({
 	) => Promise<unknown>,
 	/** The wallet's events, as the newest provider listens to them. */
 	handlers: new Map<string, (data: unknown) => void>(),
+	/** The options each transport client was created with. */
+	clientOptions: [] as Record<string, unknown>[],
 }));
 
 // The popup transport is the one part that needs a browser: everything else runs as shipped.
@@ -19,6 +21,9 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 	class TransportClient {
 		isConnected = false;
 		supportedChainIds: readonly number[] = [];
+		constructor(options: Record<string, unknown>) {
+			popup.clientOptions.push(options);
+		}
 		async connect() {
 			popup.events.push("connect");
 			this.isConnected = true;
@@ -1050,4 +1055,103 @@ describe("the wallet's own views", () => {
 		});
 		expect(popup.events.at(-1)).toBe("dismiss");
 	});
+});
+
+describe("the version the connector reports (B8)", () => {
+	it("sends its own package version as sdkVersion, with no option to send another", async () => {
+		const { version } = (await import("../package.json", {
+			with: { type: "json" },
+		})) as unknown as { version: string };
+		popup.clientOptions.length = 0;
+		build();
+		expect(popup.clientOptions).toHaveLength(1);
+		expect(popup.clientOptions[0].sdkVersion).toBe(version);
+		expect(version).toMatch(/^\d+\.\d+\.\d+/);
+		expect(popup.clientOptions[0]).not.toHaveProperty("capabilities");
+	});
+});
+
+describe("the names of Giano's own methods (B7)", () => {
+	const CALL = [
+		{ to: "0x2222222222222222222222222222222222222222", data: "0x12" },
+	];
+
+	it.each([
+		["giano_signedCall", CALL],
+		["giano_prepareUserOperation", [CALL]],
+		["giano_signUserOperation", [{ sender: ACCOUNT, callData: "0x" }]],
+		["giano_sendSignedUserOperation", [{ sender: ACCOUNT, callData: "0x" }]],
+	])(
+		"sends %s to the wallet under that name, never to the chain's node",
+		async (method, params) => {
+			const { provider, readPath } = build();
+			popup.answer = async () => "0xanswer";
+			await expect(provider.request({ method, params })).resolves.toBe(
+				"0xanswer",
+			);
+			expect(popup.requests.map((request) => request.method)).toEqual([method]);
+			expect(readPath).not.toHaveBeenCalled();
+		},
+	);
+
+	it("answers giano_waitForUserOperationReceipt itself, from wallet-api's receipt route", async () => {
+		const { provider, readPath } = build();
+		receiptRoute(userOperationReceipt(true));
+		await expect(
+			provider.request({
+				method: "giano_waitForUserOperationReceipt",
+				params: [USER_OP_HASH],
+			}),
+		).resolves.toMatchObject({ userOpHash: USER_OP_HASH });
+		expect(popup.events).toEqual([]);
+		expect(readPath).not.toHaveBeenCalled();
+	});
+
+	it("the wagmi connector's waitForUserOperationReceipt asks for the giano_ method", async () => {
+		const request = vi.fn(async () => ({ userOpHash: USER_OP_HASH }));
+		const connector = createGianoConnector({
+			provider: { request, on: () => {}, removeListener: () => {} },
+		})({} as never) as unknown as {
+			waitForUserOperationReceipt: (hash: string) => Promise<unknown>;
+		};
+		await connector.waitForUserOperationReceipt(USER_OP_HASH);
+		expect(request).toHaveBeenCalledExactlyOnceWith({
+			method: "giano_waitForUserOperationReceipt",
+			params: [USER_OP_HASH],
+		});
+	});
+
+	it.each([
+		["signed_eth_call", "giano_signedCall"],
+		["eth_prepareUserOperation", "giano_prepareUserOperation"],
+		["eth_signUserOperation", "giano_signUserOperation"],
+		["eth_sendSignedUserOperation", "giano_sendSignedUserOperation"],
+		["waitForUserOperationReceipt", "giano_waitForUserOperationReceipt"],
+	])(
+		"refuses the former name %s with 4200, naming %s, and sends nothing",
+		async (former, current) => {
+			const { provider, readPath } = build();
+			const error = await provider
+				.request({ method: former, params: [] })
+				.catch((caught: unknown) => caught);
+			expect(error).toBeInstanceOf(TransportRpcError);
+			expect(error).toMatchObject({ code: 4200 });
+			expect((error as Error).message).toContain(current);
+			expect(popup.events).toEqual([]);
+			expect(readPath).not.toHaveBeenCalled();
+			expect(fetchMock).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["giano_somethingNew", "giano_restoreAccount", "giano_clearAccount"])(
+		"refuses %s with 4200: a giano_ method it does not know is never the chain's",
+		async (method) => {
+			const { provider, readPath } = build();
+			await expect(provider.request({ method })).rejects.toMatchObject({
+				code: 4200,
+			});
+			expect(popup.events).toEqual([]);
+			expect(readPath).not.toHaveBeenCalled();
+		},
+	);
 });

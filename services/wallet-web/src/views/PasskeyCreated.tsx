@@ -1,6 +1,6 @@
 import type {
 	PasskeyCreatedNotice,
-	PendingRequest,
+	PendingCreated,
 } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect, useRef, useState } from "react";
 import { shortAddress } from "./account-label";
@@ -15,8 +15,8 @@ const MAX_NAME_LENGTH = 256;
  * sync. Naming is optional, and a failed save never fails the connect. Where the passkey is stored
  * is what its authenticator reported: display only.
  */
-export function PasskeyCreated({ request }: { request: PendingRequest }) {
-	const notice = request.params as PasskeyCreatedNotice;
+export function PasskeyCreated({ request }: { request: PendingCreated }) {
+	const { notice } = request;
 	const credential = notice.credential;
 	const [name, setName] = useState(() => suggestedName(notice));
 	const [saving, setSaving] = useState(false);
@@ -152,7 +152,7 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 				    device can outlast its timeout. The warning points to Manage for afterwards. */}
 				<button
 					type="button"
-					onClick={request.approve}
+					onClick={request.close}
 					disabled={saving}
 					data-testid="passkey-created-skip"
 				>
@@ -161,7 +161,7 @@ export function PasskeyCreated({ request }: { request: PendingRequest }) {
 				<button
 					type="button"
 					className="primary"
-					onClick={() => void saveThen(request.approve)}
+					onClick={() => void saveThen(request.close)}
 					disabled={saving}
 					data-testid="passkey-created-save"
 				>

@@ -79,14 +79,27 @@ services:
       # is also published, and a peer inside a trusted range can choose its own address.
       TRUST_PROXY: ${TRUST_PROXY:-}
 
-      # --- chain ---
-      CHAIN_ID: ${CHAIN_ID:?e.g. 8453}
-      RPC_URL: ${RPC_URL:?JSON-RPC endpoint}
-      BUNDLER_URL: ${BUNDLER_URL:?ERC-4337 bundler endpoint}
-      # ENTRYPOINT_ADDRESS / FACTORY_ADDRESS default from the @appliedblockchain/giano-contracts
-      # registry for CHAIN_ID; set explicitly for chains not in the registry.
-      # ENTRYPOINT_ADDRESS: '0x433709009B8330FDa32311DF1C2AFA402eD8D009'
-      # FACTORY_ADDRESS: ''
+      # --- chains ---
+      # The chain document (packages/contracts/chains.ts): a JSON array, one entry per chain
+      # served. It is the only chain configuration wallet-api reads; CHAIN_ID, RPC_URL and the
+      # other names below are inputs of THIS FILE, not container variables. For several chains,
+      # replace the value with your own list.
+      # entryPoint, walletApi.factory and walletApi.implementation default from the
+      # @appliedblockchain/giano-contracts registry for the chain; set ENTRYPOINT_ADDRESS,
+      # FACTORY_ADDRESS or IMPLEMENTATION_ADDRESS for a chain that is not in the registry.
+      GIANO_CHAINS: |
+        [
+          {
+            "chainId": ${CHAIN_ID:?e.g. 8453}, "name": "${CHAIN_NAME:-chain ${CHAIN_ID}}",
+            "rpcUrl": "${RPC_URL:?JSON-RPC endpoint}",
+            ${ENTRYPOINT_ADDRESS:+"entryPoint": "${ENTRYPOINT_ADDRESS}",}
+            "walletApi": {
+              ${FACTORY_ADDRESS:+"factory": "${FACTORY_ADDRESS}",}
+              ${IMPLEMENTATION_ADDRESS:+"implementation": "${IMPLEMENTATION_ADDRESS}",}
+              "bundlerUrl": "${BUNDLER_URL:?ERC-4337 bundler endpoint}"
+            }
+          }
+        ]
 
       # --- tenants ---
       # Not configured here. Tenants live in the database and are created by platform admins in the
@@ -108,10 +121,10 @@ services:
       # they are set.
       USEROP_MAX_FEE_PER_GAS: ${USEROP_MAX_FEE_PER_GAS:-}
       USEROP_MAX_PRIORITY_FEE_PER_GAS: ${USEROP_MAX_PRIORITY_FEE_PER_GAS:-}
-      # `any`, or comma-separated addresses. The seed allows any target and only the chain's own
-      # Giano paymaster.
-      USEROP_ALLOWED_TARGETS: ${USEROP_ALLOWED_TARGETS:-}
-      USEROP_ALLOWED_PAYMASTERS: ${USEROP_ALLOWED_PAYMASTERS:-}
+      # The target and paymaster allowlists have no override variable: the seed allows any target
+      # and only the chain's own Giano paymaster. Edit them in the console, or seed them with
+      # "walletApi": { "policy": { "allowedTargets": [...], "allowedPaymasters": [...] } } in the
+      # chain's entry above.
       # per-tenant relay rate limit default (tenant policy.relayRateLimitPerMinute overrides)
       USEROP_RATE_LIMIT_PER_MINUTE: ${USEROP_RATE_LIMIT_PER_MINUTE:-60}
       # public receipt lookup, per client IP per minute (see TRUST_PROXY below). The connector
@@ -138,14 +151,25 @@ services:
       - "8081:8080"
     environment:
       # the dedicated wallet origin, e.g. https://wallet.clientapp.com behind your TLS proxy
-      GIANO_CHAIN_ID: ${CHAIN_ID:?}
+      #
+      # The wallet's chain list: a JSON array of wallet chain descriptors, one entry per chain.
+      # These are NOT the entries of wallet-api's GIANO_CHAINS above: this list is published to
+      # the browser at /config.json. factoryAddress defaults from the contracts registry for the
+      # chain; FACTORY_ADDRESS sets it for a chain that is not in the registry. The name defaults
+      # to the registry's name for the chain; CHAIN_NAME sets another.
       # No RPC or bundler URL here: the wallet reads through wallet-api's /api/v1/rpc/<chainId>
       # and submits through /api/v1/bundler/<chainId>, so RPC_URL and BUNDLER_URL above stay
       # server-side and need not be reachable from a browser.
+      GIANO_CHAINS: |
+        [
+          {
+            ${CHAIN_NAME:+"name": "${CHAIN_NAME}",}
+            ${FACTORY_ADDRESS:+"factoryAddress": "${FACTORY_ADDRESS}",}
+            "chainId": ${CHAIN_ID:?}, "sponsorship": "service"
+          }
+        ]
       # wallet-api base URL nginx proxies /api and /.well-known/webauthn to (same-origin)
       GIANO_WALLET_API_UPSTREAM: http://wallet-api:8080
-      # defaults from the contracts registry when empty and CHAIN_ID is known
-      GIANO_FACTORY_ADDRESS: ${FACTORY_ADDRESS:-}
       # The wallet reads the dApp allowlist, the RP ID and the brand name from the tenant that
       # owns its host (/api/v1/tenant-config): set them on the tenant in the console.
 

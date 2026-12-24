@@ -16,16 +16,16 @@ describe("the claim flow (WM-19, WM-23)", () => {
 	it("deposits against the code with no session and surfaces the fingerprint to compare", async () => {
 		const h = harness({ session: null });
 		h.controller.startClaimOnThisDevice();
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "claim"; step: "input" }
 		>;
 		input.setCode("AB3D9KFM");
-		(h.controller.flow as typeof input).submit();
+		(h.controller.state.flow as typeof input).submit();
 		await settle(flowIs(h, "claim", "deposited"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "deposited" }
 				>
@@ -37,19 +37,19 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		localStorage.removeItem("giano:passkey-on-device");
 		const h = harness({ session: null });
 		h.controller.startClaimOnThisDevice();
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "claim"; step: "input" }
 		>;
 		input.setCode("AB3D9KFM");
-		(h.controller.flow as typeof input).submit();
+		(h.controller.state.flow as typeof input).submit();
 		await settle(flowIs(h, "claim", "deposited"));
 
 		const { userName } = h.depositPasskey.mock.calls[0][0];
 		expect(userName).toBe("Test Wallet");
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "deposited" }
 				>
@@ -62,7 +62,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 	it("fills in the code a pairing link carried, and waits for the user to continue (PS-2)", () => {
 		const h = harness({ session: null });
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "claim"; step: "input" }
 		>;
@@ -95,13 +95,13 @@ describe("the claim flow (WM-19, WM-23)", () => {
 				);
 			h.controller.startClaimOnThisDevice("AB3D9KFM");
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "input" }
 				>
 			).submit();
 			await settle(flowIs(h, "claim", step));
-			expect(h.controller.flow).toMatchObject({
+			expect(h.controller.state.flow).toMatchObject({
 				type: "claim",
 				step,
 				walletAddress: WALLET,
@@ -132,12 +132,12 @@ describe("the claim flow (WM-19, WM-23)", () => {
 			);
 		const steps: string[] = [];
 		h.controller.subscribe(() => {
-			const step = (h.controller.flow as { step?: string } | null)?.step;
+			const step = (h.controller.state.flow as { step?: string } | null)?.step;
 			if (step && steps.at(-1) !== step) steps.push(step);
 		});
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
@@ -164,7 +164,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		try {
 			h.controller.startClaimOnThisDevice("AB3D9KFM");
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "input" }
 				>
@@ -179,7 +179,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 			const after = claim.mock.calls.length;
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			expect(claim.mock.calls.length).toBe(after);
-			expect(h.controller.flow).toMatchObject({
+			expect(h.controller.state.flow).toMatchObject({
 				type: "claim",
 				step: "expired",
 			});
@@ -209,7 +209,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		const submit = (code: string) => {
 			h.controller.startClaimOnThisDevice(code);
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "input" }
 				>
@@ -217,7 +217,7 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		};
 		submit("AB3D9KFM");
 		await settle(() => claim.mock.calls.length === 1);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		submit("ZX7Q2WPL");
 		await settle(() => claim.mock.calls.some(([code]) => code === "ZX7Q2WPL"));
 		// The first flow's answer arrives now: it must not stop the second flow's timer.
@@ -239,13 +239,13 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		);
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(() => claim.mock.calls.length > 0);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		const calls = claim.mock.calls.length;
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(claim.mock.calls.length).toBe(calls);
@@ -264,20 +264,20 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		);
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(flowIs(h, "claim", "error"));
-		const error = h.controller.flow as Extract<
+		const error = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "claim"; step: "error" }
 		>;
 		expect(error.code).toBe("cancelled");
 		// The code is kept, to try again.
-		error.retry();
-		expect(h.controller.flow).toMatchObject({
+		error.retry?.();
+		expect(h.controller.state.flow).toMatchObject({
 			step: "input",
 			code: "AB3D9KFM",
 		});
@@ -290,19 +290,19 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		);
 		h.controller.startClaimOnThisDevice("AB3D9KFX");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(flowIs(h, "claim", "error"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "error" }
 			>
-		).retry();
-		expect(h.controller.flow).toMatchObject({
+		).retry?.();
+		expect(h.controller.state.flow).toMatchObject({
 			step: "input",
 			code: "AB3D9KFX",
 		});
@@ -316,13 +316,13 @@ describe("the claim flow (WM-19, WM-23)", () => {
 		);
 		h.controller.startClaimOnThisDevice();
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "claim"; step: "input" }
 			>
 		).submit();
 		await settle(flowIs(h, "claim", "error"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			type: "claim",
 			step: "error",
 			code: "pending-expired",

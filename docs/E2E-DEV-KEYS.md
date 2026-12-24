@@ -194,7 +194,7 @@ as WebAuthn **RP IDs**, so renaming either means updating `TENANT_FIXTURES` (the
 
 Deliberately **not** in this document, and not in the repository.
 
-- `deploy/contracts/*.local.env` — gitignored operator files selected explicitly by `--env-file`. Hold the real `DEPLOYER_PRIVATE_KEY`, `BUNDLER_EXECUTOR_PRIVATE_KEYS`
+- `deploy/contracts/*.local.env` — gitignored operator files selected explicitly by `--env-file`. Hold the real `ROLE_ADMIN_PRIVATE_KEY`, `BUNDLER_EXECUTOR_PRIVATE_KEYS`
   and `ADMIN_API_KEY` for a testnet deployment. **Never commit it, and
   never copy its values into a document — this one included.**
 - `deploy/contracts/operator.env.example` — the template. Variable names only, no values. That is the file to
@@ -224,4 +224,6 @@ cast wallet address --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed
 pnpm paymaster roles   --rpc http://rpc.localhost
 pnpm paymaster signers --rpc http://rpc.localhost
 pnpm paymaster status  --rpc http://rpc.localhost
+pnpm paymaster stake show    --rpc http://rpc.localhost
+pnpm paymaster treasury show --rpc http://rpc.localhost
 ```

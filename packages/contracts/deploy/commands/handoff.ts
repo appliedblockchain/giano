@@ -3,6 +3,7 @@ import { gianoTimelockAbi } from "../../generated";
 import { waitForReceipt } from "../../receipt";
 import type { TimelockDelays } from "../../timelock";
 import { planHandOff } from "../deploy";
+import { KEY_ENV } from "../keys";
 import {
 	handOffProblems,
 	handOffScanStart,
@@ -35,7 +36,7 @@ export async function run(cli: Cli): Promise<void> {
 			"--signed-rpc: the plan only reads, so its requests go unsigned; --execute signs with ROLE_ADMIN_PRIVATE_KEY",
 		);
 	const { chainId, chain, transport, publicClient, local } = await connect(
-		values.execute ? rpcSigner("ROLE_ADMIN_PRIVATE_KEY") : undefined,
+		values.execute ? rpcSigner(KEY_ENV.roleAdmin) : undefined,
 	);
 	const target = resolveNetwork(chainId, local);
 	const record = chainRecord(chainId, target);

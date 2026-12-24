@@ -77,13 +77,13 @@ describe("what the host writes into the request the provider gets", () => {
 	it("fills in the sender of a user operation to sign, and refuses another account's", () => {
 		expect(
 			pinSender(
-				"eth_signUserOperation",
+				"giano_signUserOperation",
 				[{ callData: "0x" }, "extra"],
 				ACCOUNT,
 			),
 		).toEqual([{ callData: "0x", sender: ACCOUNT }, "extra"]);
 		expect(() =>
-			pinSender("eth_signUserOperation", [{ sender: OTHER }], ACCOUNT),
+			pinSender("giano_signUserOperation", [{ sender: OTHER }], ACCOUNT),
 		).toThrow(expect.objectContaining({ code: RPC_ERRORS.UNAUTHORIZED }));
 		const untouched = [{ sender: OTHER }];
 		expect(pinSender("eth_sendTransaction", untouched, ACCOUNT)).toBe(

@@ -46,8 +46,9 @@ module "svc-wallet-api" {
     # needs. A hop count cannot work: the API host is one hop away, the wallet's /api path two.
     TRUST_PROXY = var.vpc_cidr[terraform.workspace]
     # No CHAIN_ID / RPC_URL / BUNDLER_URL / SPONSORSHIP_PAYMASTER_ADDRESS: GIANO_CHAINS
-    # carries them per chain, and the two shapes are mutually exclusive (§14.2). Each chain
-    # submits to the bundler at <BUNDLER_BASE_URL>/<chainId>.
+    # carries them per chain and is the only chain configuration; wallet-api refuses to start
+    # while one of the removed single-chain variables is set (§14.2). Each chain submits to the
+    # bundler at <BUNDLER_BASE_URL>/<chainId>.
     BUNDLER_BASE_URL = "http://bundler.${aws_service_discovery_private_dns_namespace.ns.name}:4337"
     # ENTRYPOINT_ADDRESS and FACTORY_ADDRESS deliberately unset — both chains are in the
     # contracts registry and default correctly from it.
@@ -121,15 +122,17 @@ module "svc-wallet-web" {
   environment = {
     # {chainId} only, per chain — rpcUrl/bundlerUrl are DELIBERATELY absent so wallet-kit
     # defaults each to wallet-api's same-origin relay (${walletApiUrl}/v1/rpc/${chainId},
-    # .../v1/bundler/${chainId}); GIANO_CHAINS and the single-chain GIANO_CHAIN_ID shorthand
-    # are mutually exclusive (services/wallet-web/docker/entrypoint.sh).
+    # .../v1/bundler/${chainId}). GIANO_CHAINS is the only chain configuration: the container
+    # refuses to start while a removed single-chain variable (GIANO_CHAIN_ID, GIANO_SPONSORSHIP_MODE,
+    # ...) is set (services/wallet-web/docker/entrypoint.sh). The sponsorship mode is each entry's
+    # `sponsorship`; the variable set here before was never read beside GIANO_CHAINS, so removing
+    # it changes nothing the wallet does.
     # A Silent Data chain also carries its name: the wallet knows only the public chains' names.
     GIANO_CHAINS = jsonencode(concat([
       { chainId = tonumber(var.chain_id) },
       { chainId = tonumber(var.chain_b_id) },
     ], [for c in local.silent_data_chains : { chainId = c.chain_id, name = c.name }]))
     GIANO_WALLET_API_UPSTREAM = "http://wallet-api.${local.name_prefix}.local:8080"
-    GIANO_SPONSORSHIP_MODE    = "service"
     # No GIANO_RPC_URL / GIANO_BUNDLER_URL / GIANO_CSP_CONNECT_SRC: the SPA reads and submits
     # through wallet-api's /api/v1/rpc and /api/v1/bundler relays for every chain in
     # GIANO_CHAINS, so no keyed RPC URL ever reaches the browser. R3 closed.
@@ -316,9 +319,9 @@ module "svc-wallet-byo" {
     # /bundler or /rpc at all — reads and the bundler go through wallet-api's /api/v1/rpc and
     # /api/v1/bundler relays for every chain. R11 closed.
 
-    # The chains wallet-web serves, each with its name (services/wallet-byo/chains.mjs). The fixture
-    # refuses CHAINS set together with CHAIN_ID, CHAIN_NAME, CHAIN_B_ID or CHAIN_B_NAME, so none
-    # is set here.
+    # The chains wallet-web serves, each with its name (services/wallet-byo/chains.mjs). CHAINS is
+    # the only form: the fixture refuses to start while CHAIN_ID, CHAIN_NAME, CHAIN_B_ID or
+    # CHAIN_B_NAME is set, so none is set here.
     CHAINS = jsonencode(concat([
       { chainId = tonumber(var.chain_id), name = var.chain_name },
       { chainId = tonumber(var.chain_b_id), name = var.chain_b_name },
@@ -378,11 +381,10 @@ module "svc-paymaster-admin" {
     GIANO_WALLET_API_UPSTREAM = "http://wallet-api.${local.name_prefix}.local:8080"
   }
 
-  # The single-deployment shorthand (GIANO_CHAIN_ID / GIANO_PAYMASTER_ADDRESS /
-  # GIANO_ENVIRONMENT_LABEL / GIANO_REFRESH_SECONDS) is deliberately absent: with
-  # GIANO_DEPLOYMENTS set the container skips that branch, so each of those lives in its own
-  # descriptor instead. Leaving them here would be four variables that read as configuration and
-  # change nothing.
+  # GIANO_DEPLOYMENTS is the only chain configuration. The removed single-deployment variables
+  # (GIANO_CHAIN_ID / GIANO_PAYMASTER_ADDRESS / GIANO_ENVIRONMENT_LABEL / GIANO_REFRESH_SECONDS,
+  # ...) must stay absent: the container refuses to start while one is set. Each of those lives in
+  # its own descriptor instead.
   secret_arns = {
     # The SAME secret wallet-api reads as GIANO_CHAINS — one authored chain list for the
     # deployment, not a second copy to keep in step (§14.6). The console names its fields as a

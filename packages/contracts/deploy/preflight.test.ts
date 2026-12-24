@@ -616,7 +616,7 @@ test("a mainnet profile while the mainnet deployer is unset: prints the plan, se
 			}),
 		);
 		const { code, stdout, methods } = await guidedPlan(8453, [
-			"--config",
+			"--chain-config",
 			file,
 		]);
 		assert.equal(code, 1);

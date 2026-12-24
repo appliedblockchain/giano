@@ -1,7 +1,4 @@
-import type {
-	AccountMismatchNotice,
-	PendingRequest,
-} from "@appliedblockchain/giano-wallet-kit";
+import type { PendingAccountMismatch } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect } from "react";
 import { AccountLabel, shortAddress } from "./account-label";
 
@@ -11,8 +8,12 @@ import { AccountLabel, shortAddress } from "./account-label";
  * this site, so picking another account's is easy. The user decides: another passkey, this account
  * anyway, or nothing.
  */
-export function AccountMismatch({ request }: { request: PendingRequest }) {
-	const { expected, account } = request.params as AccountMismatchNotice;
+export function AccountMismatch({
+	request,
+}: {
+	request: PendingAccountMismatch;
+}) {
+	const { expected, account } = request.notice;
 
 	useEffect(() => {
 		console.warn("[giano] this is not the account the app expected", {

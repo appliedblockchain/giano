@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import {
 	ADDRESS_RE,
 	errorBodySchema,
@@ -19,7 +21,7 @@ import {
 /**
  * A tenant's transaction display mappings: the ERC-7730 descriptors that let the wallet explain
  * calls to its contracts. Scoped to the tenant whose admin key authorised the request, per
- * chain (MC-53 for chain selection), one mapping per contract, full-replace on write.
+ * chain (named in `?chainId=`, MC-53), one mapping per contract, full-replace on write.
  *
  * Another tenant's mapping is indistinguishable from a missing one (404, never 403).
  */
@@ -105,8 +107,11 @@ export default async function adminTxMappingRoutes(
 				tags: ["admin"],
 				summary: "Who changed the transaction display mappings, and when",
 				security: [{ adminKey: [] }],
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(200).default(50),
+				description:
+					"Newest first, a page at a time: pass nextCursor back as cursor.",
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 200, default: 50 }),
 				}),
 				response: {
 					200: z.object({
@@ -121,18 +126,20 @@ export default async function adminTxMappingRoutes(
 								createdByKeyHash: z.string().nullable(),
 							}),
 						),
+						nextCursor: nextCursorSchema,
 					}),
 				},
 			},
 		},
 		async (request) => {
-			const rows = await mappings.history(
+			const page = await mappings.history(
 				requireAdminTenantOf(request).id,
 				requireChainOf(request).chainId,
-				request.query.limit,
+				{ cursor: request.query.cursor, limit: request.query.limit },
 			);
 			return {
-				revisions: rows.map((row) => ({
+				nextCursor: page.nextCursor,
+				revisions: page.revisions.map((row) => ({
 					id: row.id,
 					contract: row.contract,
 					action: row.action as "put" | "delete",
@@ -156,17 +163,14 @@ export default async function adminTxMappingRoutes(
 				response: { 200: mappingBody, 404: errorBody },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const contract = contractOf(request);
 			const row = await mappings.get(
 				requireAdminTenantOf(request).id,
 				requireChainOf(request).chainId,
 				contract,
 			);
-			if (!row)
-				return reply
-					.code(404)
-					.send({ error: "not-found", message: "mapping not found" });
+			if (!row) throw new ApiError(404, "not-found", "mapping not found");
 			return present(row);
 		},
 	);
@@ -189,18 +193,19 @@ export default async function adminTxMappingRoutes(
 				response: { 200: mappingBody, 400: validationBody },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const contract = contractOf(request);
 
 			const check = checkMapping(request.body, chainId, contract);
 			if (!check.ok) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "transaction mapping is not valid",
-					issues: check.issues,
-				});
+				throw new ApiError(
+					400,
+					"validation",
+					"transaction mapping is not valid",
+					{ issues: check.issues },
+				);
 			}
 
 			const row = await mappings.put(
@@ -238,10 +243,7 @@ export default async function adminTxMappingRoutes(
 				contract,
 				adminKeyHashOf(request),
 			);
-			if (!removed)
-				return reply
-					.code(404)
-					.send({ error: "not-found", message: "mapping not found" });
+			if (!removed) throw new ApiError(404, "not-found", "mapping not found");
 			request.log.info(
 				{
 					txMappings: "delete",

@@ -1,5 +1,4 @@
 import type {
-	ManagementController,
 	ManagementFlow,
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
@@ -28,12 +27,10 @@ export type AddVariant = "this-device" | "second-device";
 export function AddFlow({
 	flow,
 	state,
-	actions,
 	variant,
 }: {
 	flow: Extract<ManagementFlow, { type: "add" }>;
 	state: ManagementState;
-	actions: ManagementController;
 	variant: AddVariant;
 }) {
 	const titles =
@@ -48,7 +45,7 @@ export function AddFlow({
 					<span className="spinner" /> Checking that this change is covered…
 				</p>
 				<div className="actions">
-					<button type="button" onClick={() => actions.dismissFlow()}>
+					<button type="button" onClick={flow.dismiss}>
 						Cancel
 					</button>
 				</div>
@@ -91,7 +88,7 @@ export function AddFlow({
 					<span className="spinner" /> Waiting for the other device…
 				</p>
 				<div className="actions">
-					<button type="button" onClick={flow.cancel}>
+					<button type="button" onClick={flow.dismiss}>
 						Cancel
 					</button>
 				</div>
@@ -178,12 +175,12 @@ export function AddFlow({
 				<ChainsNotice chains={state.chains} />
 				{nameInput}
 				<div className="actions">
-					{flow.cancel ? (
+					{variant === "second-device" ? (
 						// Not a mismatch: the user does not want this addition (not theirs, started by
 						// mistake). Declined without being recorded as a refused fingerprint.
 						<button
 							type="button"
-							onClick={flow.cancel}
+							onClick={flow.dismiss}
 							data-testid="manage-fingerprint-cancel"
 						>
 							Cancel
@@ -233,7 +230,7 @@ export function AddFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Back to the list
@@ -255,7 +252,7 @@ export function AddFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Back to the list
@@ -279,7 +276,7 @@ export function AddFlow({
 				<div className="actions">
 					<button
 						type="button"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						disabled={flow.retrying}
 						data-testid="manage-save-later"
 					>
@@ -334,7 +331,7 @@ export function AddFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Back to the list
@@ -353,7 +350,7 @@ export function AddFlow({
 				testId="manage-flow-error"
 			/>
 			<div className="actions">
-				<button type="button" onClick={() => actions.dismissFlow()}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 			</div>

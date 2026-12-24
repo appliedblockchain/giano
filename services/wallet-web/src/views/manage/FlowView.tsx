@@ -25,24 +25,14 @@ export function FlowView({
 	addVariant?: AddVariant;
 }) {
 	if (flow.type === "add")
-		return (
-			<AddFlow
-				flow={flow}
-				state={state}
-				actions={actions}
-				variant={addVariant}
-			/>
-		);
-	if (flow.type === "address")
-		return <AddressFlow flow={flow} state={state} actions={actions} />;
-	if (flow.type === "remove")
-		return <RemoveFlow flow={flow} state={state} actions={actions} />;
-	if (flow.type === "claim") return <ClaimFlow flow={flow} actions={actions} />;
-	if (flow.type === "invite")
-		return <InviteFlow flow={flow} actions={actions} />;
+		return <AddFlow flow={flow} state={state} variant={addVariant} />;
+	if (flow.type === "address") return <AddressFlow flow={flow} state={state} />;
+	if (flow.type === "remove") return <RemoveFlow flow={flow} state={state} />;
+	if (flow.type === "claim") return <ClaimFlow flow={flow} />;
+	if (flow.type === "invite") return <InviteFlow flow={flow} />;
+	// The member signs in from here once approved, which is the controller's action.
 	if (flow.type === "join") return <JoinFlow flow={flow} actions={actions} />;
-	if (flow.type === "repair")
-		return <RepairFlow flow={flow} actions={actions} />;
+	if (flow.type === "repair") return <RepairFlow flow={flow} />;
 	// flow.type === 'refused': a sponsorship refusal met before any passkey prompt (WM-68)
 	return (
 		<>
@@ -52,7 +42,7 @@ export function FlowView({
 				ruleResults={flow.ruleResults}
 			/>
 			<div className="actions">
-				<button type="button" onClick={flow.back}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 			</div>

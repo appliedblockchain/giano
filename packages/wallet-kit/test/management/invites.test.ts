@@ -139,7 +139,7 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
 		>;
@@ -155,7 +155,7 @@ describe("member invites (openspec member-invites)", () => {
 			name: undefined,
 		});
 		expect(h.depositPasskey).not.toHaveBeenCalled();
-		expect((h.controller.flow as { ok: boolean }).ok).toBe(true);
+		expect((h.controller.state.flow as { ok: boolean }).ok).toBe(true);
 	});
 
 	it.each([
@@ -173,7 +173,7 @@ describe("member invites (openspec member-invites)", () => {
 			await h.controller.load();
 			h.controller.startApproveInvite("invite-1");
 			await settle(flowIs(h, "invite", "confirm"));
-			const confirm = h.controller.flow as Extract<
+			const confirm = h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>;
@@ -195,7 +195,7 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
@@ -226,9 +226,13 @@ describe("member invites (openspec member-invites)", () => {
 			fingerprintCheck.tenant.fingerprintCheck = now;
 			h.controller.startApproveInvite("invite-1");
 			// Nothing to compare, or to approve, until the setting is known.
-			expect(h.controller.flow).toEqual({ type: "invite", step: "preparing" });
+			expect(h.controller.state.flow).toEqual({
+				type: "invite",
+				step: "preparing",
+				dismiss: expect.any(Function),
+			});
 			await settle(flowIs(h, "invite", "confirm"));
-			expect(h.controller.flow).toMatchObject({
+			expect(h.controller.state.flow).toMatchObject({
 				fingerprintCheck: now,
 				warning: now
 					? INVITE_APPROVAL_WARNING
@@ -249,7 +253,7 @@ describe("member invites (openspec member-invites)", () => {
 		);
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 			fingerprintCheck: true,
 			warning: INVITE_APPROVAL_WARNING,
@@ -260,9 +264,9 @@ describe("member invites (openspec member-invites)", () => {
 		const h = harness({ invitesEnabled: true, invites: [filledInvite] });
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 	});
 
 	it("asks for the comparison before signing when the check was turned on after the review opened", async () => {
@@ -280,13 +284,13 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		const stale = h.controller.flow as Confirm;
+		const stale = h.controller.state.flow as Confirm;
 		expect(stale.fingerprintCheck).toBe(false);
 		// The review stays open while a platform admin turns the check on.
 		fingerprintCheck.tenant.fingerprintCheck = true;
 		stale.approve();
 		await settle(flowIs(h, "invite", "confirm"));
-		const review = h.controller.flow as Confirm;
+		const review = h.controller.state.flow as Confirm;
 		expect(review).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 			fingerprintCheck: true,
@@ -294,7 +298,7 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		// A late press on the first review does not approve the second.
 		stale.approve();
-		expect(h.controller.flow).toBe(review);
+		expect(h.controller.state.flow).toBe(review);
 		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
 
 		review.approve();
@@ -316,13 +320,13 @@ describe("member invites (openspec member-invites)", () => {
 			new Error("offline"),
 		);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
 		).approve();
 		await settle(flowIs(h, "invite", "error"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			message: expect.stringMatching(/nothing was added/),
 		});
 		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
@@ -339,22 +343,24 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		h.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(h, "join", "ready"));
-		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		(
+			h.controller.state.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
 		await settle(flowIs(h, "join", "waiting"));
-		expect(h.controller.flow).toMatchObject({ fingerprintCheck: false });
+		expect(h.controller.state.flow).toMatchObject({ fingerprintCheck: false });
 
 		// A platform admin turns the check on: the admin is now asked to compare, so the member needs it.
 		fingerprintCheck.member = true;
 		await settle(
 			() =>
-				(h.controller.flow as { fingerprintCheck?: boolean })
+				(h.controller.state.flow as { fingerprintCheck?: boolean })
 					.fingerprintCheck === true,
 		);
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			step: "waiting",
 			fingerprint: ownerFingerprint(bytesB),
 		});
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 
 		// Opened again on this device, the link says the same.
 		fingerprintCheck.member = false;
@@ -365,8 +371,10 @@ describe("member invites (openspec member-invites)", () => {
 		});
 		back.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(back, "join", "waiting"));
-		expect(back.controller.flow).toMatchObject({ fingerprintCheck: false });
-		back.controller.dismissFlow();
+		expect(back.controller.state.flow).toMatchObject({
+			fingerprintCheck: false,
+		});
+		back.controller.state.flow?.dismiss();
 	});
 
 	it("keeps the fingerprint comparison when adding a device, whatever the invites skip", async () => {
@@ -384,7 +392,7 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 		});
 	});
@@ -410,7 +418,7 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
@@ -429,7 +437,7 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
@@ -439,7 +447,7 @@ describe("member invites (openspec member-invites)", () => {
 			"invite-1",
 			"fingerprint-mismatch",
 		);
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		expect(await h.controller.cancelInvite("invite-2")).toBe(true);
 		expect(h.api.declinePendingAddition).toHaveBeenLastCalledWith(
 			"invite-2",
@@ -455,7 +463,9 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.joinFromInvite("test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx");
 		await settle(flowIs(h, "join", "ready"));
 		expect(h.depositPasskey).not.toHaveBeenCalled();
-		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		(
+			h.controller.state.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
 		await settle(flowIs(h, "join", "waiting"));
 		expect(h.depositPasskey.mock.calls[0][0]).toMatchObject({
 			inviteToken: "test-invite-token-xxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -469,13 +479,13 @@ describe("member invites (openspec member-invites)", () => {
 			"Test Wallet · Maria (maria@example.com)",
 		);
 		expect(userName(WALLET, null)).toBe("Test Wallet");
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 			label: "Maria (maria@example.com)",
 		});
 		states.splice(0, states.length, "approved");
 		await settle(flowIs(h, "join", "approved"));
-		expect(h.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(h.controller.state.flow).toMatchObject({ onThisDevice: true });
 		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
 		localStorage.removeItem("giano:passkey-on-device");
 	});
@@ -492,7 +502,7 @@ describe("member invites (openspec member-invites)", () => {
 		const h = harness({ session: null, inviteStates: ["waiting"] });
 		h.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(h, "join", "error"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			code: "invite-already-used",
 			message: expect.stringMatching(
 				/tell your account's admin not to approve it/,
@@ -507,28 +517,28 @@ describe("member invites (openspec member-invites)", () => {
 		first.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(first, "join", "ready"));
 		(
-			first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+			first.controller.state.flow as Extract<ManagementFlow, { step: "ready" }>
 		).start();
 		await settle(flowIs(first, "join", "waiting"));
 		// Marked as joining at once: an approval days later still finds the device marked.
 		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
-		first.controller.dismissFlow();
+		first.controller.state.flow?.dismiss();
 
 		// The member reopens the link: waiting, with the fingerprint of the passkey set up here.
 		const back = harness({ session: null, inviteStates: ["waiting"] });
 		back.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(back, "join", "waiting"));
-		expect(back.controller.flow).toMatchObject({
+		expect(back.controller.state.flow).toMatchObject({
 			fingerprint: ownerFingerprint(bytesB),
 		});
-		back.controller.dismissFlow();
+		back.controller.state.flow?.dismiss();
 
 		// Approved while away: reopening says so and marks this device.
 		localStorage.removeItem("giano:passkey-on-device");
 		const later = harness({ session: null, inviteStates: ["approved"] });
 		later.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(later, "join", "approved"));
-		expect(later.controller.flow).toMatchObject({ onThisDevice: true });
+		expect(later.controller.state.flow).toMatchObject({ onThisDevice: true });
 		expect(localStorage.getItem("giano:passkey-on-device")).toBe("1");
 		clearDevice();
 	});
@@ -538,7 +548,7 @@ describe("member invites (openspec member-invites)", () => {
 		const h = harness({ session: null, inviteStates: ["approved"] });
 		h.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(h, "join", "approved"));
-		expect(h.controller.flow).toMatchObject({ onThisDevice: false });
+		expect(h.controller.state.flow).toMatchObject({ onThisDevice: false });
 		expect(localStorage.getItem("giano:passkey-on-device")).toBeNull();
 	});
 
@@ -547,7 +557,9 @@ describe("member invites (openspec member-invites)", () => {
 		const h = harness({ session: null, inviteStates: ["open"] });
 		h.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(h, "join", "ready"));
-		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		(
+			h.controller.state.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
 		await settle(flowIs(h, "join", "waiting"));
 		(h.api.inviteStatus as ReturnType<typeof vi.fn>).mockRejectedValue(
 			Object.assign(new Error("no such invite"), {
@@ -574,12 +586,12 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
 		>;
 		confirm.approve();
-		expect(h.controller.flow).toMatchObject({ step: "preparing" });
+		expect(h.controller.state.flow).toMatchObject({ step: "preparing" });
 		confirm.approve();
 		await settle(flowIs(h, "invite", "done"));
 		expect(h.events.filter((event) => event.startsWith("send:"))).toHaveLength(
@@ -597,12 +609,12 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
 		>;
 		confirm.approve();
-		confirm.back();
+		confirm.dismiss();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
 		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
@@ -617,7 +629,7 @@ describe("member invites (openspec member-invites)", () => {
 		await h.controller.load();
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "invite"; step: "confirm" }
 		>;
@@ -638,14 +650,17 @@ describe("member invites (openspec member-invites)", () => {
 			first.controller.joinFromInvite(TOKEN);
 			await settle(flowIs(first, "join", "ready"));
 			(
-				first.controller.flow as Extract<ManagementFlow, { step: "ready" }>
+				first.controller.state.flow as Extract<
+					ManagementFlow,
+					{ step: "ready" }
+				>
 			).start();
 			await settle(flowIs(first, "join", "waiting"));
-			first.controller.dismissFlow();
+			first.controller.state.flow?.dismiss();
 			const back = harness({ session: null, inviteStates: ["waiting"] });
 			back.controller.joinFromInvite(TOKEN);
 			await settle(flowIs(back, "join", "waiting"));
-			expect(back.controller.flow).toMatchObject({
+			expect(back.controller.state.flow).toMatchObject({
 				label: "Maria (maria@example.com)",
 				fingerprint: ownerFingerprint(bytesB),
 			});
@@ -687,7 +702,7 @@ describe("member invites (openspec member-invites)", () => {
 			);
 			h.controller.joinFromInvite(TOKEN);
 			await settle(flowIs(h, "join", "error"));
-			const step = h.controller.flow as Extract<
+			const step = h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "join"; step: "error" }
 			>;
@@ -700,7 +715,7 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.joinFromInvite("too-short.");
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "join"; step: "error" }
 				>
@@ -726,14 +741,15 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
 		).approve();
 		await settle(flowIs(h, "invite", "error"));
 		expect(
-			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+			(h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>)
+				.message,
 		).toMatch(/changed since it was listed/);
 		expect(h.events.filter((event) => event.startsWith("send:"))).toEqual([]);
 	});
@@ -747,14 +763,15 @@ describe("member invites (openspec member-invites)", () => {
 		h.controller.startApproveInvite("invite-1");
 		await settle(flowIs(h, "invite", "confirm"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "invite"; step: "confirm" }
 			>
 		).decline();
 		await settle(flowIs(h, "invite", "error"));
 		expect(
-			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+			(h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>)
+				.message,
 		).toMatch(/could not be declined/);
 	});
 
@@ -772,7 +789,7 @@ describe("member invites (openspec member-invites)", () => {
 	it("says a broken link is not valid, without asking wallet-api", async () => {
 		const h = harness({ session: null });
 		h.controller.joinFromInvite("too-short.");
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			step: "error",
 			code: "invite-invalid",
 		});
@@ -805,7 +822,7 @@ describe("member invites (openspec member-invites)", () => {
 			);
 			h.controller.joinFromInvite(TOKEN);
 			await settle(flowIs(h, "join", "error"));
-			expect(h.controller.flow).toMatchObject({ code });
+			expect(h.controller.state.flow).toMatchObject({ code });
 		}
 		// A cancelled passkey prompt.
 		const h = harness({ session: null, inviteStates: ["open"] });
@@ -814,9 +831,11 @@ describe("member invites (openspec member-invites)", () => {
 		);
 		h.controller.joinFromInvite(TOKEN);
 		await settle(flowIs(h, "join", "ready"));
-		(h.controller.flow as Extract<ManagementFlow, { step: "ready" }>).start();
+		(
+			h.controller.state.flow as Extract<ManagementFlow, { step: "ready" }>
+		).start();
 		await settle(flowIs(h, "join", "error"));
-		expect(h.controller.flow).toMatchObject({ code: "cancelled" });
+		expect(h.controller.state.flow).toMatchObject({ code: "cancelled" });
 	});
 
 	it("opens no invite on an opaque origin, where there is no link to give", async () => {

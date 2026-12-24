@@ -25,12 +25,11 @@ import { createGianoProvider, type GianoProvider } from "../src/provider";
 import { createWalletApiInjection } from "../src/provider-injection";
 import { toBase64Url } from "../src/provider-injection/wallet-api/serialization";
 import {
-	createMockBundler,
 	createMockInjection,
 	createMockTransport,
-	FACTORY_ADDRESS,
+	createRpcBundler,
+	providerChain,
 	TEST_CHAIN_ID,
-	testChain,
 	WALLET_ADDRESS,
 } from "./helpers";
 import {
@@ -97,49 +96,37 @@ async function preRegister(): Promise<Uint8Array<ArrayBuffer>> {
 
 type Build = {
 	credentialId?: BufferSource | "user-pick" | null;
-	onCredentialCreated?: () => Promise<Hex | null>;
-	prepareUserOperation?: (op: Record<string, unknown>) => Promise<unknown>;
+	/** A sponsorship service that answers while the operation is prepared. */
+	paymaster?: NonNullable<Parameters<typeof createRpcBundler>[0]>["paymaster"];
 };
 
 /**
- * A provider whose operations go through `submitUserOperation`, so each one is prepared AND
- * signed by the passkey, as the stock wallet-api injection does.
+ * A provider over a real viem bundler client, so each operation is prepared AND signed by the
+ * passkey before it is sent, as in a wallet.
  */
 function buildProvider(
 	preference: PasskeyDevicePreference | undefined,
 	build: Build = {},
 ) {
 	const { transport } = createMockTransport({ code: "0xabcd" });
-	const { bundler } = createMockBundler();
-	if (build.prepareUserOperation)
-		(
-			bundler as unknown as {
-				prepareUserOperation: Build["prepareUserOperation"];
-			}
-		).prepareUserOperation = build.prepareUserOperation;
-	const submitUserOperation = vi.fn(async () => `0x${"ab".repeat(32)}` as Hex);
+	const { bundler, sentUserOps } = createRpcBundler(
+		build.paymaster ? { paymaster: build.paymaster } : {},
+	);
 	const onCredentialSignedIn = vi.fn(async () => true as const);
 	const injection = createMockInjection(mock.authenticator, {
 		credentialId: build.credentialId as BufferSource | null,
-		submitUserOperation,
 		onCredentialSignedIn,
-		...(build.onCredentialCreated
-			? { onCredentialCreated: build.onCredentialCreated }
-			: {}),
 	});
-	const { gianoProvider } = createGianoProvider({
+	const provider = createGianoProvider({
 		initialChainId: TEST_CHAIN_ID,
-		bundlers: { [TEST_CHAIN_ID]: bundler },
-		chains: [testChain],
-		transports: { [TEST_CHAIN_ID]: transport },
+		chains: [providerChain({ transport, bundler })],
 		injection,
-		factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
 		logger: silentLogger,
 		...(preference === undefined
 			? {}
 			: { passkeyDevicePreference: preference }),
 	});
-	return { provider: gianoProvider, submitUserOperation, onCredentialSignedIn };
+	return { provider, sentUserOps, onCredentialSignedIn };
 }
 
 const sendTransaction = (provider: GianoProvider, data: Hex = "0x") =>
@@ -330,21 +317,12 @@ describe("registration and sign-in through createGianoProvider (1.2)", () => {
 });
 
 describe("every signature through the provider (1.3)", () => {
-	type Connect =
-		| "register"
-		| "register-handler-address"
-		| "sign-in"
-		| "restore";
+	type Connect = "register" | "sign-in" | "restore";
 
 	async function connected(preference: PasskeyDevicePreference, how: Connect) {
 		const credentialId =
 			how === "sign-in" || how === "restore" ? await preRegister() : null;
-		const built = buildProvider(preference, {
-			credentialId,
-			...(how === "register-handler-address"
-				? { onCredentialCreated: async () => WALLET_ADDRESS }
-				: {}),
-		});
+		const built = buildProvider(preference, { credentialId });
 		const [address] = (await built.provider.request({
 			method:
 				how === "restore" ? "giano_restoreAccount" : "eth_requestAccounts",
@@ -373,18 +351,10 @@ describe("every signature through the provider (1.3)", () => {
 
 	it("carries the preference into the first signature of every kind of session", async () => {
 		for (const preference of MODES)
-			for (const how of [
-				"register",
-				"register-handler-address",
-				"sign-in",
-				"restore",
-			] as const) {
-				const { provider, submitUserOperation } = await connected(
-					preference,
-					how,
-				);
+			for (const how of ["register", "sign-in", "restore"] as const) {
+				const { provider, sentUserOps } = await connected(preference, how);
 				await sendTransaction(provider);
-				expect(submitUserOperation).toHaveBeenCalledOnce();
+				expect(sentUserOps).toHaveLength(1);
 				expect(get, `${preference} / ${how}`).toHaveBeenCalledTimes(1);
 				expectHint(getOptions(0), preference);
 				expect(getOptions(0).userVerification).toBe("required");
@@ -426,21 +396,21 @@ describe("every signature through the provider (1.3)", () => {
 						method: "eth_signTypedData_v4",
 						params: [address, JSON.stringify(typedData)] as never,
 					}),
-				eth_signUserOperation: async () => {
+				giano_signUserOperation: async () => {
 					const prepared = await provider.request({
-						method: "eth_prepareUserOperation",
+						method: "giano_prepareUserOperation",
 						params: [[{ to: OTHER, value: 0n, data: "0x" }]] as never,
 					});
 					// Preparing alone raises no prompt: only the signature does.
 					expect(get).not.toHaveBeenCalled();
 					return provider.request({
-						method: "eth_signUserOperation",
+						method: "giano_signUserOperation",
 						params: [prepared] as never,
 					});
 				},
-				signed_eth_call: () =>
+				giano_signedCall: () =>
 					provider.request({
-						method: "signed_eth_call",
+						method: "giano_signedCall",
 						params: [{ to: OTHER, data: "0xabcd" }] as never,
 					}),
 				// The wallet's self-call that authorises a new owner: an existing owner's signature.
@@ -495,10 +465,15 @@ describe("every signature through the provider (1.3)", () => {
 
 	it("raises no prompt when sponsorship refuses the operation while it is prepared", async () => {
 		const credentialId = await preRegister();
-		const { provider, submitUserOperation } = buildProvider("prefer-mobile", {
+		const { provider, sentUserOps } = buildProvider("prefer-mobile", {
 			credentialId,
-			prepareUserOperation: async () => {
-				throw new Error("sponsorship refused: not allowlisted");
+			paymaster: {
+				getPaymasterStubData: async () => {
+					throw new Error("sponsorship refused: not allowlisted");
+				},
+				getPaymasterData: async () => {
+					throw new Error("sponsorship refused: not allowlisted");
+				},
 			},
 		});
 		await provider.request({ method: "giano_restoreAccount", params: [] });
@@ -508,7 +483,7 @@ describe("every signature through the provider (1.3)", () => {
 		);
 		expect(get).not.toHaveBeenCalled();
 		expect(create).not.toHaveBeenCalled();
-		expect(submitUserOperation).not.toHaveBeenCalled();
+		expect(sentUserOps).toHaveLength(0);
 	});
 });
 

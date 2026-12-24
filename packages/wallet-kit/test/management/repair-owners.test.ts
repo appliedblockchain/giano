@@ -56,7 +56,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		await h.controller.load();
 		expect(h.controller.state.repair).toBeNull();
 		h.controller.startRepairOwners();
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 	});
 
 	it("adds each missing owner only where it is missing, after the user acknowledges the plan", async () => {
@@ -64,7 +64,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		await h.controller.load();
 		h.controller.startRepairOwners();
 		await settle(flowIs(h, "repair", "confirm"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "repair"; step: "confirm" }
 		>;
@@ -75,7 +75,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		expect(h.events.some((event) => event.startsWith("send:"))).toBe(false);
 		confirm.acknowledge(true);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "repair"; step: "confirm" }
 			>
@@ -86,7 +86,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 			`send:31338:${encodeAddOwnerPublicKey(keyB.x, keyB.y)}`,
 			`send:31338:${encodeAddOwnerPublicKey(keyC.x, keyC.y)}`,
 		]);
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "repair"; step: "done" }
 		>;
@@ -133,7 +133,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 			h.controller.state.repair?.removed.map((row) => row.credentialId),
 		).toEqual(["cred-b"]);
 		h.controller.startRepairOwners();
-		expect(h.controller.flow).toBeNull();
+		expect(h.controller.state.flow).toBeNull();
 	});
 
 	it("reads the registry again before each addition: a passkey removed while the plan was shown is not added back", async () => {
@@ -155,18 +155,23 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		h.controller.startRepairOwners();
 		await settle(flowIs(h, "repair", "confirm"));
 		const confirm = () =>
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "repair"; step: "confirm" }
 			>;
 		confirm().acknowledge(true);
 		confirm().approve();
 		await settle(flowIs(h, "repair", "done"));
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "repair"; step: "done" }
 		>;
 		expect(done.ok).toBe(false);
+		// The fields every done step has (B10): each owner's rows in turn, and where it applied.
+		expect(done.chains).toEqual(
+			done.results.flatMap((result) => result.chains),
+		);
+		expect(done.appliedChainIds).toEqual([]);
 		expect(
 			done.results[0].chains.find((row) => row.chainId === 31338),
 		).toMatchObject({
@@ -186,7 +191,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		h.controller.startRepairOwners();
 		await settle(flowIs(h, "repair", "confirm"));
 		const confirm = () =>
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "repair"; step: "confirm" }
 			>;
@@ -195,7 +200,7 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		await settle(flowIs(h, "repair", "done"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "repair"; step: "done" }
 				>
@@ -229,14 +234,14 @@ describe("repairing owners missing on some networks (QA-1 bug 5)", () => {
 		h.controller.startRepairOwners();
 		await settle(flowIs(h, "repair", "confirm"));
 		const confirm = () =>
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "repair"; step: "confirm" }
 			>;
 		confirm().acknowledge(true);
 		confirm().approve();
 		await settle(flowIs(h, "repair", "done"));
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "repair"; step: "done" }
 		>;

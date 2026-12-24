@@ -11,6 +11,7 @@ import {
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
+import { KEY_ENV } from "./keys";
 import {
 	canonicalDeployerProblem,
 	operatorInputProblems,
@@ -23,6 +24,7 @@ import {
 	loadOperatorEnv,
 	makeConfirm,
 	OperatorError,
+	refuseFormerKeyNameForOperator,
 	resolveRpc,
 	selectProfile,
 } from "./operator-session";
@@ -36,7 +38,10 @@ async function main() {
 		allowPositionals: true,
 		options: {
 			chain: { type: "string" },
+			"chain-config": { type: "string" },
+			// The former spellings, declared so they are refused by name (operator-session.ts).
 			config: { type: "string" },
+			profile: { type: "string" },
 			"env-file": { type: "string" },
 			plan: { type: "boolean" },
 			/** Accept a paymaster implementation read from Upgraded logs (deploy/plan.ts). */
@@ -53,7 +58,7 @@ async function main() {
 	const [command] = positionals;
 	if (values.help) {
 		console.log(
-			"pnpm contracts:funding|contracts:provision|contracts:sponsorship|contracts:doctor|contracts:timelock|contracts:handoff --chain <profile> [--env-file <dotenv-file>] [--plan] [--accept-unverified-implementation] [--signed-rpc]\n--config <file> selects a custom chain profile. Provisioning/policy/timelock writes require interactive confirmation.\n--plan on provision and sponsorship runs the checks a real run makes before it sends anything, shows what it would send, and sends nothing.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: provision and sponsorship refuse it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc makes provision, timelock and handoff sign every request with the key they send from.",
+			"pnpm contracts:funding|contracts:provision|contracts:sponsorship|contracts:doctor|contracts:timelock|contracts:handoff --chain <profile> [--env-file <dotenv-file>] [--plan] [--accept-unverified-implementation] [--signed-rpc]\n--chain-config <file> selects a custom chain profile. Provisioning/policy/timelock writes require interactive confirmation.\n--plan on provision and sponsorship runs the checks a real run makes before it sends anything, shows what it would send, and sends nothing.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: provision and sponsorship refuse it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc makes provision, timelock and handoff sign every request with the key they send from.",
 		);
 		return;
 	}
@@ -74,6 +79,8 @@ async function main() {
 		throw new OperatorError(
 			`--signed-rpc applies to ${SIGNED_RPC_COMMANDS.join(", ")}: the commands that send transactions. ${command} sends none.`,
 		);
+	// Before the profile prompt and any request; checked again once the operator file is loaded.
+	refuseFormerKeyNameForOperator(`contracts:${command}`);
 	const rl =
 		process.stdin.isTTY && process.stdout.isTTY
 			? createInterface({ input: process.stdin, output: process.stdout })
@@ -84,6 +91,7 @@ async function main() {
 		);
 		const { profile } = selected;
 		loadOperatorEnv(profile, values["env-file"], {
+			tool: `contracts:${command}`,
 			unreadable:
 				"Cannot load --env-file; supply a dotenv file (shell commands are not evaluated).",
 			mismatch: (field) =>
@@ -264,8 +272,8 @@ async function main() {
 						.join(",")
 				: "",
 			PAYMASTER_TIMELOCK_PROPOSERS: profile.timelock?.proposers.join(",") ?? "",
-			// doctor knows the chain's class and checks mainnet deviations against the record.
-			GIANO_PROFILE: selected.file,
+			// The selected profile's file, for the doctor run that provision-paymaster.sh ends with.
+			GIANO_CHAIN_CONFIG: selected.file,
 			FACTORY_ADDRESS: at("factory"),
 			SPONSORSHIP_PAYMASTER_ADDRESS: at("paymasterProxy"),
 			TEST_PAYMASTER_ADDRESS: "",
@@ -292,6 +300,10 @@ async function main() {
 							"scripts/doctor.ts",
 							"chain",
 							"--require-paymaster",
+							// doctor takes the chain id and class from the profile, and checks mainnet
+							// deviations against the record.
+							"--chain-config",
+							selected.file,
 						],
 						{
 							cwd: resolve(REPO_ROOT, "packages/contracts"),
@@ -312,7 +324,7 @@ async function main() {
 /**
  * `timelock` deploys the profile's GianoTimelock (G9) and records its address in the profile;
  * `handoff` gives it every timelocked role and renounces the operator's ROLE_ADMIN. Both sign with
- * the current ROLE_ADMIN key: ROLE_ADMIN_PRIVATE_KEY, or DEPLOYER_PRIVATE_KEY as provisioning uses.
+ * the current ROLE_ADMIN key, ROLE_ADMIN_PRIVATE_KEY, as provisioning does.
  * With `signedRpc`, deploy:cli signs every request with that key.
  */
 async function timelockWorkflow(
@@ -342,11 +354,10 @@ async function timelockWorkflow(
 		throw new OperatorError(
 			"Deploy the timelock first (contracts:timelock); its address is then saved in the profile.",
 		);
-	const key =
-		process.env.ROLE_ADMIN_PRIVATE_KEY ?? process.env.DEPLOYER_PRIVATE_KEY;
+	const key = process.env[KEY_ENV.roleAdmin];
 	if (!key)
 		throw new OperatorError(
-			"Provide the current ROLE_ADMIN operator key as ROLE_ADMIN_PRIVATE_KEY (or DEPLOYER_PRIVATE_KEY).",
+			"Provide the current ROLE_ADMIN operator key as ROLE_ADMIN_PRIVATE_KEY.",
 		);
 
 	console.log(
@@ -366,7 +377,7 @@ async function timelockWorkflow(
 		["--import", "tsx", "deploy/cli.ts", ...args],
 		{
 			cwd: resolve(REPO_ROOT, "packages/contracts"),
-			env: { ...process.env, ROLE_ADMIN_PRIVATE_KEY: key },
+			env: process.env,
 			stdio: "inherit",
 		},
 	);

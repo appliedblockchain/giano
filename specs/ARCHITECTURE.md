@@ -294,7 +294,7 @@ shape rather than a separate build.
 |---|---|---|
 | Who runs it | Applied Blockchain | The client, in their own estate |
 | Tenants | Several unrelated ones, isolated per [§6](#6-isolation) | Usually one. Several of the client's own applications are possible, isolated per [§6](#6-isolation) |
-| Chains | A `GIANO_CHAINS` list; the dApp names its chain at handshake | Typically one: `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` and nothing else. No chain picker, no `chainId` on any request |
+| Chains | A `GIANO_CHAINS` list; the dApp names its chain at handshake | Typically one: the same `GIANO_CHAINS` list, with one entry. No chain picker |
 | Contracts | Canonical | Canonical, or the client's own instances — a choice that is not reversible in practice, because the two are different wallet universes |
 | Sponsorship signer | HSM in production | HSM in production, or a TEE (`GIANO_KEY_CUSTODY=tee`) |
 | Data | The operator's | Entirely in the client's infrastructure, in a jurisdiction of their choosing |

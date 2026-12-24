@@ -3,16 +3,18 @@
  *
  * Deliberately *not* baked into the devnet state and deliberately *not* part of the tenant fixtures.
  *
- * Rules are a tenant's own to edit, so they go in the way a tenant would put them in: a `PUT` to
- * `/v1/admin/sponsorship` with the tenant's own admin key. That means there is no dev-only seeding
+ * Settings and rules are a tenant's own to edit, so they go in the way a tenant would put them in,
+ * with the tenant's own admin key: a `PUT` to `/v1/admin/sponsorship` that carries the version read
+ * as `If-Match`, then one `POST /v1/admin/sponsorship/rules` per contract. A rerun converges: a
+ * contract that already has a rule keeps it, with its functions brought to "all". That means there is no dev-only seeding
  * mechanism that would then have to be disabled in production — "a tenant with no configuration
  * gets no sponsorship" stays true for real tenants because it is true here too. It also means a
  * restart cannot revert a tenant's edit.
  *
- * The configs are deliberately generous — the demo contracts allow-listed, a high cost cap, a
+ * The settings are deliberately generous — a rule for each demo contract, a high cost cap, a
  * large balance — so that fixtures which merely need a sponsored transaction never trip a rule
- * they were not written to exercise. The sponsorship suite narrows the config per scenario through
- * this same endpoint.
+ * they were not written to exercise. The sponsorship suite narrows the settings per scenario through
+ * the same endpoint.
  *
  * Fails loudly: a stack that cannot sponsor must fail to come up rather than come up broken.
  *
@@ -32,7 +34,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
  *
  * `SPONSOR_ERC20` is optional alongside it: a production chain (R-29) carries no demo ERC-20. There
  * the tenant's own contracts come from `SPONSOR_ALLOWLIST` (comma-separated addresses), because the
- * wallet-api sponsors nothing, wallet management included, for a tenant whose allowlist is empty.
+ * wallet-api sponsors nothing, wallet management included, for a tenant with no rule.
  *
  * The point of the override is that this stays the *single* implementation of "install a tenant's
  * rules through the real admin API". A per-stack copy would drift, and the drift would show up as
@@ -49,7 +51,7 @@ const addresses = tenantsOverride
 	: JSON.parse(fs.readFileSync(path.join(dir, "addresses.json"), "utf8"));
 
 /**
- * The allowlist: the demo ERC-20, the private test token, then SPONSOR_ALLOWLIST, each contract
+ * The contracts to sponsor, one rule each: the demo ERC-20, the private test token, then SPONSOR_ALLOWLIST, each contract
  * once, every function. The private test token (`privateTestErc20`) comes only from
  * addresses.json: every devnet chain carries it at the same address, and the demo's private token
  * section on Devnet SD (31339) mints and transfers it. The list is the same on every chain, so the
@@ -70,24 +72,24 @@ const allowlisted = [
 if (allowlisted.length === 0) {
 	throw new Error(
 		"No contract to sponsor: no demo ERC-20 and no SPONSOR_ALLOWLIST. The wallet-api sponsors nothing, " +
-			"not even wallet management, for a tenant with an empty allowlist.",
+			"not even wallet management, for a tenant with no rule.",
 	);
 }
 
 /**
- * What the demo sponsors. The allow-listed contracts in full. Wallet management needs no entry of its
- * own, because it is governed by platform policy rather than by a tenant's allowlist — the "add a
- * passkey on a new device" flow is the case where a user is least likely to hold a native token,
- * so a tenant must not be able to break it by leaving something out of a list. It still needs
- * sponsorship to be on, and the wallet-api treats an empty allowlist as off.
+ * The demo's settings. The contracts sponsored are rules (`allowlisted`, every function), written
+ * after the settings. Wallet management needs no rule of its own, because it is governed by
+ * platform policy rather than by a tenant's rules — the "add a passkey on a new device" flow is the
+ * case where a user is least likely to hold a native token, so a tenant must not be able to break
+ * it by leaving something out of a list. It still needs sponsorship to be on, and the wallet-api
+ * treats a tenant with no rule as off.
  */
-function demoConfig() {
+function demoSettings() {
 	return {
 		enabled: true,
 		// 0.5 ETH per transaction: far above anything the demo does, and low enough that the cap is
 		// still a real rule rather than a decoration.
 		maxCostPerTxWei: (5n * 10n ** 17n).toString(),
-		allowlist: allowlisted.map((contract) => ({ contract, functions: "all" })),
 		// No `walletManagement` block: its absence means sponsored, which is the point. The cap comes
 		// from SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI, set generously for this stack because the baked
 		// devnet state leaves the base fee high (~100 gwei after the deployment blocks) and a tight cap
@@ -127,6 +129,46 @@ if (ready.sponsorship !== "ok") {
 	);
 }
 
+/**
+ * One rule per contract, every function, through the rules routes. A contract that already has an
+ * active rule answers 409 `duplicate-contract` with that rule, whose functions are then set to
+ * "all" unless they are already. Returns the first failure, or undefined.
+ */
+async function installRules(chainId, headers) {
+	const rules = `${apiUrl}/v1/admin/sponsorship/rules`;
+	for (const contract of allowlisted) {
+		const create = await fetch(`${rules}?chainId=${chainId}`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ contract, functions: "all" }),
+		});
+		if (create.ok) continue;
+		const text = await create.text();
+		let refusal = {};
+		try {
+			refusal = JSON.parse(text);
+		} catch {
+			// Not the API's JSON error body: reported as it came.
+		}
+		if (
+			create.status !== 409 ||
+			refusal.error !== "duplicate-contract" ||
+			!refusal.rule
+		) {
+			return `POST /v1/admin/sponsorship/rules for ${contract} returned ${create.status} ${text}`;
+		}
+		if (refusal.rule.functions === "all") continue;
+		const patch = await fetch(
+			`${rules}/${refusal.rule.id}?chainId=${chainId}`,
+			{ method: "PATCH", headers, body: JSON.stringify({ functions: "all" }) },
+		);
+		if (!patch.ok) {
+			return `PATCH /v1/admin/sponsorship/rules/${refusal.rule.id} for ${contract} returned ${patch.status} ${await patch.text()}`;
+		}
+	}
+	return undefined;
+}
+
 let failures = 0;
 
 for (const chainId of CHAIN_IDS) {
@@ -138,23 +180,37 @@ for (const chainId of CHAIN_IDS) {
 			continue;
 		}
 
-		const config = demoConfig();
-		const write = await fetch(
-			`${apiUrl}/v1/admin/sponsorship?chainId=${chainId}`,
-			{
-				method: "PUT",
-				headers: {
-					"content-type": "application/json",
-					authorization: `Bearer ${adminKey}`,
-				},
-				body: JSON.stringify(config),
-			},
-		);
+		const url = `${apiUrl}/v1/admin/sponsorship?chainId=${chainId}`;
+		const authorized = { authorization: `Bearer ${adminKey}` };
+		const json = { "content-type": "application/json", ...authorized };
+
+		// A settings write must say which version it replaces; a tenant with no settings is at 0.
+		const current = await fetch(url, { headers: authorized });
+		if (!current.ok) {
+			console.error(
+				`  ✗ ${tenant.slug}@${chainId}: GET /v1/admin/sponsorship returned ${current.status} ${await current.text()}`,
+			);
+			failures += 1;
+			continue;
+		}
+		const { version } = await current.json();
+		const write = await fetch(url, {
+			method: "PUT",
+			headers: { ...json, "if-match": `"${version}"` },
+			body: JSON.stringify(demoSettings()),
+		});
 
 		if (!write.ok) {
 			console.error(
 				`  ✗ ${tenant.slug}@${chainId}: PUT /v1/admin/sponsorship returned ${write.status} ${await write.text()}`,
 			);
+			failures += 1;
+			continue;
+		}
+
+		const ruleFailure = await installRules(chainId, json);
+		if (ruleFailure) {
+			console.error(`  ✗ ${tenant.slug}@${chainId}: ${ruleFailure}`);
 			failures += 1;
 			continue;
 		}

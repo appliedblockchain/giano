@@ -143,7 +143,7 @@ export function signedOperationCalls(params: unknown): RequestCall[] {
 	if (calls.length > MAX_BATCH_CALLS) {
 		throw new TransportRpcError(
 			RPC_ERRORS.INVALID_PARAMS,
-			`eth_signUserOperation: a user operation takes at most ${MAX_BATCH_CALLS} calls, got ${calls.length}`,
+			`giano_signUserOperation: a user operation takes at most ${MAX_BATCH_CALLS} calls, got ${calls.length}`,
 		);
 	}
 	return calls;
@@ -156,7 +156,7 @@ export function signedOperationCalls(params: unknown): RequestCall[] {
  * account inside the provider makes it refuse the request instead of signing an unchecked one.
  *
  * A `sender` that is not the checked account is refused here, before consent. A missing one is
- * filled in. Other methods are returned unchanged: eth_sendSignedUserOperation already requires
+ * filled in. Other methods are returned unchanged: giano_sendSignedUserOperation already requires
  * `sender`, and the others build the operation from the account itself.
  */
 export function pinSender(
@@ -164,7 +164,7 @@ export function pinSender(
 	params: unknown,
 	account: string,
 ): unknown {
-	if (method !== "eth_signUserOperation") return params;
+	if (method !== "giano_signUserOperation") return params;
 	// assertNoSelfCall has already required an array whose first entry is an object.
 	const [operation, ...rest] = params as [
 		Record<string, unknown>,

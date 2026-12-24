@@ -7,9 +7,9 @@ describe("malformed requests (QA-1 bugs 1 and 2)", () => {
 	it.each([
 		["eth_sendTransaction", [{ to: "0x1234" }]],
 		["eth_sendTransaction", [{ to: DAPP_CONTRACT, data: "hello" }]],
-		["signed_eth_call", [{}]],
-		["signed_eth_call", [{ to: DAPP_CONTRACT }]],
-		["signed_eth_call", [{ to: "not-an-address", data: "0x12" }]],
+		["giano_signedCall", [{}]],
+		["giano_signedCall", [{ to: DAPP_CONTRACT }]],
+		["giano_signedCall", [{ to: "not-an-address", data: "0x12" }]],
 	])("refuses %s %j with -32602 before any consent", async (method, params) => {
 		const { handler, requests, context, calls } = harness();
 		await expect(handler(method, params, context)).rejects.toMatchObject({
