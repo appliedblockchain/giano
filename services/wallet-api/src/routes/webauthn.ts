@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { credentials, pendingAdditions, users } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
@@ -68,10 +69,7 @@ const sessionResponseSchema = z.object({
 	expiresAt: z.string(),
 });
 
-const errorResponseSchema = z.object({
-	error: z.string(),
-	message: z.string(),
-});
+const errorResponseSchema = errorBodySchema;
 
 function extractChallenge(clientDataJSONb64: string): string {
 	try {

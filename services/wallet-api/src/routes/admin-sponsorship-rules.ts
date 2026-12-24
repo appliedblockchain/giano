@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
-import { requireAdminTenantOf } from "../plugins/auth.js";
+import { optionalChainQuerySchema } from "../http/schemas.js";
+import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import {
 	formatConfigIssues,
@@ -21,7 +22,6 @@ import {
 	RuleWriteError,
 	ruleView,
 } from "../services/sponsorship-rule-store.js";
-import { sha256hex } from "../services/tenants.js";
 
 /**
  * A tenant's sponsorship rules, one record each (openspec sponsorship-rules-api).
@@ -42,15 +42,7 @@ export default async function adminSponsorshipRulesRoutes(
 	const { db, config } = opts;
 	const maxRules = config.SPONSORSHIP_MAX_RULES_PER_CHAIN;
 
-	const keyHashOf = (request: { headers: { authorization?: string } }) => {
-		const header = request.headers.authorization;
-		if (!header?.startsWith("Bearer ")) return null;
-		return sha256hex(header.slice("Bearer ".length).trim());
-	};
-
-	const chainQuery = z.object({
-		chainId: z.coerce.number().int().positive().optional(),
-	});
+	const chainQuery = optionalChainQuerySchema;
 	const idParams = z.object({ id: z.string().uuid() });
 	const ruleSchema = z.object({
 		id: z.string(),
@@ -137,7 +129,7 @@ export default async function adminSponsorshipRulesRoutes(
 					tenantId: tenant.id,
 					chainId,
 					input: parsed.data,
-					keyHash: keyHashOf(request),
+					keyHash: adminKeyHashOf(request),
 					now,
 					maxRules,
 				});
@@ -351,7 +343,7 @@ export default async function adminSponsorshipRulesRoutes(
 					chainId,
 					id: request.params.id,
 					patch: parsed.data,
-					keyHash: keyHashOf(request),
+					keyHash: adminKeyHashOf(request),
 					now,
 					maxRules,
 				});
@@ -380,7 +372,7 @@ export default async function adminSponsorshipRulesRoutes(
 				tenantId: tenant.id,
 				chainId,
 				id: request.params.id,
-				keyHash: keyHashOf(request),
+				keyHash: adminKeyHashOf(request),
 			});
 			return removed ? reply.code(204).send(null) : notFound(reply);
 		},

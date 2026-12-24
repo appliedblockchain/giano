@@ -7,6 +7,7 @@ import {
 	platformAdmins,
 } from "../db/schema.js";
 import type { PlatformAdminSeed } from "../environments.js";
+import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
 import { TenantWriteError, type Tx } from "./tenants.js";
 
@@ -45,7 +46,7 @@ export const platformAdminInputSchema = z
 			.regex(/^[a-z0-9-]{1,64}$/, "lowercase id, e.g. admin-oncall"),
 		address: z
 			.string()
-			.regex(/^0x[0-9a-fA-F]{40}$/, "expected a 0x address")
+			.regex(ADDRESS_RE, ADDRESS_MESSAGE)
 			.transform((address) => address.toLowerCase()),
 	})
 	.strict();

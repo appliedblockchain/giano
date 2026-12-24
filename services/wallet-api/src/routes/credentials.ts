@@ -9,6 +9,7 @@ import {
 	tenants,
 	walletManagementLog,
 } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { ApiError } from "../plugins/error-handler.js";
 import type { ChainRegistry } from "../services/chains.js";
@@ -261,8 +262,8 @@ export default async function credentialRoutes(
 						ok: z.literal(true),
 						removedCurrentSession: z.boolean(),
 					}),
-					404: z.object({ error: z.string(), message: z.string() }),
-					409: z.object({ error: z.string(), message: z.string() }),
+					404: errorBodySchema,
+					409: errorBodySchema,
 				},
 			},
 		},

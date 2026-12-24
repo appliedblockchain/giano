@@ -1,8 +1,9 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { platformRoute, requireIfMatch } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import type { ChainRegistry } from "../services/chains.js";
 import {
@@ -18,15 +19,12 @@ import {
 	tenantCreateSchema,
 	tenantPatchSchema,
 } from "../services/tenants.js";
-import { ifMatchVersion } from "./if-match.js";
 
 /** One head read per sponsoring chain before a delete; a chain that does not answer counts as stale. */
 const HEAD_TIMEOUT_MS = 3000;
 const HISTORY_PAGE_SIZE = 50;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 const errors = {
 	400: errorSchema,
 	401: errorSchema,
@@ -119,22 +117,8 @@ export default async function platformTenantRoutes(
 		sessions: SessionService;
 	},
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
+	const { app, route, docs } = platformRoute(instance, opts.config);
 	const admin = createTenantAdminService(opts.db);
-	app.addHook("onRequest", app.requirePlatformAdmin);
-
-	const route = {
-		config: {
-			rateLimit: {
-				max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				// requirePlatformAdmin ran first (an instance hook), so the session is known here
-				keyGenerator: (request: FastifyRequest) =>
-					`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-			},
-		},
-	};
-	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
 
 	app.get(
 		"/v1/platform/tenants",
@@ -293,17 +277,11 @@ export default async function platformTenantRoutes(
 					fields: named,
 				});
 			}
-			const version = ifMatchVersion(request);
-			if (version === undefined)
-				return reply.code(428).send({
-					error: "precondition-required",
-					message: "If-Match with the tenant version is required",
-				});
-			if (version === null)
-				return reply.code(412).send({
-					error: "version-mismatch",
-					message: 'If-Match must carry the tenant version, e.g. "3"',
-				});
+			const version = requireIfMatch(request, reply, {
+				required: "If-Match with the tenant version is required",
+				malformed: 'If-Match must carry the tenant version, e.g. "3"',
+			});
+			if (version === null) return reply;
 			const {
 				slug: _slug,
 				id: _id,

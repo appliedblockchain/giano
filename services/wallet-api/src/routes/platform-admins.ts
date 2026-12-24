@@ -1,7 +1,8 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { platformRoute } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import {
 	type PlatformAdmin,
@@ -14,9 +15,7 @@ import { TenantWriteError } from "../services/tenants.js";
 
 const HISTORY_LIMIT = 100;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 const errors = {
 	400: errorSchema,
 	401: errorSchema,
@@ -79,20 +78,7 @@ export default async function platformAdminRoutes(
 	instance: FastifyInstance,
 	opts: { admins: PlatformAdminService; config: AppConfig },
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
-	app.addHook("onRequest", app.requirePlatformAdmin);
-
-	const route = {
-		config: {
-			rateLimit: {
-				max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				keyGenerator: (request: FastifyRequest) =>
-					`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-			},
-		},
-	};
-	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
+	const { app, route, docs } = platformRoute(instance, opts.config);
 
 	app.get(
 		"/v1/platform/admins",

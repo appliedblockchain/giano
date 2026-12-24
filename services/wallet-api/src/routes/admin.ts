@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { rorOrigins } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireAdminKeyIdOf, requireAdminTenantOf } from "../plugins/auth.js";
 import {
 	adminRevocationSchema,
@@ -86,7 +87,7 @@ export default async function adminRoutes(
 				params: z.object({ id: z.string().uuid() }),
 				response: {
 					204: z.null(),
-					404: z.object({ error: z.string(), message: z.string() }),
+					404: errorBodySchema,
 				},
 			},
 		},

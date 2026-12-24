@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Address, Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { methodLabel } from "../plugins/metrics.js";
@@ -375,8 +376,8 @@ export default async function bundlerRelayRoutes(
 				message: z.string(),
 				servedChainIds: z.array(z.number()).optional(),
 			}),
-			401: z.object({ error: z.string(), message: z.string() }),
-			503: z.object({ error: z.string(), message: z.string() }),
+			401: errorBodySchema,
+			503: errorBodySchema,
 		},
 	};
 

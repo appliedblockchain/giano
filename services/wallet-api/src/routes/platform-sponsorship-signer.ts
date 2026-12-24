@@ -1,8 +1,9 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import type { Address } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { platformRoute, requireIfMatch } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import type { ChainRegistry, ChainServices } from "../services/chains.js";
 import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "../services/kms-key-arn.js";
@@ -13,7 +14,6 @@ import {
 	versionMismatch,
 } from "../services/sponsorship-signer-store.js";
 import { actorOf } from "../services/tenant-admin.js";
-import { ifMatchVersion } from "./if-match.js";
 
 /**
  * The sponsorship signer (openspec hsm-signing-keys, design D5). Platform admins read the active
@@ -30,9 +30,7 @@ import { ifMatchVersion } from "./if-match.js";
 
 const HISTORY_PAGE_SIZE = 50;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 const errors = {
 	400: errorSchema,
 	401: errorSchema,
@@ -176,21 +174,8 @@ export default async function platformSponsorshipSignerRoutes(
 		store: SponsorshipSignerStore;
 	},
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
+	const { app, route, docs } = platformRoute(instance, opts.config);
 	const { registry, store } = opts;
-	app.addHook("onRequest", app.requirePlatformAdmin);
-
-	const route = {
-		config: {
-			rateLimit: {
-				max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				keyGenerator: (request: FastifyRequest) =>
-					`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-			},
-		},
-	};
-	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
 
 	async function view(): Promise<SignerView> {
 		const resolved = await store.active();
@@ -319,19 +304,13 @@ export default async function platformSponsorshipSignerRoutes(
 						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
 				});
 			// 1. The version.
-			const version = ifMatchVersion(request);
-			if (version === undefined)
-				return reply.code(428).send({
-					error: "precondition-required",
-					message:
-						"If-Match with the sponsorship signer's version is required (0 when none is stored)",
-				});
-			if (version === null)
-				return reply.code(412).send({
-					error: "version-mismatch",
-					message:
-						'If-Match must carry the sponsorship signer version, e.g. "3"',
-				});
+			const version = requireIfMatch(request, reply, {
+				required:
+					"If-Match with the sponsorship signer's version is required (0 when none is stored)",
+				malformed:
+					'If-Match must carry the sponsorship signer version, e.g. "3"',
+			});
+			if (version === null) return reply;
 			// A stale version is refused before the key and chain checks; the transaction checks it again
 			// for a switch that lands meanwhile.
 			const current = (await store.read())?.version ?? 0;

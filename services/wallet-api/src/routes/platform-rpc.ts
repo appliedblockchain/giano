@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import {
+	chainIdParamsSchema,
+	errorBodyPassthroughSchema,
+} from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import {
@@ -14,9 +17,7 @@ import {
 /** A console read is one small JSON-RPC object; anything near this is not one. */
 const BODY_LIMIT_BYTES = 16 * 1024;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 
 /**
  * The platform chain read relay: the only way a hosted paymaster-admin reads the chain
@@ -60,7 +61,7 @@ export default async function platformRpcRoutes(
 					`for a platform admin session only. eth_getLogs must name a blockHash or a hex range of at most ${config.PLATFORM_RPC_MAX_LOG_BLOCKS} ` +
 					`blocks (-32602 otherwise); ${config.PLATFORM_RPC_RATE_LIMIT_PER_MINUTE} forwarded reads per session per minute (-32021 beyond); ` +
 					`bodies over ${BODY_LIMIT_BYTES} bytes are refused with 413.`,
-				params: z.object({ chainId: z.coerce.number().int().positive() }),
+				params: chainIdParamsSchema,
 				body: jsonRpcRequestSchema,
 				response: {
 					200: jsonRpcResponseSchema,

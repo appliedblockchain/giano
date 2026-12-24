@@ -23,6 +23,7 @@ import {
 	pendingAdditions,
 	walletManagementLog,
 } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
@@ -124,10 +125,7 @@ const slotRouteSchema = z
 
 type PendingRow = typeof pendingAdditions.$inferSelect;
 
-const errorResponseSchema = z.object({
-	error: z.string(),
-	message: z.string(),
-});
+const errorResponseSchema = errorBodySchema;
 
 const pendingStatusSchema = z.object({
 	id: z.string(),

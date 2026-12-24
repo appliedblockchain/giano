@@ -17,6 +17,7 @@ import {
 	tenantSponsorshipRuleEvents,
 	tenantSponsorshipRules,
 } from "../db/schema.js";
+import { ADDRESS_RE } from "../http/schemas.js";
 import type {
 	RuleCreate,
 	RulePatch,
@@ -455,8 +456,7 @@ function parseMirror(raw: unknown): AllowlistEntry[] {
 			contract?: unknown;
 			functions?: unknown;
 		};
-		if (typeof contract !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(contract))
-			continue;
+		if (typeof contract !== "string" || !ADDRESS_RE.test(contract)) continue;
 		if (functions === "all")
 			entries.push({ contract: contract as Address, functions: "all" });
 		else if (

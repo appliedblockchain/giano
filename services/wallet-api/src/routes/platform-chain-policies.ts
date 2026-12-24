@@ -1,7 +1,11 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { platformRoute, requireIfMatch } from "../http/platform.js";
+import {
+	chainIdParamsSchema,
+	errorBodyPassthroughSchema,
+} from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import {
 	CHAIN_POLICY_FIELDS,
@@ -15,9 +19,7 @@ import { actorOf } from "../services/tenant-admin.js";
 
 const HISTORY_PAGE_SIZE = 50;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 const errors = {
 	400: errorSchema,
 	401: errorSchema,
@@ -26,7 +28,7 @@ const errors = {
 	428: errorSchema,
 };
 
-const chainParams = z.object({ chainId: z.coerce.number().int().positive() });
+const chainParams = chainIdParamsSchema;
 
 const fieldValue = z.union([z.string(), z.array(z.string())]).nullable();
 
@@ -124,13 +126,6 @@ function chainView(
 	};
 }
 
-function ifMatchVersion(request: FastifyRequest): number | null | undefined {
-	const header = request.headers["if-match"];
-	if (header === undefined) return undefined;
-	const match = /^(?:W\/)?"?(\d+)"?$/.exec(String(header).trim());
-	return match ? Number(match[1]) : null;
-}
-
 /**
  * Each served chain's relay policy (openspec chain-relay-policy-console). Platform admins read it,
  * replace the stored policy, and read its history. Every route needs a platform admin session and is
@@ -140,21 +135,8 @@ export default async function platformChainPolicyRoutes(
 	instance: FastifyInstance,
 	opts: { config: AppConfig; chainPolicies: ChainPolicyService },
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
+	const { app, route, docs } = platformRoute(instance, opts.config);
 	const { chainPolicies } = opts;
-	app.addHook("onRequest", app.requirePlatformAdmin);
-
-	const route = {
-		config: {
-			rateLimit: {
-				max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				keyGenerator: (request: FastifyRequest) =>
-					`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-			},
-		},
-	};
-	const docs = { tags: ["platform"], security: [{ platformSession: [] }] };
 
 	app.get(
 		"/v1/platform/chain-policies",
@@ -191,18 +173,12 @@ export default async function platformChainPolicyRoutes(
 			},
 		},
 		async (request, reply) => {
-			const version = ifMatchVersion(request);
-			if (version === undefined)
-				return reply.code(428).send({
-					error: "precondition-required",
-					message:
-						"If-Match with the chain policy's version is required (0 when it has none)",
-				});
-			if (version === null)
-				return reply.code(412).send({
-					error: "version-mismatch",
-					message: 'If-Match must carry the chain policy version, e.g. "3"',
-				});
+			const version = requireIfMatch(request, reply, {
+				required:
+					"If-Match with the chain policy's version is required (0 when it has none)",
+				malformed: 'If-Match must carry the chain policy version, e.g. "3"',
+			});
+			if (version === null) return reply;
 			const admin = requirePlatformAdminOf(request);
 			try {
 				const { chain, row, resolved } = await chainPolicies.replace(

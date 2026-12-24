@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { useropLog } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { ApiError } from "../plugins/error-handler.js";
@@ -85,8 +86,8 @@ export default async function useropRoutes(
 							}),
 						),
 					}),
-					429: z.object({ error: z.string(), message: z.string() }),
-					503: z.object({ error: z.string(), message: z.string() }),
+					429: errorBodySchema,
+					503: errorBodySchema,
 					/**
 					 * The bundler did not confirm the send in time (G37). The operation may still be
 					 * included: poll the receipt or the status route with `userOperationHash`.

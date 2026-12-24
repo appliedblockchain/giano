@@ -9,6 +9,7 @@ import {
 	type tenantHistoryActions,
 	tenants,
 } from "../db/schema.js";
+import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import type { PolicyConfig } from "./userop-policy.js";
 
 /**
@@ -63,7 +64,7 @@ const allowlist = z
 		[
 			z.literal("any"),
 			z
-				.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/, "expected a 0x address"))
+				.array(z.string().regex(ADDRESS_RE, ADDRESS_MESSAGE))
 				.min(
 					1,
 					'an empty list is not a choice: send "any" to allow any address, or the addresses allowed',

@@ -8,6 +8,7 @@ import {
 	sessions,
 	users,
 } from "../db/schema.js";
+import { ADDRESS_RE } from "../http/schemas.js";
 import { closeMemberInvites } from "./member-invites.js";
 import { appendTenantHistory, type Tx } from "./tenants.js";
 
@@ -63,7 +64,7 @@ export const adminRevocationSchema = z.union([
 	z.strictObject({
 		walletAddress: z
 			.string()
-			.regex(/^0x[0-9a-fA-F]{40}$/, "must be a 20-byte hex address"),
+			.regex(ADDRESS_RE, "must be a 20-byte hex address"),
 	}),
 ]);
 
