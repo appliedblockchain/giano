@@ -62,7 +62,7 @@ const CHAIN_ID = Number(process.env.CHAIN_ID ?? 31337);
 const STATE_FILE = stateFileFor(CHAIN_ID);
 
 /**
- * The anvil version `deploy/docker-compose.e2e.yml` and `services/devnet/Dockerfile` run. Keep the
+ * The anvil version `deploy/docker-compose.devnet.yml` and `services/devnet/Dockerfile` run. Keep the
  * three in step: a state this script writes with any other version may not load there.
  */
 const PINNED_ANVIL_VERSION = "1.7.1";
