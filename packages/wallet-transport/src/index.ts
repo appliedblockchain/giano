@@ -1,4 +1,9 @@
 export { TransportClient, type TransportClientOptions } from "./client";
+export {
+	type ConnectPrompt,
+	connectPromptOf,
+	loginHintOf,
+} from "./connect-hints";
 export { displayNameOf } from "./display-name";
 export {
 	HandshakeRefusedError,

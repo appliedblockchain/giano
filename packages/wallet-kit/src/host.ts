@@ -2,14 +2,18 @@ import {
 	type ConnectChoice,
 	checkSendCallsRequest,
 	createWalletManagementApi,
+	isSessionEndedError,
 	MAX_BATCH_CALLS,
 	type RegistryCredential,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
+	type ConnectPrompt,
+	connectPromptOf,
 	displayNameOf,
 	invalidParamsReason,
+	loginHintOf,
 	NOT_AN_OWNER_REASON,
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
@@ -22,6 +26,7 @@ import { type ConnectionGrants, createConnectionGrants } from "./grants";
 import { inviteUrl } from "./invites";
 import { hasPasskeyOnDevice, passkeyName } from "./passkey-on-device";
 import {
+	type AccountMismatchNotice,
 	type ConnectOffer,
 	type ConsentDecision,
 	createRequestStore,
@@ -29,6 +34,7 @@ import {
 	type RefusalNotice,
 	type RequestCall,
 	type RequestStore,
+	type SignedInAccount,
 	toRpcError,
 } from "./requests";
 import type {
@@ -105,6 +111,15 @@ export type CreateWalletHostOptions = {
 	 * user sees the name before the passkey is created.
 	 */
 	appPasskeyNames?: boolean;
+	/**
+	 * Helps the user connect the right account (openspec account-selection-on-connect): the connect
+	 * request says which account is signed in and always offers another passkey and a new account, the
+	 * application's `loginHint` and `prompt` decide what comes first, and a connect that gives another
+	 * account than the expected one shows an 'account-mismatch' screen before the application hears
+	 * back. Off by default: enable it only when the wallet's UI renders `connect.selection`,
+	 * `approveNewAccount` and the 'account-mismatch' kind.
+	 */
+	accountSelection?: boolean;
 };
 
 type RequestContext = {
@@ -145,6 +160,70 @@ export function createHostInvites(walletApiUrl: string): HostInvites {
 	};
 }
 
+/** What the host needs of wallet-api to say which account is signed in. */
+export type HostAccounts = {
+	/**
+	 * The session's account; "signed-out" when wallet-api refuses the session, and null when the
+	 * account cannot be read in time. Never rejects, and never ends the session.
+	 */
+	current: (
+		runtime: WalletRuntime,
+	) => Promise<SignedInAccount | "signed-out" | null>;
+};
+
+/** How long a connect waits for the signed-in account before its screen shows without it. */
+export const ACCOUNT_READ_TIMEOUT_MS = 5_000;
+
+/** The default {@link HostAccounts}: wallet-api's `/v1/me` and registry with the runtime's session. */
+export function createHostAccounts(
+	walletApiUrl: string,
+	readTimeoutMs: number = ACCOUNT_READ_TIMEOUT_MS,
+): HostAccounts {
+	return {
+		current: async (runtime) => {
+			// No onUnauthorized: a refused session is about to be replaced by this connect's sign-in, and
+			// ending it here would announce "your session ended" in the middle of it.
+			const api = createWalletManagementApi({
+				apiUrl: walletApiUrl,
+				getSessionToken: () => runtime.injection.getSessionToken(),
+			});
+			const credentials = withinTime(api.listCredentials(), readTimeoutMs);
+			// Awaited only once the address is known; its failure is the missing name's, not the account's.
+			credentials.catch(() => undefined);
+			try {
+				const me = await withinTime(api.me(), readTimeoutMs);
+				if (!me) return null;
+				const rows = await credentials.catch(() => null);
+				return {
+					address: me.walletAddress,
+					credential:
+						rows?.find((row) => row.credentialId === me.credentialId) ?? null,
+				};
+			} catch (error) {
+				return isSessionEndedError(error) ? "signed-out" : null;
+			}
+		},
+	};
+}
+
+/** The promise's value, or null when it takes longer than `timeoutMs`. */
+async function withinTime<T>(
+	promise: Promise<T>,
+	timeoutMs: number,
+): Promise<T | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => resolve(null), timeoutMs);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** What the host needs of wallet-api for the 'created' screen (openspec passkey-naming-ux). */
 export type HostNewPasskeys = {
 	/**
@@ -182,19 +261,14 @@ export function createHostNewPasskeys(
 		credential: async (runtime, credentialId) => {
 			// Display only, so a slow or stalled wallet-api never holds the screen back: past the
 			// deadline the screen shows without where the passkey is stored.
-			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
-				const rows = await Promise.race([
+				const rows = await withinTime(
 					apiFor(runtime).listCredentials(),
-					new Promise<null>((resolve) => {
-						timer = setTimeout(() => resolve(null), credentialReadTimeoutMs);
-					}),
-				]);
+					credentialReadTimeoutMs,
+				);
 				return rows?.find((row) => row.credentialId === credentialId) ?? null;
 			} catch {
 				return null;
-			} finally {
-				clearTimeout(timer);
 			}
 		},
 		rename: async (runtime, credentialId, name) => {
@@ -231,6 +305,32 @@ function passkeyUserNameOf(params: unknown): string | undefined {
 	return displayNameOf(passkeyUserName) ?? undefined;
 }
 
+/** How an application guides a connect (openspec account-selection-on-connect). */
+type ConnectHints = {
+	loginHint: `0x${string}` | null;
+	prompt: ConnectPrompt | null;
+};
+
+/**
+ * The `loginHint` and `prompt` of a connect's params, `[{ loginHint, prompt }]`. An invalid value
+ * counts as none and never fails the connect. With `prompt: "create"` the hint is dropped: a new
+ * account can never be the one expected.
+ */
+function connectHintsOf(params: unknown): ConnectHints {
+	const first = Array.isArray(params) ? (params as unknown[])[0] : undefined;
+	if (typeof first !== "object" || first === null)
+		return { loginHint: null, prompt: null };
+	const given = first as { loginHint?: unknown; prompt?: unknown };
+	const prompt = connectPromptOf(given.prompt);
+	return {
+		loginHint: prompt === "create" ? null : loginHintOf(given.loginHint),
+		prompt,
+	};
+}
+
+const sameAddress = (a: string, b: string): boolean =>
+	a.toLowerCase() === b.toLowerCase();
+
 /**
  * The transport-facing request handler, factored out of the host so the consent semantics are
  * testable without a live postMessage transport. Not part of the kit's public surface.
@@ -243,6 +343,7 @@ export function createHostRequestHandler({
 	invites,
 	newPasskeys,
 	appPasskeyBrand,
+	accounts,
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -255,6 +356,8 @@ export function createHostRequestHandler({
 	newPasskeys?: HostNewPasskeys;
 	/** The brand put before an application's name for its user; without it, such names are ignored. */
 	appPasskeyBrand?: string;
+	/** wallet-api for account selection; without it, applications' `loginHint` and `prompt` are ignored. */
+	accounts?: HostAccounts;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
@@ -312,15 +415,51 @@ export function createHostRequestHandler({
 			.catch(() => undefined);
 	};
 
+	/**
+	 * The 'account-mismatch' screen: the account just signed in with is not the one the application
+	 * expects. Resolves with the user's answer: "primary" tries another passkey, "alternative"
+	 * connects this account anyway. Rejects (4001) when they cancel.
+	 */
+	const askAboutAccount = async (
+		runtime: WalletRuntime,
+		accounts: HostAccounts,
+		dappOrigin: string,
+		method: string,
+		{ expected, address }: { expected: `0x${string}`; address: `0x${string}` },
+	): Promise<ConsentDecision> => {
+		const current = await accounts.current(runtime);
+		const notice: AccountMismatchNotice = {
+			expected,
+			account:
+				current &&
+				current !== "signed-out" &&
+				sameAddress(current.address, address)
+					? current
+					: { address, credential: null },
+		};
+		return requests.requestConsent({
+			kind: "account-mismatch",
+			method,
+			params: notice,
+			dappOrigin,
+			chainId: runtime.chainId,
+			chainName: runtime.chainName,
+			runtime,
+		});
+	};
+
 	// WK-34: accountsChanged carries the address, so it reaches the dApp only while the origin
 	// holds a grant. The check runs when the event fires, not when the relay is wired: the
 	// management view can sign in (and emit the address) for an origin that never connected.
 	// A first connect emits before its grant is recorded, so that event is dropped too; the
-	// dApp learns the accounts from the eth_requestAccounts result.
+	// dApp learns the accounts from the eth_requestAccounts result. So is the event of a connect
+	// whose account is still to be compared with the expected one: the user may yet refuse it.
+	let checkingAccount = false;
 	const relay = (event: string, data: unknown) => {
 		if (
 			event === "accountsChanged" &&
-			!(sessionOrigin !== null && grants.has(sessionOrigin))
+			(checkingAccount ||
+				!(sessionOrigin !== null && grants.has(sessionOrigin)))
 		) {
 			return;
 		}
@@ -552,10 +691,24 @@ export function createHostRequestHandler({
 					? signedOperationCalls(params)
 					: undefined);
 		// How a connect signs in, decided before the screen so it can label its buttons.
-		const connect =
-			method === "eth_requestAccounts"
-				? withNewPasskeyName(connectOfferFor(runtime), appPasskeyBrand, params)
-				: undefined;
+		const hints = connectHintsOf(accounts ? params : undefined);
+		let connect: ConnectOffer | undefined;
+		if (method === "eth_requestAccounts") {
+			let signedIn = !!runtime.injection.getSessionToken();
+			let account: SignedInAccount | null = null;
+			if (accounts && signedIn) {
+				const current = await accounts.current(runtime);
+				// A session wallet-api refuses is no session: the screen must not offer to continue it.
+				if (current === "signed-out") signedIn = false;
+				else account = current;
+			}
+			const offer = connectOfferFor(signedIn);
+			connect = withNewPasskeyName(
+				accounts ? withSelection(offer, account, hints) : offer,
+				appPasskeyBrand,
+				params,
+			);
+		}
 		let decision: ConsentDecision = "primary";
 		if (needsConsent) {
 			decision = await requests.requestConsent({
@@ -601,30 +754,66 @@ export function createHostRequestHandler({
 					checkBatch(runtime, forwarded);
 				}
 			}
-			// The user's choice travels with this connect alone, as its params: no other request on the
-			// injection (another chain's connect, a silent restore) can read or change it meanwhile. The
-			// application's own params for eth_requestAccounts are replaced, never passed on, so an
-			// application cannot choose for the user.
-			let newPasskeyName: string | undefined;
-			if (method === "eth_requestAccounts") {
-				const connectChoice = connect
-					? connectChoiceFor(connect, decision)
-					: null;
-				forwarded = [{ connectChoice }];
-				// Outside the params, which an application could write in a wallet without this host.
-				// Only for the action that creates a wallet, whose name the user saw.
-				if (connectChoice === "new") newPasskeyName = connect?.newPasskeyName;
-				// Only a registration made by this connect counts as its new passkey.
+			/**
+			 * One sign-in of a connect. The user's choice travels with this connect alone, as its params:
+			 * no other request on the injection (another chain's connect, a silent restore) can read or
+			 * change it meanwhile. The application's own params for eth_requestAccounts are replaced, never
+			 * passed on, so an application cannot choose for the user.
+			 */
+			const signIn = (connectChoice: ConnectChoice | null) => {
+				// Only a registration made by this sign-in counts as the connect's new passkey.
 				runtimes.takeRegistration?.();
-			}
+				const request = {
+					method: "eth_requestAccounts" as const,
+					params: [{ connectChoice }],
+				};
+				// The name is outside the params, which an application could write in a wallet without this
+				// host. Only for the action that creates a wallet, whose name the user saw.
+				const passkeyName =
+					connectChoice === "new" ? connect?.newPasskeyName : undefined;
+				return passkeyName !== undefined
+					? runtime.provider.request(request, { passkeyName })
+					: runtime.provider.request(request);
+			};
 			let result: unknown;
 			try {
-				result = await (newPasskeyName !== undefined
-					? runtime.provider.request(
-							{ method: "eth_requestAccounts", params: forwarded },
-							{ passkeyName: newPasskeyName },
+				if (connect) {
+					// Held from the sign-in to the user's answer about its account (see relay).
+					checkingAccount = hints.loginHint !== null;
+					result = await signIn(connectChoiceFor(connect, decision));
+				} else {
+					result = await runtime.provider.request({
+						method,
+						params: forwarded,
+					} as never);
+				}
+				if (connect && accounts && hints.loginHint) {
+					// The user was already told, and chose to continue with the signed-in account.
+					const accepted =
+						decision === "primary" && connect.selection?.differentAccount
+							? connect.selection.account?.address
+							: undefined;
+					for (;;) {
+						const [address] = result as `0x${string}`[];
+						if (
+							!address ||
+							sameAddress(address, hints.loginHint) ||
+							(accepted && sameAddress(address, accepted))
 						)
-					: runtime.provider.request({ method, params: forwarded } as never));
+							break;
+						// The browser lists every passkey of this site, so the user can pick another account's.
+						// They hear it here, before the application does, and decide.
+						const answer = await askAboutAccount(
+							runtime,
+							accounts,
+							context.dappOrigin,
+							method,
+							{ expected: hints.loginHint, address },
+						);
+						if (answer === "alternative") break;
+						result = await signIn("other-passkey");
+					}
+				}
 			} catch (error) {
 				const rpcError = toRpcError(error, runtime.injection.isWalletApiUrl);
 				// The user approved and signed in, and the wallet still cannot connect: the passkey is not
@@ -684,6 +873,7 @@ export function createHostRequestHandler({
 			}
 			return result;
 		} finally {
+			if (releaseConnect) checkingAccount = false;
 			releaseConnect?.();
 		}
 	};
@@ -873,7 +1063,8 @@ function pinSender(method: string, params: unknown, account: string): unknown {
 
 /**
  * Wires the popup transport to the Giano provider with a consent gate (WK-08):
- * - eth_requestAccounts → a 'connect' request; approval records the origin's connection grant
+ * - eth_requestAccounts → a 'connect' request; approval records the origin's connection grant, after
+ *   an 'account-mismatch' request when the account is not the application's `loginHint`
  * - eth_sendTransaction → a 'transaction' request, carrying its one call
  * - wallet_sendCalls → checked (EIP-5792), then a 'transaction' request carrying every call
  * - personal_sign / eth_sign / eth_signTypedData_v4 → a 'sign' request
@@ -897,6 +1088,7 @@ export function createWalletHost({
 	walletVersion,
 	nameNewPasskeys = false,
 	appPasskeyNames = false,
+	accountSelection = false,
 }: CreateWalletHostOptions): WalletHost {
 	const requests = createRequestStore();
 
@@ -911,6 +1103,9 @@ export function createWalletHost({
 			? { newPasskeys: createHostNewPasskeys(config.walletApiUrl) }
 			: {}),
 		...(appPasskeyNames ? { appPasskeyBrand: config.branding.name } : {}),
+		...(accountSelection
+			? { accounts: createHostAccounts(config.walletApiUrl) }
+			: {}),
 	});
 
 	transport = new TransportHost({
@@ -936,14 +1131,59 @@ export function createWalletHost({
  * What a connect offers (see {@link ConnectOffer}): continue a session, sign in with a passkey this
  * device is known to hold, or the default for a device that has never signed in here.
  */
-function connectOfferFor(runtime: WalletRuntime): ConnectOffer {
-	if (runtime.injection.getSessionToken()) {
+function connectOfferFor(signedIn: boolean): ConnectOffer {
+	if (signedIn) {
 		return { primary: "session", alternative: "other-passkey" };
 	}
 	if (hasPasskeyOnDevice()) {
 		return { primary: "held-passkey", alternative: "new-wallet" };
 	}
 	return { primary: "default", alternative: "held-passkey" };
+}
+
+/**
+ * The offer with what guides the user to the right account: who is signed in, and which action comes
+ * first. An application's hints change the order, the emphasis and the messages, never the actions.
+ */
+function withSelection(
+	offer: ConnectOffer,
+	account: SignedInAccount | null,
+	{ loginHint, prompt }: ConnectHints,
+): ConnectOffer {
+	const differentAccount =
+		account !== null &&
+		loginHint !== null &&
+		!sameAddress(account.address, loginHint);
+	return {
+		...offer,
+		selection: {
+			account,
+			differentAccount,
+			prompt,
+			lead: leadingAction(offer, prompt, differentAccount),
+		},
+	};
+}
+
+function leadingAction(
+	offer: ConnectOffer,
+	prompt: ConnectPrompt | null,
+	differentAccount: boolean,
+): ConsentDecision | null {
+	if (offer.primary !== "session") {
+		// Signing in leads, because a returning user on a new device should not be pushed into a second
+		// account, unless the application knows that the user is new.
+		const [signIn, create] = (
+			offer.primary === "held-passkey"
+				? ["primary", "alternative"]
+				: ["alternative", "primary"]
+		) satisfies ConsentDecision[];
+		return prompt === "create" ? create : signIn;
+	}
+	if (prompt === "create") return "new-account";
+	// "Use another passkey": the account signed in is not the one expected.
+	if (differentAccount) return "alternative";
+	return prompt === "select_account" ? null : "primary";
 }
 
 /**
@@ -958,7 +1198,9 @@ function withNewPasskeyName(
 	if (brand === undefined) return offer;
 	const creates =
 		connectChoiceFor(offer, "primary") === "new" ||
-		connectChoiceFor(offer, "alternative") === "new";
+		connectChoiceFor(offer, "alternative") === "new" ||
+		// With a session, account selection adds the action that creates an account.
+		(offer.primary === "session" && offer.selection !== undefined);
 	if (!creates) return offer;
 	const newPasskeyName = passkeyName(brand, passkeyUserNameOf(params));
 	return newPasskeyName === brand ? offer : { ...offer, newPasskeyName };
@@ -969,7 +1211,8 @@ function connectChoiceFor(
 	offer: ConnectOffer,
 	decision: ConsentDecision,
 ): ConnectChoice | null {
-	// A session decides on its own when it is valid, before the choice is read. A stored token
+	if (decision === "new-account") return "new";
+	// A session decides on its own when it is valid, before "existing" or no choice. A stored token
 	// wallet-api no longer accepts falls back to the choice: then a device known to hold a passkey
 	// signs in with it, rather than with the stored user's credentials.
 	if (offer.primary === "session") {

@@ -1,5 +1,6 @@
 import { custom, defineChain } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CreateGianoWalletProviderParams } from "../src";
 
 /** What the provider did with the popup transport, in order. */
 const popup = vi.hoisted(() => ({
@@ -87,7 +88,12 @@ const userOperationReceipt = (success: boolean) => ({
 });
 
 function build(
-	options: { passkeyUserName?: string | (() => string | undefined) } = {},
+	options: Partial<
+		Pick<
+			CreateGianoWalletProviderParams,
+			"passkeyUserName" | "loginHint" | "prompt"
+		>
+	> = {},
 ) {
 	/** The chain's RPC node: nothing in this file may reach it. */
 	const readPath = vi.fn(async ({ method }: { method: string }) => {
@@ -493,5 +499,94 @@ describe("passkeyUserName (openspec app-passkey-names)", () => {
 		const { provider } = build({ passkeyUserName: "Maria" });
 		await createGianoConnector({ provider })({} as never).connect();
 		expect(sent()).toEqual([[{ passkeyUserName: "Maria" }]]);
+	});
+});
+
+describe("loginHint and prompt (openspec account-selection-on-connect)", () => {
+	const connect = { method: "eth_requestAccounts" };
+	const OTHER = "0x2222222222222222222222222222222222222222";
+	/** The params of each connect that reached the wallet. */
+	const sent = () =>
+		popup.requests
+			.filter(({ method }) => method === "eth_requestAccounts")
+			.map(({ params }) => params);
+	const warn = vi.spyOn(console, "warn");
+
+	beforeEach(() => {
+		warn.mockReset().mockImplementation(() => {});
+		popup.answer = async (method) =>
+			method === "eth_requestAccounts" ? [ACCOUNT] : HEX_CHAIN;
+	});
+
+	it("are sent with the connect, beside the user's name", async () => {
+		const { provider } = build({
+			loginHint: ACCOUNT,
+			prompt: "select_account",
+			passkeyUserName: "Maria",
+		});
+		await provider.request(connect);
+		expect(sent()).toEqual([
+			[
+				{
+					loginHint: ACCOUNT,
+					prompt: "select_account",
+					passkeyUserName: "Maria",
+				},
+			],
+		]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("are read at each connect when they are functions", async () => {
+		let account: string | undefined;
+		const { provider } = build({
+			loginHint: () => account,
+			prompt: () => (account ? undefined : "create"),
+		});
+		await provider.request(connect);
+		account = ACCOUNT;
+		await provider.request(connect);
+		expect(sent()).toEqual([[{ prompt: "create" }], [{ loginHint: ACCOUNT }]]);
+	});
+
+	it("give way to the ones of the request itself", async () => {
+		const { provider } = build({
+			loginHint: ACCOUNT,
+			prompt: "select_account",
+		});
+		await provider.request({
+			...connect,
+			params: [{ loginHint: OTHER, prompt: "create" }],
+		});
+		expect(sent()).toEqual([[{ loginHint: OTHER, prompt: "create" }]]);
+	});
+
+	it.each([
+		["a hint that is not an address", { loginHint: "maria@example.com" }],
+		["an unknown prompt", { prompt: "maria" as never }],
+		[
+			"a function that throws",
+			{
+				loginHint: () => {
+					throw new Error("no wallet for maria");
+				},
+			},
+		],
+		["a promise", { loginHint: (async () => "maria") as never }],
+	])(
+		"connects without %s, and warns without printing it",
+		async (_, options) => {
+			const { provider } = build(options);
+			await expect(provider.request(connect)).resolves.toEqual([ACCOUNT]);
+			expect(sent()).toEqual([undefined]);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(JSON.stringify(warn.mock.calls)).not.toContain("maria");
+		},
+	);
+
+	it("are sent by the wagmi connector's connect", async () => {
+		const { provider } = build({ loginHint: ACCOUNT, prompt: "create" });
+		await createGianoConnector({ provider })({} as never).connect();
+		expect(sent()).toEqual([[{ loginHint: ACCOUNT, prompt: "create" }]]);
 	});
 });

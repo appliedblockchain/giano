@@ -273,8 +273,9 @@ interface WalletHost {
 
 interface PendingRequest {
   /** 'manage' opens the management view; 'invite' is giano_inviteMember, params `{ label }`;
-   *  the others gate a ceremony. */
-  kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite'
+   *  'account-mismatch' asks about an account the application did not expect; the others gate a
+   *  ceremony. */
+  kind: 'connect' | 'transaction' | 'sign' | 'manage' | 'invite' | 'account-mismatch'
   method: string
   /** The request's parameters, as the application sent them. */
   params: unknown
@@ -358,6 +359,15 @@ from the calls the consent screen showed, with `from` set to the account they we
 so the provider submits exactly what the user saw and refuses the batch if it holds another account
 by then. The provider submits the calls as one user operation (`executeBatch`), signed with one
 passkey prompt, and answers `{ id }`, where `id` is the user operation's hash.
+
+**Account selection.** With the option `accountSelection`, a `connect` request carries
+`connect.selection`: the account signed in (address and registry row), whether the application expects
+another one, and the action to lead with. With a session it also has `approveNewAccount`. The host reads
+the application's `loginHint` and `prompt` from the `eth_requestAccounts` params, ignores invalid values,
+and never passes them to the provider. When the account a connect gives is not the `loginHint`, the host
+publishes an `account-mismatch` request before it records a grant or answers, and relays no
+`accountsChanged` meanwhile. The option is off by default, because a client that does not render that
+request would leave the connect waiting.
 
 **Connection grants (WK-34).** The host keeps the dApp origins the user connected in the wallet
 origin's `localStorage`, one key per origin (`giano:connection-grant:<origin>`). A grant and a

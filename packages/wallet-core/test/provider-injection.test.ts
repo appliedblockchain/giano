@@ -1512,7 +1512,45 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			expect(injection.getExternalUserId()).toBe("fresh-device");
 		});
 
-		it("a session still decides over any choice, with a challenge bound to no user", async () => {
+		it("'new' passed with the call creates a wallet under a fresh user, whoever is signed in", async () => {
+			const { fetchImpl, paths, requests } = walletApi({
+				"/v1/webauthn/options": {
+					body: {
+						kind: "authentication",
+						challenge: toBase64Url(new Uint8Array([9])),
+						userExists: true,
+						credentialIds: [DEVICE_B],
+					},
+				},
+				"/v1/me": {
+					body: {
+						externalUserId: "someone",
+						walletAddress: WALLET,
+						credentialId: DEVICE_B,
+					},
+				},
+			});
+			const injection = createWalletApiInjection({
+				apiUrl: "https://wallet.test/api",
+				externalUserId: "someone",
+				sessionToken: "tok-b",
+				fetch: fetchImpl as never,
+			});
+
+			const info = await injection.getCredentialInfo({ connectChoice: "new" });
+
+			expect(info.credentialId).toBeNull();
+			expect(info.address).toBeUndefined();
+			expect(paths).not.toContain("/v1/me");
+			const [, registration] = optionsBodies(requests);
+			expect(registration.kind).toBe("registration");
+			expect(registration.externalUserId).not.toBe("someone");
+			// Nothing is replaced before the passkey is registered.
+			expect(injection.getSessionToken()).toBe("tok-b");
+			expect(injection.getExternalUserId()).toBe("someone");
+		});
+
+		it("a session still decides over a shared choice, with a challenge bound to no user", async () => {
 			const { fetchImpl, requests } = walletApi({
 				"/v1/webauthn/options": options([]),
 				"/v1/me": {

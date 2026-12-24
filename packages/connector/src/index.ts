@@ -3,6 +3,7 @@
 // trust lives in the wallet origin (popup) and the wallet-api it fronts.
 
 export {
+	type ConnectPrompt,
 	HandshakeRefusedError,
 	RPC_ERRORS,
 	TransportError,

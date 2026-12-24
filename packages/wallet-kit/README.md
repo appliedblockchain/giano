@@ -62,7 +62,7 @@ created. To enable it:
 
 1. Show `request.connect.newPasskeyName` on your connect screen when it is set. It is the full name,
    brand included. The kit sets it only when the application gave a valid name and one of the
-   screen's two actions creates a wallet.
+   screen's actions creates a wallet.
 2. Then set `appPasskeyNames` on `WalletHostProvider`, or in the options of `createWalletHost`.
 
 ```tsx
@@ -95,6 +95,26 @@ characters) and ignores an invalid one. It uses the name only when the user chos
 creates a wallet, and never sends it to wallet-api, stores it or logs it. In every other case a new
 passkey is named after the brand alone, except one created from a member invite, which is named
 `<brand> · <invite label>`.
+
+## Help the user reach the right account
+
+With `accountSelection`, the connect screen can say who is signed in and always offer a new account,
+and an application's `loginHint` and `prompt` (connector options) decide what comes first. It is off by
+default, because your UI must render three things. To enable it:
+
+1. Show `request.connect.selection` on your connect screen: `account` is who is signed in (its
+   `credential` has the passkey's name, and is null when it could not be read), `differentAccount` is true
+   when the application expects another account, and `lead` is the action to put first (`null`: none).
+2. When `request.approveNewAccount` is set, show a button for it that says it creates a new account.
+   It is set only with a session; without one, `approve` or `approveAlternative` already creates one.
+3. Render the request kind `"account-mismatch"`, whose params are an `AccountMismatchNotice`: the user
+   connected another account than the application expects. `approve` tries another passkey,
+   `approveAlternative` connects this account anyway, and `reject` cancels the connect. **If you do not
+   render it, the connect waits forever.**
+4. Then set `accountSelection` on `WalletHostProvider`, or in the options of `createWalletHost`.
+
+Keep every action on the screen, whatever the application sent. The hints are a help for the user, not a
+security check: the application must check the address it gets.
 
 ## Suggest using a phone
 

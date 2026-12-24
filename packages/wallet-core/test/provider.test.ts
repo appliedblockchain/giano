@@ -5,6 +5,7 @@ import {
 	custom,
 	decodeFunctionData,
 	encodeErrorResult,
+	getAddress,
 	type Hex,
 	hashMessage,
 	isAddressEqual,
@@ -479,6 +480,69 @@ describe("explicit smart account address (secondary owner)", () => {
 			expect(accountsChanged).toEqual([[SHARED_ADDRESS]]);
 		},
 	);
+
+	it("creates a new account while another one is connected, when the user asks for it", async () => {
+		const { credentialId, ownerBytes } = await registerCredential();
+		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+		const getCredentialInfo = vi.fn(base.getCredentialInfo);
+		const { provider } = buildProvider(mock.authenticator, {
+			injection: { ...base, getCredentialInfo },
+			transportOptions: {
+				code: "0xabcd",
+				isOwner: ownsSharedAccount(ownerBytes),
+			},
+		});
+		expect(await provider.request({ method: "eth_requestAccounts" })).toEqual([
+			SHARED_ADDRESS,
+		]);
+
+		// What the wallet-api injection answers a connect that creates an account.
+		getCredentialInfo.mockResolvedValueOnce({
+			credentialId: null,
+			challenge: new Uint8Array([1]),
+		} as never);
+		const created = await provider.request({
+			method: "eth_requestAccounts",
+			params: [{ connectChoice: "new" }],
+		} as never);
+
+		expect(getCredentialInfo).toHaveBeenLastCalledWith({
+			connectChoice: "new",
+		});
+		expect(created).toEqual([getAddress(WALLET_ADDRESS)]);
+		expect(await provider.request({ method: "eth_accounts" })).toEqual(created);
+	});
+
+	it("keeps the connected account when creating another one is cancelled", async () => {
+		const { credentialId, ownerBytes } = await registerCredential();
+		const base = injectionWithAddress(credentialId, SHARED_ADDRESS);
+		const getCredentialInfo = vi.fn(base.getCredentialInfo);
+		const { provider } = buildProvider(mock.authenticator, {
+			injection: { ...base, getCredentialInfo },
+			transportOptions: { isOwner: ownsSharedAccount(ownerBytes) },
+		});
+		await provider.request({ method: "eth_requestAccounts" });
+
+		getCredentialInfo.mockResolvedValueOnce({
+			credentialId: null,
+			challenge: new Uint8Array([1]),
+		} as never);
+		vi.spyOn(mock.authenticator, "create").mockRejectedValueOnce(
+			Object.assign(new Error("The operation was aborted"), {
+				name: "NotAllowedError",
+			}),
+		);
+		await expect(
+			provider.request({
+				method: "eth_requestAccounts",
+				params: [{ connectChoice: "new" }],
+			} as never),
+		).rejects.toThrow();
+
+		expect(await provider.request({ method: "eth_accounts" })).toEqual([
+			SHARED_ADDRESS,
+		]);
+	});
 
 	it("treats anything but a known connect choice as none", async () => {
 		const { credentialId, ownerBytes } = await registerCredential();

@@ -1,4 +1,5 @@
 import {
+	type ConnectPrompt,
 	createGianoWalletProvider,
 	TransportRpcError,
 	UnsupportedChainError,
@@ -33,6 +34,9 @@ const provider = createGianoWalletProvider({
 	transport: http(process.env.RPC_URL as string),
 	// A test sets it on the page: who the user is, for the name of a new passkey.
 	passkeyUserName: () => window.giano.passkeyUserName,
+	// Also set by a test: the account the dApp expects, and what the wallet starts with.
+	loginHint: () => window.giano.loginHint,
+	prompt: () => window.giano.prompt,
 });
 
 // TWO providers over the SAME wallet URL, one per chain — the real mechanism (MC-10, MC-122):
@@ -61,6 +65,8 @@ declare global {
 			providerB: typeof providerB;
 			log: typeof log;
 			passkeyUserName?: string;
+			loginHint?: string;
+			prompt?: ConnectPrompt;
 		};
 	}
 }

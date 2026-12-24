@@ -862,12 +862,12 @@ export const createGianoProvider = (
 			// The wallet host passes the user's connect choice with this one call (see
 			// connectChoiceOf); a request with none gets the default.
 			const connectChoice = connectChoiceOf(params);
-			// The user chose another passkey: the account held now is not the one to connect, but it
-			// is replaced only once the new one connects. A cancelled prompt or a failed sign-in
-			// leaves the session's account, and the signatures cached for it, as they were.
+			// The user chose another passkey, or a new wallet: the account held now is not the one to
+			// connect, but it is replaced only once the new one connects. A cancelled prompt or a failed
+			// sign-in leaves the session's account, and the signatures cached for it, as they were.
 			let replacing = false;
 			if (smartAccount) {
-				if (connectChoice !== "other-passkey") {
+				if (connectChoice !== "other-passkey" && connectChoice !== "new") {
 					return [await smartAccount.getAddress()];
 				}
 				replacing = true;

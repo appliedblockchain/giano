@@ -1,7 +1,10 @@
 import {
+	type ConnectPrompt,
+	connectPromptOf,
 	displayNameOf,
 	invalidParamsReason,
 	isNotConnectedError,
+	loginHintOf,
 	RPC_ERRORS,
 	TransportClient,
 	TransportError,
@@ -33,6 +36,23 @@ export type CreateGianoWalletProviderParams = {
 	 * then named after the wallet's brand alone.
 	 */
 	passkeyUserName?: string | (() => string | undefined);
+	/**
+	 * The account the application expects, as OpenID Connect's `login_hint`: the wallet address it has
+	 * for its user. The wallet tells the user when another account is signed in, or when they pick
+	 * another account's passkey. A function is read at each connect, and must be synchronous.
+	 *
+	 * It guides the user and decides nothing: they can still connect another account, so check the
+	 * returned address. A value that is not an address is left out with a console warning.
+	 */
+	loginHint?: string | (() => string | undefined);
+	/**
+	 * What the wallet starts with, as OpenID Connect's `prompt`: `create` for a user who signs up, so
+	 * creating an account comes first even when someone else is signed in to the wallet, and
+	 * `select_account` to let the user choose an account. With `create`, `loginHint` is ignored. A
+	 * function is read at each connect, and must be synchronous. Any other value is left out with a
+	 * console warning.
+	 */
+	prompt?: ConnectPrompt | (() => ConnectPrompt | undefined);
 };
 
 export type GianoWalletProvider = {
@@ -343,38 +363,68 @@ export function createGianoWalletProvider(
 	};
 
 	/**
-	 * The connect's params with the application's name for its user, when there is a valid one. The
-	 * warnings never print the name or the function's error, which may contain personal data.
+	 * One of the provider's connect options, checked: undefined when the application gave none or an
+	 * invalid one, because a bad option never fails a connect. The warnings never print the value or
+	 * the function's error, which may contain personal data.
 	 */
-	const withPasskeyUserName = (requestParams: unknown): unknown => {
+	const connectOption = <T>(
+		name: "passkeyUserName" | "loginHint" | "prompt",
+		check: (value: unknown) => T | null,
+		rule: string,
+	): T | undefined => {
+		const option = params[name];
 		let given: unknown;
 		try {
-			given =
-				typeof params.passkeyUserName === "function"
-					? params.passkeyUserName()
-					: params.passkeyUserName;
+			given = typeof option === "function" ? option() : option;
 		} catch {
 			console.warn(
-				"[giano] passkeyUserName threw an error; the connect continues without a name",
+				`[giano] ${name} threw an error; the connect continues without it`,
 			);
-			return requestParams;
+			return undefined;
 		}
-		if (given === undefined) return requestParams;
-		const passkeyUserName = displayNameOf(given);
-		if (passkeyUserName === null) {
-			// An async function's promise is not a name and is not awaited. Its rejection is dropped:
-			// unhandled, the browser would print the error.
-			Promise.resolve(given).catch(() => {});
-			console.warn(
-				"[giano] passkeyUserName is ignored: it must be a string of 1 to 120 characters with no control or formatting characters",
-			);
+		if (given === undefined) return undefined;
+		const value = check(given);
+		if (value !== null) return value;
+		// An async function's promise is not a value and is not awaited. Its rejection is dropped:
+		// unhandled, the browser would print the error.
+		Promise.resolve(given).catch(() => {});
+		console.warn(`[giano] ${name} is ignored: it must be ${rule}`);
+		return undefined;
+	};
+
+	/**
+	 * The connect's params with the provider's options. A `loginHint` or `prompt` given with the
+	 * request itself wins over the option, so one button can ask for an account of its own.
+	 */
+	const withConnectOptions = (requestParams: unknown): unknown => {
+		const passkeyUserName = connectOption(
+			"passkeyUserName",
+			displayNameOf,
+			"a string of 1 to 120 characters with no control or formatting characters",
+		);
+		const loginHint = connectOption(
+			"loginHint",
+			loginHintOf,
+			"a wallet address",
+		);
+		const prompt = connectOption(
+			"prompt",
+			connectPromptOf,
+			'"select_account" or "create"',
+		);
+		if (
+			passkeyUserName === undefined &&
+			loginHint === undefined &&
+			prompt === undefined
+		)
 			return requestParams;
-		}
 		const [first, ...rest] = Array.isArray(requestParams) ? requestParams : [];
 		return [
 			{
+				...(loginHint !== undefined ? { loginHint } : {}),
+				...(prompt !== undefined ? { prompt } : {}),
 				...(typeof first === "object" && first !== null ? first : {}),
-				passkeyUserName,
+				...(passkeyUserName !== undefined ? { passkeyUserName } : {}),
 			},
 			...rest,
 		];
@@ -538,7 +588,7 @@ export function createGianoWalletProvider(
 					try {
 						const accounts = await requestViaWallet<string[]>(
 							method,
-							withPasskeyUserName(requestParams),
+							withConnectOptions(requestParams),
 						);
 						const chainId = await requestViaWallet<string>(
 							"eth_chainId",
