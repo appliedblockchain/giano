@@ -694,6 +694,103 @@ describe("a tenant admin key revokes its users' sessions", () => {
 	});
 });
 
+describe("an application ends the session on its own sign-out (openspec app-sign-out)", () => {
+	const handleOf = async (token: string) => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/sessions/sign-out-handle",
+			headers: { authorization: `Bearer ${token}` },
+		});
+		expect(res.statusCode, res.body).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
+		return (res.json() as { handle: string }).handle;
+	};
+	/** What the connector sends from the application's origin: a form, and no authorization. */
+	const revoke = (form: string) =>
+		ctx.app.inject({
+			method: "POST",
+			url: "/v1/sessions/revoke",
+			headers: {
+				origin: "https://an-app.example",
+				"content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+			},
+			payload: form,
+		});
+	const signOut = (handle: string) =>
+		revoke(new URLSearchParams({ token: handle }).toString());
+
+	it("ends the handle's session, and leaves the user's other sessions alone", async () => {
+		const here = await register("g69-user");
+		const phone = await service.create(here.userId, here.credentialDbId);
+		const res = await signOut(await handleOf(here.token));
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toEqual({ ok: true });
+		expect((await me(here.token)).statusCode).toBe(401);
+		expect((await me(phone.token)).statusCode).toBe(200);
+	});
+
+	it("gives every application of a session the same handle, and each session its own", async () => {
+		const user = await register("g69-same");
+		const other = await service.create(user.userId, user.credentialDbId);
+		const handle = await handleOf(user.token);
+		expect(await handleOf(user.token)).toBe(handle);
+		expect(await handleOf(other.token)).not.toBe(handle);
+	});
+
+	it("stores only the handle's hash", async () => {
+		const { token } = await register("g69-hash");
+		const handle = await handleOf(token);
+		const { rows } = await ctx.db.execute<{ sign_out_hash: string }>(
+			sql`SELECT sign_out_hash FROM sessions WHERE token_hash = ${sha256hex(token)}`,
+		);
+		expect(rows).toEqual([{ sign_out_hash: sha256hex(handle) }]);
+	});
+
+	it("gives a handle that is no session token", async () => {
+		const { token } = await register("g69-not-a-token");
+		const handle = await handleOf(token);
+		expect((await me(handle)).statusCode).toBe(401);
+		// and the token is no handle
+		await signOut(token);
+		expect((await me(token)).statusCode).toBe(200);
+	});
+
+	it("answers an unknown or used handle as it answers a valid one", async () => {
+		const { token } = await register("g69-oracle");
+		const handle = await handleOf(token);
+		const valid = await signOut(handle);
+		const used = await signOut(handle);
+		const unknown = await signOut(randomBytes(32).toString("base64url"));
+		for (const res of [used, unknown]) {
+			expect(res.statusCode).toBe(valid.statusCode);
+			expect(res.body).toBe(valid.body);
+		}
+	});
+
+	it("refuses a request with no token, and a handle for no session", async () => {
+		expect((await revoke("")).statusCode).toBe(400);
+		expect((await revoke("handle=x")).statusCode).toBe(400);
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/sessions/sign-out-handle",
+		});
+		expect(res.statusCode).toBe(401);
+	});
+
+	it("takes forms on this route alone", async () => {
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: {
+				origin: TENANT_A.walletOrigin,
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			payload: "externalUserId=x&kind=registration",
+		});
+		expect(res.statusCode).toBe(415);
+	});
+});
+
 describe("a platform admin revokes a tenant's user's sessions", () => {
 	/** A platform-created tenant to suspend or tombstone without disturbing tenant A. */
 	async function freshTenant(slug: string) {

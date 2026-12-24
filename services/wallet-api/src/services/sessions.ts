@@ -14,6 +14,16 @@ import { appendTenantHistory, type Tx } from "./tenants.js";
 const sha256hex = (value: string) =>
 	createHash("sha256").update(value).digest("hex");
 
+/**
+ * The value an application holds to end one session and do nothing else (openspec app-sign-out).
+ * Derived from the session token, so every connect of a session gives the same one and nothing but its
+ * hash is stored. The token has 256 random bits and the hash is one-way, so the handle does not give it.
+ */
+const signOutHandleOf = (token: string) =>
+	createHash("sha256")
+		.update(`giano:sign-out-handle:v1:${token}`)
+		.digest("base64url");
+
 /** How stale `last_used_at` may get before a request writes it again (design D1). */
 const TOUCH_RESOLUTION_SECONDS = 60;
 
@@ -275,6 +285,30 @@ export function createSessionService(db: Db, options: SessionServiceOptions) {
 				.update(sessions)
 				.set({ revokedAt: sql`now()` })
 				.where(eq(sessions.id, sessionId));
+		},
+
+		/**
+		 * The session's sign-out handle, usable once this resolves. `token` is the session's own, which
+		 * the caller has already resolved to `sessionId`.
+		 */
+		async signOutHandle(sessionId: string, token: string): Promise<string> {
+			const handle = signOutHandleOf(token);
+			await db
+				.update(sessions)
+				.set({ signOutHash: sha256hex(handle) })
+				.where(and(eq(sessions.id, sessionId), isNull(sessions.signOutHash)));
+			return handle;
+		},
+
+		/**
+		 * Revokes the one session a sign-out handle belongs to. A handle that is unknown, or whose
+		 * session has already ended, changes nothing, and the caller is not told which it was.
+		 */
+		async revokeByHandle(handle: string): Promise<void> {
+			await db
+				.update(sessions)
+				.set({ revokedAt: sql`now()` })
+				.where(and(eq(sessions.signOutHash, sha256hex(handle)), live()));
 		},
 
 		revokeLive,

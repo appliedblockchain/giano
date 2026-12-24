@@ -351,8 +351,13 @@ export const sessions = pgTable(
 			.notNull()
 			.defaultNow(),
 		revokedAt: timestamp("revoked_at", { withTimezone: true }),
+		/** Hash of the session's sign-out handle (G69); null until the wallet asks for the handle. */
+		signOutHash: text("sign_out_hash"),
 	},
 	(t) => [
+		uniqueIndex("sessions_sign_out_hash_idx")
+			.on(t.signOutHash)
+			.where(sql`${t.signOutHash} IS NOT NULL`),
 		index("sessions_user_id_idx").on(t.userId),
 		index("sessions_expires_at_idx").on(t.expiresAt),
 		index("sessions_credential_id_idx").on(t.credentialId),
