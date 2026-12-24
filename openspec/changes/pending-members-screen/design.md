@@ -34,11 +34,17 @@ The controller keeps the last list when a read fails, and an empty one looked th
 
 ### D6. An opt-in option of the host
 A wallet with its own UI that does not know the new kind would never answer it. With `pendingMembers` off, the default, the
-request fails with `4200` and the application can open the management interface.
+request fails with `4200` and the application can offer the management interface. It must do so from a new click: the refused
+request has used the user gesture, so a popup opened right after it is usually blocked.
+
+### D7. An approved member who was not saved is offered the save
+An owner change can confirm on-chain while saving it to wallet-api fails. The invite then still counts as filled. The screen
+compares each filled invite's key with the owners. When it is one already, it offers the save, because a second approval would
+try to add an owner that exists. Such an invite does not open the direct review.
 
 ## Risks / Trade-offs
 
-- **An older wallet does not know the request** → it fails, and the guide says to fall back to `openWalletManagement()`.
+- **An older wallet does not know the request** → it fails, and the guide says to offer `openWalletManagement()` on a button.
 - **An admin does not see their unused invites here** → they stay in Manage, where they can be cancelled.
 
 ## Migration Plan

@@ -8,6 +8,7 @@
 ## 2. Stock wallet
 
 - [x] 2.1 Add the screen: direct review, list, no one waiting, could not be read, signed out. Verify in the browser tests
+- [x] 2.2 Offer the save for a member approved on-chain but not saved. Verify in the browser tests
 
 ## 3. Docs, tests and release
 

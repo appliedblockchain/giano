@@ -492,6 +492,64 @@ test.describe("member invites (PS-3)", () => {
 			expect(out.slice(outBefore.length)).not.toMatch(/Maria|owner|approv/i);
 		});
 
+		test("approved but not saved: the screen offers the save, never a second approval", async ({
+			page,
+			browser,
+		}) => {
+			const admin = await connectWallet(page, tenant);
+			await fill(browser, await invite(page, admin.credentials));
+			const review = await openActionPopup(
+				page,
+				"#review-members",
+				admin.credentials,
+			);
+			let failSave = true;
+			await review.route(
+				"**/v1/wallet/pending-additions/*/complete",
+				async (route) => {
+					if (failSave) {
+						await route.fulfill({
+							status: 503,
+							contentType: "application/json",
+							body: JSON.stringify({
+								error: "unavailable",
+								message: "unavailable",
+							}),
+						});
+					} else {
+						await route.continue();
+					}
+				},
+			);
+			await review.getByTestId("invite-approve-member").click();
+			await expect(review.getByTestId("manage-save-failed")).toBeVisible({
+				timeout: 90_000,
+			});
+			await review.getByTestId("manage-save-later").click();
+
+			await expect(review.getByTestId("review-member-unsaved")).toContainText(
+				LABEL,
+				{ timeout: 30_000 },
+			);
+			await expect(review.getByTestId("manage-review-member")).toHaveCount(0);
+			await expect(review.getByTestId("review-members-none")).toHaveCount(0);
+
+			await review.getByTestId("review-member-save").click();
+			await expect(review.getByTestId("review-member-save-error")).toBeVisible({
+				timeout: 30_000,
+			});
+			failSave = false;
+			await review.getByTestId("review-member-save").click();
+			await expect(review.getByTestId("review-members-none")).toBeVisible({
+				timeout: 30_000,
+			});
+			await expect(review.getByTestId("review-member-unsaved")).toHaveCount(0);
+			// One approval, one new owner.
+			expect(
+				(await readOnChainOwners(admin.address, CHAINS.a)).owners,
+			).toHaveLength(2);
+		});
+
 		test("several waiting: each one is reviewed on its own, and declined or approved", async ({
 			page,
 			browser,
