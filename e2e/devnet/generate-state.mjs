@@ -220,7 +220,7 @@ run(
 			`${tenant.id}:${tenant.withdrawAddress}:${tenant.slug}:${tenant.fundEth}`,
 		]),
 	],
-	{ env: { RPC_URL: RPC, DEPLOYER_PRIVATE_KEY: ANVIL.deployer.key } },
+	{ env: { RPC_URL: RPC, ROLE_ADMIN_PRIVATE_KEY: ANVIL.deployer.key } },
 );
 
 // ── 5. Verify before baking ───────────────────────────────────────────────────

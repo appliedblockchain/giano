@@ -173,7 +173,7 @@ in it needs, or tells anyone to hold, a production key:
   (mainnet, testnet), kept in 1Password; the mainnet one is not created yet. A deployer only places contracts at
   addresses and pays their gas. It holds no role on them and only a gas float, so neither goes through an ABIP-8
   ceremony (`docs/key-ceremony.md`). A testnet adoption never touches the mainnet key.
-- **Verify-only deploys.** `deploy:cli core` / `testing` without `DEPLOYER_PRIVATE_KEY` check every contract against a
+- **Verify-only deploys.** `deploy:cli core` / `testing` without `CANONICAL_DEPLOYER_PRIVATE_KEY` check every contract against a
   release's code and send nothing. A missing contract fails the run, pointing to the development team. The
   `giano-contracts-deployer` image and the Helm pre-install Job run this way. The chart says never to put the key in a
   client's secret.

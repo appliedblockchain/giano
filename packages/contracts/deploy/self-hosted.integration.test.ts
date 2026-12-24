@@ -97,7 +97,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		};
 		const core = (flags: string[]) =>
 			cli(["core", "--role-admin", ADMIN, ...flags, ...common], {
-				DEPLOYER_PRIVATE_KEY: KEY,
+				CANONICAL_DEPLOYER_PRIVATE_KEY: KEY,
 			});
 
 		const refused = core([]);
@@ -145,7 +145,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		const before = readFileSync(recordFile, "utf8");
 		const takeover = cli(
 			["core", "--role-admin", ADMIN, "--self-hosted", ...common],
-			{ DEPLOYER_PRIVATE_KEY: OTHER_KEY },
+			{ CANONICAL_DEPLOYER_PRIVATE_KEY: OTHER_KEY },
 		);
 		assert.equal(takeover.status, 1, takeover.output);
 		assert.match(takeover.output, new RegExp(`was written by deployer ${OWN}`));
@@ -153,7 +153,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 
 		// Nor may another key sign a plain `core` on the marked record: it would become its deployer.
 		const plainTakeover = cli(["core", "--role-admin", ADMIN, ...common], {
-			DEPLOYER_PRIVATE_KEY: OTHER_KEY,
+			CANONICAL_DEPLOYER_PRIVATE_KEY: OTHER_KEY,
 		});
 		assert.equal(plainTakeover.status, 1, plainTakeover.output);
 		assert.match(
@@ -170,7 +170,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 		writeFileSync(recordFile, unsigned);
 		const unsignedTakeover = cli(
 			["core", "--role-admin", ADMIN, "--self-hosted", ...common],
-			{ DEPLOYER_PRIVATE_KEY: OTHER_KEY },
+			{ CANONICAL_DEPLOYER_PRIVATE_KEY: OTHER_KEY },
 		);
 		assert.equal(unsignedTakeover.status, 1, unsignedTakeover.output);
 		assert.match(
@@ -190,7 +190,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 
 		// Later runs take the deployer from the marked record, with no flag.
 		const verified = cli(["core", "--role-admin", ADMIN, ...common], {
-			DEPLOYER_PRIVATE_KEY: "",
+			CANONICAL_DEPLOYER_PRIVATE_KEY: "",
 		});
 		assert.equal(verified.status, 0, verified.output);
 		assert.match(
@@ -211,7 +211,7 @@ test("a self-hosted install deploys a mainnet chain from its own key, then hands
 					...flags,
 					...common,
 				],
-				{ DEPLOYER_PRIVATE_KEY: key },
+				{ CANONICAL_DEPLOYER_PRIVATE_KEY: key },
 			);
 		const foreign = upgrade(OTHER_KEY);
 		assert.equal(foreign.status, 1, foreign.output);

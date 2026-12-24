@@ -90,7 +90,7 @@ chain's entry of the `chains` secret.
    | Variable | Value |
    |---|---|
    | `<rpcUrlEnv>` (for example `BASE_SEPOLIA_RPC_URL`) | the keyed RPC URL |
-   | `DEPLOYER_PRIVATE_KEY` | the admin (`ROLE_ADMIN`) key, for provisioning and the hand-off |
+   | `ROLE_ADMIN_PRIVATE_KEY` | the admin (`ROLE_ADMIN`) key, for provisioning, the timelock and the hand-off |
    | `SPONSORSHIP_SIGNER_ADDRESS` | the signer's address |
    | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | the executor key; the funding command reports its balance |
    | `ROLE_HOLDER_*`, or `PAYMASTER_GRANT_ALL_TO` on a testnet | the immediate role holders |

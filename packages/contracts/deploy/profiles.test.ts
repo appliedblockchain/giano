@@ -55,7 +55,7 @@ test("new EVM networks and paymaster settings are data, not code changes", () =>
 				},
 			}),
 		);
-		const loaded = loadProfile({ config: file });
+		const loaded = loadProfile({ chainConfig: file });
 		assert.equal(loaded.profile.chainId, 54321);
 		assert.equal(paymasterParams(loaded.profile).defaultFeeWei, 0n);
 		assert.equal(paymasterParams(loaded.profile).penaltyBps, 1500);
@@ -69,7 +69,7 @@ test("profiles refuse ambiguous selection, path traversal, unknown secret fields
 		{},
 		{ chain: "../base-sepolia" },
 		{ chain: "__proto__" },
-		{ chain: "base-sepolia", config: "anything" },
+		{ chain: "base-sepolia", chainConfig: "anything" },
 	])
 		assert.throws(() => loadProfile(options));
 	for (const change of [
@@ -145,7 +145,7 @@ test("save public choices preserves chain identity and RPC reference, never runt
 			"v2",
 		);
 		const text = readFileSync(selected.file, "utf8");
-		const saved = loadProfile({ config: selected.file });
+		const saved = loadProfile({ chainConfig: selected.file });
 		assert.equal(saved.profile.release, "v2");
 		assert.equal(
 			saved.profile.roleAdmin,
@@ -185,12 +185,12 @@ test("a missing or unknown class is refused with the accepted classes named", ()
 		const { network: _network, ...withoutClass } = base.profile;
 		writeFileSync(file, JSON.stringify(withoutClass));
 		assert.throws(
-			() => loadProfile({ config: file }),
+			() => loadProfile({ chainConfig: file }),
 			/network \(mainnet or testnet\)/,
 		);
 		writeFileSync(file, JSON.stringify({ ...base.profile, network: "beta" }));
 		assert.throws(
-			() => loadProfile({ config: file }),
+			() => loadProfile({ chainConfig: file }),
 			/network \(mainnet or testnet\)/,
 		);
 	} finally {
