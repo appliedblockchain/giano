@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { optionalChainQuerySchema } from "../http/schemas.js";
 import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
@@ -138,20 +139,20 @@ export default async function adminSponsorshipRulesRoutes(
 				summary: "List this tenant's sponsorship rules (for one chain)",
 				description:
 					"Newest first, a page at a time: pass nextCursor back as cursor. Only active rules unless includeExpired=true.",
-				querystring: chainQuery.extend({
+				querystring: z.strictObject({
+					...chainQuery.shape,
 					contract: z.string().optional(),
 					clientReference: z.string().optional(),
 					includeExpired: z
 						.enum(["true", "false"])
 						.optional()
 						.transform((value) => value === "true"),
-					limit: z.coerce.number().int().min(1).max(500).default(100),
-					cursor: z.string().optional(),
+					...pageQueryFields({ max: 500, default: 100 }),
 				}),
 				response: {
 					200: z.object({
 						rules: z.array(ruleSchema),
-						nextCursor: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					400: errorSchema,
 				},
@@ -186,9 +187,9 @@ export default async function adminSponsorshipRulesRoutes(
 				description:
 					"Newest first, a page at a time. createdByKeyHash is the sha256 of the admin key, or null when " +
 					"wallet-api made the change itself (a migration, or removing an expired rule).",
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(500).default(100),
-					cursor: z.string().optional(),
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 500, default: 100 }),
 				}),
 				response: {
 					200: z.object({
@@ -202,7 +203,7 @@ export default async function adminSponsorshipRulesRoutes(
 								createdByKeyHash: z.string().nullable(),
 							}),
 						),
-						nextCursor: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					400: errorSchema,
 				},

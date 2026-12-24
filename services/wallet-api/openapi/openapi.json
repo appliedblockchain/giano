@@ -904,6 +904,7 @@
         "tags": [
           "admin"
         ],
+        "description": "Newest first, a page at a time: pass nextCursor back as cursor.",
         "parameters": [
           {
             "schema": {
@@ -924,6 +925,14 @@
             },
             "in": "query",
             "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           }
         ],
@@ -967,10 +976,17 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
-                    "revisions"
+                    "revisions",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -1120,7 +1136,7 @@
         "tags": [
           "admin"
         ],
-        "description": "One row per settled operation, with gas, Giano's fee and the overhead allowance kept separate — each row traceable to a `Sponsored` event on chain.",
+        "description": "One row per settled operation, with gas, Giano's fee and the overhead allowance kept separate — each row traceable to a `Sponsored` event on chain. Newest first, a page at a time: pass nextCursor back as cursor. The totals cover every settlement, not the page.",
         "parameters": [
           {
             "schema": {
@@ -1145,12 +1161,10 @@
           },
           {
             "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              "type": "string"
             },
             "in": "query",
-            "name": "before",
+            "name": "cursor",
             "required": false
           }
         ],
@@ -1241,11 +1255,18 @@
                         "count"
                       ],
                       "additionalProperties": false
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
                     "settlements",
-                    "totals"
+                    "totals",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -1261,7 +1282,7 @@
         "tags": [
           "admin"
         ],
-        "description": "Includes the pre-approval checks that never became transactions — those are exactly the decisions a user was shown, so they are what answers \"why did my user see a refusal?\".",
+        "description": "Includes the pre-approval checks that never became transactions — those are exactly the decisions a user was shown, so they are what answers \"why did my user see a refusal?\". Newest first, a page at a time: pass nextCursor back as cursor.",
         "parameters": [
           {
             "schema": {
@@ -1282,6 +1303,14 @@
             },
             "in": "query",
             "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           },
           {
@@ -1363,10 +1392,17 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
-                    "decisions"
+                    "decisions",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -3014,6 +3050,7 @@
         "tags": [
           "admin"
         ],
+        "description": "Newest first, a page at a time: pass nextCursor back as cursor.",
         "parameters": [
           {
             "schema": {
@@ -3034,6 +3071,14 @@
             },
             "in": "query",
             "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           }
         ],
@@ -3096,10 +3141,17 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
-                    "revisions"
+                    "revisions",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -11168,19 +11220,28 @@
     },
     "/v1/platform/tenants/{slug}/history": {
       "get": {
-        "summary": "Every write to the tenant, newest first, 50 per page",
+        "summary": "Every write to the tenant, newest first, a page at a time",
         "tags": [
           "platform"
         ],
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "in": "query",
-            "name": "before",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           },
           {
@@ -11286,7 +11347,7 @@
                         "additionalProperties": false
                       }
                     },
-                    "next": {
+                    "nextCursor": {
                       "type": [
                         "string",
                         "null"
@@ -11295,7 +11356,7 @@
                   },
                   "required": [
                     "entries",
-                    "next"
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -12218,9 +12279,30 @@
     },
     "/v1/platform/admins/history": {
       "get": {
-        "summary": "Every change to the platform admins, newest first, the latest 100",
+        "summary": "Every change to the platform admins, newest first, a page at a time",
         "tags": [
           "platform"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false
+          }
         ],
         "security": [
           {
@@ -12269,10 +12351,17 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
-                    "entries"
+                    "entries",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -15082,19 +15171,28 @@
     },
     "/v1/platform/chain-policies/{chainId}/history": {
       "get": {
-        "summary": "Every write to the chain's relay policy, newest first, 50 per page",
+        "summary": "Every write to the chain's relay policy, newest first, a page at a time",
         "tags": [
           "platform"
         ],
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "in": "query",
-            "name": "before",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           },
           {
@@ -15178,7 +15276,7 @@
                         "additionalProperties": false
                       }
                     },
-                    "next": {
+                    "nextCursor": {
                       "type": [
                         "string",
                         "null"
@@ -15187,7 +15285,7 @@
                   },
                   "required": [
                     "entries",
-                    "next"
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }
@@ -16760,19 +16858,28 @@
     },
     "/v1/platform/sponsorship-signer/history": {
       "get": {
-        "summary": "Every change of the sponsorship signer, newest first, 50 per page",
+        "summary": "Every change of the sponsorship signer, newest first, a page at a time",
         "tags": [
           "platform"
         ],
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
             },
             "in": "query",
-            "name": "before",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "cursor",
             "required": false
           }
         ],
@@ -16886,7 +16993,7 @@
                         "additionalProperties": false
                       }
                     },
-                    "next": {
+                    "nextCursor": {
                       "type": [
                         "string",
                         "null"
@@ -16895,7 +17002,7 @@
                   },
                   "required": [
                     "entries",
-                    "next"
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }

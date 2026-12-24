@@ -180,6 +180,16 @@ async function request<T>(
 
 const slugPath = (slug: string) => `/tenants/${encodeURIComponent(slug)}`;
 
+/**
+ * One page of a history, newest first, as every paged wallet-api endpoint answers it: `nextCursor`
+ * is the cursor of the next older page, or null on the last one.
+ */
+export type HistoryPage<E> = { entries: E[]; nextCursor: string | null };
+
+/** The query string that asks for the page after `cursor`; empty for the first page. */
+const cursorQuery = (cursor: string | undefined) =>
+	cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+
 /** Sign-in: not authenticated, so a 401 here is an answer ("not a platform admin"), not a lost session. */
 export const platformAuth = {
 	challenge: (address: string, chainId: number) =>
@@ -230,18 +240,22 @@ export function platformApi(token: string) {
 				"DELETE",
 				`${slugPath(slug)}/admin-keys/${encodeURIComponent(keyId)}`,
 			),
-		history: (slug: string, before?: string) =>
-			call<{ entries: HistoryEntry[]; next: string | null }>(
+		/** A page of the tenant's history, newest first; `cursor` is the `nextCursor` of the page before. */
+		history: (slug: string, cursor?: string) =>
+			call<HistoryPage<HistoryEntry>>(
 				"GET",
-				`${slugPath(slug)}/history${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+				`${slugPath(slug)}/history${cursorQuery(cursor)}`,
 			),
 		admins: () => call<{ admins: PlatformAdminRow[] }>("GET", "/admins"),
 		addAdmin: (id: string, address: string) =>
 			call<PlatformAdminRow>("POST", "/admins", { id, address }),
 		removeAdmin: (id: string) =>
 			call<void>("DELETE", `/admins/${encodeURIComponent(id)}`),
-		platformAdminHistory: () =>
-			call<{ entries: PlatformAdminHistoryEntry[] }>("GET", "/admins/history"),
+		platformAdminHistory: (cursor?: string) =>
+			call<HistoryPage<PlatformAdminHistoryEntry>>(
+				"GET",
+				`/admins/history${cursorQuery(cursor)}`,
+			),
 		chains: () => call<ChainsStatus>("GET", "/chains"),
 		chainPolicies: () =>
 			call<{ chains: ChainPolicyView[] }>("GET", "/chain-policies"),
@@ -257,10 +271,10 @@ export function platformApi(token: string) {
 				policy,
 				{ "if-match": `"${version}"` },
 			),
-		chainPolicyHistory: (chainId: number, before?: string) =>
-			call<{ entries: ChainPolicyHistoryEntry[]; next: string | null }>(
+		chainPolicyHistory: (chainId: number, cursor?: string) =>
+			call<HistoryPage<ChainPolicyHistoryEntry>>(
 				"GET",
-				`/chain-policies/${encodeURIComponent(chainId)}/history${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+				`/chain-policies/${encodeURIComponent(chainId)}/history${cursorQuery(cursor)}`,
 			),
 		/** The active sponsorship signer, its health, registration and previous signer (openspec hsm-signing-keys). */
 		sponsorshipSigner: () =>
@@ -273,10 +287,10 @@ export function platformApi(token: string) {
 			call<SponsorshipSignerSwitched>("PUT", "/sponsorship-signer", input, {
 				"if-match": `"${version}"`,
 			}),
-		sponsorshipSignerHistory: (before?: string) =>
-			call<{ entries: SponsorshipSignerHistoryEntry[]; next: string | null }>(
+		sponsorshipSignerHistory: (cursor?: string) =>
+			call<HistoryPage<SponsorshipSignerHistoryEntry>>(
 				"GET",
-				`/sponsorship-signer/history${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+				`/sponsorship-signer/history${cursorQuery(cursor)}`,
 			),
 		drift: () =>
 			call<{ chains: (ChainDrift | ChainDriftError)[] }>("GET", "/drift"),

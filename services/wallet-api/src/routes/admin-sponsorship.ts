@@ -12,6 +12,13 @@ import {
 } from "../db/schema.js";
 import { ApiError } from "../errors.js";
 import { ifMatchVersion } from "../http/if-match.js";
+import {
+	cursorAt,
+	nextCursorSchema,
+	olderThanCursor,
+	pageOf,
+	pageQueryFields,
+} from "../http/pagination.js";
 import { errorBodySchema, optionalChainQuerySchema } from "../http/schemas.js";
 import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
@@ -495,8 +502,11 @@ export default async function adminSponsorshipRoutes(
 				tags: ["admin"],
 				summary: "Who changed the sponsorship rules, and when",
 				security: [{ adminKey: [] }],
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(200).default(50),
+				description:
+					"Newest first, a page at a time: pass nextCursor back as cursor.",
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 200, default: 50 }),
 				}),
 				response: {
 					200: z.object({
@@ -509,6 +519,7 @@ export default async function adminSponsorshipRoutes(
 								createdByKeyHash: z.string().nullable(),
 							}),
 						),
+						nextCursor: nextCursorSchema,
 					}),
 				},
 			},
@@ -517,24 +528,40 @@ export default async function adminSponsorshipRoutes(
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const rows = await db
-				.select()
+				.select({
+					revision: tenantSponsorshipHistory,
+					at: cursorAt(tenantSponsorshipHistory.createdAt),
+				})
 				.from(tenantSponsorshipHistory)
 				.where(
 					and(
 						eq(tenantSponsorshipHistory.tenantId, tenant.id),
 						eq(tenantSponsorshipHistory.chainId, chainId),
+						olderThanCursor(
+							tenantSponsorshipHistory.createdAt,
+							tenantSponsorshipHistory.id,
+							request.query.cursor,
+						),
 					),
 				)
-				.orderBy(desc(tenantSponsorshipHistory.createdAt))
-				.limit(request.query.limit);
+				.orderBy(
+					desc(tenantSponsorshipHistory.createdAt),
+					desc(tenantSponsorshipHistory.id),
+				)
+				.limit(request.query.limit + 1);
+			const { page, nextCursor } = pageOf(rows, request.query.limit, (row) => ({
+				at: row.at,
+				key: row.revision.id,
+			}));
 
 			return {
-				revisions: rows.map((row) => ({
+				revisions: page.map(({ revision: row }) => ({
 					id: row.id,
 					config: row.config,
 					createdAt: row.createdAt.toISOString(),
 					createdByKeyHash: row.createdByKeyHash,
 				})),
+				nextCursor,
 			};
 		},
 	);
@@ -645,11 +672,12 @@ export default async function adminSponsorshipRoutes(
 				summary: "What this tenant has been charged, broken down",
 				description:
 					"One row per settled operation, with gas, Giano's fee and the overhead allowance kept separate — " +
-					"each row traceable to a `Sponsored` event on chain.",
+					"each row traceable to a `Sponsored` event on chain. Newest first, a page at a time: pass " +
+					"nextCursor back as cursor. The totals cover every settlement, not the page.",
 				security: [{ adminKey: [] }],
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(500).default(100),
-					before: z.string().datetime().optional(),
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 500, default: 100 }),
 				}),
 				response: {
 					200: z.object({
@@ -673,6 +701,7 @@ export default async function adminSponsorshipRoutes(
 							totalWei: wei,
 							count: z.number(),
 						}),
+						nextCursor: nextCursorSchema,
 					}),
 				},
 			},
@@ -680,22 +709,35 @@ export default async function adminSponsorshipRoutes(
 		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
-			const conditions = [
-				eq(sponsorshipSettlements.tenantId, tenant.id),
-				eq(sponsorshipSettlements.chainId, chainId),
-			];
-			if (request.query.before) {
-				conditions.push(
-					sql`${sponsorshipSettlements.observedAt} < ${new Date(request.query.before)}`,
-				);
-			}
-
+			// The table has no id: the operation hash, unique per chain, breaks a tie between
+			// settlements observed at the same time.
 			const rows = await db
-				.select()
+				.select({
+					settlement: sponsorshipSettlements,
+					at: cursorAt(sponsorshipSettlements.observedAt),
+				})
 				.from(sponsorshipSettlements)
-				.where(and(...conditions))
-				.orderBy(desc(sponsorshipSettlements.observedAt))
-				.limit(request.query.limit);
+				.where(
+					and(
+						eq(sponsorshipSettlements.tenantId, tenant.id),
+						eq(sponsorshipSettlements.chainId, chainId),
+						olderThanCursor(
+							sponsorshipSettlements.observedAt,
+							sponsorshipSettlements.useropHash,
+							request.query.cursor,
+							"text",
+						),
+					),
+				)
+				.orderBy(
+					desc(sponsorshipSettlements.observedAt),
+					desc(sponsorshipSettlements.useropHash),
+				)
+				.limit(request.query.limit + 1);
+			const { page, nextCursor } = pageOf(rows, request.query.limit, (row) => ({
+				at: row.at,
+				key: row.settlement.useropHash,
+			}));
 
 			// Totals over the tenant's whole history, not just this page: a page total would be a
 			// number nobody could reconcile against anything.
@@ -716,7 +758,7 @@ export default async function adminSponsorshipRoutes(
 				);
 
 			return {
-				settlements: rows.map((row) => ({
+				settlements: page.map(({ settlement: row }) => ({
 					useropHash: row.useropHash,
 					sender: row.sender,
 					gasCostWei: row.gasCostWei,
@@ -728,6 +770,7 @@ export default async function adminSponsorshipRoutes(
 					observedAt: row.observedAt.toISOString(),
 				})),
 				totals,
+				nextCursor,
 			};
 		},
 	);
@@ -741,10 +784,12 @@ export default async function adminSponsorshipRoutes(
 					"Every sponsorship decision, allowed or refused, with the rule-by-rule results",
 				description:
 					"Includes the pre-approval checks that never became transactions — those are exactly the decisions a " +
-					'user was shown, so they are what answers "why did my user see a refusal?".',
+					'user was shown, so they are what answers "why did my user see a refusal?". Newest first, a page ' +
+					"at a time: pass nextCursor back as cursor.",
 				security: [{ adminKey: [] }],
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(500).default(100),
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 500, default: 100 }),
 					outcome: z.enum(["allowed", "refused"]).optional(),
 				}),
 				response: {
@@ -763,6 +808,7 @@ export default async function adminSponsorshipRoutes(
 								createdAt: z.string(),
 							}),
 						),
+						nextCursor: nextCursorSchema,
 					}),
 				},
 			},
@@ -773,6 +819,11 @@ export default async function adminSponsorshipRoutes(
 			const conditions = [
 				eq(sponsorshipDecisions.tenantId, tenant.id),
 				eq(sponsorshipDecisions.chainId, chainId),
+				olderThanCursor(
+					sponsorshipDecisions.createdAt,
+					sponsorshipDecisions.id,
+					request.query.cursor,
+				),
 			];
 			if (request.query.outcome)
 				conditions.push(
@@ -780,14 +831,25 @@ export default async function adminSponsorshipRoutes(
 				);
 
 			const rows = await db
-				.select()
+				.select({
+					decision: sponsorshipDecisions,
+					at: cursorAt(sponsorshipDecisions.createdAt),
+				})
 				.from(sponsorshipDecisions)
 				.where(and(...conditions))
-				.orderBy(desc(sponsorshipDecisions.createdAt))
-				.limit(request.query.limit);
+				.orderBy(
+					desc(sponsorshipDecisions.createdAt),
+					desc(sponsorshipDecisions.id),
+				)
+				.limit(request.query.limit + 1);
+			const { page, nextCursor } = pageOf(rows, request.query.limit, (row) => ({
+				at: row.at,
+				key: row.decision.id,
+			}));
 
 			return {
-				decisions: rows.map((row) => ({
+				nextCursor,
+				decisions: page.map(({ decision: row }) => ({
 					id: row.id,
 					method: row.method,
 					sender: row.sender,

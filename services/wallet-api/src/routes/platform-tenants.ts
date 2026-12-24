@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
@@ -480,9 +481,11 @@ export default async function platformTenantRoutes(
 			...route,
 			schema: {
 				...docs,
-				summary: "Every write to the tenant, newest first, 50 per page",
+				summary: "Every write to the tenant, newest first, a page at a time",
 				params: slugParams,
-				querystring: z.object({ before: z.string().uuid().optional() }),
+				querystring: z.strictObject(
+					pageQueryFields({ max: 200, default: HISTORY_PAGE_SIZE }),
+				),
 				response: {
 					200: z.object({
 						entries: z.array(
@@ -497,7 +500,7 @@ export default async function platformTenantRoutes(
 								createdAt: z.string(),
 							}),
 						),
-						next: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					...errors,
 				},
@@ -505,11 +508,11 @@ export default async function platformTenantRoutes(
 		},
 		async (request) => {
 			const page = await admin.history(request.params.slug, {
-				before: request.query.before,
-				limit: HISTORY_PAGE_SIZE,
+				cursor: request.query.cursor,
+				limit: request.query.limit,
 			});
 			return {
-				next: page.next,
+				nextCursor: page.nextCursor,
 				entries: page.entries.map((entry) => ({
 					id: entry.id,
 					action: entry.action,

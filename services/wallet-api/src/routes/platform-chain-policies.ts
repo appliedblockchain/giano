@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import {
 	chainIdParamsSchema,
@@ -208,9 +209,11 @@ export default async function platformChainPolicyRoutes(
 			schema: {
 				...docs,
 				summary:
-					"Every write to the chain's relay policy, newest first, 50 per page",
+					"Every write to the chain's relay policy, newest first, a page at a time",
 				params: chainParams,
-				querystring: z.object({ before: z.string().uuid().optional() }),
+				querystring: z.strictObject(
+					pageQueryFields({ max: 200, default: HISTORY_PAGE_SIZE }),
+				),
 				response: {
 					200: z.object({
 						entries: z.array(
@@ -224,7 +227,7 @@ export default async function platformChainPolicyRoutes(
 								createdAt: z.string(),
 							}),
 						),
-						next: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					...errors,
 				},
@@ -239,17 +242,11 @@ export default async function platformChainPolicyRoutes(
 				);
 			const page = await chainPolicies.history(
 				request.params.chainId,
-				request.query.before,
-				HISTORY_PAGE_SIZE,
+				request.query.cursor,
+				request.query.limit,
 			);
-			if (!page)
-				throw new ApiError(
-					400,
-					"unknown-cursor",
-					`before is not a history entry of chain ${request.params.chainId}: start again without it`,
-				);
 			return {
-				next: page.next,
+				nextCursor: page.nextCursor,
 				entries: page.entries.map((entry) => ({
 					id: entry.id,
 					action: entry.action,

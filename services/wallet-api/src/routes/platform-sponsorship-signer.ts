@@ -3,6 +3,7 @@ import type { Address } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
@@ -408,8 +409,10 @@ export default async function platformSponsorshipSignerRoutes(
 			schema: {
 				...docs,
 				summary:
-					"Every change of the sponsorship signer, newest first, 50 per page",
-				querystring: z.object({ before: z.string().uuid().optional() }),
+					"Every change of the sponsorship signer, newest first, a page at a time",
+				querystring: z.strictObject(
+					pageQueryFields({ max: 200, default: HISTORY_PAGE_SIZE }),
+				),
 				response: {
 					200: z.object({
 						entries: z.array(
@@ -424,22 +427,19 @@ export default async function platformSponsorshipSignerRoutes(
 								createdAt: z.string(),
 							}),
 						),
-						next: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					...errors,
 				},
 			},
 		},
 		async (request) => {
-			const page = await store.history(request.query.before, HISTORY_PAGE_SIZE);
-			if (!page)
-				throw new ApiError(
-					400,
-					"unknown-cursor",
-					"before is not a sponsorship signer history entry: start again without it",
-				);
+			const page = await store.history(
+				request.query.cursor,
+				request.query.limit,
+			);
 			return {
-				next: page.next,
+				nextCursor: page.nextCursor,
 				entries: page.entries.map((entry) => ({
 					id: entry.id,
 					action: entry.action,

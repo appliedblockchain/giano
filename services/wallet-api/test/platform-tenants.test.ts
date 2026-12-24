@@ -841,16 +841,45 @@ describe("history", () => {
 		).json();
 		expect(first.entries).toHaveLength(50);
 		expect(first.entries[0].action).toBe("resume");
-		expect(first.next).toBe(first.entries[49].id);
+		expect(first.nextCursor).toEqual(expect.any(String));
 		const second = (
 			await op(
 				"GET",
-				`/v1/platform/tenants/${tenant.slug}/history?before=${first.next}`,
+				`/v1/platform/tenants/${tenant.slug}/history?cursor=${first.nextCursor}`,
 			)
 		).json();
 		expect(second.entries).toHaveLength(11);
 		expect(second.entries.at(-1).action).toBe("create");
-		expect(second.next).toBeNull();
+		expect(second.nextCursor).toBeNull();
+		// No entry is on both pages.
+		const ids = [...first.entries, ...second.entries].map(
+			(entry: { id: string }) => entry.id,
+		);
+		expect(new Set(ids).size).toBe(61);
+
+		const small = (
+			await op("GET", `/v1/platform/tenants/${tenant.slug}/history?limit=3`)
+		).json();
+		expect(small.entries.map((entry: { id: string }) => entry.id)).toEqual(
+			ids.slice(0, 3),
+		);
+	});
+
+	it("refuses a malformed cursor and the former before parameter with 400 validation", async () => {
+		const { tenant } = await createTenant();
+		for (const query of [
+			"cursor=not-a-cursor",
+			"before=00000000-0000-4000-8000-000000000000",
+		]) {
+			const res = await op(
+				"GET",
+				`/v1/platform/tenants/${tenant.slug}/history?${query}`,
+			);
+			expect(res.statusCode, query).toBe(400);
+			expect(res.json(), query).toMatchObject({ error: "validation" });
+			if (query.startsWith("before"))
+				expect(JSON.stringify(res.json())).toContain("before");
+		}
 	});
 });
 

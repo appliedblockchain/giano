@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import {
 	ADDRESS_RE,
 	errorBodySchema,
@@ -106,8 +107,11 @@ export default async function adminTxMappingRoutes(
 				tags: ["admin"],
 				summary: "Who changed the transaction display mappings, and when",
 				security: [{ adminKey: [] }],
-				querystring: chainQuery.extend({
-					limit: z.coerce.number().int().min(1).max(200).default(50),
+				description:
+					"Newest first, a page at a time: pass nextCursor back as cursor.",
+				querystring: z.strictObject({
+					...chainQuery.shape,
+					...pageQueryFields({ max: 200, default: 50 }),
 				}),
 				response: {
 					200: z.object({
@@ -122,18 +126,20 @@ export default async function adminTxMappingRoutes(
 								createdByKeyHash: z.string().nullable(),
 							}),
 						),
+						nextCursor: nextCursorSchema,
 					}),
 				},
 			},
 		},
 		async (request) => {
-			const rows = await mappings.history(
+			const page = await mappings.history(
 				requireAdminTenantOf(request).id,
 				requireChainOf(request).chainId,
-				request.query.limit,
+				{ cursor: request.query.cursor, limit: request.query.limit },
 			);
 			return {
-				revisions: rows.map((row) => ({
+				nextCursor: page.nextCursor,
+				revisions: page.revisions.map((row) => ({
 					id: row.id,
 					contract: row.contract,
 					action: row.action as "put" | "delete",

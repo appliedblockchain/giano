@@ -359,7 +359,7 @@ function useTenantRecord(
 				setHistory(merged.entries);
 				if (!merged.keepCursor) {
 					epoch.current += 1;
-					setNext(page.value.next);
+					setNext(page.value.nextCursor);
 				}
 				setHistoryError(undefined);
 			} else setHistoryError(page.error.message);
@@ -391,7 +391,7 @@ function useTenantRecord(
 						...page.value.entries.filter((entry) => !known.has(entry.id)),
 					];
 				});
-				setNext(page.value.next);
+				setNext(page.value.nextCursor);
 				setHistoryError(undefined);
 			} else setHistoryError(page.error.message);
 		} catch (cause) {

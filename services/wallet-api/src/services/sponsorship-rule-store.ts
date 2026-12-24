@@ -18,6 +18,7 @@ import {
 	tenantSponsorshipRules,
 } from "../db/schema.js";
 import { ApiError } from "../errors.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import { ADDRESS_RE } from "../http/schemas.js";
 import type {
 	RuleCreate,
@@ -620,43 +621,6 @@ export async function createRule(
 	});
 }
 
-/**
- * A page cursor: the position of the last rule or event a page returned. The time is Postgres's own,
- * to the microsecond: a JS Date keeps milliseconds only, and rows written in one transaction share a
- * `created_at`, so a millisecond cursor would skip them.
- */
-function encodeCursor(row: { at: string; id: string }): string {
-	return Buffer.from(`${row.at}|${row.id}`).toString("base64url");
-}
-
-const CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function decodeCursor(cursor: string): { at: string; id: string } | null {
-	const [at, id, extra] = Buffer.from(cursor, "base64url")
-		.toString("utf8")
-		.split("|");
-	if (extra !== undefined || !at || !id) return null;
-	if (!CURSOR_AT.test(at) || !UUID.test(id)) return null;
-	return { at, id };
-}
-
-/** A row's `created_at` as the cursor carries it: UTC, to the microsecond. */
-const cursorAt = (
-	column:
-		| typeof tenantSponsorshipRules.createdAt
-		| typeof tenantSponsorshipRuleEvents.createdAt,
-) =>
-	sql<string>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-
-/** A `cursor` this API did not return: a 400 the error handler answers. */
-export class BadCursorError extends ApiError {
-	constructor() {
-		super(400, "validation", "cursor is not one this API returned");
-		this.name = "BadCursorError";
-	}
-}
-
 /** Lists rules newest first, a page at a time. Expired rules only with `includeExpired`. */
 export async function listRules(
 	db: Db,
@@ -679,13 +643,12 @@ export async function listRules(
 		conditions.push(
 			eq(tenantSponsorshipRules.clientReference, args.clientReference),
 		);
-	if (args.cursor !== undefined) {
-		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError();
-		conditions.push(
-			sql`(${tenantSponsorshipRules.createdAt}, ${tenantSponsorshipRules.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
-		);
-	}
+	const older = olderThanCursor(
+		tenantSponsorshipRules.createdAt,
+		tenantSponsorshipRules.id,
+		args.cursor,
+	);
+	if (older) conditions.push(older);
 	const rows = await db
 		.select({
 			rule: tenantSponsorshipRules,
@@ -698,15 +661,11 @@ export async function listRules(
 			desc(tenantSponsorshipRules.id),
 		)
 		.limit(args.limit + 1);
-	const page = rows.slice(0, args.limit);
-	const last = page[page.length - 1];
-	return {
-		rules: page.map((row) => row.rule),
-		nextCursor:
-			rows.length > args.limit && last
-				? encodeCursor({ at: last.at, id: last.rule.id })
-				: null,
-	};
+	const { page, nextCursor } = pageOf(rows, args.limit, (row) => ({
+		at: row.at,
+		key: row.rule.id,
+	}));
+	return { rules: page.map((row) => row.rule), nextCursor };
 }
 
 export async function getRule(
@@ -802,13 +761,12 @@ export async function listRuleEvents(
 		eq(tenantSponsorshipRuleEvents.tenantId, args.tenantId),
 		eq(tenantSponsorshipRuleEvents.chainId, args.chainId),
 	];
-	if (args.cursor !== undefined) {
-		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError();
-		conditions.push(
-			sql`(${tenantSponsorshipRuleEvents.createdAt}, ${tenantSponsorshipRuleEvents.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
-		);
-	}
+	const older = olderThanCursor(
+		tenantSponsorshipRuleEvents.createdAt,
+		tenantSponsorshipRuleEvents.id,
+		args.cursor,
+	);
+	if (older) conditions.push(older);
 	const rows = await db
 		.select({
 			event: tenantSponsorshipRuleEvents,
@@ -821,13 +779,9 @@ export async function listRuleEvents(
 			desc(tenantSponsorshipRuleEvents.id),
 		)
 		.limit(args.limit + 1);
-	const page = rows.slice(0, args.limit);
-	const last = page[page.length - 1];
-	return {
-		events: page.map((row) => row.event),
-		nextCursor:
-			rows.length > args.limit && last
-				? encodeCursor({ at: last.at, id: last.event.id })
-				: null,
-	};
+	const { page, nextCursor } = pageOf(rows, args.limit, (row) => ({
+		at: row.at,
+		key: row.event.id,
+	}));
+	return { events: page.map((row) => row.event), nextCursor };
 }

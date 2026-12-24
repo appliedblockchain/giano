@@ -5,6 +5,7 @@ import { SPONSORSHIP_VALIDITY_SECONDS_MAX } from "../config.js";
 import type { Db } from "../db/index.js";
 import { sponsorshipSigner, sponsorshipSignerHistory } from "../db/schema.js";
 import { ApiError } from "../errors.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import type { EnvironmentSigner } from "./signer-key-ref.js";
 import {
 	createHsmSponsorshipSigner,
@@ -536,31 +537,30 @@ export function createSponsorshipSignerStore({
 		 * The changes, newest first, `limit` per page; `before` is the last entry's id. Returns null when
 		 * `before` is not an entry: an empty page would read as the end.
 		 */
-		async history(before: string | undefined, limit: number) {
-			if (before) {
-				const [anchor] = await db
-					.select({ id: sponsorshipSignerHistory.id })
-					.from(sponsorshipSignerHistory)
-					.where(eq(sponsorshipSignerHistory.id, before));
-				if (!anchor) return null;
-			}
-			// A (created_at, id) cursor compared in SQL, as the relay policy history does.
-			const cursor = before
-				? sql`(${sponsorshipSignerHistory.createdAt}, ${sponsorshipSignerHistory.id}) < (SELECT created_at, id FROM sponsorship_signer_history WHERE id = ${before})`
-				: undefined;
-			const entries = await db
-				.select()
+		async history(cursor: string | undefined, limit: number) {
+			const rows = await db
+				.select({
+					entry: sponsorshipSignerHistory,
+					at: cursorAt(sponsorshipSignerHistory.createdAt),
+				})
 				.from(sponsorshipSignerHistory)
-				.where(cursor)
+				.where(
+					olderThanCursor(
+						sponsorshipSignerHistory.createdAt,
+						sponsorshipSignerHistory.id,
+						cursor,
+					),
+				)
 				.orderBy(
 					desc(sponsorshipSignerHistory.createdAt),
 					desc(sponsorshipSignerHistory.id),
 				)
 				.limit(limit + 1);
-			return {
-				entries: entries.slice(0, limit),
-				next: entries.length > limit ? (entries[limit - 1]?.id ?? null) : null,
-			};
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.entry.id,
+			}));
+			return { entries: page.map((row) => row.entry), nextCursor };
 		},
 
 		/**

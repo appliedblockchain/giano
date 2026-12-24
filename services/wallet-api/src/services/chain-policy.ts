@@ -1,10 +1,11 @@
 import { PAYMASTER_MIN_POST_OP_GAS_LIMIT } from "@appliedblockchain/giano-contracts";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { chainRelayPolicy, chainRelayPolicyHistory } from "../db/schema.js";
 import { ApiError } from "../errors.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
 
@@ -565,37 +566,34 @@ export function createChainPolicyService({
 		 * The chain's changes, newest first, `limit` per page; `before` is the last entry's id. Returns
 		 * null when `before` is not an entry of this chain: an empty page would read as the end of it.
 		 */
-		async history(chainId: number, before: string | undefined, limit: number) {
-			if (before) {
-				const [anchor] = await db
-					.select({ id: chainRelayPolicyHistory.id })
-					.from(chainRelayPolicyHistory)
-					.where(
-						and(
-							eq(chainRelayPolicyHistory.id, before),
-							eq(chainRelayPolicyHistory.chainId, chainId),
-						),
-					);
-				if (!anchor) return null;
-			}
-			// A (created_at, id) cursor compared in SQL, as tenant history does: entries that share a
-			// timestamp are not skipped, and no sub-millisecond precision is lost through a JS Date.
-			const cursor = before
-				? sql`(${chainRelayPolicyHistory.createdAt}, ${chainRelayPolicyHistory.id}) < (SELECT created_at, id FROM chain_relay_policy_history WHERE id = ${before} AND chain_id = ${chainId})`
-				: undefined;
-			const entries = await db
-				.select()
+		async history(chainId: number, cursor: string | undefined, limit: number) {
+			// A cursor is a position: one returned for another chain reads this chain's older entries.
+			const rows = await db
+				.select({
+					entry: chainRelayPolicyHistory,
+					at: cursorAt(chainRelayPolicyHistory.createdAt),
+				})
 				.from(chainRelayPolicyHistory)
-				.where(and(eq(chainRelayPolicyHistory.chainId, chainId), cursor))
+				.where(
+					and(
+						eq(chainRelayPolicyHistory.chainId, chainId),
+						olderThanCursor(
+							chainRelayPolicyHistory.createdAt,
+							chainRelayPolicyHistory.id,
+							cursor,
+						),
+					),
+				)
 				.orderBy(
 					desc(chainRelayPolicyHistory.createdAt),
 					desc(chainRelayPolicyHistory.id),
 				)
 				.limit(limit + 1);
-			return {
-				entries: entries.slice(0, limit),
-				next: entries.length > limit ? (entries[limit - 1]?.id ?? null) : null,
-			};
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.entry.id,
+			}));
+			return { entries: page.map((row) => row.entry), nextCursor };
 		},
 		/** Whether wallet-api serves the chain. */
 		serves: (chainId: number) => chainOf(chainId) !== undefined,

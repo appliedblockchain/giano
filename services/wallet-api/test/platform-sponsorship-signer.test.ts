@@ -431,17 +431,25 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 		});
 	});
 
-	it("refuses an unknown history cursor", async () => {
-		const response = await call(
-			ctx.app,
-			"GET",
-			`/v1/platform/sponsorship-signer/history?before=${crypto.randomUUID()}`,
-			token,
-		);
-		expect(response.statusCode).toBe(400);
+	it("refuses a malformed history cursor and the former before parameter with 400 validation", async () => {
+		for (const query of [
+			"cursor=not-a-cursor",
+			`before=${crypto.randomUUID()}`,
+		]) {
+			const response = await call(
+				ctx.app,
+				"GET",
+				`/v1/platform/sponsorship-signer/history?${query}`,
+				token,
+			);
+			expect(response.statusCode, query).toBe(400);
+			expect(response.json(), query).toMatchObject({ error: "validation" });
+			if (query.startsWith("before"))
+				expect(JSON.stringify(response.json())).toContain("before");
+		}
 	});
 
-	it("pages the history through next, with entries that share a created_at, and skips or repeats none", async () => {
+	it("pages the history through nextCursor, with entries that share a created_at, and skips or repeats none", async () => {
 		const snapshot = { kind: "hsm", keyRef: KEY_ARN, address: A };
 		const start = Date.parse("2026-01-01T00:00:00Z");
 		// 60 entries, three for each created_at, so the first page ends inside a group that shares one.
@@ -477,20 +485,20 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 
 			const seen: string[] = [];
 			const sizes: number[] = [];
-			let before: string | null = null;
+			let cursor: string | null = null;
 			do {
 				const response = await call(
 					ctx.app,
 					"GET",
-					`/v1/platform/sponsorship-signer/history${before ? `?before=${before}` : ""}`,
+					`/v1/platform/sponsorship-signer/history${cursor ? `?cursor=${cursor}` : ""}`,
 					token,
 				);
 				expect(response.statusCode).toBe(200);
 				const page = response.json();
 				sizes.push(page.entries.length);
 				seen.push(...page.entries.map((entry: { id: string }) => entry.id));
-				before = page.next;
-			} while (before && sizes.length < 10);
+				cursor = page.nextCursor;
+			} while (cursor && sizes.length < 10);
 
 			expect(sizes).toEqual([50, expected.length - 50]);
 			expect(seen).toEqual(expected);
