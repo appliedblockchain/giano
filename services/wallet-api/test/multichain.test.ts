@@ -30,6 +30,7 @@ import {
 	chainTypeOnce,
 } from "../src/services/chains.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { sendUserOperation } from "./helpers/relay.js";
 import {
 	startTestStack,
 	stopTestStack,
@@ -508,35 +509,52 @@ async function appWithChains(chains: ChainServices[]) {
 	// requireChain throws its refusals; the error handler answers them, as in the real app.
 	await app.register(errorHandlerPlugin);
 	await app.register(chainPlugin, { registry: fakeRegistry(chains) });
-	app.post("/probe", { preHandler: app.requireChain }, async (request) => {
+	const resolved = async (request: { chain: ChainServices | null }) => {
 		assert(request.chain, "expected requireChain to set request.chain");
 		return { resolved: request.chain.chainId };
-	});
+	};
+	// The two places a route names its chain: the query, and the path.
+	app.post("/probe", { preHandler: app.requireChain }, resolved);
+	app.post("/probe/:chainId", { preHandler: app.requireChain }, resolved);
 	return app;
 }
 
 describe("requireChain", () => {
-	it("resolves a named, served chain", async () => {
+	it("resolves a served chain named in the query", async () => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
 		const response = await app.inject({
 			method: "POST",
-			url: "/probe",
-			payload: { chainId: 31338 },
+			url: "/probe?chainId=31338",
+			payload: {},
 		});
 		expect(response.json()).toEqual({ resolved: 31338 });
 	});
 
-	it("applies an omitted chain to the sole configured chain (MC-53)", async () => {
+	it("resolves a served chain named in the path", async () => {
+		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
+		const response = await app.inject({
+			method: "POST",
+			url: "/probe/31338",
+			payload: {},
+		});
+		expect(response.json()).toEqual({ resolved: 31338 });
+	});
+
+	it("refuses omission on a deployment that serves one chain: the chain is never implied (MC-53)", async () => {
 		const app = await appWithChains([fakeChain(31337)]);
 		const response = await app.inject({
 			method: "POST",
 			url: "/probe",
 			payload: {},
 		});
-		expect(response.json()).toEqual({ resolved: 31337 });
+		expect(response.statusCode).toBe(400);
+		expect(response.json()).toMatchObject({
+			error: "chain-required",
+			servedChainIds: [31337],
+		});
 	});
 
-	it("refuses omission as ambiguous when several chains are served — never guesses (MC-53)", async () => {
+	it("refuses omission when several chains are served — never guesses (MC-53)", async () => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
 		const response = await app.inject({
 			method: "POST",
@@ -552,16 +570,14 @@ describe("requireChain", () => {
 
 	it("refuses an unserved chain with a distinct, machine-readable reason (MC-52)", async () => {
 		const app = await appWithChains([fakeChain(31337)]);
-		const response = await app.inject({
-			method: "POST",
-			url: "/probe",
-			payload: { chainId: 10 },
-		});
-		expect(response.statusCode).toBe(400);
-		expect(response.json()).toMatchObject({
-			error: "unsupported-chain",
-			servedChainIds: [31337],
-		});
+		for (const url of ["/probe?chainId=10", "/probe/10"]) {
+			const response = await app.inject({ method: "POST", url, payload: {} });
+			expect(response.statusCode).toBe(400);
+			expect(response.json()).toMatchObject({
+				error: "unsupported-chain",
+				servedChainIds: [31337],
+			});
+		}
 	});
 
 	it('distinguishes "not served" (permanent) from "temporarily unavailable" (retryable) (MC-55)', async () => {
@@ -571,21 +587,32 @@ describe("requireChain", () => {
 		]);
 		const response = await app.inject({
 			method: "POST",
-			url: "/probe",
-			payload: { chainId: 31338 },
+			url: "/probe?chainId=31338",
+			payload: {},
 		});
 		expect(response.statusCode).toBe(503);
 		expect(response.json()).toMatchObject({ error: "chain-unavailable" });
 	});
 
-	it("reads the ERC-7677 chain from params[2]", async () => {
+	it.each([
+		["a chainId field", { chainId: 31338 }],
+		["an ERC-7677 params[2]", { params: [{}, "0x", "0x7a6a"] }],
+	])("does not read the chain from a body: %s", async (_name, payload) => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
-		const response = await app.inject({
+		const unnamed = await app.inject({
 			method: "POST",
 			url: "/probe",
-			payload: { params: [{}, "0x", "0x7a6a"] },
+			payload,
 		});
-		expect(response.json()).toEqual({ resolved: 31338 });
+		expect(unnamed.statusCode).toBe(400);
+		expect(unnamed.json()).toMatchObject({ error: "chain-required" });
+		// And a body cannot override the chain the route names.
+		const named = await app.inject({
+			method: "POST",
+			url: "/probe/31337",
+			payload,
+		});
+		expect(named.json()).toEqual({ resolved: 31337 });
 	});
 });
 
@@ -1227,20 +1254,14 @@ describe("two-chain relay", () => {
 	});
 
 	it("routes each operation to ITS chain's bundler, and changing the chain changes the endpoint (MC-113, MC-58)", async () => {
-		const onA = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 31337, userOperation: makeOp(1) },
+		const onA = await sendUserOperation(ctx.app, sessionToken, makeOp(1), {
+			chainId: 31337,
 		});
-		expect(onA.statusCode).toBe(200);
-		const onB = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 31338, userOperation: makeOp(1) },
+		expect(onA.error).toBeUndefined();
+		const onB = await sendUserOperation(ctx.app, sessionToken, makeOp(1), {
+			chainId: 31338,
 		});
-		expect(onB.statusCode).toBe(200);
+		expect(onB.error).toBeUndefined();
 
 		const sends = ctx.bundlerCalls.filter(
 			(call) => call.method === "eth_sendUserOperation",
@@ -1252,10 +1273,10 @@ describe("two-chain relay", () => {
 
 		// The SAME operation on two chains has two different hashes: the hash commits to the
 		// resolved chain (MC-57), so a submission cannot be replayed across chains.
-		const hashA = (onA.json() as { userOperationHash: string })
-			.userOperationHash;
-		const hashB = (onB.json() as { userOperationHash: string })
-			.userOperationHash;
+		const hashA = onA.hash;
+		const hashB = onB.hash;
+		expect(hashA).toMatch(/^0x[0-9a-f]{64}$/);
+		expect(hashB).toMatch(/^0x[0-9a-f]{64}$/);
 		expect(hashA).not.toBe(hashB);
 
 		// The audit trail answers "which chain did this go to" directly (MC-59).
@@ -1267,12 +1288,11 @@ describe("two-chain relay", () => {
 		expect((rowB.json() as { chainId: number }).chainId).toBe(31338);
 	});
 
-	it("refuses an omitted chainId as ambiguous when several chains are served (MC-53)", async () => {
+	it("refuses a request that names no chain, with the served list (MC-53)", async () => {
 		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(2) },
+			method: "GET",
+			url: "/v1/tx-mappings",
+			headers: { origin: TENANT_A.walletOrigin },
 		});
 		expect(res.statusCode).toBe(400);
 		expect(res.json()).toMatchObject({
@@ -1281,15 +1301,29 @@ describe("two-chain relay", () => {
 		});
 	});
 
-	it("refuses an unserved chain with the served list (MC-52)", async () => {
+	it("does not read the chain from a body: the path alone names it", async () => {
+		// `chainId` in the body and an ERC-7677-style `params[2]` both name chain B; the path names A.
 		const res = await ctx.app.inject({
 			method: "POST",
-			url: "/v1/userops",
+			url: "/v1/bundler/31337",
 			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 10, userOperation: makeOp(3) },
+			payload: {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "eth_chainId",
+				params: [{}, "0x0", "0x7a6a"],
+				chainId: 31338,
+			},
 		});
-		expect(res.statusCode).toBe(400);
-		expect(res.json()).toMatchObject({
+		expect(res.json()).toMatchObject({ result: "0x7a69" });
+	});
+
+	it("refuses an unserved chain with the served list (MC-52)", async () => {
+		const res = await sendUserOperation(ctx.app, sessionToken, makeOp(3), {
+			chainId: 10,
+		});
+		expect(res.status).toBe(400);
+		expect(res.body).toMatchObject({
 			error: "unsupported-chain",
 			servedChainIds: [31337, 31338],
 		});
@@ -1331,13 +1365,8 @@ describe("two-chain relay", () => {
 			(await relay("/v1/bundler/31338", "eth_chainId")).json(),
 		).toMatchObject({ result: "0x7a6a" });
 
-		// and a relay URL naming no chain is ambiguous here, exactly like an omitted chainId (MC-53)
-		const bare = await relay("/v1/bundler", "eth_chainId");
-		expect(bare.statusCode).toBe(400);
-		expect(bare.json()).toMatchObject({
-			error: "chain-required",
-			servedChainIds: [31337, 31338],
-		});
+		// and there is no relay URL that names no chain (MC-53)
+		expect((await relay("/v1/bundler", "eth_chainId")).statusCode).toBe(404);
 
 		// the read relay routes the same way, tenant-bound by Origin
 		const read = await ctx.app.inject({

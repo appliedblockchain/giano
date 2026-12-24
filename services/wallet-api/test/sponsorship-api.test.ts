@@ -1036,7 +1036,7 @@ describe("rule refusals", () => {
 	it("rejects a tenant wallet-management cap above the platform cap at write time", async () => {
 		const response = await ctx.app.inject({
 			method: "PUT",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: {
 				authorization: `Bearer ${ADMIN_KEY}`,
 				origin: TENANT_A.walletOrigin,
@@ -1180,7 +1180,7 @@ describe("stub versus data", () => {
 
 		const afterStubs = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect((afterStubs.json() as { reservedWei: string }).reservedWei).toBe(
@@ -1191,7 +1191,7 @@ describe("stub versus data", () => {
 
 		const afterData = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect(
@@ -1375,7 +1375,7 @@ describe("sponsorship rules as records", () => {
 		const [rule] = await rulesOf(tenantAId);
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const [decision] = (
@@ -1400,7 +1400,7 @@ describe("sponsorship rules as records", () => {
 	) =>
 		ctx.app.inject({
 			method,
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: {
 				authorization: `Bearer ${ADMIN_KEY}`,
 				...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
@@ -1507,7 +1507,7 @@ describe("sponsorship rules as records", () => {
 		const headers = { authorization: `Bearer ${ADMIN_KEY}` };
 		const created = await ctx.app.inject({
 			method: "POST",
-			url: "/v1/admin/sponsorship/rules",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
 			headers,
 			payload: { contract: OTHER, functions: "all" },
 		});
@@ -1515,13 +1515,13 @@ describe("sponsorship rules as records", () => {
 		const id = (created.json() as { id: string }).id;
 		await ctx.app.inject({
 			method: "PATCH",
-			url: `/v1/admin/sponsorship/rules/${id}`,
+			url: `/v1/admin/sponsorship/rules/${id}?chainId=31337`,
 			headers,
 			payload: { functions: [TRANSFER] },
 		});
 		await ctx.app.inject({
 			method: "DELETE",
-			url: `/v1/admin/sponsorship/rules/${id}`,
+			url: `/v1/admin/sponsorship/rules/${id}?chainId=31337`,
 			headers,
 		});
 		// The version read before the rule writes still writes the settings.
@@ -1557,7 +1557,7 @@ describe("sponsorship rules as records", () => {
 		it("is not returned and does not make the settings invalid", async () => {
 			const res = await ctx.app.inject({
 				method: "GET",
-				url: "/v1/admin/sponsorship",
+				url: "/v1/admin/sponsorship?chainId=31337",
 				headers: { authorization: `Bearer ${ADMIN_KEY}` },
 			});
 			expect(res.json()).toMatchObject({ configured: true, valid: true });
@@ -1566,7 +1566,7 @@ describe("sponsorship rules as records", () => {
 			);
 			const history = await ctx.app.inject({
 				method: "GET",
-				url: "/v1/admin/sponsorship/history",
+				url: "/v1/admin/sponsorship/history?chainId=31337",
 				headers: { authorization: `Bearer ${ADMIN_KEY}` },
 			});
 			for (const revision of (
@@ -1678,7 +1678,7 @@ describe("decision records", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const decisions = (
@@ -1712,7 +1712,7 @@ describe("decision records", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${TENANT_B.adminKey}` },
 		});
 		expect((res.json() as { decisions: unknown[] }).decisions).toHaveLength(0);
@@ -1746,7 +1746,7 @@ describe("tenant configuration", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/rules",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const { rules } = res.json() as { rules: Array<{ functions: string[] }> };
@@ -1759,7 +1759,7 @@ describe("tenant configuration", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/history",
+			url: "/v1/admin/sponsorship/history?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const revisions = (
@@ -1775,7 +1775,7 @@ describe("tenant configuration", () => {
 
 		const patched = await ctx.app.inject({
 			method: "PATCH",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}`, "if-match": '"1"' },
 			payload: { maxCostPerTxWei: "12345" },
 		});
@@ -1789,7 +1789,7 @@ describe("tenant configuration", () => {
 		// A patch must not be able to leave the settings in a state a full replace would reject.
 		const broken = await ctx.app.inject({
 			method: "PATCH",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}`, "if-match": '"2"' },
 			payload: {
 				maxCostPerTxWei: undefined,
@@ -1805,7 +1805,7 @@ describe("tenant configuration", () => {
 
 		const other = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: { authorization: `Bearer ${TENANT_B.adminKey}` },
 		});
 		expect((other.json() as { configured: boolean }).configured).toBe(false);
@@ -1830,7 +1830,7 @@ describe("tenant reads", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const body = res.json() as {
@@ -1855,7 +1855,7 @@ describe("tenant reads", () => {
 		ctx.paymasterState.unreachable = true;
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect(res.statusCode).toBe(503);

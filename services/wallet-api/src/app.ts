@@ -379,7 +379,6 @@ export async function buildApp({
 	await app.register(useropRoutes, {
 		db,
 		registry,
-		relay,
 		receiptRatePerMinute: config.USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE,
 	});
 	await app.register(bundlerRelayRoutes, { config, relay });

@@ -158,10 +158,8 @@ describe("rpc relay (JSON-RPC reads)", () => {
 		}
 	});
 
-	it("resolves the sole chain when the path names none, and refuses an unserved one", async () => {
-		expect((await rpc("eth_chainId", [], "/v1/rpc")).body.result).toBe(
-			"0x7a69",
-		);
+	it("has no chainless form, also where one chain is served, and refuses an unserved chain", async () => {
+		expect((await rpc("eth_chainId", [], "/v1/rpc")).status).toBe(404);
 		const { status, body } = await rpc("eth_chainId", [], "/v1/rpc/999");
 		expect(status).toBe(400);
 		expect(body).toMatchObject({ error: "unsupported-chain" });

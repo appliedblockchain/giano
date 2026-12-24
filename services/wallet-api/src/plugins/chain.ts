@@ -29,7 +29,12 @@ export function requireChainOf(request: FastifyRequest): ChainServices {
 	return request.chain;
 }
 
-/** Reads the chain a request NAMES (path, body, ERC-7677 params[2], or query) — a request, never an instruction. */
+/**
+ * Reads the chain a request NAMES, in the one place its route defines: the path (`/:chainId`, the
+ * relays and the platform routes) or the query (`?chainId=`, the admin and tx-mappings routes). A
+ * request, never an instruction. Nothing in a body names the chain here: `/v1/paymaster` reads its
+ * ERC-7677 chain parameter itself.
+ */
 function extractChainId(request: FastifyRequest): number | undefined {
 	// A bundler client carries no chain in its calls, so the bundler relay puts it in the path.
 	const routeParams = request.params as { chainId?: unknown } | undefined;
@@ -39,18 +44,6 @@ function extractChainId(request: FastifyRequest): number | undefined {
 		/^\d+$/.test(routeParams.chainId)
 	)
 		return Number(routeParams.chainId);
-	const body = request.body as
-		| { chainId?: unknown; params?: unknown[] }
-		| undefined;
-	if (typeof body?.chainId === "number") return body.chainId;
-	// ERC-7677 puts the chain at params[2], as a hex quantity.
-	if (
-		Array.isArray(body?.params) &&
-		typeof body.params[2] === "string" &&
-		/^0x[0-9a-fA-F]+$/.test(body.params[2])
-	) {
-		return Number(BigInt(body.params[2]));
-	}
 	const query = request.query as { chainId?: string } | undefined;
 	if (query?.chainId !== undefined && /^\d+$/.test(query.chainId))
 		return Number(query.chainId);
@@ -62,9 +55,9 @@ function extractChainId(request: FastifyRequest): number | undefined {
  * that acts on a chain identifies it explicitly, and the backend resolves it against the
  * closed configured registry before performing any work.
  *
- * Omission is a single-chain affordance only (MC-53): with exactly one chain configured the
- * request applies to it; with several, omission is refused as ambiguous — never guessed. A
- * mistyped or absent field must not silently reach some arbitrary chain.
+ * A request that names no chain is refused with `400 chain-required`, also where one chain is
+ * configured (MC-53): the chain is never implied, so a client written against one chain keeps
+ * working when a second is added.
  *
  * `400 unsupported-chain` (permanent) and `503 chain-unavailable` (retryable) deliberately
  * mirror the transport's 4902/4901 split (MC-52, MC-55).
@@ -77,14 +70,10 @@ export default fp(
 		app.decorate("requireChain", async (request: FastifyRequest) => {
 			const named = extractChainId(request);
 			if (named === undefined) {
-				if (registry.size === 1) {
-					request.chain = registry.sole;
-					return;
-				}
 				throw new ApiError(
 					400,
 					"chain-required",
-					"chainId is required: this deployment serves several chains",
+					"chainId is required: name the chain this request acts on",
 					{ servedChainIds: registry.servedChainIds() },
 				);
 			}

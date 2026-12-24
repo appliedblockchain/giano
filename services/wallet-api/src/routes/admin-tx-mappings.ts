@@ -21,7 +21,7 @@ import {
 /**
  * A tenant's transaction display mappings: the ERC-7730 descriptors that let the wallet explain
  * calls to its contracts. Scoped to the tenant whose admin key authorised the request, per
- * chain (MC-53 for chain selection), one mapping per contract, full-replace on write.
+ * chain (named in `?chainId=`, MC-53), one mapping per contract, full-replace on write.
  *
  * Another tenant's mapping is indistinguishable from a missing one (404, never 403).
  */

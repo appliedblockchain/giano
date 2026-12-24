@@ -186,24 +186,36 @@ test("the wallet-api reports every chain and its health (MC-56)", async ({
 	for (const chain of body.chains) expect(chain.status).toBe("ready");
 });
 
-test("relaying to a chain the deployment does not serve is refused with the served list (MC-52)", async ({
+test("relaying to a chain the deployment does not serve is refused, and no door names no chain (MC-52, MC-53)", async ({
 	page,
 }) => {
 	await connectWallet(page, tenant);
-	// Straight at the relay, with a session but an unserved chainId in the body: the request
-	// must be refused by the registry before any hashing or policy work.
 	const result = await page.evaluate(async () => {
-		const response = await fetch("http://api.localhost/v1/userops", {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				authorization: "Bearer invalid-on-purpose",
-			},
-			body: JSON.stringify({ chainId: 424242, userOperation: {} }),
-		});
-		return { status: response.status };
+		const post = async (path: string, body: unknown) => {
+			const response = await fetch(`http://api.localhost${path}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: "Bearer invalid-on-purpose",
+				},
+				body: JSON.stringify(body),
+			});
+			return response.status;
+		};
+		const call = { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] };
+		return {
+			// Straight at the relay of an unserved chain, without a valid session.
+			unserved: await post("/v1/bundler/424242", call),
+			// The removed doors: the REST submission, and the relays that named no chain.
+			userops: await post("/v1/userops", { chainId: 31337, userOperation: {} }),
+			bundler: await post("/v1/bundler", call),
+			rpc: await post("/v1/rpc", call),
+		};
 	});
 	// 401 (no session) is acceptable ordering — the point of this probe is that nothing 500s;
 	// the authoritative unserved-chain refusal is asserted through the SDK path above.
-	expect([400, 401]).toContain(result.status);
+	expect([400, 401]).toContain(result.unserved);
+	expect(result.userops).toBe(404);
+	expect(result.bundler).toBe(404);
+	expect(result.rpc).toBe(404);
 });

@@ -81,7 +81,7 @@ function call(
 }
 
 const createRule = (payload: unknown, key?: string) =>
-	call("POST", "/v1/admin/sponsorship/rules", { payload, key });
+	call("POST", "/v1/admin/sponsorship/rules?chainId=31337", { payload, key });
 
 const inAMinute = () => new Date(Date.now() + 60_000).toISOString();
 
@@ -184,7 +184,7 @@ describe("creating a rule", () => {
 			),
 		);
 		expect(results.map((r) => r.statusCode)).toEqual([201, 201, 201, 201]);
-		const list = await call("GET", "/v1/admin/sponsorship/rules");
+		const list = await call("GET", "/v1/admin/sponsorship/rules?chainId=31337");
 		expect((list.json() as { rules: Rule[] }).rules).toHaveLength(4);
 	});
 });
@@ -232,7 +232,7 @@ describe("reading rules", () => {
 				clientReference: `ref-${n}`,
 			});
 		const first = (
-			await call("GET", "/v1/admin/sponsorship/rules?limit=2")
+			await call("GET", "/v1/admin/sponsorship/rules?chainId=31337&limit=2")
 		).json() as { rules: Rule[]; nextCursor: string | null };
 		expect(first.rules.map((r) => r.contract)).toEqual([
 			contract(3),
@@ -242,14 +242,17 @@ describe("reading rules", () => {
 		const second = (
 			await call(
 				"GET",
-				`/v1/admin/sponsorship/rules?limit=2&cursor=${first.nextCursor}`,
+				`/v1/admin/sponsorship/rules?chainId=31337&limit=2&cursor=${first.nextCursor}`,
 			)
 		).json() as { rules: Rule[]; nextCursor: string | null };
 		expect(second.rules.map((r) => r.contract)).toEqual([contract(1)]);
 		expect(second.nextCursor).toBeNull();
 
 		const byRef = (
-			await call("GET", "/v1/admin/sponsorship/rules?clientReference=ref-2")
+			await call(
+				"GET",
+				"/v1/admin/sponsorship/rules?chainId=31337&clientReference=ref-2",
+			)
 		).json() as { rules: Rule[] };
 		expect(byRef.rules.map((r) => r.contract)).toEqual([contract(2)]);
 	});
@@ -263,12 +266,15 @@ describe("reading rules", () => {
 			expiresAt: new Date(Date.now() - 1_000),
 		});
 		const active = (
-			await call("GET", "/v1/admin/sponsorship/rules")
+			await call("GET", "/v1/admin/sponsorship/rules?chainId=31337")
 		).json() as {
 			rules: Rule[];
 		};
 		const all = (
-			await call("GET", "/v1/admin/sponsorship/rules?includeExpired=true")
+			await call(
+				"GET",
+				"/v1/admin/sponsorship/rules?chainId=31337&includeExpired=true",
+			)
 		).json() as { rules: Rule[] };
 		expect(active.rules).toHaveLength(0);
 		expect(all.rules).toHaveLength(1);
@@ -278,13 +284,20 @@ describe("reading rules", () => {
 		const rule = (
 			await createRule({ contract: contract(1), functions: "all" })
 		).json() as Rule;
-		const own = await call("GET", `/v1/admin/sponsorship/rules/${rule.id}`);
+		const own = await call(
+			"GET",
+			`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
+		);
 		expect(own.statusCode).toBe(200);
 		for (const method of ["GET", "PATCH", "DELETE"] as const) {
-			const res = await call(method, `/v1/admin/sponsorship/rules/${rule.id}`, {
-				key: TENANT_B.adminKey,
-				...(method === "PATCH" ? { payload: { functions: "all" } } : {}),
-			});
+			const res = await call(
+				method,
+				`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
+				{
+					key: TENANT_B.adminKey,
+					...(method === "PATCH" ? { payload: { functions: "all" } } : {}),
+				},
+			);
 			expect(res.statusCode).toBe(404);
 		}
 	});
@@ -295,7 +308,7 @@ describe("changing and removing a rule", () => {
 		const rule = (
 			await createRule({ contract: contract(1), functions: "all" })
 		).json() as Rule;
-		const url = `/v1/admin/sponsorship/rules/${rule.id}`;
+		const url = `/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`;
 		const narrowed = await call("PATCH", url, {
 			payload: { functions: ["release()"], expiresAt: inAMinute() },
 		});
@@ -320,17 +333,17 @@ describe("changing and removing a rule", () => {
 		).json() as Rule;
 		const removed = await call(
 			"DELETE",
-			`/v1/admin/sponsorship/rules/${rule.id}`,
+			`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
 		);
 		expect(removed.statusCode).toBe(204);
 		const again = await call(
 			"DELETE",
-			`/v1/admin/sponsorship/rules/${rule.id}`,
+			`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
 		);
 		expect(again.statusCode).toBe(404);
 
 		const events = (
-			await call("GET", "/v1/admin/sponsorship/rules/events")
+			await call("GET", "/v1/admin/sponsorship/rules/events?chainId=31337")
 		).json() as {
 			events: Array<{
 				action: string;
@@ -349,7 +362,7 @@ const writeSettings = (payload: Record<string, unknown>, method?: "PATCH") =>
 	writeSponsorshipSettings(ctx.app, ADMIN_KEY, payload, method);
 
 const readSettings = async () =>
-	(await call("GET", "/v1/admin/sponsorship")).json() as {
+	(await call("GET", "/v1/admin/sponsorship?chainId=31337")).json() as {
 		version: number;
 		config: Record<string, unknown>;
 	};
@@ -370,7 +383,10 @@ describe("settings and rules are separate", () => {
 			maxCostPerTxWei: "1000",
 		});
 
-		await call("DELETE", `/v1/admin/sponsorship/rules/${plain.id}`);
+		await call(
+			"DELETE",
+			`/v1/admin/sponsorship/rules/${plain.id}?chainId=31337`,
+		);
 		expect(await readSettings()).toMatchObject({
 			version: 1,
 			config: { enabled: true, maxCostPerTxWei: "1000" },
@@ -382,16 +398,16 @@ describe("versioned settings", () => {
 	const settings = { enabled: true, maxCostPerTxWei: "1000" };
 
 	it("starts at version 0, and every write increments it", async () => {
-		const before = await call("GET", "/v1/admin/sponsorship");
+		const before = await call("GET", "/v1/admin/sponsorship?chainId=31337");
 		expect(before.headers.etag).toBe('"0"');
 		expect((before.json() as { version: number }).version).toBe(0);
-		const first = await call("PUT", "/v1/admin/sponsorship", {
+		const first = await call("PUT", "/v1/admin/sponsorship?chainId=31337", {
 			payload: settings,
 			headers: { "if-match": '"0"' },
 		});
 		expect(first.statusCode).toBe(200);
 		expect(first.headers.etag).toBe('"1"');
-		const second = await call("PATCH", "/v1/admin/sponsorship", {
+		const second = await call("PATCH", "/v1/admin/sponsorship?chainId=31337", {
 			payload: { maxCostPerTxWei: "2000" },
 			headers: { "if-match": '"1"' },
 		});
@@ -400,7 +416,7 @@ describe("versioned settings", () => {
 
 	it("refuses a stale If-Match with the current version, and changes nothing", async () => {
 		await writeSettings(settings);
-		const stale = await call("PUT", "/v1/admin/sponsorship", {
+		const stale = await call("PUT", "/v1/admin/sponsorship?chainId=31337", {
 			payload: { ...settings, maxCostPerTxWei: "9" },
 			headers: { "if-match": '"0"' },
 		});
@@ -419,7 +435,7 @@ describe("versioned settings", () => {
 		await writeSettings(settings);
 		const results = await Promise.all(
 			["3000", "4000"].map((cap) =>
-				call("PATCH", "/v1/admin/sponsorship", {
+				call("PATCH", "/v1/admin/sponsorship?chainId=31337", {
 					payload: { maxCostPerTxWei: cap },
 					headers: { "if-match": '"1"' },
 				}),
@@ -431,7 +447,7 @@ describe("versioned settings", () => {
 	it("lets one of two first writes through", async () => {
 		const results = await Promise.all(
 			["3000", "4000"].map((cap) =>
-				call("PUT", "/v1/admin/sponsorship", {
+				call("PUT", "/v1/admin/sponsorship?chainId=31337", {
 					payload: { ...settings, maxCostPerTxWei: cap },
 					headers: { "if-match": '"0"' },
 				}),
@@ -441,7 +457,7 @@ describe("versioned settings", () => {
 	});
 
 	it("refuses an If-Match that is not a version", async () => {
-		const res = await call("PUT", "/v1/admin/sponsorship", {
+		const res = await call("PUT", "/v1/admin/sponsorship?chainId=31337", {
 			payload: settings,
 			headers: { "if-match": "latest" },
 		});
@@ -451,7 +467,7 @@ describe("versioned settings", () => {
 	it.each(["PUT", "PATCH"] as const)(
 		"refuses a %s without If-Match with 428",
 		async (method) => {
-			const res = await call(method, "/v1/admin/sponsorship", {
+			const res = await call(method, "/v1/admin/sponsorship?chainId=31337", {
 				payload: settings,
 			});
 			expect(res.statusCode).toBe(428);
@@ -495,7 +511,7 @@ describe("the second review", () => {
 		await writeSettings(settings);
 		await createRule({ contract: contract(1), functions: "all" });
 		for (const method of ["PUT", "PATCH"] as const) {
-			const res = await call(method, "/v1/admin/sponsorship", {
+			const res = await call(method, "/v1/admin/sponsorship?chainId=31337", {
 				payload: {
 					...settings,
 					allowlist: [{ contract: contract(2), functions: "all" }],
@@ -520,16 +536,23 @@ describe("the second review", () => {
 		const rule = (
 			await createRule({ contract: contract(2), functions: "all" })
 		).json() as Rule;
-		await call("PATCH", `/v1/admin/sponsorship/rules/${rule.id}`, {
-			payload: { functions: ["0xa9059cbb"] },
-		});
+		await call(
+			"PATCH",
+			`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
+			{
+				payload: { functions: ["0xa9059cbb"] },
+			},
+		);
 		expect((await readSettings()).version).toBe(read.version);
-		const write = await call("PUT", "/v1/admin/sponsorship", {
+		const write = await call("PUT", "/v1/admin/sponsorship?chainId=31337", {
 			payload: { ...settings, maxCostPerTxWei: "5" },
 			headers: { "if-match": `"${read.version}"` },
 		});
 		expect(write.statusCode, write.body).toBe(200);
-		await call("DELETE", `/v1/admin/sponsorship/rules/${rule.id}`);
+		await call(
+			"DELETE",
+			`/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
+		);
 		expect((await readSettings()).version).toBe(read.version + 1);
 	});
 
@@ -622,7 +645,7 @@ describe("the second review", () => {
 			const page = (
 				await call(
 					"GET",
-					`/v1/admin/sponsorship/rules?limit=2${cursor ? `&cursor=${cursor}` : ""}`,
+					`/v1/admin/sponsorship/rules?chainId=31337&limit=2${cursor ? `&cursor=${cursor}` : ""}`,
 				)
 			).json() as { rules: Rule[]; nextCursor: string | null };
 			seen.push(...page.rules.map((r) => r.id));
@@ -636,7 +659,7 @@ describe("the second review", () => {
 			const page = (
 				await call(
 					"GET",
-					`/v1/admin/sponsorship/rules/events?limit=2${cursor ? `&cursor=${cursor}` : ""}`,
+					`/v1/admin/sponsorship/rules/events?chainId=31337&limit=2${cursor ? `&cursor=${cursor}` : ""}`,
 				)
 			).json() as { events: { id: string }[]; nextCursor: string | null };
 			events.push(...page.events.map((e) => e.id));
@@ -650,8 +673,8 @@ describe("the second review", () => {
 			"base64url",
 		);
 		for (const url of [
-			`/v1/admin/sponsorship/rules?cursor=${bad}`,
-			`/v1/admin/sponsorship/rules/events?cursor=${bad}`,
+			`/v1/admin/sponsorship/rules?chainId=31337&cursor=${bad}`,
+			`/v1/admin/sponsorship/rules/events?chainId=31337&cursor=${bad}`,
 		]) {
 			expect((await call("GET", url)).statusCode).toBe(400);
 		}

@@ -5,137 +5,21 @@ import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { useropLog } from "../db/schema.js";
 import { ApiError } from "../errors.js";
-import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
-import { requireChainOf } from "../plugins/chain.js";
-import { rpcUserOpSchema } from "../schemas/userop.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { PolicyRuleResult } from "../services/userop-policy.js";
-import {
-	forCaller,
-	SEND_OUTCOME_UNKNOWN,
-	type UseropRelay,
-} from "../services/userop-relay.js";
+import { forCaller } from "../services/userop-relay.js";
 
 export default async function useropRoutes(
 	instance: FastifyInstance,
 	opts: {
 		db: Db;
 		registry: ChainRegistry;
-		relay: UseropRelay;
 		receiptRatePerMinute: number;
 	},
 ) {
 	const app = instance.withTypeProvider<ZodTypeProvider>();
-	// request.tenant is backfilled from the session by requireSession, so no tenant
-	// service is needed here — the merged policy reads straight off the request.
-	const { db, registry, relay, receiptRatePerMinute } = opts;
-
-	const relayLimit = async (request: FastifyRequest) => {
-		const session = request.session;
-		if (!session || !request.chain) return; // requireSession/requireChain already replied
-		const slot = relay.takeRelaySlot({
-			session,
-			tenant: request.tenant,
-			chain: request.chain,
-		});
-		if (!slot.ok) {
-			throw new ApiError(
-				429,
-				"rate-limited",
-				`tenant relay limit of ${slot.max}/minute exceeded`,
-			);
-		}
-	};
-
-	app.post(
-		"/v1/userops",
-		{
-			// requireChain BEFORE the rate limit: an unserved chain is refused without consuming
-			// any of the tenant's window.
-			preHandler: [app.requireSession, app.requireChain, relayLimit],
-			schema: {
-				tags: ["userops"],
-				security: [{ session: [] }],
-				body: z.object({
-					userOperation: rpcUserOpSchema,
-					/**
-					 * The chain to submit to. Required when the deployment serves several chains;
-					 * optional when it serves one, where it must then match (MC-53). Validated against
-					 * the closed configured registry before any work happens (MC-51, MC-52).
-					 */
-					chainId: z.number().int().positive().optional(),
-				}),
-				response: {
-					200: z.object({
-						userOperationHash: z.string(),
-						duplicate: z.boolean().optional(),
-					}),
-					400: z.object({
-						error: z.string(),
-						message: z.string(),
-						servedChainIds: z.array(z.number()).optional(),
-					}),
-					403: z.object({
-						error: z.string(),
-						message: z.string(),
-						policy: z.array(
-							z.object({
-								rule: z.string(),
-								passed: z.boolean(),
-								detail: z.string().optional(),
-							}),
-						),
-					}),
-					429: errorBodySchema,
-					503: errorBodySchema,
-					/**
-					 * The bundler did not confirm the send in time (G37). The operation may still be
-					 * included: poll the receipt or the status route with `userOperationHash`.
-					 */
-					504: z.object({
-						error: z.string(),
-						message: z.string(),
-						userOperationHash: z.string().optional(),
-					}),
-				},
-			},
-		},
-		async (request) => {
-			const outcome = await relay.relay(
-				{
-					session: requireSessionOf(request),
-					tenant: request.tenant,
-					chain: requireChainOf(request),
-					log: request.log,
-				},
-				request.body.userOperation,
-			);
-			switch (outcome.kind) {
-				case "rejected":
-					throw new ApiError(403, "policy-rejected", outcome.reason, {
-						policy: outcome.policy,
-					});
-				case "conflict":
-					throw new ApiError(
-						409,
-						"duplicate",
-						"user operation was already submitted",
-					);
-				case "submitted":
-					return outcome.duplicate
-						? { userOperationHash: outcome.userOperationHash, duplicate: true }
-						: { userOperationHash: outcome.userOperationHash };
-				case "unknown":
-					throw new ApiError(
-						504,
-						"send-outcome-unknown",
-						SEND_OUTCOME_UNKNOWN,
-						{ userOperationHash: outcome.userOperationHash },
-					);
-			}
-		},
-	);
+	const { db, registry, receiptRatePerMinute } = opts;
 
 	app.get(
 		"/v1/userops/:hash",

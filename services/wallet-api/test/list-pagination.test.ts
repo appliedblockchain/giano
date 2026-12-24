@@ -133,7 +133,7 @@ describe("GET /v1/admin/sponsorship/history", () => {
 			)
 			.returning({ id: tenantSponsorshipHistory.id });
 		const { entries, sizes } = await readAll<{ id: string; createdAt: string }>(
-			"/v1/admin/sponsorship/history",
+			"/v1/admin/sponsorship/history?chainId=31337",
 			"revisions",
 			2,
 		);
@@ -162,7 +162,7 @@ describe("GET /v1/admin/sponsorship/decisions", () => {
 			})),
 		);
 		const all = await readAll<{ id: string; outcome: string }>(
-			"/v1/admin/sponsorship/decisions",
+			"/v1/admin/sponsorship/decisions?chainId=31337",
 			"decisions",
 			4,
 		);
@@ -170,7 +170,7 @@ describe("GET /v1/admin/sponsorship/decisions", () => {
 		expect(new Set(all.entries.map((e) => e.id)).size).toBe(6);
 
 		const refused = await readAll<{ id: string; outcome: string }>(
-			"/v1/admin/sponsorship/decisions?outcome=refused",
+			"/v1/admin/sponsorship/decisions?chainId=31337&outcome=refused",
 			"decisions",
 			2,
 		);
@@ -204,7 +204,7 @@ describe("GET /v1/admin/sponsorship/spend", () => {
 		const { entries, sizes } = await readAll<{
 			useropHash: string;
 			observedAt: string;
-		}>("/v1/admin/sponsorship/spend", "settlements", 2);
+		}>("/v1/admin/sponsorship/spend?chainId=31337", "settlements", 2);
 		expect(sizes).toEqual([2, 2, 1]);
 		expect(entries.map((e) => e.useropHash).sort()).toEqual(
 			[1, 2, 3, 4, 5].map(hash),
@@ -213,7 +213,9 @@ describe("GET /v1/admin/sponsorship/spend", () => {
 		expect(entries.map((e) => e.useropHash)).toEqual([5, 4, 3, 2, 1].map(hash));
 
 		// the totals cover every settlement on every page
-		const page = (await get("/v1/admin/sponsorship/spend?limit=2")).json() as {
+		const page = (
+			await get("/v1/admin/sponsorship/spend?chainId=31337&limit=2")
+		).json() as {
 			totals: { count: number; totalWei: string };
 		};
 		expect(page.totals).toMatchObject({ count: 5, totalWei: "555" });
@@ -221,7 +223,7 @@ describe("GET /v1/admin/sponsorship/spend", () => {
 
 	it("no longer accepts before", async () => {
 		const res = await get(
-			"/v1/admin/sponsorship/spend?before=2026-03-01T00:00:00.000Z",
+			"/v1/admin/sponsorship/spend?chainId=31337&before=2026-03-01T00:00:00.000Z",
 		);
 		expect(res.statusCode).toBe(400);
 		expect(res.json()).toMatchObject({ error: "validation" });
@@ -244,7 +246,7 @@ describe("GET /v1/admin/tx-mappings/history", () => {
 			)
 			.returning({ id: tenantTxMappingsHistory.id });
 		const { entries, sizes } = await readAll<{ id: string }>(
-			"/v1/admin/tx-mappings/history",
+			"/v1/admin/tx-mappings/history?chainId=31337",
 			"revisions",
 			2,
 		);
@@ -267,7 +269,7 @@ describe("every paged tenant endpoint", () => {
 
 	it("refuses a malformed cursor with 400 validation", async () => {
 		for (const path of paged) {
-			const res = await get(`${path}?cursor=not-a-cursor`);
+			const res = await get(`${path}?chainId=${CHAIN}&cursor=not-a-cursor`);
 			expect(res.statusCode, path).toBe(400);
 			expect(res.json(), path).toMatchObject({ error: "validation" });
 		}
@@ -276,7 +278,7 @@ describe("every paged tenant endpoint", () => {
 	it("refuses a limit outside its range with 400 validation", async () => {
 		for (const path of paged)
 			for (const limit of ["0", "100000", "abc"]) {
-				const res = await get(`${path}?limit=${limit}`);
+				const res = await get(`${path}?chainId=${CHAIN}&limit=${limit}`);
 				expect(res.statusCode, `${path} ${limit}`).toBe(400);
 				expect(res.json(), path).toMatchObject({ error: "validation" });
 			}
@@ -285,7 +287,7 @@ describe("every paged tenant endpoint", () => {
 	it("refuses the former before parameter by name", async () => {
 		for (const path of paged) {
 			const res = await get(
-				`${path}?before=00000000-0000-4000-8000-000000000000`,
+				`${path}?chainId=${CHAIN}&before=00000000-0000-4000-8000-000000000000`,
 			);
 			expect(res.statusCode, path).toBe(400);
 			expect(res.json(), path).toMatchObject({ error: "validation" });

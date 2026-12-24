@@ -60,13 +60,13 @@ export async function writeSponsorshipSettings(
 	const headers = { authorization: `Bearer ${adminKey}` };
 	const read = await app.inject({
 		method: "GET",
-		url: "/v1/admin/sponsorship",
+		url: "/v1/admin/sponsorship?chainId=31337",
 		headers,
 	});
 	const version = (read.json() as { version?: number }).version ?? 0;
 	return app.inject({
 		method,
-		url: "/v1/admin/sponsorship",
+		url: "/v1/admin/sponsorship?chainId=31337",
 		headers: { ...headers, "if-match": `"${version}"` },
 		payload: settings,
 	});
@@ -87,13 +87,13 @@ export async function setSponsorship(
 	const headers = { authorization: `Bearer ${adminKey}` };
 	const listed = await app.inject({
 		method: "GET",
-		url: "/v1/admin/sponsorship/rules?limit=500",
+		url: "/v1/admin/sponsorship/rules?chainId=31337&limit=500",
 		headers,
 	});
 	for (const rule of (listed.json() as { rules: { id: string }[] }).rules) {
 		const removed = await app.inject({
 			method: "DELETE",
-			url: `/v1/admin/sponsorship/rules/${rule.id}`,
+			url: `/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
 			headers,
 		});
 		expect(removed.statusCode, removed.body).toBeLessThan(300);
@@ -101,7 +101,7 @@ export async function setSponsorship(
 	for (const rule of rules) {
 		const created = await app.inject({
 			method: "POST",
-			url: "/v1/admin/sponsorship/rules",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
 			headers,
 			payload: rule,
 		});

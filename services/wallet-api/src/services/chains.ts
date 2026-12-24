@@ -106,9 +106,8 @@ export type ChainRegistry = {
 	get: (chainId: number) => ChainServices;
 	tryGet: (chainId: number) => ChainServices | undefined;
 	/**
-	 * The only chain, when exactly one is configured. Throws otherwise — it is the
-	 * single-chain affordance behind MC-53, NOT a default chain: nothing resolves to it when
-	 * several chains are served.
+	 * The only chain, when exactly one is configured. Throws otherwise. It describes the
+	 * deployment (`/v1/version`) and is NOT a default chain: no request resolves to it (MC-53).
 	 */
 	readonly sole: ChainServices;
 	readonly all: readonly ChainServices[];
@@ -265,7 +264,7 @@ export function buildChainRegistry(
 		get sole() {
 			if (all.length !== 1) {
 				throw new Error(
-					`registry.sole is a single-chain affordance — ${all.length} chains are configured (MC-53: never guess)`,
+					`registry.sole reads the only chain — ${all.length} chains are configured (MC-53: never guess)`,
 				);
 			}
 			return all[0];

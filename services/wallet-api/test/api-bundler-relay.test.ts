@@ -2,8 +2,17 @@ import assert from "node:assert";
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
 import { encodeFunctionData } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
-import { startTestStack, stopTestStack, type TestContext } from "./setup.js";
+import { RELAY, sendUserOperation } from "./helpers/relay.js";
+import {
+	ADMIN_KEY,
+	createMockBundlerFetch,
+	startTestStack,
+	stopTestStack,
+	TENANT_A,
+	type TestContext,
+} from "./setup.js";
 import { createAuthenticator } from "./webauthn-fixtures.js";
 
 let ctx: TestContext;
@@ -21,8 +30,8 @@ const { register } = ceremonyHelpers(() => ctx);
 
 /**
  * The JSON-RPC bundler facade (POST /v1/bundler/:chainId): what a wallet origin points its
- * bundler client at instead of a bundler. Same pipeline as the REST relay behind a second
- * door, so every assertion here is about the two doors being the same door.
+ * bundler client at instead of a bundler, and the one door a user operation is submitted
+ * through: policy, audit log, rate limit and idempotency.
  */
 describe("bundler relay (JSON-RPC)", () => {
 	const ENTRY_POINT = "0x433709009B8330FDa32311DF1C2AFA402eD8D009";
@@ -95,14 +104,52 @@ describe("bundler relay (JSON-RPC)", () => {
 		expect(ctx.bundlerCalls.length).toBe(before);
 	});
 
-	it("resolves the sole chain when the path names none (MC-53), and refuses an unserved one", async () => {
-		expect((await rpc("eth_chainId", [], "/v1/bundler")).body.result).toBe(
-			"0x7a69",
-		);
+	it("has no chainless form, also where one chain is served (MC-53), and refuses an unserved chain", async () => {
+		expect((await rpc("eth_chainId", [], "/v1/bundler")).status).toBe(404);
 		const { status, body } = await rpc("eth_chainId", [], "/v1/bundler/999");
 		expect(status).toBe(400);
 		expect(body).toMatchObject({ error: "unsupported-chain" });
 	});
+
+	it.each(["/v1/bundler", "/v1/rpc", "/v1/userops"])(
+		"answers 404 on the removed POST %s, with a session and an Origin",
+		async (url) => {
+			const res = await ctx.app.inject({
+				method: "POST",
+				url,
+				headers: {
+					authorization: `Bearer ${sessionToken}`,
+					origin: TENANT_A.walletOrigin,
+				},
+				payload:
+					url === "/v1/userops"
+						? { userOperation: makeOp(90), chainId: 31337 }
+						: { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] },
+			});
+			expect(res.statusCode).toBe(404);
+		},
+	);
+
+	it.each([
+		["/v1/tx-mappings", { origin: TENANT_A.walletOrigin }],
+		["/v1/admin/tx-mappings", { authorization: `Bearer ${ADMIN_KEY}` }],
+	] as const)(
+		"answers 400 chain-required on %s without chainId, though one chain is served",
+		async (url, headers) => {
+			const res = await ctx.app.inject({ method: "GET", url, headers });
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toMatchObject({
+				error: "chain-required",
+				servedChainIds: [31337],
+			});
+			const named = await ctx.app.inject({
+				method: "GET",
+				url: `${url}?chainId=31337`,
+				headers,
+			});
+			expect(named.statusCode).toBe(200);
+		},
+	);
 
 	it("forwards eth_estimateUserOperationGas for the session wallet, against the SERVER EntryPoint", async () => {
 		const { status, body } = await rpc("eth_estimateUserOperationGas", [
@@ -166,7 +213,7 @@ describe("bundler relay (JSON-RPC)", () => {
 		assert(send, "expected an eth_sendUserOperation call");
 		expect(send.params[1]).toBe(ENTRY_POINT);
 
-		// the same audit trail the REST door writes, under the same server-computed hash
+		// the audit trail, under the server-computed hash
 		const row = await ctx.app.inject({
 			method: "GET",
 			url: `/v1/userops/${body.result}`,
@@ -176,26 +223,63 @@ describe("bundler relay (JSON-RPC)", () => {
 		expect((row.json() as { status: string }).status).toBe("submitted");
 	});
 
-	it("is idempotent across both doors: the REST relay sees the JSON-RPC submission as its own duplicate", async () => {
+	it("is idempotent: a resubmission answers the same hash and sends nothing to the bundler again", async () => {
 		const op = makeOp(2);
+		const sent = ctx.bundlerCalls.filter(
+			(c) => c.method === "eth_sendUserOperation",
+		).length;
 		const first = await rpc("eth_sendUserOperation", [op, ENTRY_POINT]);
 		const again = await rpc("eth_sendUserOperation", [op, ENTRY_POINT]);
 		expect(again.body.result).toBe(first.body.result);
 
-		const rest = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(rest.statusCode).toBe(200);
-		expect(rest.json()).toEqual({
-			userOperationHash: first.body.result,
-			duplicate: true,
-		});
+		expect(
+			ctx.bundlerCalls.filter((c) => c.method === "eth_sendUserOperation")
+				.length,
+		).toBe(sent + 1);
+
+		const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+			.body;
+		expect(metrics).toMatch(
+			/giano_bundler_relay_requests_total\{(?=[^}]*method="eth_sendUserOperation")(?=[^}]*outcome="duplicate")[^}]*\} [1-9]/,
+		);
 	});
 
-	it("applies the same policy as the REST relay, with the rule results in error.data", async () => {
+	it("answers -32021 once the tenant's submissions per minute are spent, and sends nothing more", async () => {
+		// Its own app over the same database, so the window starts empty and is two wide.
+		const mock = createMockBundlerFetch();
+		const limited = await buildApp({
+			config: { ...ctx.config, USEROP_RATE_LIMIT_PER_MINUTE: 2 },
+			db: ctx.db,
+			fetchImpl: mock.fetchImpl,
+		});
+		try {
+			const answers = [];
+			for (const nonce of [30, 31, 32])
+				answers.push(
+					await sendUserOperation(limited, sessionToken, makeOp(nonce)),
+				);
+			expect(answers.map((answer) => answer.status)).toEqual([200, 200, 200]);
+			expect(answers[0].hash).toMatch(/^0x[0-9a-f]{64}$/);
+			expect(answers[1].hash).toMatch(/^0x[0-9a-f]{64}$/);
+			expect(answers[2].hash).toBeUndefined();
+			expect(answers[2].error).toEqual({
+				code: RELAY.rateLimited,
+				message: "tenant relay limit of 2/minute exceeded",
+			});
+			expect(
+				mock.calls.filter((c) => c.method === "eth_sendUserOperation"),
+			).toHaveLength(2);
+			// A resubmission of an accepted operation is refused too: the limit counts requests.
+			expect(
+				(await sendUserOperation(limited, sessionToken, makeOp(30))).error
+					?.code,
+			).toBe(RELAY.rateLimited);
+		} finally {
+			await limited.close();
+		}
+	});
+
+	it("applies the relay policy, with the rule results in error.data", async () => {
 		const { body } = await rpc("eth_sendUserOperation", [
 			makeOp(3, { sender: "0x9999999999999999999999999999999999999999" }),
 			ENTRY_POINT,

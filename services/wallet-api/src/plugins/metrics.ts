@@ -17,7 +17,7 @@ declare module "fastify" {
 			useropRelayed: Counter<"status" | "tenant" | "chain">;
 			/** The JSON-RPC bundler facade, by method and outcome — submissions ALSO count in useropRelayed. */
 			bundlerRelay: Counter<"method" | "outcome" | "tenant" | "chain">;
-			/** The chain RPC read relay (POST /v1/rpc), by method and outcome. */
+			/** The chain RPC read relay (POST /v1/rpc/:chainId), by method and outcome. */
 			rpcRelay: Counter<"method" | "outcome" | "tenant" | "chain">;
 			/** The platform chain read relay (POST /v1/platform/rpc/:chainId) the console reads through. */
 			platformRpcRelay: Counter<"method" | "outcome" | "chain">;
@@ -115,13 +115,13 @@ export default fp(
 			}),
 			bundlerRelay: new Counter({
 				name: "giano_bundler_relay_requests_total",
-				help: "JSON-RPC bundler relay requests (POST /v1/bundler), by method, outcome, tenant and chain",
+				help: "JSON-RPC bundler relay requests (POST /v1/bundler/:chainId), by method, outcome, tenant and chain",
 				labelNames: ["method", "outcome", "tenant", "chain"] as const,
 				registers: [registry],
 			}),
 			rpcRelay: new Counter({
 				name: "giano_rpc_relay_requests_total",
-				help: "Chain RPC read relay requests (POST /v1/rpc), by method, outcome, tenant and chain",
+				help: "Chain RPC read relay requests (POST /v1/rpc/:chainId), by method, outcome, tenant and chain",
 				labelNames: ["method", "outcome", "tenant", "chain"] as const,
 				registers: [registry],
 			}),
