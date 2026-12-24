@@ -1,7 +1,8 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
@@ -87,18 +88,16 @@ const tenantView = (tenant: Tenant): z.infer<typeof tenantSchema> => ({
  * An update refused as `invalid-tenant` answers in the shape a create's schema validation produces.
  * Every other refusal is answered by the error handler.
  */
-function sendInvalidTenant(reply: FastifyReply, error: unknown) {
+function invalidTenantRefusal(error: unknown): unknown {
 	if (!(error instanceof TenantWriteError) || error.code !== "invalid-tenant")
-		throw error;
+		return error;
 	const issues = (
 		error.detail.issues as { path: (string | number)[]; message: string }[]
 	).map((issue) => ({
 		path: `/${issue.path.join("/")}`,
 		message: issue.message,
 	}));
-	return reply
-		.code(400)
-		.send({ error: "validation", message: error.message, issues });
+	return new ApiError(400, "validation", error.message, { issues });
 }
 
 /**
@@ -262,17 +261,17 @@ export default async function platformTenantRoutes(
 				(field) => field in request.body,
 			);
 			if (named.length > 0) {
-				return reply.code(422).send({
-					error: "immutable-field",
-					message: `${named.join(", ")} cannot be changed; a tenant that needs one is a new tenant`,
-					fields: named,
-				});
+				throw new ApiError(
+					422,
+					"immutable-field",
+					`${named.join(", ")} cannot be changed; a tenant that needs one is a new tenant`,
+					{ fields: named },
+				);
 			}
-			const version = requireIfMatch(request, reply, {
+			const version = requireIfMatch(request, {
 				required: "If-Match with the tenant version is required",
 				malformed: 'If-Match must carry the tenant version, e.g. "3"',
 			});
-			if (version === null) return reply;
 			const {
 				slug: _slug,
 				id: _id,
@@ -291,7 +290,7 @@ export default async function platformTenantRoutes(
 					.header("etag", `"${updated.version}"`)
 					.send(tenantView(updated));
 			} catch (error) {
-				return sendInvalidTenant(reply, error);
+				throw invalidTenantRefusal(error);
 			}
 		},
 	);

@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
 import { sha256hex } from "../crypto.js";
+import { ApiError } from "../errors.js";
 import type {
 	PlatformAdminContext,
 	PlatformSessionService,
@@ -46,6 +47,10 @@ export const PLATFORM_UNAUTHORIZED = {
 	error: "unauthorized",
 	message: "platform admin session required",
 } as const;
+
+/** That failure as the error a guard or a route throws. */
+export const platformUnauthorized = (): ApiError =>
+	new ApiError(401, PLATFORM_UNAUTHORIZED.error, PLATFORM_UNAUTHORIZED.message);
 
 /**
  * Accessors for the fields the guards below set. A route reads them only after its guard ran,
@@ -148,74 +153,58 @@ export default fp(
 				(await resolveAdminKey(request))?.tenant ?? null,
 		);
 
-		app.decorate(
-			"requireAdmin",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				const key = await resolveAdminKey(request);
-				if (!key) {
-					return reply
-						.code(401)
-						.send({ error: "unauthorized", message: "admin API key required" });
-				}
-				request.adminTenant = key.tenant;
-				request.adminKeyId = key.keyId;
-			},
-		);
+		app.decorate("requireAdmin", async (request: FastifyRequest) => {
+			const key = await resolveAdminKey(request);
+			if (!key) {
+				throw new ApiError(401, "unauthorized", "admin API key required");
+			}
+			request.adminTenant = key.tenant;
+			request.adminKeyId = key.keyId;
+		});
 
-		app.decorate(
-			"requireSession",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				const token = bearerToken(request);
-				if (!token) {
-					return reply.code(401).send({
-						error: "unauthorized",
-						message: "bearer session token required",
-					});
+		app.decorate("requireSession", async (request: FastifyRequest) => {
+			const token = bearerToken(request);
+			if (!token) {
+				throw new ApiError(
+					401,
+					"unauthorized",
+					"bearer session token required",
+				);
+			}
+			const resolved = await opts.sessions.resolve(token);
+			if (!resolved) {
+				throw new ApiError(401, "unauthorized", "invalid or expired session");
+			}
+			const { touchDue, ...session } = resolved;
+			// G2.3: a session is scoped to its tenant. When the request carries a resolvable
+			// Origin, the two must agree — same generic body as an invalid token (no oracle).
+			if (request.tenant && request.tenant.id !== session.tenantId) {
+				request.log.warn(
+					{ alert: "cross-tenant-session", sessionTenant: session.tenantId },
+					"session token used on a foreign tenant origin",
+				);
+				app.metrics.crossTenantRejections.inc({
+					tenant: request.tenant.slug,
+					kind: "session",
+				});
+				throw new ApiError(401, "unauthorized", "invalid or expired session");
+			}
+			// No Origin (server-to-server, same-origin GET): the session IS the tenant authority —
+			// but only while that tenant is active. A session minted before a suspension must not keep
+			// working on calls that carry no Origin; same generic body as an invalid token.
+			if (!request.tenant) {
+				const tenant = await opts.tenants.getActiveById(session.tenantId);
+				if (!tenant) {
+					throw new ApiError(401, "unauthorized", "invalid or expired session");
 				}
-				const resolved = await opts.sessions.resolve(token);
-				if (!resolved) {
-					return reply.code(401).send({
-						error: "unauthorized",
-						message: "invalid or expired session",
-					});
-				}
-				const { touchDue, ...session } = resolved;
-				// G2.3: a session is scoped to its tenant. When the request carries a resolvable
-				// Origin, the two must agree — same generic body as an invalid token (no oracle).
-				if (request.tenant && request.tenant.id !== session.tenantId) {
-					request.log.warn(
-						{ alert: "cross-tenant-session", sessionTenant: session.tenantId },
-						"session token used on a foreign tenant origin",
-					);
-					app.metrics.crossTenantRejections.inc({
-						tenant: request.tenant.slug,
-						kind: "session",
-					});
-					return reply.code(401).send({
-						error: "unauthorized",
-						message: "invalid or expired session",
-					});
-				}
-				// No Origin (server-to-server, same-origin GET): the session IS the tenant authority —
-				// but only while that tenant is active. A session minted before a suspension must not keep
-				// working on calls that carry no Origin; same generic body as an invalid token.
-				if (!request.tenant) {
-					const tenant = await opts.tenants.getActiveById(session.tenantId);
-					if (!tenant) {
-						return reply.code(401).send({
-							error: "unauthorized",
-							message: "invalid or expired session",
-						});
-					}
-					request.tenant = tenant;
-					request.log = request.log.child({ tenant: tenant.slug });
-				}
-				// Only now is the session used: a request refused above (a foreign origin, a suspended
-				// tenant) does not reset its idle timer (design D1).
-				if (touchDue) await opts.sessions.touch(session.sessionId);
-				request.session = session;
-			},
-		);
+				request.tenant = tenant;
+				request.log = request.log.child({ tenant: tenant.slug });
+			}
+			// Only now is the session used: a request refused above (a foreign origin, a suspended
+			// tenant) does not reset its idle timer (design D1).
+			if (touchDue) await opts.sessions.touch(session.sessionId);
+			request.session = session;
+		});
 
 		/**
 		 * Platform admin routes refuse any request carrying an Origin (specs/PLATFORM-ADMIN-SPECS.md §4.5):
@@ -223,17 +212,15 @@ export default fp(
 		 * console reaches them through its own proxy, which strips the header. A cheap extra layer,
 		 * not the access control — platform admin tokens are never attached by the browser on its own.
 		 */
-		app.decorate(
-			"refusePlatformOrigin",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				if (request.headers.origin !== undefined) {
-					return reply.code(403).send({
-						error: "platform-origin-refused",
-						message: "platform routes cannot be called from a browser page",
-					});
-				}
-			},
-		);
+		app.decorate("refusePlatformOrigin", async (request: FastifyRequest) => {
+			if (request.headers.origin !== undefined) {
+				throw new ApiError(
+					403,
+					"platform-origin-refused",
+					"platform routes cannot be called from a browser page",
+				);
+			}
+		});
 
 		/**
 		 * Platform admin session → platform admin (§4.4). Never shares a lookup with requireAdmin: a tenant admin
@@ -243,7 +230,6 @@ export default fp(
 			"requirePlatformAdmin",
 			async (request: FastifyRequest, reply: FastifyReply) => {
 				await app.refusePlatformOrigin(request, reply);
-				if (reply.sent) return reply;
 				const token = bearerToken(request);
 				const admin =
 					token && opts.platformAdminSessions
@@ -253,7 +239,7 @@ export default fp(
 					app.metrics.platformAuthFailures.inc({
 						reason: token ? "invalid-session" : "missing-token",
 					});
-					return reply.code(401).send(PLATFORM_UNAUTHORIZED);
+					throw platformUnauthorized();
 				}
 				request.platformAdmin = admin;
 				request.log = request.log.child({ admin: admin.id });

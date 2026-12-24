@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import {
 	chainIdParamsSchema,
@@ -172,12 +173,11 @@ export default async function platformChainPolicyRoutes(
 			},
 		},
 		async (request, reply) => {
-			const version = requireIfMatch(request, reply, {
+			const version = requireIfMatch(request, {
 				required:
 					"If-Match with the chain policy's version is required (0 when it has none)",
 				malformed: 'If-Match must carry the chain policy version, e.g. "3"',
 			});
-			if (version === null) return reply;
 			const admin = requirePlatformAdminOf(request);
 			const { chain, row, resolved } = await chainPolicies.replace(
 				request.params.chainId,
@@ -230,22 +230,24 @@ export default async function platformChainPolicyRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			if (!chainPolicies.serves(request.params.chainId))
-				return reply.code(404).send({
-					error: "unknown-chain",
-					message: `wallet-api does not serve chain ${request.params.chainId}`,
-				});
+				throw new ApiError(
+					404,
+					"unknown-chain",
+					`wallet-api does not serve chain ${request.params.chainId}`,
+				);
 			const page = await chainPolicies.history(
 				request.params.chainId,
 				request.query.before,
 				HISTORY_PAGE_SIZE,
 			);
 			if (!page)
-				return reply.code(400).send({
-					error: "unknown-cursor",
-					message: `before is not a history entry of chain ${request.params.chainId}: start again without it`,
-				});
+				throw new ApiError(
+					400,
+					"unknown-cursor",
+					`before is not a history entry of chain ${request.params.chainId}: start again without it`,
+				);
 			return {
 				next: page.next,
 				entries: page.entries.map((entry) => ({

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
 import {
 	ADDRESS_RE,
 	errorBodySchema,
@@ -156,17 +157,14 @@ export default async function adminTxMappingRoutes(
 				response: { 200: mappingBody, 404: errorBody },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const contract = contractOf(request);
 			const row = await mappings.get(
 				requireAdminTenantOf(request).id,
 				requireChainOf(request).chainId,
 				contract,
 			);
-			if (!row)
-				return reply
-					.code(404)
-					.send({ error: "not-found", message: "mapping not found" });
+			if (!row) throw new ApiError(404, "not-found", "mapping not found");
 			return present(row);
 		},
 	);
@@ -189,18 +187,19 @@ export default async function adminTxMappingRoutes(
 				response: { 200: mappingBody, 400: validationBody },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const contract = contractOf(request);
 
 			const check = checkMapping(request.body, chainId, contract);
 			if (!check.ok) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "transaction mapping is not valid",
-					issues: check.issues,
-				});
+				throw new ApiError(
+					400,
+					"validation",
+					"transaction mapping is not valid",
+					{ issues: check.issues },
+				);
 			}
 
 			const row = await mappings.put(
@@ -238,10 +237,7 @@ export default async function adminTxMappingRoutes(
 				contract,
 				adminKeyHashOf(request),
 			);
-			if (!removed)
-				return reply
-					.code(404)
-					.send({ error: "not-found", message: "mapping not found" });
+			if (!removed) throw new ApiError(404, "not-found", "mapping not found");
 			request.log.info(
 				{
 					txMappings: "delete",

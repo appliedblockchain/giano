@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
 import { platformRoute } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import type { ChainRegistry } from "../services/chains.js";
@@ -79,13 +80,14 @@ export default async function platformUsageRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const { chainId } = request.query;
 			if (!opts.registry.tryGet(chainId))
-				return reply.code(404).send({
-					error: "unknown-chain",
-					message: `this deployment does not serve chain ${chainId}`,
-				});
+				throw new ApiError(
+					404,
+					"unknown-chain",
+					`this deployment does not serve chain ${chainId}`,
+				);
 			const until = request.query.until
 				? new Date(request.query.until)
 				: new Date();
@@ -93,16 +95,14 @@ export default async function platformUsageRoutes(
 				? new Date(request.query.since)
 				: new Date(until.getTime() - USAGE_DEFAULT_DAYS * DAY_MS);
 			if (since >= until)
-				return reply.code(400).send({
-					error: "invalid-range",
-					message: "since must be before until",
-				});
+				throw new ApiError(400, "invalid-range", "since must be before until");
 			if (until.getTime() - since.getTime() > USAGE_MAX_DAYS * DAY_MS)
-				return reply.code(400).send({
-					error: "range-too-long",
-					message: `a usage range spans at most ${USAGE_MAX_DAYS} days`,
-					maxDays: USAGE_MAX_DAYS,
-				});
+				throw new ApiError(
+					400,
+					"range-too-long",
+					`a usage range spans at most ${USAGE_MAX_DAYS} days`,
+					{ maxDays: USAGE_MAX_DAYS },
+				);
 			const usage = await readUsage(opts.db, { chainId, since, until });
 			return {
 				chainId,

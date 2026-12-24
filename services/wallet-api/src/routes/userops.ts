@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
@@ -31,7 +31,7 @@ export default async function useropRoutes(
 	// service is needed here — the merged policy reads straight off the request.
 	const { db, registry, relay, receiptRatePerMinute } = opts;
 
-	const relayLimit = async (request: FastifyRequest, reply: FastifyReply) => {
+	const relayLimit = async (request: FastifyRequest) => {
 		const session = request.session;
 		if (!session || !request.chain) return; // requireSession/requireChain already replied
 		const slot = relay.takeRelaySlot({
@@ -40,10 +40,11 @@ export default async function useropRoutes(
 			chain: request.chain,
 		});
 		if (!slot.ok) {
-			return reply.code(429).send({
-				error: "rate-limited",
-				message: `tenant relay limit of ${slot.max}/minute exceeded`,
-			});
+			throw new ApiError(
+				429,
+				"rate-limited",
+				`tenant relay limit of ${slot.max}/minute exceeded`,
+			);
 		}
 	};
 
@@ -100,7 +101,7 @@ export default async function useropRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const outcome = await relay.relay(
 				{
 					session: requireSessionOf(request),
@@ -112,9 +113,7 @@ export default async function useropRoutes(
 			);
 			switch (outcome.kind) {
 				case "rejected":
-					return reply.code(403).send({
-						error: "policy-rejected",
-						message: outcome.reason,
+					throw new ApiError(403, "policy-rejected", outcome.reason, {
 						policy: outcome.policy,
 					});
 				case "conflict":
@@ -128,11 +127,12 @@ export default async function useropRoutes(
 						? { userOperationHash: outcome.userOperationHash, duplicate: true }
 						: { userOperationHash: outcome.userOperationHash };
 				case "unknown":
-					return reply.code(504).send({
-						error: "send-outcome-unknown",
-						message: SEND_OUTCOME_UNKNOWN,
-						userOperationHash: outcome.userOperationHash,
-					});
+					throw new ApiError(
+						504,
+						"send-outcome-unknown",
+						SEND_OUTCOME_UNKNOWN,
+						{ userOperationHash: outcome.userOperationHash },
+					);
 			}
 		},
 	);

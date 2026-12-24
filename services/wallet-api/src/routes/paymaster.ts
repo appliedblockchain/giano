@@ -2,11 +2,12 @@ import {
 	chargesNoGas,
 	PAYMASTER_MIN_POST_OP_GAS_LIMIT,
 } from "@appliedblockchain/giano-contracts";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Address, Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import {
 	addressSchema as address,
@@ -113,15 +114,16 @@ export default async function paymasterRoutes(
 	 * legitimate and frequent, and it must not be usable to hammer the signer.
 	 */
 	const windows = createFixedWindow();
-	const rateLimit = async (request: FastifyRequest, reply: FastifyReply) => {
+	const rateLimit = async (request: FastifyRequest) => {
 		const session = request.session;
 		if (!session) return;
 		const limit = config.SPONSORSHIP_RATE_LIMIT_PER_MINUTE;
 		if (!windows.take(session.tenantId, limit)) {
-			return reply.code(429).send({
-				error: "rate-limited",
-				message: `sponsorship rate limit of ${limit}/minute exceeded`,
-			});
+			throw new ApiError(
+				429,
+				"rate-limited",
+				`sponsorship rate limit of ${limit}/minute exceeded`,
+			);
 		}
 	};
 

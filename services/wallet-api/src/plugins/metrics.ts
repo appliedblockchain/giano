@@ -9,6 +9,7 @@ import {
 	Registry,
 } from "prom-client";
 import { sha256hex } from "../crypto.js";
+import { ApiError } from "../errors.js";
 
 declare module "fastify" {
 	interface FastifyInstance {
@@ -317,10 +318,11 @@ export default fp(
 						Buffer.from(sha256hex(opts.bearerToken)),
 					);
 				if (!ok) {
-					return reply.code(401).send({
-						error: "unauthorized",
-						message: "metrics bearer token required",
-					});
+					throw new ApiError(
+						401,
+						"unauthorized",
+						"metrics bearer token required",
+					);
 				}
 			}
 			reply.header("content-type", registry.contentType);

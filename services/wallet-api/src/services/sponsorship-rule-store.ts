@@ -40,20 +40,24 @@ type RuleAction = (typeof tenantSponsorshipRuleEvents.$inferInsert)["action"];
 /** An allowlist entry as the deprecated settings field holds it. */
 export type AllowlistEntry = { contract: Address; functions: "all" | Hex[] };
 
-/** Why a rule write was refused. The route maps each code to its status. */
+/** Why a rule write was refused. */
 export type RuleWriteErrorCode =
 	| "duplicate-contract"
 	| "client-reference-conflict"
 	| "rule-limit-reached"
 	| "allowlist-conflict";
 
-export class RuleWriteError extends Error {
+/** A refused rule write: 409, with the rule in the way when there is one. */
+export class RuleWriteError extends ApiError {
+	declare readonly code: RuleWriteErrorCode;
+
 	constructor(
-		readonly code: RuleWriteErrorCode,
+		code: RuleWriteErrorCode,
 		message: string,
 		readonly rule?: RuleRow,
 	) {
-		super(message);
+		super(409, code, message, rule ? { rule: ruleView(rule) } : {});
+		this.name = "RuleWriteError";
 	}
 }
 

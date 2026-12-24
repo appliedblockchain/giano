@@ -1,8 +1,9 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
 import { optionalChainQuerySchema } from "../http/schemas.js";
 import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
@@ -18,7 +19,6 @@ import {
 	listRuleEvents,
 	listRules,
 	patchRule,
-	RuleWriteError,
 	ruleView,
 } from "../services/sponsorship-rule-store.js";
 
@@ -65,30 +65,15 @@ export default async function adminSponsorshipRulesRoutes(
 		security: [{ adminKey: [] }],
 	};
 
-	const notFound = (reply: FastifyReply) =>
-		reply.code(404).send({
-			error: "not-found",
-			message: "this tenant has no such rule on this chain",
-		});
+	const notFound = () =>
+		new ApiError(
+			404,
+			"not-found",
+			"this tenant has no such rule on this chain",
+		);
 
-	const invalid = (
-		reply: FastifyReply,
-		issues: Array<{ path: string; message: string }>,
-	) =>
-		reply.code(400).send({
-			error: "validation",
-			message: "the rule is not valid",
-			issues,
-		});
-
-	const refused = (reply: FastifyReply, error: unknown) => {
-		if (!(error instanceof RuleWriteError)) throw error;
-		return reply.code(409).send({
-			error: error.code,
-			message: error.message,
-			...(error.rule ? { rule: ruleView(error.rule) } : {}),
-		});
-	};
+	const invalid = (issues: Array<{ path: string; message: string }>) =>
+		new ApiError(400, "validation", "the rule is not valid", { issues });
 
 	app.post(
 		"/v1/admin/sponsorship/rules",
@@ -116,37 +101,32 @@ export default async function adminSponsorshipRulesRoutes(
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const parsed = ruleCreateSchema.safeParse(request.body);
-			if (!parsed.success)
-				return invalid(reply, formatConfigIssues(parsed.error));
+			if (!parsed.success) throw invalid(formatConfigIssues(parsed.error));
 			const now = new Date();
 			if (parsed.data.expiresAt && parsed.data.expiresAt <= now)
-				return invalid(reply, [
+				throw invalid([
 					{ path: "expiresAt", message: "must be in the future" },
 				]);
-			try {
-				const { created, rule } = await createRule(db, {
-					tenantId: tenant.id,
+			const { created, rule } = await createRule(db, {
+				tenantId: tenant.id,
+				chainId,
+				input: parsed.data,
+				keyHash: adminKeyHashOf(request),
+				now,
+				maxRules,
+			});
+			request.log.info(
+				{
+					sponsorship: created ? "rule-created" : "rule-create-replayed",
+					ruleId: rule.id,
+					created,
 					chainId,
-					input: parsed.data,
-					keyHash: adminKeyHashOf(request),
-					now,
-					maxRules,
-				});
-				request.log.info(
-					{
-						sponsorship: created ? "rule-created" : "rule-create-replayed",
-						ruleId: rule.id,
-						created,
-						chainId,
-					},
-					created
-						? "sponsorship rule created"
-						: "sponsorship rule create replayed: the client reference already names this rule",
-				);
-				return reply.code(created ? 201 : 200).send(ruleView(rule));
-			} catch (error) {
-				return refused(reply, error);
-			}
+				},
+				created
+					? "sponsorship rule created"
+					: "sponsorship rule create replayed: the client reference already names this rule",
+			);
+			return reply.code(created ? 201 : 200).send(ruleView(rule));
 		},
 	);
 
@@ -262,7 +242,7 @@ export default async function adminSponsorshipRulesRoutes(
 				response: { 200: ruleSchema, 404: errorSchema },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const rule = await getRule(db, {
@@ -270,7 +250,8 @@ export default async function adminSponsorshipRulesRoutes(
 				chainId,
 				id: request.params.id,
 			});
-			return rule ? ruleView(rule) : notFound(reply);
+			if (!rule) throw notFound();
+			return ruleView(rule);
 		},
 	);
 
@@ -294,7 +275,7 @@ export default async function adminSponsorshipRulesRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
 			const body = request.body;
@@ -303,8 +284,7 @@ export default async function adminSponsorshipRulesRoutes(
 					Object.hasOwn(body, key),
 				);
 				if (fixed.length > 0)
-					return invalid(
-						reply,
+					throw invalid(
 						fixed.map((path) => ({
 							path,
 							message:
@@ -313,27 +293,23 @@ export default async function adminSponsorshipRulesRoutes(
 					);
 			}
 			const parsed = rulePatchSchema.safeParse(body);
-			if (!parsed.success)
-				return invalid(reply, formatConfigIssues(parsed.error));
+			if (!parsed.success) throw invalid(formatConfigIssues(parsed.error));
 			const now = new Date();
 			if (parsed.data.expiresAt && parsed.data.expiresAt <= now)
-				return invalid(reply, [
+				throw invalid([
 					{ path: "expiresAt", message: "must be in the future, or null" },
 				]);
-			try {
-				const rule = await patchRule(db, {
-					tenantId: tenant.id,
-					chainId,
-					id: request.params.id,
-					patch: parsed.data,
-					keyHash: adminKeyHashOf(request),
-					now,
-					maxRules,
-				});
-				return rule ? ruleView(rule) : notFound(reply);
-			} catch (error) {
-				return refused(reply, error);
-			}
+			const rule = await patchRule(db, {
+				tenantId: tenant.id,
+				chainId,
+				id: request.params.id,
+				patch: parsed.data,
+				keyHash: adminKeyHashOf(request),
+				now,
+				maxRules,
+			});
+			if (!rule) throw notFound();
+			return ruleView(rule);
 		},
 	);
 
@@ -357,7 +333,8 @@ export default async function adminSponsorshipRulesRoutes(
 				id: request.params.id,
 				keyHash: adminKeyHashOf(request),
 			});
-			return removed ? reply.code(204).send(null) : notFound(reply);
+			if (!removed) throw notFound();
+			return reply.code(204).send(null);
 		},
 	);
 }

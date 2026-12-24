@@ -1,5 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
@@ -10,6 +10,7 @@ import {
 	tenantSponsorship,
 	tenantSponsorshipHistory,
 } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import { ifMatchVersion } from "../http/if-match.js";
 import { errorBodySchema, optionalChainQuerySchema } from "../http/schemas.js";
 import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
@@ -36,19 +37,23 @@ import {
 } from "../services/sponsorship-rule-store.js";
 
 /** A settings write whose `If-Match` names a version other than the stored one. */
-class VersionMismatch extends Error {
-	constructor(readonly currentVersion: number) {
-		super(`settings are at version ${currentVersion}`);
+class VersionMismatch extends ApiError {
+	constructor(currentVersion: number) {
+		super(
+			412,
+			"version-mismatch",
+			`the settings are at version ${currentVersion}; read them again and retry`,
+			{ currentVersion },
+		);
+		this.name = "VersionMismatch";
 	}
 }
 
-/** Settings that do not validate once merged with what is stored. */
-class InvalidSettings extends Error {
-	constructor(
-		message: string,
-		readonly issues: { path: string; message: string }[],
-	) {
-		super(message);
+/** Settings that do not validate, as sent or once merged with what is stored. */
+class InvalidSettings extends ApiError {
+	constructor(message: string, issues: { path: string; message: string }[]) {
+		super(400, "validation", message, { issues });
+		this.name = "InvalidSettings";
 	}
 }
 
@@ -112,7 +117,9 @@ export default async function adminSponsorshipRoutes(
 	 *
 	 * The legacy rules change only when the request named `allowlist` (design D8); the stored value's
 	 * `allowlist` is then rewritten as their mirror. Before anything, a mirror an earlier release
-	 * changed alone (a rollback) is applied to the rules. Returns what was stored, or why not.
+	 * changed alone (a rollback) is applied to the rules. Returns what was stored; a refusal is thrown:
+	 * a stale `If-Match` (412, with the current version), settings that do not validate (400), or a
+	 * deprecated allowlist the rules refused (400).
 	 */
 	async function writeConfig(
 		tenantId: string,
@@ -120,18 +127,7 @@ export default async function adminSponsorshipRoutes(
 		build: BuildSettings,
 		keyHash: string | null,
 		expectedVersion: number | undefined,
-	): Promise<
-		| { ok: true; config: SponsorshipConfig; version: number }
-		| { ok: false; error: RuleWriteError }
-		| { ok: false; currentVersion: number }
-		| {
-				ok: false;
-				invalid: {
-					message: string;
-					issues: { path: string; message: string }[];
-				};
-		  }
-	> {
+	): Promise<{ config: SponsorshipConfig; version: number }> {
 		try {
 			const stored = await db.transaction(async (tx) => {
 				// The lock also serialises two first writes, where there is no row to lock yet.
@@ -203,74 +199,30 @@ export default async function adminSponsorshipRoutes(
 					.returning({ version: tenantSponsorship.version });
 				return { value, version: written.version };
 			});
-			return { ok: true, config: stored.value, version: stored.version };
+			return { config: stored.value, version: stored.version };
 		} catch (error) {
-			if (error instanceof RuleWriteError) return { ok: false, error };
-			if (error instanceof VersionMismatch)
-				return { ok: false, currentVersion: error.currentVersion };
-			if (error instanceof InvalidSettings)
-				return {
-					ok: false,
-					invalid: { message: error.message, issues: error.issues },
-				};
+			if (error instanceof RuleWriteError)
+				throw new InvalidSettings("sponsorship configuration is not valid", [
+					{ path: "allowlist", message: error.message },
+				]);
 			throw error;
 		}
 	}
 
 	/**
-	 * Answers a refused settings write: a stale `If-Match` (412, with the current version) or a
-	 * deprecated allowlist the rules refused (400).
+	 * The `If-Match` version of a settings write: a number, or undefined when absent (accepted, and
+	 * deprecated). A value that is not a version is refused with 412.
 	 */
-	function sendWriteRefusal(
-		reply: FastifyReply,
-		refusal:
-			| { error: RuleWriteError }
-			| { currentVersion: number }
-			| {
-					invalid: {
-						message: string;
-						issues: { path: string; message: string }[];
-					};
-			  },
-	) {
-		if ("invalid" in refusal)
-			return reply.code(400).send({
-				error: "validation",
-				message: refusal.invalid.message,
-				issues: refusal.invalid.issues,
-			});
-		if ("currentVersion" in refusal)
-			return reply.code(412).send({
-				error: "version-mismatch",
-				message: `the settings are at version ${refusal.currentVersion}; read them again and retry`,
-				currentVersion: refusal.currentVersion,
-			});
-		return reply.code(400).send(allowlistRefusal(refusal.error));
-	}
-
-	/**
-	 * The `If-Match` version of a settings write: a number, undefined when absent (accepted, and
-	 * deprecated), or a 412 already sent for a value that is not a version.
-	 */
-	function expectedVersionOf(
-		request: FastifyRequest,
-		reply: FastifyReply,
-	): number | undefined | "sent" {
+	function expectedVersionOf(request: FastifyRequest): number | undefined {
 		const version = ifMatchVersion(request);
-		if (version !== null) return version;
-		reply.code(412).send({
-			error: "version-mismatch",
-			message: 'If-Match must carry the settings version, e.g. "3"',
-		});
-		return "sent";
+		if (version === null)
+			throw new ApiError(
+				412,
+				"version-mismatch",
+				'If-Match must carry the settings version, e.g. "3"',
+			);
+		return version;
 	}
-
-	/** The 400 a refused deprecated allowlist write answers. */
-	const allowlistRefusal = (error: RuleWriteError) => ({
-		error: "validation",
-		message: "sponsorship configuration is not valid",
-		issues: [{ path: "allowlist", message: error.message }],
-	});
 
 	// ── Rules ──────────────────────────────────────────────────────────────────
 
@@ -381,11 +333,10 @@ export default async function adminSponsorshipRoutes(
 			const tenant = requireAdminTenantOf(request);
 			const parsed = sponsorshipConfigSchema.safeParse(request.body);
 			if (!parsed.success) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "sponsorship configuration is not valid",
-					issues: formatConfigIssues(parsed.error),
-				});
+				throw new InvalidSettings(
+					"sponsorship configuration is not valid",
+					formatConfigIssues(parsed.error),
+				);
 			}
 			const namesAllowlist =
 				typeof request.body === "object" &&
@@ -400,15 +351,13 @@ export default async function adminSponsorshipRoutes(
 				walletManagementCapWei,
 			);
 			if (capIssues.length > 0) {
-				return reply.code(400).send({
-					error: "validation",
-					message: "sponsorship configuration is not valid",
-					issues: capIssues,
-				});
+				throw new InvalidSettings(
+					"sponsorship configuration is not valid",
+					capIssues,
+				);
 			}
 
-			const expectedVersion = expectedVersionOf(request, reply);
-			if (expectedVersion === "sent") return reply;
+			const expectedVersion = expectedVersionOf(request);
 			const chain = requireChainOf(request);
 			const written = await writeConfig(
 				tenant.id,
@@ -421,7 +370,6 @@ export default async function adminSponsorshipRoutes(
 				adminKeyHashOf(request),
 				expectedVersion,
 			);
-			if (!written.ok) return sendWriteRefusal(reply, written);
 
 			// The reservation statement joins against this row, so a tenant that has just enabled
 			// sponsorship must have one — otherwise its first operation is refused for a reason that
@@ -489,8 +437,7 @@ export default async function adminSponsorshipRoutes(
 			const tenant = requireAdminTenantOf(request);
 			const chain = requireChainOf(request);
 			const chainId = chain.chainId;
-			const expectedVersion = expectedVersionOf(request, reply);
-			if (expectedVersion === "sent") return reply;
+			const expectedVersion = expectedVersionOf(request);
 			const namesAllowlist = "allowlist" in request.body;
 			// Merged with the settings as stored when the lock is held, never a copy read before.
 			const written = await writeConfig(
@@ -526,7 +473,6 @@ export default async function adminSponsorshipRoutes(
 				adminKeyHashOf(request),
 				expectedVersion,
 			);
-			if (!written.ok) return sendWriteRefusal(reply, written);
 			if (chain.paymaster) {
 				await ledger.ensureTenantRow({
 					tenantId: tenant.id,
@@ -630,16 +576,17 @@ export default async function adminSponsorshipRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chain = requireChainOf(request);
 			const chainId = chain.chainId;
 			const paymaster = chain.paymaster;
 			if (!paymaster) {
-				return reply.code(503).send({
-					error: "sponsorship-disabled",
-					message: `gas sponsorship is not enabled on chain ${chainId}`,
-				});
+				throw new ApiError(
+					503,
+					"sponsorship-disabled",
+					`gas sponsorship is not enabled on chain ${chainId}`,
+				);
 			}
 
 			const tenantId = tenantIdToBytes16(tenant.id);
@@ -656,10 +603,11 @@ export default async function adminSponsorshipRoutes(
 					{ chainId, err: error },
 					"the Tenant Balance read failed",
 				);
-				return reply.code(503).send({
-					error: "chain-unreachable",
-					message: `the chain's RPC failed (${probeFailureCategory(error)})`,
-				});
+				throw new ApiError(
+					503,
+					"chain-unreachable",
+					`the chain's RPC failed (${probeFailureCategory(error)})`,
+				);
 			}
 
 			// Reservations are ours; the balance is the chain's. Reading each from its own authority is

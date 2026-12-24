@@ -13,6 +13,7 @@ import connectorPackage from "../../../packages/connector/package.json" with {
 };
 import { loadConfig } from "../src/config.js";
 import chainPlugin from "../src/plugins/chain.js";
+import errorHandlerPlugin from "../src/plugins/error-handler.js";
 import {
 	describeFailure,
 	isFatalFailure,
@@ -504,6 +505,8 @@ function fakeRegistry(chains: ChainServices[]): ChainRegistry {
 
 async function appWithChains(chains: ChainServices[]) {
 	const app = Fastify({ logger: false });
+	// requireChain throws its refusals; the error handler answers them, as in the real app.
+	await app.register(errorHandlerPlugin);
 	await app.register(chainPlugin, { registry: fakeRegistry(chains) });
 	app.post("/probe", { preHandler: app.requireChain }, async (request) => {
 		assert(request.chain, "expected requireChain to set request.chain");

@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
+import { ApiError } from "../errors.js";
 import type { ChainRegistry, ChainServices } from "../services/chains.js";
 
 declare module "fastify" {
@@ -73,39 +74,38 @@ export default fp(
 		const { registry } = opts;
 		app.decorateRequest("chain", null);
 
-		app.decorate(
-			"requireChain",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				const named = extractChainId(request);
-				if (named === undefined) {
-					if (registry.size === 1) {
-						request.chain = registry.sole;
-						return;
-					}
-					return reply.code(400).send({
-						error: "chain-required",
-						message:
-							"chainId is required: this deployment serves several chains",
-						servedChainIds: registry.servedChainIds(),
-					});
+		app.decorate("requireChain", async (request: FastifyRequest) => {
+			const named = extractChainId(request);
+			if (named === undefined) {
+				if (registry.size === 1) {
+					request.chain = registry.sole;
+					return;
 				}
-				const chain = registry.tryGet(named);
-				if (!chain) {
-					return reply.code(400).send({
-						error: "unsupported-chain",
-						message: `this deployment does not serve chain ${named}`,
-						servedChainIds: registry.servedChainIds(),
-					});
-				}
-				if (chain.status !== "ready") {
-					return reply.code(503).send({
-						error: "chain-unavailable",
-						message: `chain ${named} is temporarily unavailable`,
-					});
-				}
-				request.chain = chain;
-			},
-		);
+				throw new ApiError(
+					400,
+					"chain-required",
+					"chainId is required: this deployment serves several chains",
+					{ servedChainIds: registry.servedChainIds() },
+				);
+			}
+			const chain = registry.tryGet(named);
+			if (!chain) {
+				throw new ApiError(
+					400,
+					"unsupported-chain",
+					`this deployment does not serve chain ${named}`,
+					{ servedChainIds: registry.servedChainIds() },
+				);
+			}
+			if (chain.status !== "ready") {
+				throw new ApiError(
+					503,
+					"chain-unavailable",
+					`chain ${named} is temporarily unavailable`,
+				);
+			}
+			request.chain = chain;
+		});
 	},
 	{ name: "chain" },
 );
