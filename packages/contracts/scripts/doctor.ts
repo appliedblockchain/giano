@@ -52,6 +52,7 @@
  * come from deploy/preflight.ts, the check the deploy tooling runs before signing.
  */
 import { flaggedRpcUrls, redactRpcUrls } from "../deploy/config";
+import { refuseFormerKeyName } from "../deploy/keys";
 import { doctorChain } from "./doctor/chain";
 import { failed, rpcInUse } from "./doctor/report";
 import { parseArgs } from "./doctor/resolve";
@@ -61,6 +62,10 @@ async function main() {
 	// Strip standalone `--` separators (pnpm forwards them through the run-script passthrough).
 	const argv = process.argv.slice(2).filter((token) => token !== "--");
 	const { cmd, flags } = parseArgs(argv);
+	// The doctor reads no key, but it stops like every contract tool when the former key name is
+	// set, so an operator learns of the rename at the first command they run (deploy/keys.ts).
+	if (cmd === "chain" || cmd === "wallet")
+		refuseFormerKeyName("the doctor", []);
 	if (cmd === "chain") {
 		await doctorChain(flags);
 	} else if (cmd === "wallet") {

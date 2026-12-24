@@ -6,6 +6,7 @@ import { getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { TIMELOCKED_FUNCTION_NAMES, type TimelockDelays } from "../timelock";
 import { classDeployer, type NetworkClass } from "./config";
+import { KEY_ENV } from "./keys";
 import type { ProfileFile } from "./profiles";
 
 /** The launcher commands that send transactions, and so take --signed-rpc. */
@@ -38,17 +39,17 @@ export function operatorInputProblems(
 		try {
 			// Untrimmed: provision:paymaster passes the key to ethers as written. ethers takes it with
 			// or without 0x, and refuses a stray space. viem needs the 0x, so it is added here.
-			const key = env.DEPLOYER_PRIVATE_KEY ?? "";
+			const key = env[KEY_ENV.roleAdmin] ?? "";
 			const hex = key.startsWith("0x") ? key : `0x${key}`;
 			operator = privateKeyToAccount(hex as `0x${string}`).address;
 		} catch {
 			problems.push(
-				"Provide the ROLE_ADMIN operator key as DEPLOYER_PRIVATE_KEY. This provisioning workflow requires an EOA admin.",
+				"Provide the ROLE_ADMIN operator key as ROLE_ADMIN_PRIVATE_KEY. This provisioning workflow requires an EOA admin.",
 			);
 		}
 		if (operator && admin && operator !== admin)
 			problems.push(
-				`DEPLOYER_PRIVATE_KEY is the key of ${operator}, not of ROLE_ADMIN ${admin} (the profile's roleAdmin, or PAYMASTER_ROLE_ADMIN).`,
+				`ROLE_ADMIN_PRIVATE_KEY is the key of ${operator}, not of ROLE_ADMIN ${admin} (the profile's roleAdmin, or PAYMASTER_ROLE_ADMIN).`,
 			);
 		// The sponsorship signer by address: a production signer's key never leaves its HSM.
 		if (

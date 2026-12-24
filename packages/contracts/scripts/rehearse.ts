@@ -306,7 +306,7 @@ const steps: Step[] = [
 				operatorEnv,
 				[
 					"# Written by pnpm contracts:rehearse. Throwaway keys, for a fork only.",
-					`DEPLOYER_PRIVATE_KEY=${KEYS.operator}`,
+					`ROLE_ADMIN_PRIVATE_KEY=${KEYS.operator}`,
 					// By address, as with an HSM-held signer; the key is for the platform stack's wallet-api.
 					`SPONSORSHIP_SIGNER_ADDRESS=${address(KEYS.signer)}`,
 					`SPONSORSHIP_SIGNER_KEY=${KEYS.signer}`,
@@ -431,7 +431,7 @@ const steps: Step[] = [
 					"--timelock",
 					timelock as string,
 				],
-				{ DEPLOYER_PRIVATE_KEY: KEYS.deployer },
+				{ CANONICAL_DEPLOYER_PRIVATE_KEY: KEYS.deployer },
 			);
 			const record = readRecord(profile.chainId, undefined, recordsDir);
 			const target = [...record.upgrades]

@@ -77,6 +77,8 @@ test("all operator plans use the selected persisted profile, load dotenv without
 						"CUSTOM_TEST_RPC_URL",
 						// The settings the plans below must find missing.
 						"PAYMASTER_ROLE_ADMIN",
+						"ROLE_ADMIN_PRIVATE_KEY",
+						// The former name stops the launcher (deploy/keys.ts), tested on its own.
 						"DEPLOYER_PRIVATE_KEY",
 						"SPONSORSHIP_SIGNER_ADDRESS",
 						"SPONSORSHIP_SIGNER_KEY",
@@ -113,7 +115,7 @@ test("all operator plans use the selected persisted profile, load dotenv without
 		const missing = {
 			provision: [
 				"PAYMASTER_ROLE_ADMIN",
-				"DEPLOYER_PRIVATE_KEY",
+				"ROLE_ADMIN_PRIVATE_KEY",
 				"SPONSORSHIP_SIGNER_ADDRESS",
 				"PAYMASTER_TENANTS",
 			],
@@ -265,7 +267,7 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 		"0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 	const address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 	const complete = {
-		DEPLOYER_PRIVATE_KEY: key,
+		ROLE_ADMIN_PRIVATE_KEY: key,
 		SPONSORSHIP_SIGNER_ADDRESS: address,
 		PAYMASTER_TENANTS: "demo:33333333-3333-4333-8333-333333333333",
 	};
@@ -288,7 +290,7 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 	assert.deepEqual(
 		operatorInputProblems(
 			"provision",
-			{ ...complete, DEPLOYER_PRIVATE_KEY: key.slice(2) },
+			{ ...complete, ROLE_ADMIN_PRIVATE_KEY: key.slice(2) },
 			address,
 		),
 		[],
@@ -298,7 +300,7 @@ test("the operator environment is checked as a whole, and no message quotes a ke
 	assert.equal(
 		operatorInputProblems(
 			"provision",
-			{ ...complete, DEPLOYER_PRIVATE_KEY: `${key} ` },
+			{ ...complete, ROLE_ADMIN_PRIVATE_KEY: `${key} ` },
 			address,
 		).length,
 		1,

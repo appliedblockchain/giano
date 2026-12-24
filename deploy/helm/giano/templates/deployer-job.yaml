@@ -43,5 +43,5 @@ spec:
             - name: DEPLOYMENT_RECORD_JSON
               value: {{ . | quote }}
             {{- end }}
-          # No Secret: without DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
+          # No Secret: without CANONICAL_DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
 {{- end }}

@@ -12,7 +12,7 @@
  * funded (R-24), so the script verifies its own work and exits non-zero if it could not finish.
  *
  * Usage:
- *   RPC_URL=http://localhost:8545 DEPLOYER_PRIVATE_KEY=0x... \
+ *   RPC_URL=http://localhost:8545 ROLE_ADMIN_PRIVATE_KEY=0x... \
  *   pnpm --filter @appliedblockchain/giano-contracts provision:paymaster -- \
  *     --paymaster 0x... \
  *     --signer 0x... \
@@ -54,6 +54,7 @@ import { getGianoDeployment } from "../addresses";
 import { LOCAL_CHAIN_IDS } from "../chains";
 import { flaggedRpcUrls, redactRpcUrls } from "../deploy/config";
 import { GAS_PRICE_HEADROOM } from "../deploy/funding";
+import { KEY_ENV, refuseFormerKeyName } from "../deploy/keys";
 import {
 	mainnetRoleProblems,
 	provisioningIsMainnet,
@@ -227,6 +228,8 @@ function parseTenant(spec: string): TenantSpec {
 }
 
 async function main(): Promise<void> {
+	// Before any request: the name this script read before must not be ignored (deploy/keys.ts).
+	refuseFormerKeyName("provision:paymaster", ["roleAdmin"]);
 	const { flags, repeated } = parseArgs(process.argv.slice(2));
 
 	const rpcUrl = flags.rpc ?? process.env.RPC_URL ?? "http://localhost:8545";
@@ -252,10 +255,10 @@ async function main(): Promise<void> {
 		);
 	}
 
-	// An empty DEPLOYER_PRIVATE_KEY (an operator file with the line left blank) counts as unset.
+	// An empty ROLE_ADMIN_PRIVATE_KEY (an operator file with the line left blank) counts as unset.
 	const key =
 		flags["private-key"] ||
-		process.env.DEPLOYER_PRIVATE_KEY ||
+		process.env[KEY_ENV.roleAdmin] ||
 		((LOCAL_CHAIN_IDS as readonly number[]).includes(chainId)
 			? ANVIL_KEY
 			: undefined);
@@ -264,8 +267,8 @@ async function main(): Promise<void> {
 	if (!key)
 		throw new Error(
 			flags["signed-rpc"]
-				? "--signed-rpc needs DEPLOYER_PRIVATE_KEY to sign with"
-				: "DEPLOYER_PRIVATE_KEY is required outside a local devnet",
+				? "--signed-rpc needs ROLE_ADMIN_PRIVATE_KEY to sign with"
+				: "ROLE_ADMIN_PRIVATE_KEY is required outside a local devnet",
 		);
 	if (flags["signed-rpc"]) provider = signedProvider(rpcUrl, chainId, key);
 	const wallet = new Wallet(key, provider);

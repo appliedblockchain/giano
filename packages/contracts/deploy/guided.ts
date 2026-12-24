@@ -17,6 +17,7 @@ import {
 	loadOperatorEnv,
 	makeConfirm,
 	OperatorError,
+	refuseFormerKeyNameForOperator,
 	resolveRpc,
 	selectProfile,
 } from "./operator-session";
@@ -90,6 +91,8 @@ async function main() {
 		);
 	};
 	try {
+		// Before the profile prompt and any request; checked again once the operator file is loaded.
+		refuseFormerKeyNameForOperator("contracts:deploy");
 		let selected: ReturnType<typeof loadProfile>;
 		try {
 			selected = await selectProfile(values, () => ask(chainProfilePrompt()));
@@ -102,6 +105,7 @@ async function main() {
 		}
 		const { profile } = selected;
 		loadOperatorEnv(profile, values["env-file"], {
+			tool: "contracts:deploy",
 			unreadable:
 				"Cannot load --env-file. Provide a dotenv file with operator credentials; shell commands are not evaluated.",
 			mismatch: (field) =>

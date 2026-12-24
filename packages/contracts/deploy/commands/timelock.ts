@@ -1,6 +1,7 @@
 import { getAddress } from "viem";
 import { formatDuration, TIMELOCKED_FUNCTION_NAMES } from "../../timelock";
 import { deployTimelock } from "../deploy";
+import { KEY_ENV } from "../keys";
 import { isContractAccount } from "../preflight";
 import { writeRecord } from "../records";
 import type { Cli } from "./context";
@@ -23,7 +24,7 @@ export async function run(cli: Cli): Promise<void> {
 		release,
 	} = cli;
 	const { chainId, chain, transport, publicClient, local } = await connect(
-		rpcSigner("ROLE_ADMIN_PRIVATE_KEY"),
+		rpcSigner(KEY_ENV.roleAdmin),
 	);
 	const walletClient = await roleAdminClient(chain, transport, local);
 	const target = resolveNetwork(chainId, local);

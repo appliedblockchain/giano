@@ -11,6 +11,7 @@ import {
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
+import { KEY_ENV } from "./keys";
 import {
 	canonicalDeployerProblem,
 	operatorInputProblems,
@@ -23,6 +24,7 @@ import {
 	loadOperatorEnv,
 	makeConfirm,
 	OperatorError,
+	refuseFormerKeyNameForOperator,
 	resolveRpc,
 	selectProfile,
 } from "./operator-session";
@@ -74,6 +76,8 @@ async function main() {
 		throw new OperatorError(
 			`--signed-rpc applies to ${SIGNED_RPC_COMMANDS.join(", ")}: the commands that send transactions. ${command} sends none.`,
 		);
+	// Before the profile prompt and any request; checked again once the operator file is loaded.
+	refuseFormerKeyNameForOperator(`contracts:${command}`);
 	const rl =
 		process.stdin.isTTY && process.stdout.isTTY
 			? createInterface({ input: process.stdin, output: process.stdout })
@@ -84,6 +88,7 @@ async function main() {
 		);
 		const { profile } = selected;
 		loadOperatorEnv(profile, values["env-file"], {
+			tool: `contracts:${command}`,
 			unreadable:
 				"Cannot load --env-file; supply a dotenv file (shell commands are not evaluated).",
 			mismatch: (field) =>
@@ -312,7 +317,7 @@ async function main() {
 /**
  * `timelock` deploys the profile's GianoTimelock (G9) and records its address in the profile;
  * `handoff` gives it every timelocked role and renounces the operator's ROLE_ADMIN. Both sign with
- * the current ROLE_ADMIN key: ROLE_ADMIN_PRIVATE_KEY, or DEPLOYER_PRIVATE_KEY as provisioning uses.
+ * the current ROLE_ADMIN key, ROLE_ADMIN_PRIVATE_KEY, as provisioning does.
  * With `signedRpc`, deploy:cli signs every request with that key.
  */
 async function timelockWorkflow(
@@ -342,11 +347,10 @@ async function timelockWorkflow(
 		throw new OperatorError(
 			"Deploy the timelock first (contracts:timelock); its address is then saved in the profile.",
 		);
-	const key =
-		process.env.ROLE_ADMIN_PRIVATE_KEY ?? process.env.DEPLOYER_PRIVATE_KEY;
+	const key = process.env[KEY_ENV.roleAdmin];
 	if (!key)
 		throw new OperatorError(
-			"Provide the current ROLE_ADMIN operator key as ROLE_ADMIN_PRIVATE_KEY (or DEPLOYER_PRIVATE_KEY).",
+			"Provide the current ROLE_ADMIN operator key as ROLE_ADMIN_PRIVATE_KEY.",
 		);
 
 	console.log(
@@ -366,7 +370,7 @@ async function timelockWorkflow(
 		["--import", "tsx", "deploy/cli.ts", ...args],
 		{
 			cwd: resolve(REPO_ROOT, "packages/contracts"),
-			env: { ...process.env, ROLE_ADMIN_PRIVATE_KEY: key },
+			env: process.env,
 			stdio: "inherit",
 		},
 	);

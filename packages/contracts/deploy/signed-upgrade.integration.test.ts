@@ -176,7 +176,7 @@ test("upgrade --execute --signed-rpc signs the upgrader's requests with UPGRADER
 				env: {
 					PATH: process.env.PATH,
 					HOME: process.env.HOME,
-					DEPLOYER_PRIVATE_KEY: DEPLOYER,
+					CANONICAL_DEPLOYER_PRIVATE_KEY: DEPLOYER,
 					UPGRADER_PRIVATE_KEY: UPGRADER,
 				},
 			},

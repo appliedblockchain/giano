@@ -6,6 +6,7 @@
  */
 import { resolve } from "node:path";
 import { activateRehearsal } from "./config";
+import { formerKeyNameProblem } from "./keys";
 import {
 	type ChainProfile,
 	listProfiles,
@@ -20,6 +21,18 @@ import {
  * the terminal.
  */
 export class OperatorError extends Error {}
+
+/**
+ * Stops the wizard or the launcher when the former key name is set, in the shell or in the operator
+ * file: both tools read the canonical deployer's key and the role admin's under their own names.
+ */
+export function refuseFormerKeyNameForOperator(tool: string): void {
+	const problem = formerKeyNameProblem(tool, [
+		"canonicalDeployer",
+		"roleAdmin",
+	]);
+	if (problem) throw new OperatorError(problem);
+}
 
 /** The question asked when neither --chain nor --config names a profile. */
 export function chainProfilePrompt(): string {
@@ -40,13 +53,18 @@ export async function selectProfile(
 
 /**
  * Loads the operator's dotenv file (--env-file, relative to the repository root) into the
- * environment, then refuses an environment whose CHAIN_ID or DEPLOY_CHAIN_ID names another chain
- * than the profile's.
+ * environment, then refuses an environment that still sets the former key name (deploy/keys.ts),
+ * which an operator file written before each key had its own name does, and one whose CHAIN_ID or
+ * DEPLOY_CHAIN_ID names another chain than the profile's. `tool` is the command, for the refusal.
  */
 export function loadOperatorEnv(
 	profile: ChainProfile,
 	envFile: string | undefined,
-	messages: { unreadable: string; mismatch: (field: string) => string },
+	messages: {
+		tool: string;
+		unreadable: string;
+		mismatch: (field: string) => string;
+	},
 ): void {
 	if (envFile) {
 		try {
@@ -55,6 +73,7 @@ export function loadOperatorEnv(
 			throw new OperatorError(messages.unreadable);
 		}
 	}
+	refuseFormerKeyNameForOperator(messages.tool);
 	for (const field of ["CHAIN_ID", "DEPLOY_CHAIN_ID"]) {
 		if (process.env[field] && Number(process.env[field]) !== profile.chainId)
 			throw new OperatorError(messages.mismatch(field));

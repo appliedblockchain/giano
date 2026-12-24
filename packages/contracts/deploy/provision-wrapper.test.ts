@@ -32,7 +32,7 @@ function wrapper(env: Record<string, string>): { code: number; out: string } {
 				GIANO_PROFILE_LOADED: "1",
 				CHAIN_ID: "8453",
 				RPC_URL: "http://127.0.0.1:1",
-				DEPLOYER_PRIVATE_KEY: KEY,
+				ROLE_ADMIN_PRIVATE_KEY: KEY,
 				SPONSORSHIP_PAYMASTER_ADDRESS: ADDRESS,
 				PAYMASTER_TENANTS: "demo:33333333-3333-4333-8333-333333333333",
 				...env,
@@ -142,7 +142,7 @@ test("a mainnet names all six role holders, each on its own address (G42 R1)", (
 	assert.notEqual(operator.code, 0);
 	assert.match(
 		operator.out,
-		new RegExp(`${ADDRESS} is the operator key \\(DEPLOYER_PRIVATE_KEY\\)`),
+		new RegExp(`${ADDRESS} is the operator key \\(ROLE_ADMIN_PRIVATE_KEY\\)`),
 	);
 	// A testnet may still name only some of them.
 	assert.doesNotMatch(

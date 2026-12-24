@@ -16,7 +16,7 @@
 # ⚠ Costs real testnet ETH: the stake, the tenant's funded balance, and gas for ~10 transactions.
 #
 # Usage: pnpm contracts:provision --chain <profile> --env-file <file> [--signed-rpc] [--plan]
-#   --signed-rpc signs every request with DEPLOYER_PRIVATE_KEY, for an RPC that replaces `from` on
+#   --signed-rpc signs every request with ROLE_ADMIN_PRIVATE_KEY, for an RPC that replaces `from` on
 #   unsigned calls (Silent Data). The launcher passes it here as GIANO_SIGNED_RPC=1.
 #   --plan runs the checks below that come before the first transaction and lists the transactions
 #   provisioning would send, but sends nothing. It skips the checks after the transactions. The
@@ -29,7 +29,7 @@ set -euo pipefail
 : "${CHAIN_ID:?select a chain profile}"
 : "${RPC_URL:?provide a chain RPC}"
 
-: "${DEPLOYER_PRIVATE_KEY:?set DEPLOYER_PRIVATE_KEY in the selected operator environment}"
+: "${ROLE_ADMIN_PRIVATE_KEY:?set ROLE_ADMIN_PRIVATE_KEY in the selected operator environment}"
 : "${SPONSORSHIP_PAYMASTER_ADDRESS:?not set — run pnpm contracts:deploy first}"
 # The sponsorship signer by its address: in production its key lives in an HSM and is never handed
 # out. A testnet may still give the key (it is only used to derive the address).
@@ -67,7 +67,7 @@ UNSTAKE_DELAY="${UNSTAKE_DELAY:-86400}"
 # With both the signer's address and its key set, they must agree: provisioning registers the
 # address while wallet-api signs with the key, and a mismatch fails every sponsorship silently.
 DERIVED="$(pnpm --filter @appliedblockchain/giano-contracts exec node -e \
-  "let a,k,d; try { const {Wallet,getAddress}=require('ethers');const e=process.env;d=new Wallet(e.DEPLOYER_PRIVATE_KEY).address;a=e.SPONSORSHIP_SIGNER_ADDRESS?getAddress(e.SPONSORSHIP_SIGNER_ADDRESS):undefined;k=e.SPONSORSHIP_SIGNER_KEY?new Wallet(e.SPONSORSHIP_SIGNER_KEY).address:undefined } catch { console.error('Invalid operator key, sponsorship signer address/key, or missing dependencies.'); process.exit(1) } if (a&&k&&a!==k) { console.error('ERROR: SPONSORSHIP_SIGNER_ADDRESS '+a+' is not the address of SPONSORSHIP_SIGNER_KEY ('+k+'). wallet-api would sign with a key the paymaster does not accept. Set only the address, or make them match.'); process.exit(1) } console.log(d+' '+(a??k))")"
+  "let a,k,d; try { const {Wallet,getAddress}=require('ethers');const e=process.env;d=new Wallet(e.ROLE_ADMIN_PRIVATE_KEY).address;a=e.SPONSORSHIP_SIGNER_ADDRESS?getAddress(e.SPONSORSHIP_SIGNER_ADDRESS):undefined;k=e.SPONSORSHIP_SIGNER_KEY?new Wallet(e.SPONSORSHIP_SIGNER_KEY).address:undefined } catch { console.error('Invalid operator key, sponsorship signer address/key, or missing dependencies.'); process.exit(1) } if (a&&k&&a!==k) { console.error('ERROR: SPONSORSHIP_SIGNER_ADDRESS '+a+' is not the address of SPONSORSHIP_SIGNER_KEY ('+k+'). wallet-api would sign with a key the paymaster does not accept. Set only the address, or make them match.'); process.exit(1) } console.log(d+' '+(a??k))")"
 DEPLOYER_ADDR="${DERIVED%% *}"
 SIGNER_ADDR="${DERIVED##* }"
 
@@ -115,7 +115,7 @@ else
     OPERATOR_LOWER="$(echo "$DEPLOYER_ADDR" | tr '[:upper:]' '[:lower:]')"
     for holder in "${HOLDER_ADDRESSES[@]}"; do
       if [ "$holder" = "$OPERATOR_LOWER" ]; then
-        echo "ERROR: $DEPLOYER_ADDR is the operator key (DEPLOYER_PRIVATE_KEY), which holds ROLE_ADMIN until the hand-off; a mainnet gives every immediate role to another holder" >&2
+        echo "ERROR: $DEPLOYER_ADDR is the operator key (ROLE_ADMIN_PRIVATE_KEY), which holds ROLE_ADMIN until the hand-off; a mainnet gives every immediate role to another holder" >&2
         exit 1
       fi
     done
@@ -170,7 +170,7 @@ echo
 #
 # The RPC URL goes to both commands below through the environment, never as an argument: pnpm prints
 # the command line it runs, and a Silent Data URL carries the write token (G48 R1).
-DEPLOYER_PRIVATE_KEY="$DEPLOYER_PRIVATE_KEY" RPC_URL="$RPC_URL" \
+ROLE_ADMIN_PRIVATE_KEY="$ROLE_ADMIN_PRIVATE_KEY" RPC_URL="$RPC_URL" \
   pnpm --filter @appliedblockchain/giano-contracts provision:paymaster -- \
     --paymaster "$SPONSORSHIP_PAYMASTER_ADDRESS" \
     "${ROLE_ARGS[@]}" \

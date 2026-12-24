@@ -191,7 +191,7 @@ describe("selfHostedProblem", () => {
 	test("refuses a run without a key", () => {
 		assert.match(
 			selfHostedProblem({ command: "core", local: false }) ?? "",
-			/needs DEPLOYER_PRIVATE_KEY/,
+			/needs CANONICAL_DEPLOYER_PRIVATE_KEY/,
 		);
 	});
 });

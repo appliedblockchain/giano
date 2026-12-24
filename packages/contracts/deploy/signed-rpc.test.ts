@@ -138,9 +138,9 @@ function deployCore(url: string, flags: string[], key: string) {
 }
 
 /**
- * Runs a package script with tsx, with DEPLOYER_PRIVATE_KEY set to `key` ("" for none) and only
- * the variables `env` sets besides PATH and HOME: nothing from the shell running the tests (a
- * leftover GIANO_REHEARSAL_DEPLOYER, RPC_URL or key) can change the result.
+ * Runs a package script with tsx, with CANONICAL_DEPLOYER_PRIVATE_KEY set to `key` ("" for none)
+ * and only the variables `env` sets besides PATH and HOME: nothing from the shell running the tests
+ * (a leftover GIANO_REHEARSAL_DEPLOYER, RPC_URL or key) can change the result.
  */
 function runScript(args: string[], key: string, env: NodeJS.ProcessEnv = {}) {
 	return promisify(execFile)(process.execPath, ["--import", "tsx", ...args], {
@@ -148,8 +148,8 @@ function runScript(args: string[], key: string, env: NodeJS.ProcessEnv = {}) {
 		env: {
 			PATH: process.env.PATH,
 			HOME: process.env.HOME,
+			CANONICAL_DEPLOYER_PRIVATE_KEY: key,
 			...env,
-			DEPLOYER_PRIVATE_KEY: key,
 		},
 	}).then(
 		({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
@@ -161,7 +161,7 @@ function runScript(args: string[], key: string, env: NodeJS.ProcessEnv = {}) {
 	);
 }
 
-test("deploy:cli core --signed-rpc without DEPLOYER_PRIVATE_KEY exits non-zero and sends no request", async () => {
+test("deploy:cli core --signed-rpc without CANONICAL_DEPLOYER_PRIVATE_KEY exits non-zero and sends no request", async () => {
 	await withStubRpc(async (url, received) => {
 		const { code, stdout, stderr } = await deployCore(
 			url,
@@ -171,26 +171,26 @@ test("deploy:cli core --signed-rpc without DEPLOYER_PRIVATE_KEY exits non-zero a
 		assert.notEqual(code, 0);
 		assert.match(
 			`${stdout}${stderr}`,
-			/--signed-rpc needs DEPLOYER_PRIVATE_KEY/,
+			/--signed-rpc needs CANONICAL_DEPLOYER_PRIVATE_KEY/,
 		);
 		assert.deepEqual(received, []);
 	});
 });
 
-test("provision:paymaster --signed-rpc without DEPLOYER_PRIVATE_KEY exits non-zero after the chain id read", async () => {
+test("provision:paymaster --signed-rpc without ROLE_ADMIN_PRIVATE_KEY exits non-zero after the chain id read", async () => {
 	await withStubRpc(async (url, received) => {
 		const { code, stdout, stderr } = await provision(url, ["--signed-rpc"], "");
 		assert.notEqual(code, 0);
 		assert.match(
 			`${stdout}${stderr}`,
-			/--signed-rpc needs DEPLOYER_PRIVATE_KEY/,
+			/--signed-rpc needs ROLE_ADMIN_PRIVATE_KEY/,
 		);
 		assert.ok(received.length > 0);
 		assert.ok(received.every(({ method }) => method === "eth_chainId"));
 	}, REMOTE_CHAIN_ID);
 });
 
-test("provision:paymaster --signed-rpc on a local chain without DEPLOYER_PRIVATE_KEY signs with the anvil key", async () => {
+test("provision:paymaster --signed-rpc on a local chain without ROLE_ADMIN_PRIVATE_KEY signs with the anvil key", async () => {
 	await withStubRpc(async (url, received) => {
 		await provision(url, ["--signed-rpc"], "");
 		const signed = received.filter(({ method }) => method !== "eth_chainId");
@@ -201,7 +201,7 @@ test("provision:paymaster --signed-rpc on a local chain without DEPLOYER_PRIVATE
 	});
 });
 
-/** Runs `provision:paymaster` against the stub RPC with an explicit paymaster and DEPLOYER_PRIVATE_KEY. */
+/** Runs `provision:paymaster` against the stub RPC with an explicit paymaster and ROLE_ADMIN_PRIVATE_KEY. */
 function provision(url: string, flags: string[], key = ROOT_KEY) {
 	return runScript(
 		[
@@ -212,11 +212,12 @@ function provision(url: string, flags: string[], key = ROOT_KEY) {
 			"0x00000000000000000000000000000000000000dd",
 			...flags,
 		],
-		key,
+		"",
+		{ ROLE_ADMIN_PRIVATE_KEY: key },
 	);
 }
 
-test("provision:paymaster --signed-rpc signs every request after the chain id read with DEPLOYER_PRIVATE_KEY", async () => {
+test("provision:paymaster --signed-rpc signs every request after the chain id read with ROLE_ADMIN_PRIVATE_KEY", async () => {
 	await withStubRpc(async (url, received) => {
 		await provision(url, ["--signed-rpc"]);
 		// ethers may read the chain id more than once before it switches to the signed provider.
@@ -240,7 +241,7 @@ test("provision:paymaster without --signed-rpc sends no signature headers", asyn
 	});
 });
 
-test("deploy:cli core --signed-rpc signs every request after the chain id read with DEPLOYER_PRIVATE_KEY", async () => {
+test("deploy:cli core --signed-rpc signs every request after the chain id read with CANONICAL_DEPLOYER_PRIVATE_KEY", async () => {
 	await withStubRpc(async (url, received) => {
 		await deployCore(url, ["--signed-rpc"], ROOT_KEY);
 		// The signature covers the chain id, so the first eth_chainId goes unsigned.
@@ -299,7 +300,7 @@ for (const command of ["timelock", "handoff"] as const) {
 
 	test(`deploy:cli ${command} --signed-rpc signs every request after the chain id read with ROLE_ADMIN_PRIVATE_KEY`, async () => {
 		await withStubRpc(async (url, received) => {
-			// DEPLOYER_PRIVATE_KEY is set too: the role admin, not the deployer, must sign.
+			// CANONICAL_DEPLOYER_PRIVATE_KEY is set too: the role admin, not the deployer, must sign.
 			await deployRoleAdmin(url, command, ROLE_ADMIN_KEY);
 			const [first, ...rest] = received;
 			assert.equal(first.method, "eth_chainId");

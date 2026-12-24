@@ -143,7 +143,7 @@ test("one holder per immediate role: the bootstrap key keeps none of them, even 
 					env: {
 						...process.env,
 						RPC_URL: rpc,
-						DEPLOYER_PRIVATE_KEY: OPERATOR,
+						ROLE_ADMIN_PRIVATE_KEY: OPERATOR,
 						...overrides.env,
 					},
 					encoding: "utf8",
