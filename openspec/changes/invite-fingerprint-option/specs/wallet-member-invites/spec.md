@@ -55,8 +55,8 @@ The admin's wallet SHALL show the filled ones as waiting for approval, with the 
 ### Requirement: A tenant can skip the fingerprint check on member invites
 With `memberInvites.fingerprintCheck` false, neither the member's screen nor the admin's review SHALL show the fingerprint or
 mention it. The review SHALL still show the label, the device, the passkey provider, the time the passkey was set up and a
-warning that approving gives full control, and approving SHALL still need the admin's passkey. The setting at the time of the
-review SHALL apply. The real-time flow (level 0) SHALL keep its fingerprint comparison whatever this setting says.
+warning that approving gives full control, and approving SHALL still need the admin's passkey. The real-time flow (level 0)
+SHALL keep its fingerprint comparison whatever this setting says.
 
 #### Scenario: The member waits
 - **WHEN** a member sets up a passkey from an invite of a tenant with the check off
@@ -71,10 +71,27 @@ review SHALL apply. The real-time flow (level 0) SHALL keep its fingerprint comp
 - **WHEN** the tenant has not turned the check off
 - **THEN** both screens show the fingerprint and the admin is told to confirm it, as before
 
+#### Scenario: Adding a device in real time
+- **WHEN** a user of a tenant with the check off adds a passkey from a second device
+- **THEN** both devices show the fingerprint to compare
+
+### Requirement: The fingerprint check follows the tenant's current setting
+The setting at the time of the review SHALL apply, not the one when the invite was made. The admin's wallet SHALL read it when
+the review opens and, when the review showed no fingerprint, again before the admin's passkey signs. The member's waiting
+screen SHALL follow it too.
+
 #### Scenario: Turned on while a member waits
 - **WHEN** a platform admin turns the check on while a member's screen waits
 - **THEN** the member's screen shows the fingerprint, and the admin's review asks to compare it
 
-#### Scenario: Adding a device in real time
-- **WHEN** a user of a tenant with the check off adds a passkey from a second device
-- **THEN** both devices show the fingerprint to compare
+#### Scenario: Turned off while a member waits
+- **WHEN** a platform admin turns the check off while a member waits and the admin's Manage page is already open
+- **THEN** the review the admin opens next shows no fingerprint, like the member's screen
+
+#### Scenario: Turned on while the review is open
+- **WHEN** a platform admin turns the check on after the review opened without a fingerprint, and the admin approves
+- **THEN** nothing is signed, and the review shows the fingerprint and asks to compare it
+
+#### Scenario: The setting cannot be read
+- **WHEN** wallet-api does not answer with the setting
+- **THEN** a review that opens shows the fingerprint, and an approval of a review without one adds nothing

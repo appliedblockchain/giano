@@ -393,7 +393,7 @@ export type ManagementFlow =
 			decline: () => void;
 			back: () => void;
 	  }
-	/** Approve or Decline was chosen: checking before anything is signed, or declining. */
+	/** Reading the tenant's setting before the review; or, after Approve or Decline, checking before anything is signed, or declining. */
 	| { type: "invite"; step: "preparing" }
 	| { type: "invite"; step: "applying"; chains: ChainProgress[] }
 	| {
@@ -583,7 +583,10 @@ export type ManagementController = {
 	createInvite: (
 		label: string,
 	) => Promise<{ inviteUrl: string; expiresAt: string }>;
-	/** Shows a waiting invite for approval, with its fingerprint and the warning. */
+	/**
+	 * Shows a waiting invite for approval, with the warning and, unless the tenant skips the check, its
+	 * fingerprint. The step is `preparing` until the tenant's current setting is read.
+	 */
 	startApproveInvite: (id: string) => void;
 	/** Cancels an invite no one has used, or refuses one waiting; resolves true when wallet-api did. */
 	cancelInvite: (id: string) => Promise<boolean>;
@@ -2182,7 +2185,7 @@ export function createManagementController({
 		const invite = invites.find((row) => row.id === id);
 		if (invite?.status !== "filled" || !invite.publicKey || !invite.fingerprint)
 			return;
-		confirmInvite(
+		void openInviteReview(
 			++flowGeneration,
 			invite,
 			invite.publicKey,
@@ -2190,22 +2193,48 @@ export function createManagementController({
 		);
 	}
 
-	/** Shows the review of a member's passkey, as the tenant's setting in `me` has it. */
-	function confirmInvite(
+	/**
+	 * Opens the review with the tenant's setting of now, not the one of the last load or of when the
+	 * invite was made: the member's screen follows the setting too, so both show the fingerprint or
+	 * neither does. When it cannot be read, the review asks for the comparison.
+	 */
+	async function openInviteReview(
 		generation: number,
 		invite: PendingInviteRow,
 		publicKey: { x: Hex; y: Hex },
 		fingerprint: string,
 	) {
-		// The tenant's setting now, not when the invite was made. Only an explicit false skips it.
-		const checked = me?.tenant?.memberInvites.fingerprintCheck !== false;
+		setFlow({ type: "invite", step: "preparing" });
+		const setting = await fingerprintCheckNow();
+		if (generation !== flowGeneration) return;
+		if (setting === "session-ended") {
+			endRefusedSession();
+			return;
+		}
+		confirmInvite(
+			generation,
+			invite,
+			publicKey,
+			fingerprint,
+			setting !== "off",
+		);
+	}
+
+	/** Shows the review of a member's passkey, with the fingerprint to compare or without it. */
+	function confirmInvite(
+		generation: number,
+		invite: PendingInviteRow,
+		publicKey: { x: Hex; y: Hex },
+		fingerprint: string,
+		fingerprintCheck: boolean,
+	) {
 		setFlowIf(generation, {
 			type: "invite",
 			step: "confirm",
 			invite,
 			fingerprint,
-			fingerprintCheck: checked,
-			warning: checked
+			fingerprintCheck,
+			warning: fingerprintCheck
 				? INVITE_APPROVAL_WARNING
 				: INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
 			approve: () => void approveInvite(generation, invite, publicKey),
@@ -2271,8 +2300,8 @@ export function createManagementController({
 			});
 			return;
 		}
-		// The setting may be as old as the list. Approved with no fingerprint on screen, it is read again:
-		// a check turned on since takes the admin back to the review, now with the fingerprint.
+		// The review may have been open for long. Approved with no fingerprint on screen, the setting is
+		// read again: a check turned on since takes the admin back to the review, now with the fingerprint.
 		if (!fingerprintCheck) {
 			const setting = await fingerprintCheckNow();
 			if (generation !== flowGeneration) return;
@@ -2294,7 +2323,7 @@ export function createManagementController({
 					id: invite.id,
 				});
 				// A new generation: only a press on the new review approves it.
-				confirmInvite(++flowGeneration, invite, publicKey, fingerprint);
+				confirmInvite(++flowGeneration, invite, publicKey, fingerprint, true);
 				return;
 			}
 		}
@@ -2372,7 +2401,10 @@ export function createManagementController({
 		}
 	}
 
-	/** The tenant's fingerprint check as wallet-api has it now; `me` then follows it. */
+	/**
+	 * The tenant's fingerprint check as wallet-api has it now; `me` then follows it. Only an explicit
+	 * false is off.
+	 */
 	async function fingerprintCheckNow(): Promise<
 		"on" | "off" | "unknown" | "session-ended"
 	> {

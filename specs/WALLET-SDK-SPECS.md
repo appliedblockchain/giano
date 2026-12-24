@@ -436,7 +436,8 @@ interface ManagementController {
   // ── member invites (openspec member-invites; refused unless the tenant turned them on) ──
   createInvite(label: string): Promise<{ inviteUrl: string; expiresAt: string }>
   startApproveInvite(id: string): void          // a waiting invite, with the warning and, when the flow's
-                                                // fingerprintCheck is true, its fingerprint
+                                                // fingerprintCheck is true, its fingerprint; `preparing`
+                                                // until the tenant's setting is read
   cancelInvite(id: string): Promise<boolean>    // an unused invite, or refuse one waiting
   joinFromInvite(inviteToken: string): void     // the member's side, from the link's token
 

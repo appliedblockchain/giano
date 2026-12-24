@@ -98,7 +98,7 @@ export function InviteFlow({
 	}
 
 	if (flow.step === "preparing") {
-		// Approve or Decline was pressed: no button to press twice while it is checked.
+		// The review is opening, or Approve or Decline was pressed: nothing to press while it is checked.
 		return (
 			<FlowShell title="One moment…">
 				<p className="status" data-testid="invite-preparing">

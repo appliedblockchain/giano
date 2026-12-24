@@ -21,6 +21,11 @@ Both screens read the current setting. If it is turned on while a member waits, 
 open screen shows the fingerprint at its next poll. Fixing the setting in each invite would leave a tenant that turns the check
 back on with unchecked invites for weeks.
 
+The admin's wallet reads the setting when the review opens. When the review showed no fingerprint, it reads it again before
+the admin's passkey signs, and a check turned on meanwhile takes the admin back to the review, now with the fingerprint. If
+the setting cannot be read when the review opens, the fingerprint is shown; if it cannot be read before signing, nothing is
+added.
+
 ### D3. The member's screen learns it from the invite's status
 The member has no session, so `/v1/me` cannot tell them. The status endpoint already answers whoever holds the token. It now
 also says whether the check is on: a setting of the tenant, not something about the wallet's owners.
@@ -36,6 +41,12 @@ the full-control sentence and tells the admin to approve only a member they invi
 ### D6. A declined member is recorded as before
 Declining still records `fingerprint-mismatch`, the reason that raises the WM-52 alert. A refused member matters as much with the
 check off, and a new reason would need a change in the alerting.
+
+### D7. The console sends only what the admin changed
+A PATCH keeps what it does not name, so the editor sends each of the three fields only when it changed: a save after a 412
+does not undo another admin's change. Turning invites on also sends a ticked check, so invites never go live without the
+check the editor shows. The editor does not offer the switch when wallet-api does not send the option, since it would refuse
+the field.
 
 ## Risks / Trade-offs
 
