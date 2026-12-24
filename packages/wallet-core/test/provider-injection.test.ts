@@ -35,6 +35,7 @@ import {
 	serializeUserOperation,
 	toBase64Url,
 } from "../src/provider-injection/wallet-api/serialization";
+import { WalletApiError } from "../src/wallet-api/error";
 import { createMockInjection, FACTORY_ADDRESS } from "./helpers";
 import {
 	type InstalledWebAuthnMock,
@@ -674,9 +675,83 @@ describe("createWalletApiInjection", () => {
 			}),
 		).toMatchObject({
 			message: "wallet-api /v1/webauthn/options failed: 502",
-			code: undefined,
+			// An answer without a code carries its status as the code (SDK-3).
+			code: "502",
 			status: 502,
 		});
+	});
+
+	it("reports every failed call as a WalletApiError (SDK-3)", async () => {
+		const failed = await createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: (async () => ({
+				ok: false,
+				status: 409,
+				json: async () => ({ error: "unknown-credential" }),
+			})) as never,
+		})
+			.getCredentialInfo()
+			.catch((error: unknown) => error);
+		expect(failed).toBeInstanceOf(WalletApiError);
+		expect(failed).toMatchObject({ code: "unknown-credential", status: 409 });
+	});
+
+	it("a call that needs a session and has none fails with the code no-session, sending nothing", async () => {
+		const fetchImpl = vi.fn();
+		const error = await createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: fetchImpl as never,
+		})
+			.getPublicKeyByCredentialId(new ArrayBuffer(2))
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WalletApiError);
+		expect(error).toMatchObject({ code: "no-session", status: 401 });
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("a 401 for a session a sign-in replaced in flight fails with the code session-replaced, and ends nothing", async () => {
+		const authenticator = new MockAuthenticator();
+		const created = await authenticator.create({
+			publicKey: {
+				rp: { id: "localhost", name: "g" },
+				user: { id: new Uint8Array([1]), name: "a", displayName: "a" },
+				challenge: new Uint8Array([1]),
+				pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+			},
+		});
+		const signedIn = await authenticator.get({
+			publicKey: {
+				challenge: new Uint8Array([2]),
+				allowCredentials: [{ type: "public-key", id: created.rawId }],
+			},
+		});
+		// The first answer is the sign-in that replaces the session; the second is the 401 for the
+		// request that was in flight with the old token.
+		let injection!: ReturnType<typeof createWalletApiInjection>;
+		const ended = vi.fn();
+		const fetchImpl = vi.fn(async (url: string) => {
+			if (url.endsWith("/authentication/verify"))
+				return Response.json({ verified: true, session: { token: "new" } });
+			await injection.onCredentialSignedIn(signedIn as never);
+			return Response.json({ error: "unauthorized" }, { status: 401 });
+		});
+		injection = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			sessionToken: "old",
+			fetch: fetchImpl as never,
+		});
+		injection.onSessionEnded(ended);
+		const error = await injection
+			.getPublicKeyByCredentialId(new ArrayBuffer(2))
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WalletApiError);
+		expect(error).not.toBeInstanceOf(SessionEndedError);
+		expect(error).toMatchObject({ code: "session-replaced", status: 401 });
+		expect(injection.getSessionToken()).toBe("new");
+		expect(ended).not.toHaveBeenCalled();
 	});
 
 	it("requires a session for authenticated calls and clears it on logout", async () => {

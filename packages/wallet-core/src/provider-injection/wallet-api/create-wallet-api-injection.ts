@@ -5,6 +5,7 @@ import {
 	withPasskeyDevicePreference,
 } from "../../passkey-device-preference";
 import type { ChainType } from "../../provider/chain-type";
+import { WalletApiError } from "../../wallet-api/error";
 import { createWalletApiHttp } from "../../wallet-api/http";
 import type { GianoProviderInjection } from "../injection";
 import type { XYVector } from "../types";
@@ -258,20 +259,23 @@ export function createWalletApiInjection(
 		toError: (failure) => {
 			const { path } = failure;
 			if (failure.kind === "no-session")
-				return new Error(
+				return new WalletApiError(
 					`wallet-api: ${path} requires a session — sign in first`,
+					{ code: "no-session", status: failure.status },
 				);
 			// A sign-in replaced the session while this was in flight: the old token's refusal says
 			// nothing about the new one, which carries on.
 			if (failure.kind === "session-replaced")
-				return new Error(
+				return new WalletApiError(
 					`wallet-api: ${path} was sent with a session that has since been replaced; try again`,
+					{ code: "session-replaced", status: failure.status },
 				);
 			const message = failure.message ?? failure.error ?? `${failure.status}`;
 			// The machine-readable code rides on the error, for callers that act on one reason, and the
-			// HTTP status, for those that tell an outage or a rate limit from a refusal.
-			return Object.assign(new Error(`wallet-api ${path} failed: ${message}`), {
-				code: failure.error,
+			// HTTP status, for those that tell an outage or a rate limit from a refusal. An answer
+			// without a code carries its status as the code, as the management API's errors do.
+			return new WalletApiError(`wallet-api ${path} failed: ${message}`, {
+				code: failure.error ?? String(failure.status),
 				status: failure.status,
 			});
 		},

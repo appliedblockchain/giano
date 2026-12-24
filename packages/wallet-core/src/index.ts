@@ -9,3 +9,4 @@ export * from "./provider";
 export * from "./provider-injection";
 export * from "./send-calls";
 export * from "./signal-passkey-name";
+export * from "./wallet-api/error";
