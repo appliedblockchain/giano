@@ -43,8 +43,8 @@ check off, and a new reason would need a change in the alerting.
   the integration guide and `WALLET-MANAGEMENT-REQUIREMENTS.md` say so. A link is still single-use, expires, can be cancelled, and
   adds nothing before the approval. The member who finds the link used is still told to warn the admin.
 - **A rollback of wallet-api.** An older version refuses the unknown field when it reads the setting, and treats invites as off
-  for a tenant that has it stored. That fails closed. Saving the tenant's invites from the older console stores a value without
-  the option, which means on.
+  for a tenant that has it stored. So the option is stored only when it is off: a rollback closes the invites of the tenants that
+  skip the check, and of no one else. A platform admin can turn them on again, with the check.
 
 ## Migration Plan
 

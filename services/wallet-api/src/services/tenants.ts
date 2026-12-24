@@ -328,15 +328,35 @@ export function checkTenantInvariants(
 	return issues;
 }
 
-/** rpId defaults to the wallet host, and the wallet origin is always an expected origin. */
+/**
+ * `memberInvites` as it is stored: `fingerprintCheck` only when it is off. Every write stores the
+ * whole field, and a wallet-api from before the option refuses a value that has it, which means
+ * invites off. Stored for everyone, a rollback would turn invites off for tenants that never used it.
+ */
+function storedMemberInvites({
+	fingerprintCheck,
+	...rest
+}: MemberInvites): Tenant["memberInvites"] {
+	return fingerprintCheck ? rest : { ...rest, fingerprintCheck };
+}
+
+/** A tenant's fields as stored: rpId defaults to the wallet host, and the wallet origin is always an expected origin. */
 export function normaliseTenantFields<T extends TenantFields>(
 	fields: T,
-): T & { rpId: string } {
+): Omit<T, "memberInvites"> & {
+	rpId: string;
+	memberInvites: Tenant["memberInvites"];
+} {
 	const rpId = fields.rpId ?? new URL(fields.walletOrigin).hostname;
 	const expectedOrigins = fields.expectedOrigins.includes(fields.walletOrigin)
 		? fields.expectedOrigins
 		: [fields.walletOrigin, ...fields.expectedOrigins];
-	return { ...fields, rpId, expectedOrigins };
+	return {
+		...fields,
+		rpId,
+		expectedOrigins,
+		memberInvites: storedMemberInvites(fields.memberInvites),
+	};
 }
 
 const addIssues = (ctx: z.RefinementCtx, issues: TenantIssue[]) => {
@@ -405,7 +425,7 @@ export function validateTenantUpdate(
 	patch: TenantPatch,
 	{ adminKeyCount }: { adminKeyCount: number },
 ):
-	| { ok: true; fields: TenantFields & { rpId: string } }
+	| { ok: true; fields: ReturnType<typeof normaliseTenantFields<TenantFields>> }
 	| { ok: false; issues: TenantIssue[] } {
 	const parsed = tenantFieldsSchema.safeParse({
 		...storedFields(stored),

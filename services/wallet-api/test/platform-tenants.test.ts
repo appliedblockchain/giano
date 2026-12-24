@@ -468,6 +468,33 @@ describe("member invites (openspec member-invites)", () => {
 		});
 	});
 
+	it("stores the fingerprint check only when it is off, so a rollback leaves other tenants' invites on", async () => {
+		const { tenant } = await createTenant();
+		let version = tenant.version;
+		const storedAfter = async (payload: Record<string, unknown>) => {
+			const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
+				payload,
+				headers: { "if-match": `"${version}"` },
+			});
+			expect(res.statusCode, res.body).toBe(200);
+			version = (res.json() as { version: number }).version;
+			const [row] = await ctx.db
+				.select({ memberInvites: tenants.memberInvites })
+				.from(tenants)
+				.where(eq(tenants.id, tenant.id));
+			return row.memberInvites;
+		};
+		const on = { enabled: true, ttlSeconds: 604800 };
+		expect(await storedAfter({ memberInvites: { enabled: true } })).toEqual(on);
+		expect(await storedAfter({ rpName: "Renamed" })).toEqual(on);
+		expect(
+			await storedAfter({ memberInvites: { fingerprintCheck: false } }),
+		).toEqual({ ...on, fingerprintCheck: false });
+		expect(
+			await storedAfter({ memberInvites: { fingerprintCheck: true } }),
+		).toEqual(on);
+	});
+
 	it("refuses a fingerprint check that is not true or false", async () => {
 		const { tenant } = await createTenant();
 		const res = await op("PATCH", `/v1/platform/tenants/${tenant.slug}`, {
