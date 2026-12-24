@@ -5,6 +5,7 @@ import {
 	type tenantHistoryActions,
 	tenants,
 } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import type { Tenant } from "./tenant-schema.js";
 
 /**
@@ -14,15 +15,19 @@ import type { Tenant } from "./tenant-schema.js";
 
 export type TenantHistoryAction = (typeof tenantHistoryActions)[number];
 
-/** A refused tenant write, carrying the HTTP status and error code the platform API returns. */
-export class TenantWriteError extends Error {
+/**
+ * A refused tenant write, carrying the HTTP status and error code the platform API returns. The
+ * error handler answers it: a route catches it only to reshape one (`invalid-tenant`).
+ */
+export class TenantWriteError extends ApiError {
 	constructor(
-		readonly status: number,
-		readonly code: string,
+		status: number,
+		code: string,
 		message: string,
-		readonly detail: Record<string, unknown> = {},
+		detail: Record<string, unknown> = {},
 	) {
-		super(message);
+		super(status, code, message, detail);
+		this.name = "TenantWriteError";
 	}
 }
 

@@ -10,7 +10,6 @@ import { requirePlatformAdminOf } from "../plugins/auth.js";
 import {
 	CHAIN_POLICY_FIELDS,
 	type ChainPolicyService,
-	ChainPolicyWriteError,
 	type ResolvedChainPolicy,
 	type StoredChainPolicyRow,
 	storedChainPolicySchema,
@@ -180,32 +179,25 @@ export default async function platformChainPolicyRoutes(
 			});
 			if (version === null) return reply;
 			const admin = requirePlatformAdminOf(request);
-			try {
-				const { chain, row, resolved } = await chainPolicies.replace(
-					request.params.chainId,
-					request.body,
-					version,
-					{ actor: actorOf(admin), platformAdminSessionId: admin.sessionId },
-				);
-				request.log.info(
-					{
-						chainId: chain.chainId,
-						version: row.version,
-						actor: actorOf(admin),
-						problems: resolved.problems,
-						paymasterProblems: resolved.paymasterProblems,
-					},
-					"chain relay policy replaced",
-				);
-				return reply
-					.header("etag", `"${row.version}"`)
-					.send(chainView(chain, row, resolved));
-			} catch (error) {
-				if (!(error instanceof ChainPolicyWriteError)) throw error;
-				return reply
-					.code(error.status)
-					.send({ error: error.code, message: error.message, ...error.detail });
-			}
+			const { chain, row, resolved } = await chainPolicies.replace(
+				request.params.chainId,
+				request.body,
+				version,
+				{ actor: actorOf(admin), platformAdminSessionId: admin.sessionId },
+			);
+			request.log.info(
+				{
+					chainId: chain.chainId,
+					version: row.version,
+					actor: actorOf(admin),
+					problems: resolved.problems,
+					paymasterProblems: resolved.paymasterProblems,
+				},
+				"chain relay policy replaced",
+			);
+			return reply
+				.header("etag", `"${row.version}"`)
+				.send(chainView(chain, row, resolved));
 		},
 	);
 

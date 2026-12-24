@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { chainRelayPolicy, chainRelayPolicyHistory } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
 
@@ -361,14 +362,14 @@ export type StoredChainPolicyRow = {
 };
 
 /** A refused write, with the HTTP status and code the platform API answers with. */
-export class ChainPolicyWriteError extends Error {
+export class ChainPolicyWriteError extends ApiError {
 	constructor(
-		readonly status: 404 | 412,
-		readonly code: "unknown-chain" | "version-mismatch",
+		status: 404 | 412,
+		code: "unknown-chain" | "version-mismatch",
 		message: string,
-		readonly detail: Record<string, unknown> = {},
+		detail: Record<string, unknown> = {},
 	) {
-		super(message);
+		super(status, code, message, detail);
 		this.name = "ChainPolicyWriteError";
 	}
 }

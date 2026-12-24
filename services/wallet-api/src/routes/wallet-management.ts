@@ -24,9 +24,9 @@ import {
 	pendingAdditions,
 	walletManagementLog,
 } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
-import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";

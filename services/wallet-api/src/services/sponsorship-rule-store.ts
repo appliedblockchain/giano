@@ -17,6 +17,7 @@ import {
 	tenantSponsorshipRuleEvents,
 	tenantSponsorshipRules,
 } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import { ADDRESS_RE } from "../http/schemas.js";
 import type {
 	RuleCreate,
@@ -644,7 +645,13 @@ const cursorAt = (
 ) =>
 	sql<string>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-export class BadCursorError extends Error {}
+/** A `cursor` this API did not return: a 400 the error handler answers. */
+export class BadCursorError extends ApiError {
+	constructor() {
+		super(400, "validation", "cursor is not one this API returned");
+		this.name = "BadCursorError";
+	}
+}
 
 /** Lists rules newest first, a page at a time. Expired rules only with `includeExpired`. */
 export async function listRules(
@@ -670,7 +677,7 @@ export async function listRules(
 		);
 	if (args.cursor !== undefined) {
 		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError("not a cursor this API returned");
+		if (!after) throw new BadCursorError();
 		conditions.push(
 			sql`(${tenantSponsorshipRules.createdAt}, ${tenantSponsorshipRules.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
 		);
@@ -793,7 +800,7 @@ export async function listRuleEvents(
 	];
 	if (args.cursor !== undefined) {
 		const after = decodeCursor(args.cursor);
-		if (!after) throw new BadCursorError("not a cursor this API returned");
+		if (!after) throw new BadCursorError();
 		conditions.push(
 			sql`(${tenantSponsorshipRuleEvents.createdAt}, ${tenantSponsorshipRuleEvents.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
 		);

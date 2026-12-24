@@ -9,7 +9,6 @@ import type { ChainRegistry, ChainServices } from "../services/chains.js";
 import { KMS_KEY_ARN_FORMAT, parseKmsKeyArn } from "../services/kms-key-arn.js";
 import {
 	type SignerSnapshot,
-	SignerWriteError,
 	type SponsorshipSignerStore,
 	versionMismatch,
 } from "../services/sponsorship-signer-store.js";
@@ -366,18 +365,11 @@ export default async function platformSponsorshipSignerRoutes(
 				address: probe.address.toLowerCase(),
 			};
 			const admin = requirePlatformAdminOf(request);
-			let written: Awaited<ReturnType<typeof store.write>>;
-			try {
-				written = await store.write(next, version, {
-					actor: actorOf(admin),
-					platformAdminSessionId: admin.sessionId,
-				});
-			} catch (error) {
-				if (!(error instanceof SignerWriteError)) throw error;
-				return reply
-					.code(error.status)
-					.send({ error: error.code, message: error.message, ...error.detail });
-			}
+			// A SignerWriteError (another version, or no environment signer) is answered by the error handler.
+			const written = await store.write(next, version, {
+				actor: actorOf(admin),
+				platformAdminSessionId: admin.sessionId,
+			});
 			// This replica keeps its own check for the new version, so it sponsors at once (design D4).
 			const active = await store.resolve();
 			if (active.ok && active.rank === written.row.version)

@@ -12,7 +12,6 @@ import {
 	rulePatchSchema,
 } from "../services/sponsorship-config.js";
 import {
-	BadCursorError,
 	createRule,
 	deleteRule,
 	getRule,
@@ -178,31 +177,23 @@ export default async function adminSponsorshipRulesRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
-			try {
-				const page = await listRules(db, {
-					tenantId: tenant.id,
-					chainId,
-					now: new Date(),
-					contract: request.query.contract,
-					clientReference: request.query.clientReference,
-					includeExpired: request.query.includeExpired,
-					limit: request.query.limit,
-					cursor: request.query.cursor,
-				});
-				return {
-					rules: page.rules.map(ruleView),
-					nextCursor: page.nextCursor,
-				};
-			} catch (error) {
-				if (!(error instanceof BadCursorError)) throw error;
-				return reply.code(400).send({
-					error: "validation",
-					message: "cursor is not one this API returned",
-				});
-			}
+			const page = await listRules(db, {
+				tenantId: tenant.id,
+				chainId,
+				now: new Date(),
+				contract: request.query.contract,
+				clientReference: request.query.clientReference,
+				includeExpired: request.query.includeExpired,
+				limit: request.query.limit,
+				cursor: request.query.cursor,
+			});
+			return {
+				rules: page.rules.map(ruleView),
+				nextCursor: page.nextCursor,
+			};
 		},
 	);
 
@@ -237,34 +228,26 @@ export default async function adminSponsorshipRulesRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
-			try {
-				const page = await listRuleEvents(db, {
-					tenantId: tenant.id,
-					chainId,
-					limit: request.query.limit,
-					cursor: request.query.cursor,
-				});
-				return {
-					events: page.events.map((event) => ({
-						id: event.id,
-						ruleId: event.ruleId,
-						action: event.action,
-						rule: event.rule,
-						createdAt: event.createdAt.toISOString(),
-						createdByKeyHash: event.createdByKeyHash,
-					})),
-					nextCursor: page.nextCursor,
-				};
-			} catch (error) {
-				if (!(error instanceof BadCursorError)) throw error;
-				return reply.code(400).send({
-					error: "validation",
-					message: "cursor is not one this API returned",
-				});
-			}
+			const page = await listRuleEvents(db, {
+				tenantId: tenant.id,
+				chainId,
+				limit: request.query.limit,
+				cursor: request.query.cursor,
+			});
+			return {
+				events: page.events.map((event) => ({
+					id: event.id,
+					ruleId: event.ruleId,
+					action: event.action,
+					rule: event.rule,
+					createdAt: event.createdAt.toISOString(),
+					createdByKeyHash: event.createdByKeyHash,
+				})),
+				nextCursor: page.nextCursor,
+			};
 		},
 	);
 

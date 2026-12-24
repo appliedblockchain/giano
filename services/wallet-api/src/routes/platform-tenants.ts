@@ -83,23 +83,22 @@ const tenantView = (tenant: Tenant): z.infer<typeof tenantSchema> => ({
 	statusChangedAt: tenant.statusChangedAt?.toISOString() ?? null,
 });
 
-function sendWriteError(reply: FastifyReply, error: unknown) {
-	if (!(error instanceof TenantWriteError)) throw error;
-	if (error.code === "invalid-tenant") {
-		// the same shape a create's schema validation produces
-		const issues = (
-			error.detail.issues as { path: (string | number)[]; message: string }[]
-		).map((issue) => ({
-			path: `/${issue.path.join("/")}`,
-			message: issue.message,
-		}));
-		return reply
-			.code(400)
-			.send({ error: "validation", message: error.message, issues });
-	}
+/**
+ * An update refused as `invalid-tenant` answers in the shape a create's schema validation produces.
+ * Every other refusal is answered by the error handler.
+ */
+function sendInvalidTenant(reply: FastifyReply, error: unknown) {
+	if (!(error instanceof TenantWriteError) || error.code !== "invalid-tenant")
+		throw error;
+	const issues = (
+		error.detail.issues as { path: (string | number)[]; message: string }[]
+	).map((issue) => ({
+		path: `/${issue.path.join("/")}`,
+		message: issue.message,
+	}));
 	return reply
-		.code(error.status)
-		.send({ error: error.code, message: error.message, ...error.detail });
+		.code(400)
+		.send({ error: "validation", message: error.message, issues });
 }
 
 /**
@@ -183,23 +182,19 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				const detail = await admin.detail(request.params.slug);
-				reply.header("etag", `"${detail.tenant.version}"`);
-				return {
-					...detail,
-					tenant: tenantView(detail.tenant),
-					adminKeys: detail.adminKeys.map((key) => ({
-						...key,
-						createdAt: key.createdAt.toISOString(),
-					})),
-					lastUseropAt: detail.lastUseropAt
-						? new Date(detail.lastUseropAt).toISOString()
-						: null,
-				};
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			const detail = await admin.detail(request.params.slug);
+			reply.header("etag", `"${detail.tenant.version}"`);
+			return {
+				...detail,
+				tenant: tenantView(detail.tenant),
+				adminKeys: detail.adminKeys.map((key) => ({
+					...key,
+					createdAt: key.createdAt.toISOString(),
+				})),
+				lastUseropAt: detail.lastUseropAt
+					? new Date(detail.lastUseropAt).toISOString()
+					: null,
+			};
 		},
 	);
 
@@ -223,25 +218,21 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				const created = await admin.create(
-					request.body,
-					requirePlatformAdminOf(request),
-				);
-				request.log.info(
-					{ slug: created.tenant.slug },
-					"tenant created by platform admin",
-				);
-				return reply
-					.code(201)
-					.header("etag", `"${created.tenant.version}"`)
-					.send({
-						tenant: tenantView(created.tenant),
-						adminKeys: created.adminKeys,
-					});
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			const created = await admin.create(
+				request.body,
+				requirePlatformAdminOf(request),
+			);
+			request.log.info(
+				{ slug: created.tenant.slug },
+				"tenant created by platform admin",
+			);
+			return reply
+				.code(201)
+				.header("etag", `"${created.tenant.version}"`)
+				.send({
+					tenant: tenantView(created.tenant),
+					adminKeys: created.adminKeys,
+				});
 		},
 	);
 
@@ -300,7 +291,7 @@ export default async function platformTenantRoutes(
 					.header("etag", `"${updated.version}"`)
 					.send(tenantView(updated));
 			} catch (error) {
-				return sendWriteError(reply, error);
+				return sendInvalidTenant(reply, error);
 			}
 		},
 	);
@@ -319,22 +310,18 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				const tenant = await admin.suspend(
-					request.params.slug,
-					request.body.reason,
-					requirePlatformAdminOf(request),
-				);
-				request.log.warn(
-					{ slug: tenant.slug, reason: request.body.reason },
-					"tenant suspended by platform admin",
-				);
-				return reply
-					.header("etag", `"${tenant.version}"`)
-					.send(tenantView(tenant));
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			const tenant = await admin.suspend(
+				request.params.slug,
+				request.body.reason,
+				requirePlatformAdminOf(request),
+			);
+			request.log.warn(
+				{ slug: tenant.slug, reason: request.body.reason },
+				"tenant suspended by platform admin",
+			);
+			return reply
+				.header("etag", `"${tenant.version}"`)
+				.send(tenantView(tenant));
 		},
 	);
 
@@ -350,21 +337,17 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				const tenant = await admin.resume(
-					request.params.slug,
-					requirePlatformAdminOf(request),
-				);
-				request.log.info(
-					{ slug: tenant.slug },
-					"tenant resumed by platform admin",
-				);
-				return reply
-					.header("etag", `"${tenant.version}"`)
-					.send(tenantView(tenant));
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			const tenant = await admin.resume(
+				request.params.slug,
+				requirePlatformAdminOf(request),
+			);
+			request.log.info(
+				{ slug: tenant.slug },
+				"tenant resumed by platform admin",
+			);
+			return reply
+				.header("etag", `"${tenant.version}"`)
+				.send(tenantView(tenant));
 		},
 	);
 
@@ -399,24 +382,16 @@ export default async function platformTenantRoutes(
 					}),
 				),
 			);
-			try {
-				await admin.remove(
-					request.params.slug,
-					requirePlatformAdminOf(request),
-					{
-						sponsoringChainIds: sponsoring.map((chain) => chain.chainId),
-						heads,
-						maxLagBlocks: opts.config.TENANT_DELETE_MAX_LEDGER_LAG_BLOCKS,
-					},
-				);
-				request.log.warn(
-					{ slug: request.params.slug },
-					"tenant deleted by platform admin",
-				);
-				return reply.code(204).send(null);
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			await admin.remove(request.params.slug, requirePlatformAdminOf(request), {
+				sponsoringChainIds: sponsoring.map((chain) => chain.chainId),
+				heads,
+				maxLagBlocks: opts.config.TENANT_DELETE_MAX_LEDGER_LAG_BLOCKS,
+			});
+			request.log.warn(
+				{ slug: request.params.slug },
+				"tenant deleted by platform admin",
+			);
+			return reply.code(204).send(null);
 		},
 	);
 
@@ -436,19 +411,15 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				return reply
-					.code(201)
-					.send(
-						await admin.issueAdminKey(
-							request.params.slug,
-							request.body.label,
-							requirePlatformAdminOf(request),
-						),
-					);
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			return reply
+				.code(201)
+				.send(
+					await admin.issueAdminKey(
+						request.params.slug,
+						request.body.label,
+						requirePlatformAdminOf(request),
+					),
+				);
 		},
 	);
 
@@ -465,16 +436,12 @@ export default async function platformTenantRoutes(
 			},
 		},
 		async (request, reply) => {
-			try {
-				await admin.revokeAdminKey(
-					request.params.slug,
-					request.params.keyId,
-					requirePlatformAdminOf(request),
-				);
-				return reply.code(204).send(null);
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+			await admin.revokeAdminKey(
+				request.params.slug,
+				request.params.keyId,
+				requirePlatformAdminOf(request),
+			);
+			return reply.code(204).send(null);
 		},
 	);
 
@@ -491,24 +458,20 @@ export default async function platformTenantRoutes(
 				response: { 200: z.object({ revoked: z.number().int() }), ...errors },
 			},
 		},
-		async (request, reply) => {
-			try {
-				// suspended tenants are allowed: revoking is still worth doing before a resume. The
-				// tenant is locked and checked in the revocation's transaction, so a delete cannot slip in.
-				const platformAdmin = requirePlatformAdminOf(request);
-				const revoked = await opts.sessions.revokeAndRecord(
-					async (tx) =>
-						(await admin.lockForSessionRevocation(tx, request.params.slug)).id,
-					request.body,
-					{
-						actor: actorOf(platformAdmin),
-						platformAdminSessionId: platformAdmin.sessionId,
-					},
-				);
-				return { revoked };
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+		async (request) => {
+			// suspended tenants are allowed: revoking is still worth doing before a resume. The
+			// tenant is locked and checked in the revocation's transaction, so a delete cannot slip in.
+			const platformAdmin = requirePlatformAdminOf(request);
+			const revoked = await opts.sessions.revokeAndRecord(
+				async (tx) =>
+					(await admin.lockForSessionRevocation(tx, request.params.slug)).id,
+				request.body,
+				{
+					actor: actorOf(platformAdmin),
+					platformAdminSessionId: platformAdmin.sessionId,
+				},
+			);
+			return { revoked };
 		},
 	);
 
@@ -541,28 +504,24 @@ export default async function platformTenantRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
-			try {
-				const page = await admin.history(request.params.slug, {
-					before: request.query.before,
-					limit: HISTORY_PAGE_SIZE,
-				});
-				return {
-					next: page.next,
-					entries: page.entries.map((entry) => ({
-						id: entry.id,
-						action: entry.action,
-						actor: entry.actor,
-						platformAdminSessionId: entry.platformAdminSessionId,
-						before: entry.before as Record<string, unknown> | null,
-						after: entry.after as Record<string, unknown> | null,
-						detail: entry.detail as Record<string, unknown> | null,
-						createdAt: entry.createdAt.toISOString(),
-					})),
-				};
-			} catch (error) {
-				return sendWriteError(reply, error);
-			}
+		async (request) => {
+			const page = await admin.history(request.params.slug, {
+				before: request.query.before,
+				limit: HISTORY_PAGE_SIZE,
+			});
+			return {
+				next: page.next,
+				entries: page.entries.map((entry) => ({
+					id: entry.id,
+					action: entry.action,
+					actor: entry.actor,
+					platformAdminSessionId: entry.platformAdminSessionId,
+					before: entry.before as Record<string, unknown> | null,
+					after: entry.after as Record<string, unknown> | null,
+					detail: entry.detail as Record<string, unknown> | null,
+					createdAt: entry.createdAt.toISOString(),
+				})),
+			};
 		},
 	);
 }
