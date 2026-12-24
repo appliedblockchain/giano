@@ -7,7 +7,6 @@ import {
 	type Address,
 	bytesToHex,
 	encodeAbiParameters,
-	encodeFunctionData,
 	type Hex,
 	hexToBytes,
 	maxUint256,
@@ -15,7 +14,7 @@ import {
 	serializeTransaction,
 	size,
 } from "viem";
-import { entryPoint09Abi } from "viem/account-abstraction";
+import { handleOpsData } from "./entrypoint.js";
 import { packUserOp, type UserOp } from "./userop.js";
 
 /**
@@ -114,11 +113,7 @@ export async function l1FeeGas(
 		chainId,
 		type: "eip1559",
 		to: entryPoint,
-		data: encodeFunctionData({
-			abi: entryPoint09Abi,
-			functionName: "handleOps",
-			args: [[packUserOp(priced)], beneficiary],
-		}),
+		data: handleOpsData(priced, beneficiary),
 		nonce: 0xffff,
 		gas: 10_000_000n,
 		maxFeePerGas: op.maxFeePerGas,
