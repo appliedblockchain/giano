@@ -13,6 +13,7 @@ import {
 	LuCoins,
 	LuFlaskConical,
 	LuKeyRound,
+	LuLogIn,
 	LuScrollText,
 	LuSend,
 	LuWallet,
@@ -72,6 +73,13 @@ export function HomeTab() {
 			title: "Manage your wallet",
 			text: "Add a passkey, a second device or an externally-owned account, or remove one — on the wallet origin, not here. Invite a member who sets up a passkey later.",
 			sdk: "openWalletManagement(), inviteMember()",
+		},
+		{
+			tab: "sign-in",
+			icon: <LuLogIn />,
+			title: "Sign in and out",
+			text: "Switch between pretend app users on one browser. See what the next person finds when an app signs out alone, and when it ends the Giano session too.",
+			sdk: "loginHint, prompt, signOut()",
 		},
 		{
 			tab: "failure-lab",

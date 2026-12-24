@@ -22,6 +22,7 @@ import adminRoutes from "./routes/admin.js";
 import adminSponsorshipRoutes from "./routes/admin-sponsorship.js";
 import adminSponsorshipRulesRoutes from "./routes/admin-sponsorship-rules.js";
 import adminTxMappingRoutes from "./routes/admin-tx-mappings.js";
+import appSignOutRoutes from "./routes/app-sign-out.js";
 import bundlerRelayRoutes from "./routes/bundler-relay.js";
 import credentialRoutes from "./routes/credentials.js";
 import healthRoutes from "./routes/health.js";
@@ -356,6 +357,7 @@ export async function buildApp({
 		registry,
 	});
 	await app.register(credentialRoutes, { db, sessions, registry });
+	await app.register(appSignOutRoutes, { config, sessions });
 	await app.register(walletManagementRoutes, {
 		db,
 		config,

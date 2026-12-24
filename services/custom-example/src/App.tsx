@@ -14,6 +14,7 @@ import {
 	type ReactNode,
 	Suspense,
 } from "react";
+import { AppSignInCard } from "./components/AppSignInCard";
 import { ChainCard } from "./components/ChainCard";
 import { ConfigErrorScreen } from "./components/ConfigErrorScreen";
 import { Erc20Card } from "./components/Erc20Card";
@@ -83,6 +84,8 @@ const TAB_INTRO: Record<TabId, string> = {
 		"Is everything wired correctly, and which chain are you on? The checks here replace the timeouts a misconfiguration would otherwise produce.",
 	wallet:
 		"Your smart account: the same address on every chain the wallet serves, the management view for its passkeys and owners, and member invites.",
+	"sign-in":
+		"An app has its own login, and Giano has another. Simulate people signing in and out on a shared browser, and see how the two sessions meet.",
 	transactions:
 		"Send value or call a contract, and sign messages. Declare who you expect to pay for gas; the receipt says who did.",
 	tokens:
@@ -170,6 +173,8 @@ function TabBody({ id }: { id: TabId }) {
 					<InviteMemberCard />
 				</>
 			);
+		case "sign-in":
+			return <AppSignInCard />;
 		case "transactions":
 			return (
 				<>

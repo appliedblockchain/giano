@@ -542,3 +542,12 @@ byId("disconnect").addEventListener("click", () => {
 	provider.disconnect();
 	log("disconnected", "");
 });
+
+byId("sign-out").addEventListener("click", async () => {
+	log("signed-out", await provider.signOut());
+});
+
+byId("sign-out-and-leave").addEventListener("click", () => {
+	void provider.signOut();
+	window.location.href = "/?signed-out";
+});

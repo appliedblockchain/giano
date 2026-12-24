@@ -370,6 +370,16 @@ publishes an `account-mismatch` request before it records a grant or answers, an
 `accountsChanged` meanwhile. The option is off by default, because a client that does not render that
 request would leave the connect waiting.
 
+**Sign-out handle.** The host answers `giano_getSignOutHandle` with the session's sign-out handle, or null
+when there is none, with no screen. When wallet-api could not answer it fails with `-32603`, so that the
+connector asks again later. It needs the origin's connection grant. The handle can end that one session
+(`POST /v1/sessions/revoke`) and do nothing else; the connector uses it for `signOut()`.
+
+**A session wallet-api refuses.** Before a `connect` request, the host checks a stored session with
+wallet-api, with or without `accountSelection`. A refused one, as an application's `signOut()` leaves
+behind, is not offered: the request is the one of a signed-out wallet. When wallet-api does not answer
+within 5 seconds, the session is offered.
+
 **Connection grants (WK-34).** The host keeps the dApp origins the user connected in the wallet
 origin's `localStorage`, one key per origin (`giano:connection-grant:<origin>`). A grant and a
 revoke each write only their own key, so two popups cannot overwrite each other's change. A grant is

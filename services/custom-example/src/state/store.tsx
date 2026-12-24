@@ -143,7 +143,11 @@ export type Demo = {
 		fn: (api: ActionApi) => Promise<T>,
 	) => Promise<RunOutcome<T>>;
 	selectChain: (chainId: number) => void;
-	connect: (chainId?: number) => Promise<RunOutcome<string[]>>;
+	/** `params` guide the wallet to an account; the outcome is recorded under `section`. */
+	connect: (
+		chainId?: number,
+		options?: { section: Section; label: string; params: object },
+	) => Promise<RunOutcome<string[]>>;
 	disconnect: (chainId?: number) => Promise<void>;
 	/** wallet_revokePermissions, then eth_accounts; the outcome is recorded under `section`. */
 	revoke: (chainId?: number, section?: Section) => Promise<void>;
@@ -443,18 +447,23 @@ export function DemoProvider({
 	);
 
 	const connect = useCallback<Demo["connect"]>(
-		async (chainId = state.selectedChainId) => {
+		async (chainId = state.selectedChainId, options) => {
+			const params = options ? [options.params] : undefined;
 			const outcome = await run(
 				{
-					section: "session",
-					label: `Connect on ${registry.require(chainId).config.name}`,
+					section: options?.section ?? "session",
+					label:
+						options?.label ??
+						`Connect on ${registry.require(chainId).config.name}`,
 					method: "eth_requestAccounts",
+					params,
 					chainId,
 					noBalances: true,
 				},
 				async (api) => {
 					const accounts = await api.provider.request<string[]>({
 						method: "eth_requestAccounts",
+						...(params ? { params } : {}),
 					});
 					const grantedChainId = await api.provider.request<string>({
 						method: "eth_chainId",
