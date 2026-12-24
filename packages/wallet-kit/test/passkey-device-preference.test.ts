@@ -582,12 +582,13 @@ describe("an application cannot override the preference (2.3)", () => {
 			"/?passkeyDevicePreference=prefer-mobile#passkeyDevicePreference=prefer-mobile&hints=hybrid",
 		);
 		try {
-			expect(resolveWalletConfig({ raw: chain }).passkeyDevicePreference).toBe(
-				"browser-default",
-			);
+			expect(
+				resolveWalletConfig({ raw: { chains: [chain] } })
+					.passkeyDevicePreference,
+			).toBe("browser-default");
 			expect(
 				resolveWalletConfig({
-					raw: { ...chain, passkeyDevicePreference: "prefer-mobile" },
+					raw: { chains: [chain], passkeyDevicePreference: "prefer-mobile" },
 				}).passkeyDevicePreference,
 			).toBe("prefer-mobile");
 		} finally {

@@ -15,7 +15,7 @@ const chainEntry = {
 };
 
 describe("resolveWalletConfig (WK-06)", () => {
-	it("accepts the multi-chain list", () => {
+	it("accepts the chain list", () => {
 		const config = resolveWalletConfig({
 			raw: { chains: [chainEntry], walletApiUrl: "/api" },
 		});
@@ -27,18 +27,60 @@ describe("resolveWalletConfig (WK-06)", () => {
 		});
 	});
 
-	it("accepts the single-chain top-level shorthand", () => {
-		const config = resolveWalletConfig({
-			raw: chainEntry,
-		});
+	it("serves one chain from a list of one entry", () => {
+		const config = resolveWalletConfig({ raw: { chains: [chainEntry] } });
 		expect(config.chains).toHaveLength(1);
 		expect(config.chains[0].chainId).toBe(31337);
 	});
 
-	it("rejects supplying both the list and the shorthand", () => {
+	it("refuses the former single-chain shape, naming its fields and the shape to use (B16)", () => {
+		const flat = chainEntry as unknown as RawWalletConfig;
+		expect(() => resolveWalletConfig({ raw: flat })).toThrow(
+			"wallet config: `chainId`, `name`, `rpcUrl`, `bundlerUrl`, `factoryAddress`, `sponsorship` at the top level are no longer read. " +
+				'The single-chain shape was removed: put each chain in the `chains` list, as { "chains": [{ "chainId": 1 }] }',
+		);
+	});
+
+	it.each([
+		"chainId",
+		"name",
+		"rpcUrl",
+		"bundlerUrl",
+		"factoryAddress",
+		"sponsorship",
+		"paymasterServiceUrl",
+		"testPaymasterAddress",
+		"nativeCurrency",
+	])(
+		"refuses a top-level %s beside the list: it is never merged into a chain (B16)",
+		(field) => {
+			const raw = {
+				chains: [chainEntry],
+				[field]: field === "chainId" ? 1 : "x",
+			} as unknown as RawWalletConfig;
+			expect(() => resolveWalletConfig({ raw })).toThrow(
+				`wallet config: \`${field}\` at the top level is no longer read.`,
+			);
+		},
+	);
+
+	it.each([
+		["no `chains`", { walletApiUrl: "/api" }],
+		["`chains` that is no list", { chains: { 31337: chainEntry } }],
+	])("refuses a config with %s (B16)", (_, raw) => {
 		expect(() =>
-			resolveWalletConfig({ raw: { ...chainEntry, chains: [chainEntry] } }),
-		).toThrow(/mutually exclusive/);
+			resolveWalletConfig({ raw: raw as unknown as RawWalletConfig }),
+		).toThrow(/`chains` is required: the list of chains this wallet serves/);
+	});
+
+	it.each([
+		["null", null],
+		["a list", [chainEntry]],
+		["text", "chains"],
+	])("refuses a config that is %s (B16)", (_, raw) => {
+		expect(() =>
+			resolveWalletConfig({ raw: raw as unknown as RawWalletConfig }),
+		).toThrow(/expected an object with a `chains` list/);
 	});
 
 	it("fails fatally on a chain entry with no chainId (MC-42)", () => {
@@ -173,25 +215,24 @@ describe("resolveWalletConfig (WK-06)", () => {
 });
 
 describe("passkey device preference", () => {
-	it("defaults existing configs and supports both chain shapes", () => {
-		for (const raw of [{ ...chainEntry }, { chains: [chainEntry] }]) {
-			expect(resolveWalletConfig({ raw }).passkeyDevicePreference).toBe(
-				"browser-default",
-			);
-			for (const preference of ["browser-default", "prefer-mobile"] as const) {
-				expect(
-					resolveWalletConfig({
-						raw: { ...raw, passkeyDevicePreference: preference },
-					}).passkeyDevicePreference,
-				).toBe(preference);
-			}
+	it("defaults a config that sets none, and reads the one it sets", () => {
+		const raw = { chains: [chainEntry] };
+		expect(resolveWalletConfig({ raw }).passkeyDevicePreference).toBe(
+			"browser-default",
+		);
+		for (const preference of ["browser-default", "prefer-mobile"] as const) {
+			expect(
+				resolveWalletConfig({
+					raw: { ...raw, passkeyDevicePreference: preference },
+				}).passkeyDevicePreference,
+			).toBe(preference);
 		}
 	});
 	it("rejects invalid preference before a ceremony", () => {
 		expect(() =>
 			resolveWalletConfig({
 				raw: {
-					...chainEntry,
+					chains: [chainEntry],
 					passkeyDevicePreference: "phone-only",
 				} as unknown as RawWalletConfig,
 			}),
@@ -255,6 +296,19 @@ describe("loadWalletConfig with the tenant config (WK-07)", () => {
 		expect(loaded.branding).toEqual({ name: "Tenant Wallet" });
 		expect(loaded.rpId).toBe("wallet.tenant.test");
 		expect(loaded.chains).toHaveLength(1);
+	});
+
+	it("fails on a file of the former single-chain shape, with the message, before asking wallet-api (B16)", async () => {
+		const calls: string[] = [];
+		const fetch = (async (input: RequestInfo | URL) => {
+			calls.push(String(input));
+			return Response.json({ ...chainEntry, walletApiUrl: "/api" });
+		}) as typeof globalThis.fetch;
+		const url = `/config-${++n}.json`;
+		await expect(loadWalletConfig({ url, fetch })).rejects.toThrow(
+			/`chainId`.* at the top level are no longer read\. The single-chain shape was removed: put each chain in the `chains` list/,
+		);
+		expect(calls).toEqual([url]);
 	});
 
 	it("takes an empty tenant allowlist as it is", async () => {
