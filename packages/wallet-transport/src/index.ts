@@ -19,6 +19,18 @@ export {
 	TransportHost,
 	type TransportHostOptions,
 } from "./host";
+export {
+	WALLET_ACCOUNT_METHODS,
+	WALLET_CONSENT_METHODS,
+	WALLET_INTERNAL_METHODS,
+	WALLET_METHOD_TABLE,
+	WALLET_OPERATION_METHODS,
+	WALLET_POPUP_METHODS,
+	WALLET_TRANSACTION_METHODS,
+	type WalletMethodName,
+	type WalletMethodTraits,
+	walletMethodsWhere,
+} from "./methods";
 export { PopupManager, type PopupManagerOptions } from "./popup-manager";
 export {
 	type HandshakeNackMessage,

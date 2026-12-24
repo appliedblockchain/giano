@@ -10,6 +10,7 @@ import {
 	TransportClient,
 	TransportError,
 	TransportRpcError,
+	WALLET_POPUP_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { Chain, EIP1193Parameters, Transport } from "viem";
 import { createPublicClient, http } from "viem";
@@ -202,26 +203,7 @@ function toCallsStatus(
 }
 
 /** Methods that always go to the wallet popup (user action / signing / credentials). */
-const WALLET_METHODS = new Set([
-	"eth_requestAccounts",
-	"eth_sendTransaction",
-	// EIP-5792: a batch of calls, reviewed on one screen and sent as one user operation.
-	"wallet_sendCalls",
-	"personal_sign",
-	"eth_sign",
-	"eth_signTypedData_v4",
-	"eth_prepareUserOperation",
-	"eth_signUserOperation",
-	"eth_sendSignedUserOperation",
-	"signed_eth_call",
-	// Opens the management view on the wallet origin (WM-54). Follows the giano_ namespace
-	// convention (WM-55): no standard EIP-1193 method changes shape.
-	"giano_openWalletManagement",
-	// The same with only the member invites waiting for approval (openspec pending-members-screen).
-	"giano_reviewPendingMembers",
-	// The signed-in admin invites a member (openspec member-invites): a label in, the link out.
-	"giano_inviteMember",
-]);
+const WALLET_METHODS = WALLET_POPUP_METHODS;
 
 /** Pre-namespacing cache key — migrated to the per-wallet key on first read. */
 const LEGACY_STORAGE_KEY = "giano:sdk:session";

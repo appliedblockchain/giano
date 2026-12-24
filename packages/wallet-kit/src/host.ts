@@ -20,6 +20,10 @@ import {
 	type RpcError,
 	TransportHost,
 	TransportRpcError,
+	WALLET_ACCOUNT_METHODS,
+	WALLET_CONSENT_METHODS,
+	WALLET_INTERNAL_METHODS,
+	WALLET_TRANSACTION_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { WalletConfig } from "./config";
 import { type ConnectionGrants, createConnectionGrants } from "./grants";
@@ -48,35 +52,18 @@ import {
 	userOperationCalls,
 } from "./self-calls";
 
-const CONSENT_METHODS = new Set([
-	"eth_sendTransaction",
-	"wallet_sendCalls",
-	"personal_sign",
-	"eth_sign",
-	"eth_signTypedData_v4",
-	"eth_signUserOperation",
-	"signed_eth_call",
-]);
+// The method lists come from the one table in wallet-transport (WALLET_METHOD_TABLE).
+const CONSENT_METHODS = WALLET_CONSENT_METHODS;
 /** Methods whose consent is a 'transaction' request, carrying its calls. */
-const TRANSACTION_METHODS = new Set([
-	"eth_sendTransaction",
-	"wallet_sendCalls",
-]);
+const TRANSACTION_METHODS = WALLET_TRANSACTION_METHODS;
 /** Methods that use the account, and so need the origin's connection grant (WK-34). */
-const ACCOUNT_METHODS = new Set([
-	...CONSENT_METHODS,
-	"eth_prepareUserOperation",
-	"eth_sendSignedUserOperation",
-]);
+const ACCOUNT_METHODS = WALLET_ACCOUNT_METHODS;
 /**
  * Provider methods the host calls for itself and never accepts from an application (WK-34):
  * `giano_restoreAccount` rebuilds the account with no prompt, so a dApp that could call it would
  * learn the address without connecting; `giano_clearAccount` is the wallet's own bookkeeping.
  */
-const INTERNAL_METHODS = new Set([
-	"giano_restoreAccount",
-	"giano_clearAccount",
-]);
+const INTERNAL_METHODS = WALLET_INTERNAL_METHODS;
 /** Provider events relayed to the dApp. */
 const RELAYED_EVENTS = [
 	"accountsChanged",
