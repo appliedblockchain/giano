@@ -213,6 +213,31 @@ export function createHostAccounts(
 	};
 }
 
+/**
+ * Whether wallet-api refuses the runtime's session, for a wallet without account selection. False
+ * when it did not say in time. Never rejects, and never ends the session (see createHostAccounts).
+ */
+export type HostSessionRefused = (runtime: WalletRuntime) => Promise<boolean>;
+
+/** The default {@link HostSessionRefused}: wallet-api's `/v1/me` with the runtime's session. */
+export function createHostSessionRefused(
+	walletApiUrl: string,
+	readTimeoutMs: number = ACCOUNT_READ_TIMEOUT_MS,
+): HostSessionRefused {
+	return async (runtime) => {
+		const api = createWalletManagementApi({
+			apiUrl: walletApiUrl,
+			getSessionToken: () => runtime.injection.getSessionToken(),
+		});
+		try {
+			await withinTime(api.me(), readTimeoutMs);
+			return false;
+		} catch (error) {
+			return isSessionEndedError(error);
+		}
+	};
+}
+
 /** The promise's value, or null when it takes longer than `timeoutMs`. */
 async function withinTime<T>(
 	promise: Promise<T>,
@@ -351,6 +376,7 @@ export function createHostRequestHandler({
 	newPasskeys,
 	appPasskeyBrand,
 	accounts,
+	sessionRefused: isSessionRefused,
 	pendingMembers = false,
 }: {
 	runtimes: WalletRuntimes;
@@ -366,6 +392,11 @@ export function createHostRequestHandler({
 	appPasskeyBrand?: string;
 	/** wallet-api for account selection; without it, applications' `loginHint` and `prompt` are ignored. */
 	accounts?: HostAccounts;
+	/**
+	 * Without account selection, checks the stored session before a connect offers to continue it.
+	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
+	 */
+	sessionRefused?: HostSessionRefused;
 	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
 	pendingMembers?: boolean;
 }) {
@@ -589,7 +620,12 @@ export function createHostRequestHandler({
 		// on its own sign-out. It can do nothing else, so the user is not asked. Null when signed out.
 		if (method === "giano_getSignOutHandle") {
 			requireGrant(context.dappOrigin);
-			return runtime.injection.getSignOutHandle();
+			try {
+				return await runtime.injection.getSignOutHandle();
+			} catch (error) {
+				// Not null: the application would take it for a wallet that has none, and never ask again.
+				throw toRpcError(error, runtime.injection.isWalletApiUrl);
+			}
 		}
 
 		// WM-54/WM-55: opening the management view, or only its pending members (openspec
@@ -757,15 +793,17 @@ export function createHostRequestHandler({
 		if (method === "eth_requestAccounts") {
 			let signedIn = !!runtime.injection.getSessionToken();
 			let account: SignedInAccount | null = null;
-			if (accounts && signedIn) {
+			if (signedIn && (accounts || isSessionRefused)) {
 				openingConnect = true;
-				let current: Awaited<ReturnType<HostAccounts["current"]>>;
+				let current: Awaited<ReturnType<HostAccounts["current"]>> = null;
 				try {
-					current = await accounts.current(runtime);
+					if (accounts) current = await accounts.current(runtime);
+					else if (await isSessionRefused?.(runtime)) current = "signed-out";
 				} finally {
 					openingConnect = false;
 				}
-				// A session wallet-api refuses is no session: the screen must not offer to continue it.
+				// A session wallet-api refuses is no session: the screen must not offer to continue it. An
+				// application's signOut() leaves one here every time.
 				if (current === "signed-out") {
 					signedIn = false;
 					sessionRefused = true;
@@ -1181,7 +1219,7 @@ export function createWalletHost({
 		...(appPasskeyNames ? { appPasskeyBrand: config.branding.name } : {}),
 		...(accountSelection
 			? { accounts: createHostAccounts(config.walletApiUrl) }
-			: {}),
+			: { sessionRefused: createHostSessionRefused(config.walletApiUrl) }),
 		pendingMembers,
 	});
 

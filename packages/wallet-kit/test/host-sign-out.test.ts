@@ -19,7 +19,7 @@ function harness({ connected }: { connected: boolean }) {
 	const runtime = {
 		chainId: 31337,
 		chainName: "Chain 31337",
-		injection: { getSignOutHandle },
+		injection: { getSignOutHandle, isWalletApiUrl: () => true },
 		provider: { on: () => {}, request },
 	} as unknown as WalletRuntime;
 	const requests = createRequestStore();
@@ -54,6 +54,12 @@ describe("giano_getSignOutHandle", () => {
 		const { ask, getSignOutHandle } = harness({ connected: true });
 		getSignOutHandle.mockResolvedValue(null);
 		await expect(ask()).resolves.toBeNull();
+	});
+
+	it("answers with an error, not with none, when it could not be read", async () => {
+		const { ask, getSignOutHandle } = harness({ connected: true });
+		getSignOutHandle.mockRejectedValue(new Error("wallet-api is down"));
+		await expect(ask()).rejects.toMatchObject({ code: RPC_ERRORS.INTERNAL });
 	});
 
 	it("refuses an application the user has not connected, without asking wallet-api", async () => {

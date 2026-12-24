@@ -15,6 +15,7 @@ import {
 	toBase64Url,
 } from "./serialization";
 import {
+	isSessionEndedError,
 	SessionEndedError,
 	type SessionEndReason,
 } from "./session-ended-error";
@@ -114,7 +115,8 @@ export type WalletApiInjection = GianoProviderInjection & {
 	/**
 	 * The session's sign-out handle (openspec app-sign-out): a value that can end this one session
 	 * and do nothing else, for the wallet to give to a connected application. Null when signed out,
-	 * and when wallet-api has none to give (an older one, or a failed call). Never rejects.
+	 * and when wallet-api has none to give: it is an older one, or it refuses the session. Rejects
+	 * when wallet-api could not answer.
 	 */
 	getSignOutHandle(): Promise<string | null>;
 	/**
@@ -475,7 +477,14 @@ export function createWalletApiInjection(
 				auth: true,
 			}).then(
 				({ handle }) => handle,
-				() => null,
+				(error) => {
+					if (
+						isSessionEndedError(error) ||
+						(error as { status?: number }).status === 404
+					)
+						return null;
+					throw error;
+				},
 			);
 		},
 

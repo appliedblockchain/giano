@@ -861,6 +861,16 @@ describe("createWalletApiInjection", () => {
 			expect(older.ended).not.toHaveBeenCalled();
 		});
 
+		it("getSignOutHandle tells a failed read from a session with no handle", async () => {
+			const refused = make(respond(401));
+			await expect(refused.injection.getSignOutHandle()).resolves.toBeNull();
+			const down = make(respond(503));
+			await expect(down.injection.getSignOutHandle()).rejects.toMatchObject({
+				status: 503,
+			});
+			expect(down.ended).not.toHaveBeenCalled();
+		});
+
 		it("sends the bodyless sign-out calls without a JSON content type, which wallet-api would refuse", async () => {
 			for (const call of ["logout", "logoutAll"] as const) {
 				const fetchImpl = respond(200);
