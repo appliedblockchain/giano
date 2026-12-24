@@ -2381,6 +2381,26 @@ describe("member invites (openspec member-invites)", () => {
 		expect(on.controller.state.pendingInvitesKnown).toBe(false);
 	});
 
+	it.each(["me", "listCredentials"] as const)(
+		"says that the invites may be old when a reload fails before reading them (%s)",
+		async (call) => {
+			const h = harness({ invitesEnabled: true, invites: [filledInvite] });
+			await h.controller.load();
+			expect(h.controller.state.pendingInvitesKnown).toBe(true);
+
+			(h.api[call] as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+				new Error("503"),
+			);
+			await h.controller.load();
+			expect(h.controller.state.error).toBe("503");
+			expect(h.controller.state.pendingInvites).toHaveLength(1);
+			expect(h.controller.state.pendingInvitesKnown).toBe(false);
+
+			await h.controller.load();
+			expect(h.controller.state.pendingInvitesKnown).toBe(true);
+		},
+	);
+
 	it("returns the invite link on the wallet origin", async () => {
 		const h = harness({ invitesEnabled: true });
 		await h.controller.load();

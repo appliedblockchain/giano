@@ -963,6 +963,7 @@ export function createManagementController({
 			return;
 		}
 		const generation = ++loadGeneration;
+		let invitesRead = false;
 		loading = true;
 		error = null;
 		errorCode = undefined;
@@ -981,6 +982,7 @@ export function createManagementController({
 				invites = [];
 				invitesKnown = true;
 			}
+			invitesRead = true;
 			chainSets = await Promise.all(
 				runtimes.servedChainIds.map(async (chainId): Promise<ChainOwnerSet> => {
 					const chainRuntime = runtimes.runtimeFor(chainId);
@@ -1047,6 +1049,8 @@ export function createManagementController({
 			} else {
 				error = message;
 				errorCode = failureCode(err);
+				// The invites shown are from an earlier load, unless this one got as far as reading them.
+				if (!invitesRead && generation === loadGeneration) invitesKnown = false;
 				log("load failed", { code: errorCode, message });
 			}
 		} finally {
