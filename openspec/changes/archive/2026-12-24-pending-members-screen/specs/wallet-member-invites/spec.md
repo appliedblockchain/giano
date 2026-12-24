@@ -36,16 +36,30 @@ refuse the request with code `4200`, and show no screen, unless the wallet enabl
 ### Requirement: The pending members request tells the application nothing
 `giano_reviewPendingMembers` SHALL refuse any parameter, an invite's ID included, with code `4200`, and SHALL return nothing
 when the user closes the screen. It SHALL NOT tell the application whether anyone was waiting or what the user decided.
-`giano_openWalletManagement` SHALL NOT change.
+`giano_openWalletManagement` SHALL still accept no parameter and return nothing.
 
 #### Scenario: What the application learns
 - **WHEN** the user approves a member and closes the screen
 - **THEN** the request resolves with no data
 
+#### Scenario: An invite's ID
+- **WHEN** an application sends `giano_reviewPendingMembers` with the ID of an invite
+- **THEN** it is refused with code `4200`, and no screen is shown
+
+### Requirement: The connector keeps the wallet's own screens open for as long as the user needs
+For `giano_reviewPendingMembers` and `giano_openWalletManagement`, sent through the provider's function or through `request`,
+the connector SHALL set no timeout. A call for a screen that is already open SHALL bring its window to the front and settle
+with the first call. A call for one of these screens that the wallet refuses because another request is open SHALL NOT close
+the window.
+
 #### Scenario: The user closes the window
 - **WHEN** the user closes the wallet window instead of the screen
 - **THEN** the application's call is rejected with code `4001`
 
-#### Scenario: An invite's ID
-- **WHEN** an application sends `giano_reviewPendingMembers` with the ID of an invite
-- **THEN** it is refused with code `4200`, and no screen is shown
+#### Scenario: Asked for again while open
+- **WHEN** the application calls `reviewPendingMembers()` while that screen is open
+- **THEN** the wallet window comes to the front, and both calls resolve when the user closes the screen
+
+#### Scenario: The other screen is open
+- **WHEN** the application calls `openWalletManagement()` while the pending members are open
+- **THEN** that call is rejected, and the pending members stay open

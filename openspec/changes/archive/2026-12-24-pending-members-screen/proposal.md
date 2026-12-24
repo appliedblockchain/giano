@@ -24,4 +24,6 @@ waiting" can only open the whole management screen, and the admin has to find th
   `pending-members`, and `pendingInvitesKnown` in the management state.
 - `services/wallet-web`: the new screen. The flow screens and the row of a pending member move out of `Manage.tsx`, so that
   both screens share them.
-- No change to wallet-api or to `giano_openWalletManagement`.
+- `giano_openWalletManagement` still takes no parameters and returns nothing. In the connector, it shares the new request's
+  handling: closing the window rejects with `4001`, a second call brings the window to the front, and there is no timeout.
+- No change to wallet-api.
