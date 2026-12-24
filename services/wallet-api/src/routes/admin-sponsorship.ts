@@ -11,7 +11,6 @@ import {
 	tenantSponsorshipHistory,
 } from "../db/schema.js";
 import { ApiError } from "../errors.js";
-import { ifMatchVersion } from "../http/if-match.js";
 import {
 	cursorAt,
 	nextCursorSchema,
@@ -19,6 +18,7 @@ import {
 	pageOf,
 	pageQueryFields,
 } from "../http/pagination.js";
+import { requireIfMatch } from "../http/platform.js";
 import { errorBodySchema, optionalChainQuerySchema } from "../http/schemas.js";
 import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
@@ -29,19 +29,17 @@ import {
 	tenantIdToBytes16,
 } from "../services/paymaster-contract.js";
 import {
+	ALLOWLIST_REMOVED_MESSAGE,
 	checkWalletManagementCap,
 	formatConfigIssues,
+	namesRemovedAllowlist,
+	REMOVED_ALLOWLIST_FIELD,
 	type SponsorshipConfig,
 	sponsorshipConfigSchema,
+	withoutStoredAllowlist,
 } from "../services/sponsorship-config.js";
 import type { LedgerService } from "../services/sponsorship-ledger.js";
-import {
-	legacyAllowlist,
-	lockTenantRules,
-	RuleWriteError,
-	reconcileLegacyRules,
-	replaceLegacyRules,
-} from "../services/sponsorship-rule-store.js";
+import { lockTenantRules } from "../services/sponsorship-rule-store.js";
 
 /** A settings write whose `If-Match` names a version other than the stored one. */
 class VersionMismatch extends ApiError {
@@ -101,15 +99,11 @@ export default async function adminSponsorshipRoutes(
 	const chainQuery = optionalChainQuerySchema;
 
 	/**
-	 * What a settings write asks for, built from the stored settings under the tenant's rule lock: the
-	 * new settings, and the deprecated `allowlist` only when the request named it. Or the 400 issues.
+	 * What a settings write asks for, built from the stored settings (without the `allowlist` an
+	 * earlier release stored) under the tenant's lock: the new settings, or the 400 issues.
 	 */
 	type BuildSettings = (stored: Record<string, unknown>) =>
-		| {
-				ok: true;
-				config: SponsorshipConfig;
-				allowlist: SponsorshipConfig["allowlist"];
-		  }
+		| { ok: true; config: SponsorshipConfig }
 		| {
 				ok: false;
 				message: string;
@@ -118,127 +112,134 @@ export default async function adminSponsorshipRoutes(
 
 	/**
 	 * Writes the new settings and appends them to the history, in one transaction under the tenant's
-	 * rule lock, taken first by every write: so a stale `If-Match` changes nothing, a write without one
-	 * cannot slip between another's check and its write, and the settings are merged from what is
-	 * stored now (design D4, D7).
+	 * lock (the one the rules API takes), taken first by every write: so a stale `If-Match` changes
+	 * nothing and the settings are merged from what is stored now. A tenant with no settings is at
+	 * version 0. No rule is read or changed: the contracts sponsored are the rules API's alone.
 	 *
-	 * The legacy rules change only when the request named `allowlist` (design D8); the stored value's
-	 * `allowlist` is then rewritten as their mirror. Before anything, a mirror an earlier release
-	 * changed alone (a rollback) is applied to the rules. Returns what was stored; a refusal is thrown:
-	 * a stale `If-Match` (412, with the current version), settings that do not validate (400), or a
-	 * deprecated allowlist the rules refused (400).
+	 * An `allowlist` key an earlier release stored is carried over as it is, never recomputed and
+	 * never returned: a replica of that release still reads it during a rolling deploy, and reads a
+	 * missing key as an empty list (openspec refactoring-breaking-changes, design D3). A row this
+	 * release creates has no such key, and neither has any history revision it writes.
+	 *
+	 * Returns what was stored. A refusal is thrown: a stale `If-Match` (412, with the current
+	 * version), or settings that do not validate (400).
 	 */
 	async function writeConfig(
 		tenantId: string,
 		chainId: number,
 		build: BuildSettings,
 		keyHash: string | null,
-		expectedVersion: number | undefined,
+		expectedVersion: number,
 	): Promise<{ config: SponsorshipConfig; version: number }> {
-		try {
-			const stored = await db.transaction(async (tx) => {
-				// The lock also serialises two first writes, where there is no row to lock yet.
-				await lockTenantRules(tx, tenantId, chainId);
-				const now = new Date();
-				const maxRules = config.SPONSORSHIP_MAX_RULES_PER_CHAIN;
-				await reconcileLegacyRules(tx, { tenantId, chainId, now, maxRules });
-				const [current] = await tx
-					.select({
-						version: tenantSponsorship.version,
-						config: tenantSponsorship.config,
-					})
-					.from(tenantSponsorship)
-					.where(
-						and(
-							eq(tenantSponsorship.tenantId, tenantId),
-							eq(tenantSponsorship.chainId, chainId),
-						),
-					);
-				const currentVersion = current?.version ?? 0;
-				if (expectedVersion !== undefined && currentVersion !== expectedVersion)
-					throw new VersionMismatch(currentVersion);
+		return db.transaction(async (tx) => {
+			// The lock also serialises two first writes, where there is no row to lock yet.
+			await lockTenantRules(tx, tenantId, chainId);
+			const [current] = await tx
+				.select({
+					version: tenantSponsorship.version,
+					config: tenantSponsorship.config,
+				})
+				.from(tenantSponsorship)
+				.where(
+					and(
+						eq(tenantSponsorship.tenantId, tenantId),
+						eq(tenantSponsorship.chainId, chainId),
+					),
+				);
+			const currentVersion = current?.version ?? 0;
+			if (currentVersion !== expectedVersion)
+				throw new VersionMismatch(currentVersion);
 
-				// The mirror is the rules' view, never an input: a write that does not name `allowlist`
-				// leaves every rule alone.
-				const { allowlist: _mirror, ...settings } =
-					(current?.config as Record<string, unknown> | undefined) ?? {};
-				const built = build(settings);
-				if (!built.ok) throw new InvalidSettings(built.message, built.issues);
-				if (built.allowlist !== undefined) {
-					await replaceLegacyRules(tx, {
-						tenantId,
-						chainId,
-						allowlist: built.allowlist,
-						keyHash,
-						now,
-						maxRules,
-					});
-				}
-				const value: SponsorshipConfig = {
-					...built.config,
-					allowlist: await legacyAllowlist(tx, tenantId, chainId),
-				};
+			const built = build(
+				(withoutStoredAllowlist(current?.config) as
+					| Record<string, unknown>
+					| undefined) ?? {},
+			);
+			if (!built.ok) throw new InvalidSettings(built.message, built.issues);
+			const value = built.config;
+			const leftover = (
+				current?.config as Record<string, unknown> | null | undefined
+			)?.[REMOVED_ALLOWLIST_FIELD];
+			const storedValue =
+				leftover === undefined
+					? value
+					: { ...value, [REMOVED_ALLOWLIST_FIELD]: leftover };
 
-				await tx.insert(tenantSponsorshipHistory).values({
+			await tx.insert(tenantSponsorshipHistory).values({
+				tenantId,
+				chainId,
+				config: value,
+				createdByKeyHash: keyHash,
+			});
+			const [written] = await tx
+				.insert(tenantSponsorship)
+				.values({
 					tenantId,
 					chainId,
-					config: value,
-					createdByKeyHash: keyHash,
-				});
-				const [written] = await tx
-					.insert(tenantSponsorship)
-					.values({
-						tenantId,
-						chainId,
-						config: value,
+					config: storedValue,
+					updatedByKeyHash: keyHash,
+					version: 1,
+				})
+				.onConflictDoUpdate({
+					target: [tenantSponsorship.tenantId, tenantSponsorship.chainId],
+					set: {
+						config: storedValue,
+						updatedAt: new Date(),
 						updatedByKeyHash: keyHash,
-						version: 1,
-					})
-					.onConflictDoUpdate({
-						target: [tenantSponsorship.tenantId, tenantSponsorship.chainId],
-						set: {
-							config: value,
-							updatedAt: new Date(),
-							updatedByKeyHash: keyHash,
-							version: sql`${tenantSponsorship.version} + 1`,
-						},
-					})
-					.returning({ version: tenantSponsorship.version });
-				return { value, version: written.version };
-			});
-			return { config: stored.value, version: stored.version };
-		} catch (error) {
-			if (error instanceof RuleWriteError)
-				throw new InvalidSettings("sponsorship configuration is not valid", [
-					{ path: "allowlist", message: error.message },
-				]);
-			throw error;
-		}
+						version: sql`${tenantSponsorship.version} + 1`,
+					},
+				})
+				.returning({ version: tenantSponsorship.version });
+			return { config: value, version: written.version };
+		});
 	}
 
-	/**
-	 * The `If-Match` version of a settings write: a number, or undefined when absent (accepted, and
-	 * deprecated). A value that is not a version is refused with 412.
-	 */
-	function expectedVersionOf(request: FastifyRequest): number | undefined {
-		const version = ifMatchVersion(request);
-		if (version === null)
-			throw new ApiError(
-				412,
-				"version-mismatch",
-				'If-Match must carry the settings version, e.g. "3"',
-			);
-		return version;
+	/** The `If-Match` version every settings write must carry: 428 when absent, 412 when not a version. */
+	const expectedVersionOf = (request: FastifyRequest): number =>
+		requireIfMatch(request, {
+			required:
+				'If-Match with the settings version is required: send the version GET /v1/admin/sponsorship returned ("0" when the tenant has no settings)',
+			malformed: 'If-Match must carry the settings version, e.g. "3"',
+		});
+
+	/** Refuses a body that still names the removed `allowlist` field, pointing to the rules routes. */
+	function refuseAllowlist(body: unknown): void {
+		if (namesRemovedAllowlist(body))
+			throw new InvalidSettings("sponsorship configuration is not valid", [
+				{ path: REMOVED_ALLOWLIST_FIELD, message: ALLOWLIST_REMOVED_MESSAGE },
+			]);
 	}
 
-	// ── Rules ──────────────────────────────────────────────────────────────────
+	const writeResponses = {
+		200: z.object({
+			config: z.unknown(),
+			updatedAt: z.string(),
+			version: z.number(),
+		}),
+		412: z.object({
+			error: z.string(),
+			message: z.string(),
+			currentVersion: z.number().optional(),
+		}),
+		428: errorBody,
+		400: z.object({
+			error: z.string(),
+			message: z.string(),
+			issues: z.array(z.object({ path: z.string(), message: z.string() })),
+		}),
+	};
+
+	// ── Settings ───────────────────────────────────────────────────────────────
 
 	app.get(
 		"/v1/admin/sponsorship",
 		{
 			schema: {
 				tags: ["admin"],
-				summary: "Read this tenant's sponsorship rules",
+				summary: "Read this tenant's sponsorship settings",
+				description:
+					"The settings (enabled, caps, wallet management) of one chain, with their version, also sent as " +
+					"ETag. The contracts sponsored are not here: they are rules (/v1/admin/sponsorship/rules).",
 				security: [{ adminKey: [] }],
 				querystring: chainQuery,
 				response: {
@@ -278,17 +279,20 @@ export default async function adminSponsorshipRoutes(
 			if (!row) {
 				return {
 					configured: false,
-					config: { enabled: false, allowlist: [] },
+					config: { enabled: false },
 					updatedAt: null,
 					version: 0,
 					valid: true,
 				};
 			}
 
-			const parsed = sponsorshipConfigSchema.safeParse(row.config);
+			// An `allowlist` an earlier release stored is not part of the settings: not returned, and
+			// not a reason to call them invalid.
+			const stored = withoutStoredAllowlist(row.config);
+			const parsed = sponsorshipConfigSchema.safeParse(stored);
 			return {
 				configured: true,
-				config: row.config,
+				config: stored,
 				updatedAt: row.updatedAt.toISOString(),
 				version: row.version,
 				valid: parsed.success,
@@ -307,37 +311,19 @@ export default async function adminSponsorshipRoutes(
 					"Replaces the settings (enabled, caps, wallet management), validated on write. Rejected with per-path " +
 					"messages on any violation, so an invalid configuration is never stored and therefore never interpreted " +
 					"permissively. Settings are per chain and never inherited from another chain (MC-67): enabling a new chain " +
-					'is an explicit act. Send the version from GET as If-Match ("3"): a stale one is refused with 412. A write ' +
-					"without If-Match is accepted and deprecated. The contracts sponsored are rules " +
-					"(/v1/admin/sponsorship/rules), which a PUT without `allowlist` leaves as they are: sending " +
-					"{ enabled: false } stops sponsorship but keeps the rules. `allowlist` is deprecated; when sent, it " +
-					"replaces only the rules with neither a clientReference nor an expiresAt.",
+					'is an explicit act. If-Match is required: send the version from GET ("3", or "0" for a tenant with no ' +
+					"settings). A stale one is refused with 412, a write without it with 428. The contracts sponsored are rules " +
+					"(/v1/admin/sponsorship/rules), which a settings write never changes: sending { enabled: false } stops " +
+					"sponsorship and keeps the rules. A body with `allowlist` is refused with 400.",
 				security: [{ adminKey: [] }],
 				querystring: chainQuery,
 				body: z.unknown(),
-				response: {
-					200: z.object({
-						config: z.unknown(),
-						updatedAt: z.string(),
-						version: z.number(),
-					}),
-					412: z.object({
-						error: z.string(),
-						message: z.string(),
-						currentVersion: z.number().optional(),
-					}),
-					400: z.object({
-						error: z.string(),
-						message: z.string(),
-						issues: z.array(
-							z.object({ path: z.string(), message: z.string() }),
-						),
-					}),
-				},
+				response: writeResponses,
 			},
 		},
 		async (request, reply) => {
 			const tenant = requireAdminTenantOf(request);
+			refuseAllowlist(request.body);
 			const parsed = sponsorshipConfigSchema.safeParse(request.body);
 			if (!parsed.success) {
 				throw new InvalidSettings(
@@ -345,10 +331,6 @@ export default async function adminSponsorshipRoutes(
 					formatConfigIssues(parsed.error),
 				);
 			}
-			const namesAllowlist =
-				typeof request.body === "object" &&
-				request.body !== null &&
-				"allowlist" in request.body;
 
 			// Wallet management is platform-governed, so a tenant may lower its cap and never raise it.
 			// Rejected rather than clamped: a tenant that asked for a cap and silently got a different
@@ -369,11 +351,7 @@ export default async function adminSponsorshipRoutes(
 			const written = await writeConfig(
 				tenant.id,
 				chain.chainId,
-				() => ({
-					ok: true,
-					config: parsed.data,
-					allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
-				}),
+				() => ({ ok: true, config: parsed.data }),
 				adminKeyHashOf(request),
 				expectedVersion,
 			);
@@ -411,41 +389,23 @@ export default async function adminSponsorshipRoutes(
 			schema: {
 				tags: ["admin"],
 				summary:
-					"Update fields of this tenant's sponsorship rules (for one chain)",
+					"Update fields of this tenant's sponsorship settings (for one chain)",
 				description:
 					"Shallow field-level merge over the stored settings, then validated as a whole — so a partial " +
-					"update cannot leave the settings in a state a full replace would have rejected. If-Match and the " +
-					"deprecated `allowlist` behave as on PUT.",
+					"update cannot leave the settings in a state a full replace would have rejected. If-Match is " +
+					"required and `allowlist` is refused, as on PUT.",
 				security: [{ adminKey: [] }],
 				querystring: chainQuery,
 				body: z.record(z.string(), z.unknown()),
-				response: {
-					200: z.object({
-						config: z.unknown(),
-						updatedAt: z.string(),
-						version: z.number(),
-					}),
-					412: z.object({
-						error: z.string(),
-						message: z.string(),
-						currentVersion: z.number().optional(),
-					}),
-					400: z.object({
-						error: z.string(),
-						message: z.string(),
-						issues: z.array(
-							z.object({ path: z.string(), message: z.string() }),
-						),
-					}),
-				},
+				response: writeResponses,
 			},
 		},
 		async (request, reply) => {
 			const tenant = requireAdminTenantOf(request);
 			const chain = requireChainOf(request);
 			const chainId = chain.chainId;
+			refuseAllowlist(request.body);
 			const expectedVersion = expectedVersionOf(request);
-			const namesAllowlist = "allowlist" in request.body;
 			// Merged with the settings as stored when the lock is held, never a copy read before.
 			const written = await writeConfig(
 				tenant.id,
@@ -471,11 +431,7 @@ export default async function adminSponsorshipRoutes(
 							message: "the merged sponsorship configuration is not valid",
 							issues: capIssues,
 						};
-					return {
-						ok: true,
-						config: parsed.data,
-						allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
-					};
+					return { ok: true, config: parsed.data };
 				},
 				adminKeyHashOf(request),
 				expectedVersion,
@@ -500,7 +456,7 @@ export default async function adminSponsorshipRoutes(
 		{
 			schema: {
 				tags: ["admin"],
-				summary: "Who changed the sponsorship rules, and when",
+				summary: "Who changed the sponsorship settings, and when",
 				security: [{ adminKey: [] }],
 				description:
 					"Newest first, a page at a time: pass nextCursor back as cursor.",
@@ -557,7 +513,8 @@ export default async function adminSponsorshipRoutes(
 			return {
 				revisions: page.map(({ revision: row }) => ({
 					id: row.id,
-					config: row.config,
+					// A revision an earlier release wrote still holds its `allowlist` mirror.
+					config: withoutStoredAllowlist(row.config),
 					createdAt: row.createdAt.toISOString(),
 					createdByKeyHash: row.createdByKeyHash,
 				})),

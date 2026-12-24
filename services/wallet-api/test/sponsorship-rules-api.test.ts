@@ -16,6 +16,7 @@ import {
 	TENANT_A,
 	TENANT_B,
 } from "./setup.js";
+import { writeSponsorshipSettings } from "./sponsorship-helpers.js";
 
 /**
  * The sponsorship rules API (openspec sponsorship-rules-api): one rule per record, created, read,
@@ -343,12 +344,20 @@ describe("changing and removing a rule", () => {
 	});
 });
 
-describe("the allowlist mirror", () => {
-	it("shows a rule with no reference and no expiry in the deprecated allowlist", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: { enabled: true, maxCostPerTxWei: "1000" },
-		});
-		const legacy = (
+/** Writes the settings with the version just read, as a client must. */
+const writeSettings = (payload: Record<string, unknown>, method?: "PATCH") =>
+	writeSponsorshipSettings(ctx.app, ADMIN_KEY, payload, method);
+
+const readSettings = async () =>
+	(await call("GET", "/v1/admin/sponsorship")).json() as {
+		version: number;
+		config: Record<string, unknown>;
+	};
+
+describe("settings and rules are separate", () => {
+	it("shows no rule in the settings, whatever rules exist", async () => {
+		await writeSettings({ enabled: true, maxCostPerTxWei: "1000" });
+		const plain = (
 			await createRule({ contract: contract(1), functions: "all" })
 		).json() as Rule;
 		await createRule({
@@ -356,18 +365,16 @@ describe("the allowlist mirror", () => {
 			functions: "all",
 			clientReference: "milestone-2",
 		});
-		const settings = (await call("GET", "/v1/admin/sponsorship")).json() as {
-			config: { allowlist: Array<{ contract: string }> };
-		};
-		expect(settings.config.allowlist.map((e) => e.contract)).toEqual([
-			contract(1),
-		]);
+		expect((await readSettings()).config).toEqual({
+			enabled: true,
+			maxCostPerTxWei: "1000",
+		});
 
-		await call("DELETE", `/v1/admin/sponsorship/rules/${legacy.id}`);
-		const after = (await call("GET", "/v1/admin/sponsorship")).json() as {
-			config: { allowlist: unknown[] };
-		};
-		expect(after.config.allowlist).toEqual([]);
+		await call("DELETE", `/v1/admin/sponsorship/rules/${plain.id}`);
+		expect(await readSettings()).toMatchObject({
+			version: 1,
+			config: { enabled: true, maxCostPerTxWei: "1000" },
+		});
 	});
 });
 
@@ -392,12 +399,9 @@ describe("versioned settings", () => {
 	});
 
 	it("refuses a stale If-Match with the current version, and changes nothing", async () => {
-		await call("PUT", "/v1/admin/sponsorship", { payload: settings });
+		await writeSettings(settings);
 		const stale = await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [{ contract: contract(9), functions: "all" }],
-			},
+			payload: { ...settings, maxCostPerTxWei: "9" },
 			headers: { "if-match": '"0"' },
 		});
 		expect(stale.statusCode).toBe(412);
@@ -405,16 +409,31 @@ describe("versioned settings", () => {
 			error: "version-mismatch",
 			currentVersion: 1,
 		});
-		expect(await ctx.db.select().from(tenantSponsorshipRules)).toHaveLength(0);
+		expect(await readSettings()).toMatchObject({
+			version: 1,
+			config: settings,
+		});
 	});
 
 	it("lets one of two writes from the same version through", async () => {
-		await call("PUT", "/v1/admin/sponsorship", { payload: settings });
+		await writeSettings(settings);
 		const results = await Promise.all(
 			["3000", "4000"].map((cap) =>
 				call("PATCH", "/v1/admin/sponsorship", {
 					payload: { maxCostPerTxWei: cap },
 					headers: { "if-match": '"1"' },
+				}),
+			),
+		);
+		expect(results.map((r) => r.statusCode).sort()).toEqual([200, 412]);
+	});
+
+	it("lets one of two first writes through", async () => {
+		const results = await Promise.all(
+			["3000", "4000"].map((cap) =>
+				call("PUT", "/v1/admin/sponsorship", {
+					payload: { ...settings, maxCostPerTxWei: cap },
+					headers: { "if-match": '"0"' },
 				}),
 			),
 		);
@@ -429,12 +448,17 @@ describe("versioned settings", () => {
 		expect(res.statusCode).toBe(412);
 	});
 
-	it("still accepts a write without If-Match", async () => {
-		const res = await call("PUT", "/v1/admin/sponsorship", {
-			payload: settings,
-		});
-		expect(res.statusCode).toBe(200);
-	});
+	it.each(["PUT", "PATCH"] as const)(
+		"refuses a %s without If-Match with 428",
+		async (method) => {
+			const res = await call(method, "/v1/admin/sponsorship", {
+				payload: settings,
+			});
+			expect(res.statusCode).toBe(428);
+			expect(res.json()).toMatchObject({ error: "precondition-required" });
+			expect(await ctx.db.select().from(tenantSponsorship)).toHaveLength(0);
+		},
+	);
 });
 
 describe("the second review", () => {
@@ -443,7 +467,7 @@ describe("the second review", () => {
 		await ctx.db.select().from(tenantSponsorshipRuleEvents);
 	const rulesOf = async () =>
 		await ctx.db.select().from(tenantSponsorshipRules);
-	const insertLegacy = async (n: number) =>
+	const insertRules = async (n: number) =>
 		await ctx.db.insert(tenantSponsorshipRules).values(
 			Array.from({ length: n }, (_, i) => ({
 				tenantId: tenantAId,
@@ -453,129 +477,81 @@ describe("the second review", () => {
 			})),
 		);
 
-	it("changes no rule on a settings PATCH or PUT that does not name allowlist", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [{ contract: contract(1), functions: "all" }],
-			},
-		});
+	it("changes no rule on a settings PATCH or PUT", async () => {
+		await writeSettings(settings);
+		await createRule({ contract: contract(1), functions: "all" });
 		const before = (await eventsOf()).length;
-		expect(
-			(
-				await call("PATCH", "/v1/admin/sponsorship", {
-					payload: { enabled: false },
-				})
-			).statusCode,
-		).toBe(200);
-		expect(
-			(
-				await call("PUT", "/v1/admin/sponsorship", {
-					payload: { enabled: false },
-				})
-			).statusCode,
-		).toBe(200);
+		expect((await writeSettings({ enabled: false }, "PATCH")).statusCode).toBe(
+			200,
+		);
+		expect((await writeSettings({ enabled: false })).statusCode).toBe(200);
 		expect((await eventsOf()).length).toBe(before);
 		expect((await rulesOf()).map((r) => r.contract)).toEqual([
 			contract(1).toLowerCase(),
 		]);
 	});
 
-	it("never lets a settings PATCH delete a rule another write just added", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [{ contract: contract(1), functions: "all" }],
-			},
-		});
-		await Promise.all([
-			call("PATCH", "/v1/admin/sponsorship", {
-				payload: { maxCostPerTxWei: "2000" },
-			}),
-			call("PUT", "/v1/admin/sponsorship", {
+	it("refuses a settings write that names allowlist, with 400, and changes no rule", async () => {
+		await writeSettings(settings);
+		await createRule({ contract: contract(1), functions: "all" });
+		for (const method of ["PUT", "PATCH"] as const) {
+			const res = await call(method, "/v1/admin/sponsorship", {
 				payload: {
 					...settings,
-					allowlist: [
-						{ contract: contract(1), functions: "all" },
-						{ contract: contract(2), functions: "all" },
-					],
+					allowlist: [{ contract: contract(2), functions: "all" }],
 				},
-			}),
+				headers: { "if-match": '"1"' },
+			});
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toMatchObject({
+				error: "validation",
+				issues: [{ path: "allowlist" }],
+			});
+		}
+		expect((await rulesOf()).map((r) => r.contract)).toEqual([
+			contract(1).toLowerCase(),
 		]);
-		expect((await rulesOf()).map((r) => r.contract).sort()).toEqual(
-			[contract(1), contract(2)].map((c) => c.toLowerCase()).sort(),
-		);
-		const settingsNow = (await call("GET", "/v1/admin/sponsorship")).json() as {
-			config: { allowlist: { contract: string }[] };
-		};
-		expect(settingsNow.config.allowlist).toHaveLength(2);
+		expect((await readSettings()).version).toBe(1);
 	});
 
-	it("moves the settings version when a rules-API change rewrites the mirror, so a stale write meets a 412", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [{ contract: contract(1), functions: "all" }],
-			},
+	it("keeps the settings version when a rule changes, so a write from before it still goes through", async () => {
+		await writeSettings(settings);
+		const read = await readSettings();
+		const rule = (
+			await createRule({ contract: contract(2), functions: "all" })
+		).json() as Rule;
+		await call("PATCH", `/v1/admin/sponsorship/rules/${rule.id}`, {
+			payload: { functions: ["0xa9059cbb"] },
 		});
-		const read = (await call("GET", "/v1/admin/sponsorship")).json() as {
-			version: number;
-		};
-		await createRule({ contract: contract(2), functions: "all" });
-		const stale = await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [{ contract: contract(3), functions: "all" }],
-			},
+		expect((await readSettings()).version).toBe(read.version);
+		const write = await call("PUT", "/v1/admin/sponsorship", {
+			payload: { ...settings, maxCostPerTxWei: "5" },
 			headers: { "if-match": `"${read.version}"` },
 		});
-		expect(stale.statusCode).toBe(412);
-		expect((await rulesOf()).map((r) => r.contract).sort()).toEqual(
-			[contract(1), contract(2)].map((c) => c.toLowerCase()).sort(),
-		);
+		expect(write.statusCode, write.body).toBe(200);
+		await call("DELETE", `/v1/admin/sponsorship/rules/${rule.id}`);
+		expect((await readSettings()).version).toBe(read.version + 1);
 	});
 
-	it("lets a tenant over the cap change its settings, and resend the same list", async () => {
-		await call("PUT", "/v1/admin/sponsorship", { payload: settings });
-		// Over the cap: the migration copied a long allowlist, or the cap was lowered since. The
-		// stored mirror lists them too, as every write path keeps it.
-		await insertLegacy(MAX_RULES + 2);
-		const list = (await rulesOf()).map((r) => ({
-			contract: r.contract,
-			functions: "all" as const,
-		}));
-		await ctx.db
-			.update(tenantSponsorship)
-			.set({ config: { ...settings, allowlist: list } })
-			.where(eq(tenantSponsorship.tenantId, tenantAId));
-
-		expect(
-			(
-				await call("PATCH", "/v1/admin/sponsorship", {
-					payload: { enabled: false },
-				})
-			).statusCode,
-		).toBe(200);
-		expect(
-			(
-				await call("PUT", "/v1/admin/sponsorship", {
-					payload: { ...settings, allowlist: list },
-				})
-			).statusCode,
-		).toBe(200);
-		const more = await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [...list, { contract: contract(999), functions: "all" }],
-			},
+	it("lets a tenant over the cap change its settings, and refuses it one more rule", async () => {
+		await writeSettings(settings);
+		// Over the cap: the cap was lowered since the rules were created.
+		await insertRules(MAX_RULES + 2);
+		expect((await writeSettings({ enabled: false }, "PATCH")).statusCode).toBe(
+			200,
+		);
+		expect((await writeSettings(settings)).statusCode).toBe(200);
+		const more = await createRule({
+			contract: contract(999),
+			functions: "all",
 		});
-		expect(more.statusCode).toBe(400);
-		expect(JSON.stringify(more.json())).toContain("over the limit");
+		expect(more.statusCode).toBe(409);
+		expect(more.json()).toMatchObject({ error: "rule-limit-reached" });
 		expect(await rulesOf()).toHaveLength(MAX_RULES + 2);
 	});
 
-	it("lets an allowlist write name a contract whose only rule expired", async () => {
-		await call("PUT", "/v1/admin/sponsorship", { payload: settings });
+	it("lets a create name a contract whose only rule expired", async () => {
+		await writeSettings(settings);
 		const rule = (
 			await createRule({
 				contract: contract(1),
@@ -587,10 +563,8 @@ describe("the second review", () => {
 			.update(tenantSponsorshipRules)
 			.set({ expiresAt: new Date(Date.now() - 1000) })
 			.where(eq(tenantSponsorshipRules.id, rule.id));
-		const res = await call("PATCH", "/v1/admin/sponsorship", {
-			payload: { allowlist: [{ contract: contract(1), functions: "all" }] },
-		});
-		expect(res.statusCode, res.body).toBe(200);
+		const res = await createRule({ contract: contract(1), functions: "all" });
+		expect(res.statusCode, res.body).toBe(201);
 		const [row] = await rulesOf();
 		expect(row).toMatchObject({ expiresAt: null, clientReference: null });
 	});
@@ -619,14 +593,28 @@ describe("the second review", () => {
 	});
 
 	it("pages through rules created in one transaction without skipping any", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: Array.from({ length: MAX_RULES }, (_, i) => ({
-					contract: contract(i + 1),
-					functions: "all",
+		// One statement, so every row has the same created_at: the id alone orders them.
+		await ctx.db.transaction(async (tx) => {
+			const rows = await tx
+				.insert(tenantSponsorshipRules)
+				.values(
+					Array.from({ length: MAX_RULES }, (_, i) => ({
+						tenantId: tenantAId,
+						chainId: 31337,
+						contract: contract(i + 1).toLowerCase(),
+						functions: "all" as const,
+					})),
+				)
+				.returning();
+			await tx.insert(tenantSponsorshipRuleEvents).values(
+				rows.map((row) => ({
+					tenantId: row.tenantId,
+					chainId: row.chainId,
+					ruleId: row.id,
+					action: "created" as const,
+					rule: { id: row.id, contract: row.contract },
 				})),
-			},
+			);
 		});
 		const seen: string[] = [];
 		let cursor: string | null = null;
@@ -669,64 +657,43 @@ describe("the second review", () => {
 		}
 	});
 
-	it("applies an allowlist an earlier release wrote during a rollback, at the next write or reconcile", async () => {
-		await call("PUT", "/v1/admin/sponsorship", {
-			payload: {
-				...settings,
-				allowlist: [
-					{ contract: contract(1), functions: "all" },
-					{ contract: contract(2), functions: "all" },
-				],
-			},
-		});
-		// The previous release removes contract 2 and adds contract 3, writing only the settings.
+	it("never applies an allowlist an earlier release stored: not on a settings write, not on a rule write", async () => {
+		await writeSettings(settings);
+		await createRule({ contract: contract(1), functions: "all" });
+		await createRule({ contract: contract(2), functions: "all" });
+		// What an earlier release left, naming a different set of contracts than the rules.
+		const leftover = [
+			{ contract: contract(1), functions: "all" },
+			{ contract: contract(3), functions: "all" },
+		];
 		await ctx.db
 			.update(tenantSponsorship)
-			.set({
-				config: {
-					...settings,
-					allowlist: [
-						{ contract: contract(1), functions: "all" },
-						{ contract: contract(3), functions: "all" },
-					],
-				},
-			})
+			.set({ config: { ...settings, allowlist: leftover } })
 			.where(eq(tenantSponsorship.tenantId, tenantAId));
-		const { reconcileAllLegacyRules } = await import(
-			"../src/services/sponsorship-rule-store.js"
-		);
-		expect(
-			await reconcileAllLegacyRules(ctx.db, {
-				now: new Date(),
-				maxRules: MAX_RULES,
-			}),
-		).toBe(1);
-		expect((await rulesOf()).map((r) => r.contract).sort()).toEqual(
-			[contract(1), contract(3)].map((c) => c.toLowerCase()).sort(),
-		);
-		// Nothing left to do the second time.
-		expect(
-			await reconcileAllLegacyRules(ctx.db, {
-				now: new Date(),
-				maxRules: MAX_RULES,
-			}),
-		).toBe(0);
+		const before = (await eventsOf()).length;
 
-		// The same drift, applied by the next settings write instead.
-		await ctx.db
-			.update(tenantSponsorship)
-			.set({
-				config: {
-					...settings,
-					allowlist: [{ contract: contract(1), functions: "all" }],
-				},
-			})
+		expect(
+			(await writeSettings({ maxCostPerTxWei: "5" }, "PATCH")).statusCode,
+		).toBe(200);
+		expect((await eventsOf()).length).toBe(before);
+		await createRule({ contract: contract(4), functions: "all" });
+		expect((await rulesOf()).map((r) => r.contract).sort()).toEqual(
+			[contract(1), contract(2), contract(4)].map((c) => c.toLowerCase()),
+		);
+		// The stored key is as the earlier release left it: a rule write does not rewrite it and a
+		// settings write carries it over.
+		const [row] = await ctx.db
+			.select({ config: tenantSponsorship.config })
+			.from(tenantSponsorship)
 			.where(eq(tenantSponsorship.tenantId, tenantAId));
-		await call("PATCH", "/v1/admin/sponsorship", {
-			payload: { maxCostPerTxWei: "5" },
+		expect(row.config).toEqual({
+			enabled: true,
+			maxCostPerTxWei: "5",
+			allowlist: leftover,
 		});
-		expect((await rulesOf()).map((r) => r.contract)).toEqual([
-			contract(1).toLowerCase(),
-		]);
+		expect((await readSettings()).config).toEqual({
+			enabled: true,
+			maxCostPerTxWei: "5",
+		});
 	});
 });

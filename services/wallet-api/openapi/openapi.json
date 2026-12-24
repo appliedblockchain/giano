@@ -556,10 +556,11 @@
     },
     "/v1/admin/sponsorship": {
       "get": {
-        "summary": "Read this tenant's sponsorship rules",
+        "summary": "Read this tenant's sponsorship settings",
         "tags": [
           "admin"
         ],
+        "description": "The settings (enabled, caps, wallet management) of one chain, with their version, also sent as ETag. The contracts sponsored are not here: they are rules (/v1/admin/sponsorship/rules).",
         "parameters": [
           {
             "schema": {
@@ -640,7 +641,7 @@
         "tags": [
           "admin"
         ],
-        "description": "Replaces the settings (enabled, caps, wallet management), validated on write. Rejected with per-path messages on any violation, so an invalid configuration is never stored and therefore never interpreted permissively. Settings are per chain and never inherited from another chain (MC-67): enabling a new chain is an explicit act. Send the version from GET as If-Match (\"3\"): a stale one is refused with 412. A write without If-Match is accepted and deprecated. The contracts sponsored are rules (/v1/admin/sponsorship/rules), which a PUT without `allowlist` leaves as they are: sending { enabled: false } stops sponsorship but keeps the rules. `allowlist` is deprecated; when sent, it replaces only the rules with neither a clientReference nor an expiresAt.",
+        "description": "Replaces the settings (enabled, caps, wallet management), validated on write. Rejected with per-path messages on any violation, so an invalid configuration is never stored and therefore never interpreted permissively. Settings are per chain and never inherited from another chain (MC-67): enabling a new chain is an explicit act. If-Match is required: send the version from GET (\"3\", or \"0\" for a tenant with no settings). A stale one is refused with 412, a write without it with 428. The contracts sponsored are rules (/v1/admin/sponsorship/rules), which a settings write never changes: sending { enabled: false } stops sponsorship and keeps the rules. A body with `allowlist` is refused with 400.",
         "requestBody": {
           "required": true,
           "content": {
@@ -760,15 +761,38 @@
                 }
               }
             }
+          },
+          "428": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       },
       "patch": {
-        "summary": "Update fields of this tenant's sponsorship rules (for one chain)",
+        "summary": "Update fields of this tenant's sponsorship settings (for one chain)",
         "tags": [
           "admin"
         ],
-        "description": "Shallow field-level merge over the stored settings, then validated as a whole — so a partial update cannot leave the settings in a state a full replace would have rejected. If-Match and the deprecated `allowlist` behave as on PUT.",
+        "description": "Shallow field-level merge over the stored settings, then validated as a whole — so a partial update cannot leave the settings in a state a full replace would have rejected. If-Match is required and `allowlist` is refused, as on PUT.",
         "requestBody": {
           "required": true,
           "content": {
@@ -894,13 +918,36 @@
                 }
               }
             }
+          },
+          "428": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       }
     },
     "/v1/admin/sponsorship/history": {
       "get": {
-        "summary": "Who changed the sponsorship rules, and when",
+        "summary": "Who changed the sponsorship settings, and when",
         "tags": [
           "admin"
         ],
