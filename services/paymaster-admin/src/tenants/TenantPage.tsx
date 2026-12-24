@@ -13,13 +13,7 @@ import {
 	Text,
 	Wrap,
 } from "@chakra-ui/react";
-import {
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	LuArrowLeft,
 	LuKeyRound,
@@ -29,7 +23,7 @@ import {
 	LuTrash2,
 } from "react-icons/lu";
 import { InlineError } from "../components/status";
-import { Copyable, SectionCard } from "../components/ui";
+import { Copyable, Fact, SectionCard } from "../components/ui";
 import { UsageCard, useUsage } from "../components/usage";
 import { getAdminConfig } from "../config";
 import { describeError } from "../lib/format";
@@ -427,19 +421,19 @@ function RegistryCard({ detail }: { detail: TenantDetail }) {
 			subtitle="The tenant as wallet-api serves it."
 		>
 			<DataList.Root orientation="horizontal" size="sm">
-				<Item label="Id">
+				<Fact label="Id">
 					<Copyable value={tenant.id} label="Tenant id" />
-				</Item>
-				<Item label="Display name">{tenant.rpName}</Item>
-				<Item label="Wallet origin">{tenant.walletOrigin}</Item>
-				<Item label="RP ID">{tenant.rpId}</Item>
-				<Item label="Expected origins">{list(tenant.expectedOrigins)}</Item>
-				<Item label="dApp origins">{list(tenant.allowedDappOrigins)}</Item>
-				<Item label="CORS origins">{list(tenant.corsOrigins)}</Item>
-				<Item label="Registration">
+				</Fact>
+				<Fact label="Display name">{tenant.rpName}</Fact>
+				<Fact label="Wallet origin">{tenant.walletOrigin}</Fact>
+				<Fact label="RP ID">{tenant.rpId}</Fact>
+				<Fact label="Expected origins">{list(tenant.expectedOrigins)}</Fact>
+				<Fact label="dApp origins">{list(tenant.allowedDappOrigins)}</Fact>
+				<Fact label="CORS origins">{list(tenant.corsOrigins)}</Fact>
+				<Fact label="Registration">
 					{tenant.openRegistration ? "open" : "closed: needs an admin key"}
-				</Item>
-				<Item label="Member invites">
+				</Fact>
+				<Fact label="Member invites">
 					<span data-testid="tenant-member-invites">
 						{tenant.memberInvites?.enabled
 							? `on: invites live ${formatDays(tenant.memberInvites.ttlSeconds)}, ${
@@ -449,27 +443,27 @@ function RegistryCard({ detail }: { detail: TenantDetail }) {
 								}`
 							: "off"}
 					</span>
-				</Item>
-				<Item label="Users">
+				</Fact>
+				<Fact label="Users">
 					{detail.users} users · {detail.credentials} credentials
-				</Item>
-				<Item label="Last user operation">
+				</Fact>
+				<Fact label="Last user operation">
 					{detail.lastUseropAt
 						? new Date(detail.lastUseropAt).toLocaleString()
 						: "none"}
-				</Item>
-				<Item label="Created">
+				</Fact>
+				<Fact label="Created">
 					{new Date(tenant.createdAt).toLocaleString()}
-				</Item>
+				</Fact>
 				{tenant.statusChangedAt && (
-					<Item label="Status changed">
+					<Fact label="Status changed">
 						{new Date(tenant.statusChangedAt).toLocaleString()}
-					</Item>
+					</Fact>
 				)}
-				<Item label="Policy">
+				<Fact label="Policy">
 					<PolicyView policy={tenant.policy} />
-				</Item>
-				<Item label="Branding">
+				</Fact>
+				<Fact label="Branding">
 					{Object.keys(tenant.branding).length ? (
 						<Text
 							as="pre"
@@ -485,7 +479,7 @@ function RegistryCard({ detail }: { detail: TenantDetail }) {
 					<Text fontSize="xs" color="fg.muted">
 						Stored, not yet used by any UI.
 					</Text>
-				</Item>
+				</Fact>
 			</DataList.Root>
 		</SectionCard>
 	);
@@ -558,17 +552,6 @@ function NotHere() {
 				the admin API (<code>/v1/admin/*</code>).
 			</Text>
 		</Box>
-	);
-}
-
-function Item({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<DataList.Item>
-			<DataList.ItemLabel minW="36">{label}</DataList.ItemLabel>
-			<DataList.ItemValue>
-				<Box minW="0">{children}</Box>
-			</DataList.ItemValue>
-		</DataList.Item>
 	);
 }
 

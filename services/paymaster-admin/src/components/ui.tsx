@@ -8,6 +8,7 @@ import {
 	type CreateToasterReturn,
 	chakra,
 	createToaster,
+	DataList,
 	Heading,
 	HStack,
 	Portal,
@@ -325,3 +326,27 @@ const CopyTrigger = chakra("button", {
 		},
 	},
 });
+
+/**
+ * One label and its value in a horizontal `DataList`. `labelWidth` is the label column's least
+ * width, the same for every row of one list.
+ */
+export function Fact({
+	label,
+	labelWidth = "36",
+	children,
+}: {
+	label: string;
+	labelWidth?: string;
+	children: ReactNode;
+}) {
+	return (
+		<DataList.Item>
+			<DataList.ItemLabel minW={labelWidth}>{label}</DataList.ItemLabel>
+			<DataList.ItemValue>
+				{/* Lets a long address wrap at phone width instead of overflowing. */}
+				<Box minW="0">{children}</Box>
+			</DataList.ItemValue>
+		</DataList.Item>
+	);
+}
