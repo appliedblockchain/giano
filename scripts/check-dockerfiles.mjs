@@ -10,10 +10,9 @@
 // feeds to the base-image signature verification, so the two agree on what a reference is.
 
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { ROOT } from "./lib/repo.mjs";
 
 const DHI_REF = /^dhi\.io\/[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$/;
 const DIGEST = /@sha256:[0-9a-f]{64}$/;

@@ -29,6 +29,14 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import {
+	gh,
+	ghJson,
+	git,
+	prChecksArgs,
+	readPrChecks,
+	tryGit,
+} from "./lib/exec.mjs";
 
 export const LEDGER_MARKER = "<!-- giano-pr-ledger v1 -->";
 export const SUBSTANTIAL_LINES = 300;
@@ -518,22 +526,6 @@ export function sumNumstat(text) {
 	return { lines, paths: [...paths] };
 }
 
-const git = (cwd, ...args) =>
-	execFileSync("git", args, {
-		cwd,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "pipe"],
-		maxBuffer: 256 * 1024 * 1024,
-	});
-
-const tryGit = (cwd, ...args) => {
-	try {
-		return git(cwd, ...args);
-	} catch {
-		return null;
-	}
-};
-
 /** The patch IDs in `git log -p` / `git show` output (each commit headed `commit <sha>`). */
 function patchIds(cwd, patches) {
 	const out = execFileSync("git", ["patch-id", "--stable"], {
@@ -644,22 +636,7 @@ export function gitMeasure({ cwd, head, base, exclude }) {
 // ---------------------------------------------------------------------------------------------
 // GitHub
 
-const gh = (...args) =>
-	execFileSync("gh", args, {
-		encoding: "utf8",
-		stdio: ["pipe", "pipe", "pipe"],
-		maxBuffer: 64 * 1024 * 1024,
-	});
-
-function ghJson(args, input) {
-	const out = execFileSync("gh", args, {
-		encoding: "utf8",
-		input,
-		stdio: ["pipe", "pipe", "pipe"],
-		maxBuffer: 64 * 1024 * 1024,
-	});
-	return out.trim() ? JSON.parse(out) : null;
-}
+// `gh` and `ghJson`: lib/exec.mjs.
 
 /** Who may write the ledger. Anyone can comment on a public repo, so other comments are ignored. */
 export const LEDGER_AUTHORS = ["OWNER", "MEMBER", "COLLABORATOR"];
@@ -775,21 +752,7 @@ export function appendEntry(pr, build, attempts = 5) {
 
 /** The PR head's checks (`gh pr checks`), as ciState reads them. */
 function prChecks(pr) {
-	try {
-		return ghJson([
-			"pr",
-			"checks",
-			String(pr),
-			"--json",
-			"name,bucket,link,workflow",
-		]);
-	} catch (err) {
-		// `gh pr checks` exits non-zero for failing or pending checks, with the JSON on stdout.
-		if (err.stdout?.trim()) return JSON.parse(err.stdout);
-		if (/no checks reported/.test(`${err.stderr ?? ""}${err.stdout ?? ""}`))
-			return [];
-		throw err;
-	}
+	return readPrChecks(() => ghJson(prChecksArgs(pr)));
 }
 
 /** Copilot's review bot, as GraphQL (`copilot-pull-request-reviewer`) and REST (`…[bot]`) name it. */

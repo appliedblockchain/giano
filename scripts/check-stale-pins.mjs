@@ -17,12 +17,12 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXACT, manifests } from "./check-pinned-versions.mjs";
 import { MIN_RELEASE_AGE_MINUTES, registryUrl } from "./check-release-age.mjs";
+import { ROOT } from "./lib/repo.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFERRALS_FILE = "docs/version-deferrals.md";
 
 // ---------------------------------------------------------------------------------------------

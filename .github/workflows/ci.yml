@@ -210,7 +210,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Ledger unit tests
-        run: node --test scripts/pr-ledger.test.mjs
+        run: node --test scripts/pr-ledger.test.mjs scripts/lib/exec.test.mjs
       - name: Hook unit tests
         run: node --test .claude/hooks/pr-pipeline.test.mjs
 
