@@ -28,6 +28,7 @@ import {
 } from "../src/db/schema.js";
 import { MAX_LIVE_RESERVATIONS_PER_SENDER } from "../src/services/sponsorship-ledger.js";
 import { reconcileAllLegacyRules } from "../src/services/sponsorship-rule-store.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
 import {
 	ADMIN_KEY,
 	type SponsorshipTestContext,
@@ -36,10 +37,6 @@ import {
 	TENANT_A,
 	TENANT_B,
 } from "./setup.js";
-import {
-	createAuthenticator,
-	makeRegistrationResponse,
-} from "./webauthn-fixtures.js";
 
 /**
  * The ERC-7677 sponsorship service, end to end through the HTTP surface.
@@ -87,34 +84,16 @@ afterAll(async () => {
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+const ceremony = ceremonyHelpers(() => ctx);
+
 async function newSession(
 	externalUserId: string,
 ): Promise<{ token: string; walletAddress: Address }> {
-	const auth = createAuthenticator();
-	const options = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/options",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: { externalUserId, kind: "registration" },
-	});
-	const verified = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/registration/verify",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: {
-			externalUserId,
-			response: makeRegistrationResponse(auth, {
-				challenge: (options.json() as { challenge: string }).challenge,
-				origin: TENANT_A.walletOrigin,
-				rpId: TENANT_A.rpId,
-			}),
-		},
-	});
-	const body = verified.json() as {
-		walletAddress: Address;
-		session: { token: string };
+	const body = await ceremony.register(externalUserId);
+	return {
+		token: body.session.token,
+		walletAddress: body.walletAddress as Address,
 	};
-	return { token: body.session.token, walletAddress: body.walletAddress };
 }
 
 const execute = (target: Address, data: Hex = "0x"): Hex =>

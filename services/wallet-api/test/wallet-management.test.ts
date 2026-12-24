@@ -12,6 +12,8 @@ import {
 	generateClaimCode,
 	normaliseClaimCode,
 } from "../src/services/pending-additions.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { sessionHeaders } from "./helpers/http.js";
 import {
 	ownerKeyOf,
 	startTestStack,
@@ -59,42 +61,19 @@ type Registered = {
 	session: Session;
 };
 
-const getOptions = async (externalUserId: string, kind: string) => {
-	const res = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/options",
-		headers: { origin: ORIGIN },
-		payload: { externalUserId, kind },
-	});
-	expect(res.statusCode).toBe(200);
-	return res.json() as { challenge: string; credentialIds: string[] };
-};
+const ceremony = ceremonyHelpers(() => ctx);
+const { getOptions } = ceremony;
 
-const register = async (
+const register = (
 	externalUserId: string,
 	auth: TestAuthenticator,
 	credentialName?: string,
 	storage: { flags?: number; aaguid?: string } = {},
-): Promise<Registered> => {
-	const options = await getOptions(externalUserId, "registration");
-	const res = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/registration/verify",
-		headers: { origin: ORIGIN },
-		payload: {
-			externalUserId,
-			...(credentialName ? { credentialName } : {}),
-			response: makeRegistrationResponse(auth, {
-				challenge: options.challenge,
-				origin: ORIGIN,
-				rpId: TENANT_A.rpId,
-				...storage,
-			}),
-		},
+): Promise<Registered> =>
+	ceremony.register(externalUserId, auth, TENANT_A, undefined, {
+		credentialName,
+		storage,
 	});
-	expect(res.statusCode).toBe(200);
-	return res.json() as Registered;
-};
 
 const authenticate = async (
 	auth: TestAuthenticator,
@@ -117,10 +96,7 @@ const authenticate = async (
 	});
 };
 
-const authed = (token: string) => ({
-	origin: ORIGIN,
-	authorization: `Bearer ${token}`,
-});
+const authed = (token: string) => sessionHeaders(token, ORIGIN);
 
 const listCredentials = async (token: string) => {
 	const res = await ctx.app.inject({
