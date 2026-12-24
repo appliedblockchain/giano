@@ -376,8 +376,12 @@ const typed = await provider.request<string>({ method: 'eth_signTypedData_v4', p
 // events + teardown
 provider.on('accountsChanged', (accts) => { /* … */ });
 provider.on('disconnect', () => { /* … */ });
-provider.disconnect();
+provider.disconnect(); // this application only: the user stays signed in to Giano
+await provider.signOut(); // also ends the Giano session on this browser: use it on your own sign-out
 ```
+
+`signOut()` opens no popup and resolves with `{ ended }`.
+[`INTEGRATION.md`](./INTEGRATION.md) §9, "Signing the user out", has the details.
 
 The connect flow as the reference dApp runs it (`services/custom-example/src/state/store.tsx`): after
 `eth_requestAccounts`, read back `eth_chainId` and compare it with the chain you constructed the
