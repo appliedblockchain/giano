@@ -34,6 +34,24 @@ describe("member invites (openspec member-invites)", () => {
 		provider: "iCloud Keychain",
 	};
 
+	it("carries the owner bytes of a filled invite's passkey, and none while the invite is open", async () => {
+		const open: MemberInvite = {
+			...filledInvite,
+			id: "invite-2",
+			status: "open",
+			filledAt: null,
+			publicKey: null,
+		};
+		const { controller } = harness({
+			invitesEnabled: true,
+			invites: [filledInvite, open],
+		});
+		await controller.load();
+		expect(
+			controller.state.pendingInvites.map((invite) => invite.ownerBytes),
+		).toEqual([bytesB, null]);
+	});
+
 	it("lists the waiting invites with their fingerprint, only when the tenant allows invites", async () => {
 		const off = harness({ invites: [filledInvite] });
 		await off.controller.load();

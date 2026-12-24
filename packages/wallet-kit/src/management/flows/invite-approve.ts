@@ -33,6 +33,9 @@ function inviteRow(invite: MemberInvite): PendingInviteRow {
 				)
 			: null,
 		publicKey: invite.publicKey,
+		ownerBytes: invite.publicKey
+			? publicKeyOwnerBytes(invite.publicKey.x, invite.publicKey.y)
+			: null,
 		addedFrom: invite.addedFrom ?? null,
 		provider: invite.provider,
 	};

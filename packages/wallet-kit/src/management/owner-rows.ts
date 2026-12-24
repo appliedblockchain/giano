@@ -95,6 +95,20 @@ export function computeState(data: ManagementData): ManagementState {
 			addition,
 		]),
 	);
+	const presence = ownerPresence(
+		data.chainSets,
+		data.credentials,
+		data.me?.credentialId ?? null,
+	);
+	// Each row carries the networks that do not list it, so a client does not join them again.
+	const missingByOwnerBytes = new Map<string, OwnerRow["missingOn"]>();
+	for (const owner of presence) {
+		const key = ownerKey(owner.ownerBytes);
+		if (!missingByOwnerBytes.has(key))
+			missingByOwnerBytes.set(key, owner.missingOn);
+	}
+	const missingOn = (ownerBytes: Hex) =>
+		missingByOwnerBytes.get(ownerKey(ownerBytes)) ?? [];
 	const owners: OwnerRow[] = (referenceSet?.set.owners ?? []).map((owner) => {
 		const credential = byOwnerBytes.get(ownerKey(owner.ownerBytes));
 		const pending = credential
@@ -118,6 +132,7 @@ export function computeState(data: ManagementData): ManagementState {
 			addedFrom: credential?.addedFrom ?? pending?.addedFrom ?? null,
 			removedAt: credential?.removedAt ?? null,
 			unsaved: !!pending,
+			missingOn: missingOn(owner.ownerBytes),
 			...(pending ? { name: data.unsavedNames.get(pending.id) ?? null } : {}),
 		};
 	});
@@ -153,6 +168,7 @@ export function computeState(data: ManagementData): ManagementState {
 						addedFrom: credential.addedFrom ?? null,
 						removedAt: credential.removedAt,
 						unsaved: false,
+						missingOn: missingOn(ownerBytes),
 					};
 				})
 		: [];
@@ -175,11 +191,6 @@ export function computeState(data: ManagementData): ManagementState {
 		? registryRows.filter((row) => !row.removedAt)
 		: owners;
 	const strays = undeployed ? [] : registryRows;
-	const presence = ownerPresence(
-		data.chainSets,
-		data.credentials,
-		data.me?.credentialId ?? null,
-	);
 
 	return {
 		view,

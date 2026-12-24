@@ -60,6 +60,12 @@ export type OwnerRow = {
 	 * typed before the save failed, when this controller still knows it.
 	 */
 	unsaved: boolean;
+	/**
+	 * The deployed, readable networks that do not list this owner: where it cannot act for the
+	 * account. The same join as `ManagementState.ownerPresence`, carried on the row. Empty when
+	 * every such network lists it, and for a row that is on no network at all.
+	 */
+	missingOn: OwnerPresence["missingOn"];
 };
 
 /**
@@ -79,6 +85,11 @@ export type PendingInviteRow = {
 	fingerprint: string | null;
 	/** The member's public key; null while open. */
 	publicKey: { x: Hex; y: Hex } | null;
+	/**
+	 * The owner bytes of the member's passkey, as an `OwnerRow` spells them: what the invite is
+	 * matched to an owner by, once approved on-chain. Null while open.
+	 */
+	ownerBytes: Hex | null;
 	addedFrom: PasskeyAddedFrom | null;
 	provider: string | null;
 };

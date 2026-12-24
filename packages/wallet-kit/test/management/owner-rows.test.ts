@@ -100,4 +100,49 @@ describe("the state computed from what a controller holds", () => {
 		expect(state.errorCode).toBe("unavailable");
 		expect(state.referenceChainName).toBe("Chain 1");
 	});
+
+	it("carries on each row the deployed networks that do not list it, as ownerPresence joins them", () => {
+		const both = {
+			deployed: true,
+			owners: [passkeyOwner(bytesA, 0), passkeyOwner(bytesB, 1)],
+		} as unknown as OwnerSet;
+		const onlyA = {
+			deployed: true,
+			owners: [passkeyOwner(bytesA, 0)],
+		} as unknown as OwnerSet;
+		const undeployed = { deployed: false, owners: [] } as unknown as OwnerSet;
+		const stray: RegistryCredential = {
+			...credentialA,
+			credentialId: "cred-gone",
+			publicKeyX: keyB.y,
+			publicKeyY: keyB.x,
+		};
+		const state = computeState(
+			data({
+				credentials: [credentialA, stray],
+				chainSets: [
+					{ chainId: 1, chainName: "Chain 1", set: both },
+					{ chainId: 2, chainName: "Chain 2", set: onlyA },
+					// neither undeployed nor unreadable networks count as missing
+					{ chainId: 3, chainName: "Chain 3", set: undeployed },
+					{ chainId: 4, chainName: "Chain 4", set: null },
+				],
+				loadedOnce: true,
+			}),
+		);
+		expect(state.owners.map((row) => row.missingOn)).toEqual([
+			[],
+			[{ chainId: 2, chainName: "Chain 2" }],
+		]);
+		for (const row of state.owners) {
+			expect(row.missingOn).toEqual(
+				state.ownerPresence.find(
+					(owner) =>
+						owner.ownerBytes.toLowerCase() === row.ownerBytes.toLowerCase(),
+				)?.missingOn,
+			);
+		}
+		// A registry row no network backs is on none of them: it has nothing to be missing from.
+		expect(state.strays.map((row) => row.missingOn)).toEqual([[]]);
+	});
 });

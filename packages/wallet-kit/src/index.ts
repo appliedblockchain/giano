@@ -155,3 +155,5 @@ export {
 } from "./transaction-review";
 // ── how a consent screen shows an eth_signTypedData_v4 payload ──
 export { describeTypedData, type TypedDataDisplay } from "./typed-data";
+// ── which link of the wallet origin a URL is, an invite or a pairing link ──
+export { type WalletLinkKind, walletLinkFromUrl } from "./wallet-link";
