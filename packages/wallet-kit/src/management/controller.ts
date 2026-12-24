@@ -19,7 +19,6 @@
  */
 
 import {
-	createWalletManagementApi,
 	depositPasskeyIntoPendingAddition,
 	isSessionEndedError,
 	type OwnerSet,
@@ -27,6 +26,7 @@ import {
 	readOwnerSet,
 } from "@appliedblockchain/giano-wallet-core";
 import { errorInfo, failureCode } from "../failure-code";
+import { managementApiFor } from "../wallet-api";
 import { createFlowContext, log } from "./flow-context";
 import { createAddFlow } from "./flows/add";
 import { createAddressFlow } from "./flows/address";
@@ -69,13 +69,7 @@ export function createManagementController({
 	internals,
 }: CreateManagementControllerOptions): ManagementController {
 	const runtime = runtimes.runtimeFor(runtimes.servedChainIds[0]);
-	const api =
-		internals?.api ??
-		createWalletManagementApi({
-			apiUrl: config.walletApiUrl,
-			getSessionToken: () => runtime.injection.getSessionToken(),
-			onUnauthorized: (token) => runtime.injection.onUnauthorized(token),
-		});
+	const api = internals?.api ?? managementApiFor(config.walletApiUrl, runtime);
 	const deposit =
 		internals?.depositPasskey ?? depositPasskeyIntoPendingAddition;
 
