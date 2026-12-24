@@ -88,9 +88,10 @@ export type GianoWalletProvider = {
 	 *
 	 * The application is always disconnected, at once. `ended` is true when the wallet session this
 	 * application connected with is over, also if it had already ended. It is false when that could
-	 * not be confirmed: the wallet service did not answer, or the wallet does not support this. The
-	 * user may then still be signed in to the wallet. After a failed request, calling it again tries
-	 * again. Never rejects.
+	 * not be confirmed: the wallet service did not answer, the wallet does not support this, or the
+	 * user may have signed in again in a wallet window that closed before the connector could check.
+	 * The user may then still be signed in to the wallet. After a failed request, calling it again
+	 * tries again. Never rejects.
 	 */
 	signOut: () => Promise<{ ended: boolean }>;
 	/**
@@ -250,6 +251,13 @@ const WALLET_METHODS = new Set([
 	"giano_inviteMember",
 ]);
 
+/** Requests during which the user can sign in, and so replace the wallet's session. */
+const SIGN_IN_METHODS = new Set([
+	"eth_requestAccounts",
+	"giano_openWalletManagement",
+	"giano_reviewPendingMembers",
+]);
+
 /** Pre-namespacing cache key — migrated to the per-wallet key on first read. */
 const LEGACY_STORAGE_KEY = "giano:sdk:session";
 
@@ -257,6 +265,11 @@ type CachedSession = { accounts: string[]; chainId: string };
 
 /** How long a connect waits for the wallet's sign-out handle before it does without it. */
 const SIGN_OUT_HANDLE_TIMEOUT_MS = 5_000;
+/**
+ * Put before a stored sign-out handle that may belong to an earlier session than the wallet's. No
+ * handle contains it (they are base64url). On its own: the wallet may have a handle, not read yet.
+ */
+const IN_DOUBT = "?";
 /** How long {@link GianoWalletProvider.signOut} waits for the wallet service. */
 const SIGN_OUT_TIMEOUT_MS = 10_000;
 
@@ -326,7 +339,8 @@ export function createGianoWalletProvider(
 
 	// The value that ends the wallet session on signOut(). One per wallet origin, not per chain: every
 	// chain's provider shares the wallet's session. Kept apart from the cached session, because it
-	// must outlive a disconnect() and a failed signOut() for the next signOut() to use it.
+	// must outlive a disconnect() and a failed signOut() for the next signOut() to use it. Null from a
+	// wallet that has none to give; see IN_DOUBT for one that may be out of date.
 	const signOutKey = `giano:sdk:sign-out:${walletOrigin}`;
 	let signOutInMemory: string | null = null;
 	const readSignOutHandle = (): string | null => {
@@ -361,11 +375,15 @@ export function createGianoWalletProvider(
 		const session = readSession();
 		if (session && Array.isArray(accounts))
 			writeSession({ ...session, accounts: accounts as string[] });
-		// The wallet may have a new session for the same user, who signed in again in one of its views.
-		// Only for a wallet that gave a handle before, and only while its popup is open.
-		if (Array.isArray(accounts) && accounts.length > 0 && readSignOutHandle()) {
+		// The wallet may have a new session for the same user. Also how a handle that could not be read
+		// at the connect is read by a later popup. Not for a wallet that said it has none.
+		if (
+			Array.isArray(accounts) &&
+			accounts.length > 0 &&
+			readSignOutHandle() !== null
+		) {
 			void requestSignOutHandle().then((handle) => {
-				if (handle) writeSignOutHandle(handle);
+				if (handle !== undefined) writeSignOutHandle(handle);
 			});
 		}
 		emit("accountsChanged", accounts);
@@ -375,11 +393,13 @@ export function createGianoWalletProvider(
 	);
 
 	/**
-	 * Asks the open popup for the session's sign-out handle. Null from a wallet that has none to give,
-	 * such as an older one. Never opens a popup, and never rejects: a connect must not fail for it.
+	 * Asks the open popup for the session's sign-out handle. Null when the wallet has none for this
+	 * application: it is an older one, or another user has signed in. Undefined when the question had
+	 * no answer: the popup is closed, or the request failed. Never opens a popup, and never rejects: a
+	 * connect must not fail for it.
 	 */
-	const requestSignOutHandle = async (): Promise<string | null> => {
-		if (!transportClient.isConnected) return null;
+	const requestSignOutHandle = async (): Promise<string | null | undefined> => {
+		if (!transportClient.isConnected) return undefined;
 		try {
 			const handle = await transportClient.request<unknown>(
 				"giano_getSignOutHandle",
@@ -387,16 +407,27 @@ export function createGianoWalletProvider(
 				{ timeoutMs: SIGN_OUT_HANDLE_TIMEOUT_MS },
 			);
 			return typeof handle === "string" && handle !== "" ? handle : null;
-		} catch {
-			return null;
+		} catch (error) {
+			const refused =
+				isNotConnectedError(error) ||
+				(error instanceof TransportRpcError &&
+					error.code === RPC_ERRORS.UNSUPPORTED_METHOD);
+			return refused ? null : undefined;
 		}
 	};
 
 	/** Drops the cached session and notifies the dApp that a fresh connect is required. */
 	const clearSession = (error: unknown) => {
-		writeSession(null);
-		emit("accountsChanged", []);
-		emit("disconnect", error);
+		// A listener that throws must not keep the rest from running.
+		try {
+			writeSession(null);
+		} finally {
+			try {
+				emit("accountsChanged", []);
+			} finally {
+				emit("disconnect", error);
+			}
+		}
 	};
 
 	transportClient.on("disconnect", (error) => {
@@ -411,6 +442,31 @@ export function createGianoWalletProvider(
 
 	/** How many requests the wallet has not answered yet: all of them share one popup. */
 	let unanswered = 0;
+	/** How many of them the user can sign in during (SIGN_IN_METHODS). */
+	let signInRequests = 0;
+	/** How many times the application disconnected, for a connect to see that it did meanwhile. */
+	let disconnects = 0;
+
+	/**
+	 * Runs a request during which the user can sign in, once its popup is open. The stored handle is in
+	 * doubt from the start, because the request can fail, or its popup close, after the wallet's session
+	 * was replaced. The wallet settles the doubt while the popup is still open, however the request ends.
+	 */
+	const followingSession = async <T>(run: () => Promise<T>): Promise<T> => {
+		signInRequests += 1;
+		const stored = readSignOutHandle();
+		if (!stored?.startsWith(IN_DOUBT))
+			writeSignOutHandle(`${IN_DOUBT}${stored ?? ""}`);
+		try {
+			return await run();
+		} finally {
+			const handle = await requestSignOutHandle();
+			signInRequests -= 1;
+			// With another one still open, the session can change again: that one asks when it ends.
+			if (handle !== undefined && signInRequests === 0)
+				writeSignOutHandle(handle);
+		}
+	};
 
 	const requestViaWallet = async <T>(
 		method: string,
@@ -433,8 +489,14 @@ export function createGianoWalletProvider(
 		if (!transportClient.isConnected) {
 			await transportClient.connect();
 		}
+		const send = () =>
+			transportClient.request<T>(method, requestParams, options);
+		// A view opened with a wallet that has no handle to give has nothing to keep up to date.
+		const follows =
+			method === "eth_requestAccounts" ||
+			(SIGN_IN_METHODS.has(method) && readSignOutHandle() !== null);
 		try {
-			return await transportClient.request<T>(method, requestParams, options);
+			return await (follows ? followingSession(send) : send());
 		} catch (error) {
 			// The wallet couldn't restore the account (e.g. the persisted session expired), or
 			// it holds no connection grant for this origin (WK-34): our cached session is stale,
@@ -718,6 +780,7 @@ export function createGianoWalletProvider(
 			// When the transport is live, its teardown fires the 'disconnect' handler above,
 			// which clears the session and emits. Only emit here for the not-connected case so
 			// an explicit disconnect() still notifies the dApp exactly once.
+			disconnects += 1;
 			const wasConnected = transportClient.isConnected;
 			transportClient.disconnect();
 			if (!wasConnected) {
@@ -729,7 +792,9 @@ export function createGianoWalletProvider(
 		},
 
 		signOut: async () => {
-			const handle = readSignOutHandle();
+			const stored = readSignOutHandle();
+			const inDoubt = stored?.startsWith(IN_DOUBT) ?? false;
+			const handle = inDoubt ? stored?.slice(IN_DOUBT.length) : stored;
 			// Started before the disconnect, whose listeners may leave the page. A form POST with no
 			// credentials needs no CORS preflight, and keepalive lets it finish after the page is gone.
 			const revoked = handle
@@ -744,10 +809,16 @@ export function createGianoWalletProvider(
 						() => false,
 					)
 				: Promise.resolve(false);
-			provider.disconnect();
-			const ended = await revoked;
+			try {
+				provider.disconnect();
+			} catch (error) {
+				// From a listener of the application, or its storage: the sign-out goes on.
+				console.error("[giano] an error while disconnecting", error);
+			}
+			// A handle in doubt is sent too, but its session may not be the one the wallet has now.
+			const ended = (await revoked) && !inDoubt;
 			// Kept after a failure, for another try. A connect made meanwhile has stored its own.
-			if (ended && readSignOutHandle() === handle) writeSignOutHandle(null);
+			if (ended && readSignOutHandle() === stored) writeSignOutHandle(null);
 			return { ended };
 		},
 
@@ -777,6 +848,7 @@ export function createGianoWalletProvider(
 					);
 				}
 				case "eth_requestAccounts": {
+					const disconnectsBefore = disconnects;
 					try {
 						const accounts = await requestViaWallet<string[]>(
 							method,
@@ -786,8 +858,13 @@ export function createGianoWalletProvider(
 							"eth_chainId",
 							undefined,
 						).catch(() => `0x${chain.id.toString(16)}`);
-						// Replaced even by none: an earlier session's handle would not end this one.
-						writeSignOutHandle(await requestSignOutHandle());
+						// The application signed out or disconnected after the user approved.
+						if (disconnects !== disconnectsBefore) {
+							throw new TransportError(
+								"DISCONNECTED",
+								"the application disconnected before the connect finished",
+							);
+						}
 						writeSession({ accounts, chainId });
 						emit("connect", { chainId });
 						emit("accountsChanged", accounts);
