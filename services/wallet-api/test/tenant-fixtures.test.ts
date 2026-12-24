@@ -1,13 +1,8 @@
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sha256hex } from "../src/crypto.js";
 import { createDb, type Db } from "../src/db/index.js";
 import { tenantAdminKeys, tenantHistory, tenants } from "../src/db/schema.js";
-import { runMigrations } from "../src/migrate.js";
 import {
 	FIXTURE_ACTOR,
 	loadTenantFixtures,
@@ -18,7 +13,11 @@ import {
 	checkOriginClaims,
 	tenantUniqueViolation,
 } from "../src/services/tenant-writes.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The Local Stacks' Tenant fixtures (services/tenant-fixtures.ts): a fixture is a create and nothing
@@ -26,7 +25,7 @@ import { stopPostgres } from "./postgres.js";
  * tenant that already exists.
  */
 describe("loadTenantFixtures", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let db: Db;
 	let pool: { end: () => Promise<void> };
 
@@ -80,14 +79,13 @@ describe("loadTenantFixtures", () => {
 			.returning();
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri());
-		({ db, pool } = createDb(container.getConnectionUri()));
+		database = await createTestDatabase();
+		({ db, pool } = createDb(database.getConnectionUri()));
 	});
 
 	afterAll(async () => {
 		await pool?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	beforeEach(async () => {
@@ -169,7 +167,7 @@ describe("loadTenantFixtures", () => {
 
 	it("two loaders at once create the tenant once", async () => {
 		const { db: other, pool: otherPool } = createDb(
-			container.getConnectionUri(),
+			database.getConnectionUri(),
 		);
 		try {
 			await Promise.all([

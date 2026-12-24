@@ -1,7 +1,8 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
+import { ApiError } from "../errors.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import { createTxMappingService } from "../services/tx-mappings.js";
@@ -23,19 +24,16 @@ export default async function txMappingRoutes(
 ) {
 	const app = instance.withTypeProvider<ZodTypeProvider>();
 
-	const requireTenantByOriginOrHost = async (
-		request: FastifyRequest,
-		reply: FastifyReply,
-	) => {
+	const requireTenantByOriginOrHost = async (request: FastifyRequest) => {
 		if (request.tenant) return; // resolved from Origin by the tenant plugin's onRequest hook
 		const host = request.headers.host;
 		const tenant = host ? await app.tenants.getByHost(host) : null;
 		if (!tenant) {
-			return reply.code(403).send({
-				error: "unknown-tenant",
-				message:
-					"neither Origin nor Host names a registered tenant wallet origin",
-			});
+			throw new ApiError(
+				403,
+				"unknown-tenant",
+				"neither Origin nor Host names a registered tenant wallet origin",
+			);
 		}
 		request.tenant = tenant;
 		request.log = request.log.child({ tenant: tenant.slug });

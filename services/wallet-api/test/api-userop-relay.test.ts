@@ -5,6 +5,7 @@ import { encodeFunctionData } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chainRelayPolicy, tenants, useropLog } from "../src/db/schema.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { ENTRY_POINT, RELAY, sendUserOperation } from "./helpers/relay.js";
 import {
 	startTestStack,
 	stopTestStack,
@@ -25,6 +26,13 @@ afterAll(async () => {
 });
 
 const { register } = ceremonyHelpers(() => ctx);
+
+/** Submits through the bundler relay of the test chain: the one door a user operation has. */
+const submit = (token: string | undefined, userOperation: unknown) =>
+	sendUserOperation(ctx.app, token, userOperation);
+
+const sends = () =>
+	ctx.bundlerCalls.filter((c) => c.method === "eth_sendUserOperation").length;
 
 describe("userop relay", () => {
 	let sessionToken: string;
@@ -55,31 +63,22 @@ describe("userop relay", () => {
 	});
 
 	it("requires a session", async () => {
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			payload: { userOperation: makeOp(1) },
-		});
-		expect(res.statusCode).toBe(401);
+		const res = await submit(undefined, makeOp(1));
+		expect(res.status).toBe(401);
 	});
 
 	it("relays a compliant op to the bundler with the SERVER EntryPoint", async () => {
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(1) },
-		});
-		expect(res.statusCode).toBe(200);
-		const { userOperationHash } = res.json() as { userOperationHash: string };
+		const res = await submit(sessionToken, makeOp(1));
+		expect(res.status).toBe(200);
+		const userOperationHash = res.hash;
 		expect(userOperationHash).toMatch(/^0x[0-9a-f]{64}$/);
 
 		const send = ctx.bundlerCalls.find(
 			(c) => c.method === "eth_sendUserOperation",
 		);
 		assert(send, "expected an eth_sendUserOperation call");
-		// EntryPoint param comes from server config, never the request
-		expect(send.params[1]).toBe("0x433709009B8330FDa32311DF1C2AFA402eD8D009");
+		// EntryPoint param comes from server config
+		expect(send.params[1]).toBe(ENTRY_POINT);
 
 		// status endpoint sees it under the server-computed hash
 		const opRow = await ctx.app.inject({
@@ -93,78 +92,55 @@ describe("userop relay", () => {
 
 	it("is idempotent for duplicate submissions", async () => {
 		const op = makeOp(2);
-		const first = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(first.statusCode).toBe(200);
-		const second = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(second.statusCode).toBe(200);
-		expect((second.json() as { duplicate?: boolean }).duplicate).toBe(true);
+		const first = await submit(sessionToken, op);
+		expect(first.hash).toMatch(/^0x[0-9a-f]{64}$/);
+		const sent = sends();
+		const second = await submit(sessionToken, op);
+		// The same hash, and nothing sent to the bundler a second time.
+		expect(second.error).toBeUndefined();
+		expect(second.hash).toBe(first.hash);
+		expect(sends()).toBe(sent);
 	});
 
 	it("rejects sender mismatch with a per-rule audit trail", async () => {
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: {
-				userOperation: makeOp(3, {
-					sender: "0x9999999999999999999999999999999999999999",
-				}),
-			},
-		});
-		expect(res.statusCode).toBe(403);
-		const body = res.json() as {
-			error: string;
-			policy: { rule: string; passed: boolean }[];
-		};
-		expect(body.error).toBe("policy-rejected");
-		const senderBinding = body.policy.find((r) => r.rule === "sender-binding");
+		const res = await submit(
+			sessionToken,
+			makeOp(3, {
+				sender: "0x9999999999999999999999999999999999999999",
+			}),
+		);
+		expect(res.error?.code).toBe(RELAY.policyRejected);
+		expect(res.error?.data?.reason).toBe("policy-rejected");
+		const policy = res.error?.data?.policy ?? [];
+		const senderBinding = policy.find((r) => r.rule === "sender-binding");
 		assert(senderBinding, "expected a sender-binding rule result");
 		expect(senderBinding.passed).toBe(false);
-		expect(body.policy.length).toBeGreaterThan(1);
+		expect(policy.length).toBeGreaterThan(1);
 	});
 
 	it("a policy-rejected submission by another user does not block the owner's identical op", async () => {
 		const squatter = await register("userop-squatter", createAuthenticator());
 		const op = makeOp(43);
-		const squat = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${squatter.session.token}` },
-			payload: { userOperation: { ...op, signature: "0x" } },
+		const squat = await submit(squatter.session.token, {
+			...op,
+			signature: "0x",
 		});
-		expect(squat.statusCode).toBe(403);
+		expect(squat.error?.code).toBe(RELAY.policyRejected);
 
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(res.statusCode).toBe(200);
-		expect((res.json() as { duplicate?: boolean }).duplicate).toBeUndefined();
+		const sent = sends();
+		const res = await submit(sessionToken, op);
+		expect(res.hash).toMatch(/^0x[0-9a-f]{64}$/);
+		// Not a duplicate of the refused one: it went to the bundler.
+		expect(sends()).toBe(sent + 1);
 	});
 
 	it("rejects over-cap gas", async () => {
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(4, { callGasLimit: "0x4c4b4000" }) }, // 1.28B gas
-		});
-		expect(res.statusCode).toBe(403);
-		expect((res.json() as { message: string }).message).toContain(
-			"call-gas-cap",
+		const res = await submit(
+			sessionToken,
+			makeOp(4, { callGasLimit: "0x4c4b4000" }),
 		);
+		expect(res.error?.code).toBe(RELAY.policyRejected);
+		expect(res.error?.message).toContain("call-gas-cap");
 	});
 
 	it("applies an edit to the chain's stored policy to the very next operation (chain-relay-policy-console D6)", async () => {
@@ -178,14 +154,9 @@ describe("userop relay", () => {
 			.set({ policy: { ...(stored.policy as object), maxCallGas: "1000" } })
 			.where(eq(chainRelayPolicy.chainId, 31337));
 		try {
-			const res = await ctx.app.inject({
-				method: "POST",
-				url: "/v1/userops",
-				headers: { authorization: `Bearer ${sessionToken}` },
-				payload: { userOperation: makeOp(41) },
-			});
-			expect(res.statusCode).toBe(403);
-			expect((res.json() as { message: string }).message).toMatch(
+			const res = await submit(sessionToken, makeOp(41));
+			expect(res.error?.code).toBe(RELAY.policyRejected);
+			expect(res.error?.message).toMatch(
 				/^call-gas-cap: callGasLimit \d+ > cap 1000/,
 			);
 		} finally {
@@ -211,16 +182,11 @@ describe("userop relay", () => {
 			const sendsBefore = ctx.bundlerCalls.filter(
 				(c) => c.method === "eth_sendUserOperation",
 			).length;
-			const res = await ctx.app.inject({
-				method: "POST",
-				url: "/v1/userops",
-				headers: { authorization: `Bearer ${sessionToken}` },
-				payload: { userOperation: makeOp(42) },
-			});
-			expect(res.statusCode).toBe(403);
-			const body = res.json() as {
-				message: string;
-				policy: { rule: string; passed: boolean }[];
+			const res = await submit(sessionToken, makeOp(42));
+			expect(res.error?.code).toBe(RELAY.policyRejected);
+			const body = {
+				message: res.error?.message ?? "",
+				policy: res.error?.data?.policy ?? [],
 			};
 			// the caller is told the chain is refused, not how the deployment is configured
 			expect(body.message).toMatch(/^chain-policy: this chain's relay policy/);
@@ -263,16 +229,11 @@ describe("userop relay", () => {
 			const sendsBefore = ctx.bundlerCalls.filter(
 				(c) => c.method === "eth_sendUserOperation",
 			).length;
-			const res = await ctx.app.inject({
-				method: "POST",
-				url: "/v1/userops",
-				headers: { authorization: `Bearer ${sessionToken}` },
-				payload: { userOperation: makeOp(40) },
-			});
-			expect(res.statusCode).toBe(403);
-			const body = res.json() as {
-				message: string;
-				policy: { rule: string; passed: boolean }[];
+			const res = await submit(sessionToken, makeOp(40));
+			expect(res.error?.code).toBe(RELAY.policyRejected);
+			const body = {
+				message: res.error?.message ?? "",
+				policy: res.error?.data?.policy ?? [],
 			};
 			expect(body.message).toMatch(
 				/^tenant-policy: this application's relay policy/,
@@ -309,38 +270,27 @@ describe("userop relay", () => {
 		}
 	});
 
-	it("never accepts an entryPoint from the request body", async () => {
+	it("never accepts an entryPoint from inside the user operation", async () => {
 		const op = {
 			...makeOp(5),
 			account: {
 				entryPoint: { address: "0x9999999999999999999999999999999999999999" },
 			},
 		};
-		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: op },
-		});
-		expect(res.statusCode).toBe(200);
+		const res = await submit(sessionToken, op);
+		expect(res.hash).toMatch(/^0x[0-9a-f]{64}$/);
 		const send = ctx.bundlerCalls
 			.filter((c) => c.method === "eth_sendUserOperation")
 			.at(-1);
 		assert(send, "expected an eth_sendUserOperation call");
-		expect(send.params[1]).toBe("0x433709009B8330FDa32311DF1C2AFA402eD8D009");
+		expect(send.params[1]).toBe(ENTRY_POINT);
+		expect(send.params[0]).not.toHaveProperty("account");
 	});
 
 	it("serves the receipt of a relayed op publicly, from the bundler", async () => {
-		const submitted = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(6) },
-		});
-		expect(submitted.statusCode).toBe(200);
-		const { userOperationHash } = submitted.json() as {
-			userOperationHash: string;
-		};
+		const submitted = await submit(sessionToken, makeOp(6));
+		const userOperationHash = submitted.hash;
+		assert(userOperationHash, "expected the submission to be accepted");
 
 		const res = await ctx.app.inject({
 			method: "GET",
@@ -380,16 +330,9 @@ describe("userop relay", () => {
 	});
 
 	it("finds a relayed op's receipt whatever the hex casing of the hash", async () => {
-		const submitted = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(7) },
-		});
-		expect(submitted.statusCode).toBe(200);
-		const { userOperationHash } = submitted.json() as {
-			userOperationHash: string;
-		};
+		const submitted = await submit(sessionToken, makeOp(7));
+		const userOperationHash = submitted.hash;
+		assert(userOperationHash, "expected the submission to be accepted");
 		const upper = `0x${userOperationHash.slice(2).toUpperCase()}`;
 		expect(upper).not.toBe(userOperationHash);
 

@@ -7,9 +7,9 @@ import { z } from "zod";
  *
  * The settings (`enabled`, the caps, wallet management) are one value per tenant and chain. The
  * rules that name contracts are records of their own (`tenant_sponsorship_rules`, openspec
- * sponsorship-rules-api), so a tenant can add one without rewriting the others. `allowlist` is
- * still accepted in the settings for one minor release, as a deprecated way to write the legacy
- * rules (those with neither a client reference nor an expiry), and is stored as their mirror.
+ * sponsorship-rules-api), so a tenant can add one without rewriting the others. The settings have
+ * no `allowlist` field: a request that carries one is refused, and one an earlier release stored is
+ * ignored when the settings are read (`withoutStoredAllowlist`).
  *
  * Deny-by-default is enforced in three places, on purpose: the defaults here, the
  * `sponsorship-enabled` rule in the engine, and the absence of a row in the database. A tenant
@@ -25,7 +25,7 @@ import { z } from "zod";
  * than by anything a tenant might leave out of a list. See the field's own note.
  */
 
-const addressSchema = z
+export const ruleContractSchema = z
 	.string()
 	.refine(
 		(value) => isAddress(value),
@@ -68,11 +68,6 @@ export const ruleFunctionsSchema = z.union([
 	z.array(functionSchema).min(1),
 ]);
 
-const allowlistEntrySchema = z.object({
-	contract: addressSchema,
-	functions: ruleFunctionsSchema,
-});
-
 /** A tenant's own reference for a rule: what it calls the payment or deployment the rule is for. */
 const clientReferenceSchema = z
 	.string()
@@ -89,7 +84,7 @@ const expiresAtSchema = z
 /** The body of `POST /v1/admin/sponsorship/rules`. */
 export const ruleCreateSchema = z
 	.object({
-		contract: addressSchema,
+		contract: ruleContractSchema,
 		functions: ruleFunctionsSchema,
 		clientReference: clientReferenceSchema.optional(),
 		expiresAt: expiresAtSchema.optional(),
@@ -129,13 +124,6 @@ export const sponsorshipConfigSchema = z
 		enabled: z.boolean().default(false),
 		maxCostPerTxWei: weiSchema.optional(),
 		/**
-		 * Deprecated. The legacy rules (neither a client reference nor an expiry), written as one
-		 * array. A write that carries it replaces those rules, keeping the rule of a contract already
-		 * listed; a write without it leaves every rule alone. The stored value mirrors them.
-		 * Evaluation never reads it.
-		 */
-		allowlist: z.array(allowlistEntrySchema).optional(),
-		/**
 		 * Adding a passkey or recovering an account is precisely the moment a user is least likely to
 		 * hold a native token: a new device has no native token on it and no way to acquire any, so an
 		 * unsponsored recovery path does not work for the users who need it.
@@ -166,22 +154,43 @@ export const sponsorshipConfigSchema = z
 					"required when sponsorship is enabled — an uncapped transaction cost is not a rule set",
 			});
 		}
-	})
-	.superRefine((config, ctx) => {
-		const seen = new Set<string>();
-		for (const [index, entry] of (config.allowlist ?? []).entries()) {
-			if (seen.has(entry.contract)) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["allowlist", index, "contract"],
-					message: `duplicate entry for ${entry.contract} — merge the function lists instead, so which one wins is not a question`,
-				});
-			}
-			seen.add(entry.contract);
-		}
 	});
 
 export type SponsorshipConfig = z.infer<typeof sponsorshipConfigSchema>;
+
+/**
+ * The `allowlist` field the settings had until this release, which mirrored the rules with neither a
+ * client reference nor an expiry. A request body that still carries it is refused with this issue.
+ */
+export const REMOVED_ALLOWLIST_FIELD = "allowlist";
+
+export const ALLOWLIST_REMOVED_MESSAGE =
+	"the settings have no allowlist field: the contracts sponsored are rules. Create, change and remove " +
+	"them with POST, PATCH and DELETE /v1/admin/sponsorship/rules";
+
+/** True when a request body names the removed `allowlist` field. */
+export function namesRemovedAllowlist(body: unknown): boolean {
+	return (
+		typeof body === "object" &&
+		body !== null &&
+		Object.hasOwn(body, REMOVED_ALLOWLIST_FIELD)
+	);
+}
+
+/**
+ * Stored settings, or a stored history revision, without the `allowlist` key an earlier release
+ * wrote. The key stays in the database (a replica of that release still reads it during a rolling
+ * deploy, and treats a missing key as an empty list), so every read of a stored value goes through
+ * here: the key is never returned, never validated and never makes the settings invalid.
+ */
+export function withoutStoredAllowlist(raw: unknown): unknown {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+	const { [REMOVED_ALLOWLIST_FIELD]: _stored, ...settings } = raw as Record<
+		string,
+		unknown
+	>;
+	return settings;
+}
 
 /** The configuration a tenant with no row (or an unparseable one) gets: nothing. */
 export const DENY_ALL_SPONSORSHIP: SponsorshipConfig = {
@@ -233,7 +242,7 @@ export type ParsedSponsorshipConfig =
  * log — never a throw it might catch and shrug off.
  */
 export function parseSponsorshipConfig(raw: unknown): ParsedSponsorshipConfig {
-	const result = sponsorshipConfigSchema.safeParse(raw);
+	const result = sponsorshipConfigSchema.safeParse(withoutStoredAllowlist(raw));
 	if (result.success) return { ok: true, config: result.data };
 	return {
 		ok: false,

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { resolveEnvironment } from "../src/environments.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import {
 	ADMIN_KEY,
 	PLATFORM_ENV,
@@ -129,7 +130,7 @@ const nodeCallsDuring = async (run: () => Promise<unknown>) => {
 
 beforeAll(async () => {
 	node = await startRecordingNode();
-	ctx = await startTestStack({ ...PLATFORM_ENV, RPC_URL: node.url });
+	ctx = await startTestStack(PLATFORM_ENV, { rpcUrl: node.url });
 	token = await platformSignIn(ctx.app);
 }, 120_000);
 
@@ -416,11 +417,7 @@ describe("configuration", () => {
 			GIANO_DEPLOYMENT_CLASS: "development",
 			GIANO_ENVIRONMENT: "test",
 			DATABASE_URL: "postgres://u:p@localhost:5432/db",
-			CHAIN_ID: "31337",
-			RPC_URL: "http://localhost:8545",
-			BUNDLER_URL: "http://localhost:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+			...oneChainEnv(),
 			...env,
 		} as NodeJS.ProcessEnv);
 

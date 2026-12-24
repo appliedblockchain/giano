@@ -62,7 +62,8 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
 
 - **wallet-api** — see `services/wallet-api/README.md` and
   `deploy/docker-compose.reference.yml` for the full env matrix. Key values: `DATABASE_URL`,
-  `CHAIN_ID`/`RPC_URL`/`BUNDLER_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
+  `GIANO_CHAINS` (the chains it serves, one entry each; required, also for one chain) with
+  `BUNDLER_BASE_URL`, Relay Policy defaults, and `GIANO_ENVIRONMENT` — which
   entry of `services/wallet-api/src/environments.ts` this deployment is: the console host its
   platform admins sign in for and its bootstrap platform admins (§6). The client-run `reference` environment
   has no console host, so it registers no platform route, unless you run your own console:
@@ -90,8 +91,12 @@ COOP header). Call `connect()` from a user gesture so the popup is not blocked.
   answers null. The bundler checks at start-up that the lookup RPC serves the same chain, and waits
   until it does (see `packages/contracts/chains.ts`).
 
-`ENTRYPOINT_ADDRESS`/`FACTORY_ADDRESS` default from
-`@appliedblockchain/giano-contracts` for known chains; set them explicitly for others.
+A chain's `entryPoint` and `walletApi.factory` in `GIANO_CHAINS` default from
+`@appliedblockchain/giano-contracts` for known chains; set them explicitly for others. wallet-api
+names a chain in no other way: it refuses to start while `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`,
+`ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`, `IMPLEMENTATION_ADDRESS`, `SPONSORSHIP_PAYMASTER_ADDRESS`,
+`USEROP_ALLOWED_TARGETS` or `USEROP_ALLOWED_PAYMASTERS` is set, and names the `GIANO_CHAINS` field
+to set instead.
 
 ## 4. Database
 
@@ -180,9 +185,9 @@ contract; the operator runbook is in
 2. **Fund the balance.** `GET /v1/admin/sponsorship/balance` with the tenant's admin key returns the
    paymaster address and the exact call (`depositFor(<tenantId>)`). A bare transfer to the paymaster
    is rejected — funds must be attributable to one tenant, and a plain transfer carries no tenant.
-3. **Switch sponsorship on.** `PUT /v1/admin/sponsorship` holds the settings. Until they are
-   written the tenant sponsors nothing; that is the intended default, not a fault.
-4. **Say which contracts to sponsor.** `POST /v1/admin/sponsorship/rules`, once per contract.
+3. **Switch sponsorship on.** `PUT /v1/admin/sponsorship?chainId=` holds the settings. Until they
+   are written the tenant sponsors nothing; that is the intended default, not a fault.
+4. **Say which contracts to sponsor.** `POST /v1/admin/sponsorship/rules?chainId=`, once per contract.
    Until a rule is active the tenant sponsors nothing, wallet management included.
 
 ```json
@@ -197,10 +202,14 @@ contract; the operator runbook is in
 { "contract": "0xYourToken", "functions": ["transfer(address,uint256)"] }
 ```
 
-`GET /v1/admin/sponsorship` returns a `version`, also as an `ETag`. Send it back as
-`If-Match: "3"` on a `PUT` or `PATCH`: a write from a stale version is refused with `412`, with the
-current version, so a concurrent edit is never lost. A write without `If-Match` is still accepted,
-and is deprecated.
+Every request names its chain with `?chainId=`, also on a deployment that serves one chain; one
+without it is refused with `400 chain-required` and the list of served chains.
+
+`GET /v1/admin/sponsorship` returns a `version`, also as an `ETag`; it is `0` while no settings are
+stored. Send it back as `If-Match: "3"` on every `PUT` or `PATCH`: a write from a stale version is
+refused with `412 version-mismatch`, with the current version, so a concurrent edit is never lost,
+and a write without `If-Match` is refused with `428 precondition-required`. Writing a rule does not
+change the settings' version.
 
 There is deliberately no way to express "any contract". `functions: "all"` covers allowing a
 contract without enumerating its ABI. Function signatures are normalised to selectors on write, so
@@ -213,9 +222,14 @@ rule:
 | Endpoint | Does |
 | --- | --- |
 | `POST /v1/admin/sponsorship/rules` | Creates a rule: `201`. `409 duplicate-contract` when the contract already has an active rule, `409 rule-limit-reached` at the limit (`SPONSORSHIP_MAX_RULES_PER_CHAIN` active rules per chain, 1000 by default) |
-| `GET /v1/admin/sponsorship/rules` | Active rules, newest first, a page at a time (`cursor`, `limit`); filters `contract`, `clientReference`, `includeExpired=true` |
+| `GET /v1/admin/sponsorship/rules` | Active rules, newest first, a page at a time; filters `contract`, `clientReference`, `includeExpired=true` |
 | `GET` / `PATCH` / `DELETE /v1/admin/sponsorship/rules/:id` | Reads one rule; changes its `functions` or `expiresAt` (`null` removes the expiry); removes it |
-| `GET /v1/admin/sponsorship/rules/events` | Who created, changed or removed which rule, and when |
+| `GET /v1/admin/sponsorship/rules/events` | Who created, changed or removed which rule, and when, a page at a time |
+
+Every list here, and every other list or history the admin API returns (the settings' `/history`,
+`/spend`, `/decisions`, a transaction mapping's `/history`), pages the same way: `?cursor=&limit=`,
+answered with the entries and a `nextCursor`, which is `null` on the last page. Send the cursor
+back as it came. Any other paging parameter, such as `before`, is refused with `400`.
 
 A rule may carry a `clientReference` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`), such as
 the id of the payment it is for. A create that repeats a reference returns the existing rule with
@@ -243,10 +257,12 @@ into it), or check what was deployed before relying on the rule: otherwise someo
 first at the predicted address, with their own initial state, and your rule sponsors calls to
 it.
 
-**Deprecated: `allowlist` in the settings.** For one minor release, `PUT` and `PATCH
-/v1/admin/sponsorship` still accept an `allowlist` array, and `GET` still returns one. It covers
-the rules with neither a `clientReference` nor an `expiresAt`: a write replaces exactly those
-rules, and refuses a contract that already has another kind of rule. Move to the rules endpoints.
+**The settings do not say which contracts are sponsored.** The rules do, and only the rules. A
+`PUT` or `PATCH /v1/admin/sponsorship` whose body has an `allowlist` field is refused with `400`,
+with a message that names `/v1/admin/sponsorship/rules`, and `GET` returns none. To install a set
+of contracts, write the settings, then create one rule per contract: a `409 duplicate-contract`
+answer carries the existing rule, whose `functions` a `PATCH /v1/admin/sponsorship/rules/:id`
+replaces.
 
 **Wallet management is sponsored, and you do not configure it.** Transactions the wallet makes to
 itself to add or remove an owner (a passkey or an address), for example during recovery, are covered
@@ -315,6 +331,17 @@ tenant's relay and sponsorship budgets. The trade-offs, and why the stock wallet
 sessions, and what a stolen one is worth". The tenant is taken from the session, never from the
 request — so a session cannot be used to spend another tenant's balance — and the sender must be
 that session's own wallet.
+
+**The relay is the one way to submit.** A signed operation goes to wallet-api as
+`eth_sendUserOperation` on `/api/v1/bundler/<chainId>`, which is what the bundler client above
+does; there is no REST submission route, and no relay URL without a chain. A refusal is a JSON-RPC
+error in an HTTP `200`: `-32602` for a malformed operation (the message names the fields), `-32010`
+for another chain or EntryPoint, `-32020` when the relay policy refuses it (`error.data.reason` is
+the rule), `-32021` over the rate limit, `-32022` for an operation another tenant or user already
+sent, and `-32023` when the bundler did not answer. With `error.data.reason: "send-outcome-unknown"`
+the bundler may still land the operation: poll `error.data.userOperationHash` rather than treat it
+as failed. The bundler's own refusal comes back with the bundler's code and message. Sending the
+same operation again returns the same hash.
 
 **Refusals are expected outcomes, not errors.** Each carries a stable `error.data.reason` your UI
 should key off (never the message, which may be reworded):

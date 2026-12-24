@@ -31,7 +31,9 @@ import {
 
 // ── admin API helpers ─────────────────────────────────────────────────────────
 
-async function getConfig(tenant: Tenant): Promise<Record<string, unknown>> {
+type StoredSettings = { config: Record<string, unknown>; version: number };
+
+async function getSettings(tenant: Tenant): Promise<StoredSettings> {
 	const response = await fetch(
 		`${WALLET_API}/v1/admin/sponsorship?chainId=${CHAIN_A}`,
 		{ headers: { authorization: `Bearer ${tenant.adminKey}` } },
@@ -40,11 +42,15 @@ async function getConfig(tenant: Tenant): Promise<Record<string, unknown>> {
 		response.ok,
 		`config read failed: ${response.status} ${await response.clone().text()}`,
 	).toBe(true);
-	return ((await response.json()) as { config: Record<string, unknown> })
-		.config;
+	return (await response.json()) as StoredSettings;
 }
 
+/**
+ * Replaces the settings. A settings write must name the version it replaces, so each one reads the
+ * version first and sends it as `If-Match`.
+ */
 async function putConfig(tenant: Tenant, config: unknown): Promise<void> {
+	const { version } = await getSettings(tenant);
 	const response = await fetch(
 		`${WALLET_API}/v1/admin/sponsorship?chainId=${CHAIN_A}`,
 		{
@@ -52,6 +58,7 @@ async function putConfig(tenant: Tenant, config: unknown): Promise<void> {
 			headers: {
 				"content-type": "application/json",
 				authorization: `Bearer ${tenant.adminKey}`,
+				"if-match": `"${version}"`,
 			},
 			body: JSON.stringify(config),
 		},
@@ -64,17 +71,14 @@ async function putConfig(tenant: Tenant, config: unknown): Promise<void> {
 
 /**
  * Runs `body` with narrowed settings, then puts the original back whatever happens. Settings only:
- * the deprecated `allowlist` is never written back, so the tenant's rules stay as they are, and this
- * keeps working once that field is removed.
+ * the contracts sponsored are rules, which a settings write never changes.
  */
 async function withConfig<T>(
 	tenant: Tenant,
 	overrides: Record<string, unknown>,
 	body: () => Promise<T>,
 ): Promise<T> {
-	const { allowlist: _rules, ...original } = (await getConfig(
-		tenant,
-	)) as Record<string, unknown>;
+	const { config: original } = await getSettings(tenant);
 	await putConfig(tenant, { ...original, ...overrides });
 	try {
 		return await body();

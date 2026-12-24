@@ -156,9 +156,10 @@ actually wanted, and where a tenant may reasonably want its users on more than o
 code path (D13). One chain is the degenerate case of N, not a separate mode — but it is the *common*
 case, and it must stay as simple as it is today.
 
-Concretely: a single-chain deployment must remain configurable exactly as it is now, must require no
-knowledge of the multi-chain configuration shape, and must acquire no per-chain ceremony in its
-requests, its consent screens or its operations beyond naming the one chain it serves. If a
+Concretely: a single-chain deployment is configured with the chain list every deployment uses,
+holding its one entry (MC-47, MC-132), and acquires no per-chain ceremony in its consent screens or
+its operations beyond naming the one chain it serves, which its requests do as every request does
+(MC-53). If a
 multi-chain feature would put a chain picker, a chain column or a per-chain step in front of a
 self-hosted operator or their users, it must disappear when one chain is served (MC-89).
 
@@ -427,9 +428,9 @@ than on configuration. Chain Adoption stays a deployment action.
 against, and adding one would contradict this decision's own premise. Single-chain self-hosting is an
 assumption documented and supported, not a restriction imposed (Q12).
 
-*Consequence:* a self-hosted operator must never need to understand the multi-chain configuration
-shape. The single-chain shape stays a complete configuration in its own right (MC-132), and every
-multi-chain surface must reduce to nothing a single-chain operator or user has to act on (MC-89).
+*Consequence:* a self-hosted operator learns one configuration shape, the chain list, and fills in
+one entry of it (MC-90, MC-132). Every multi-chain surface must reduce to nothing a single-chain
+operator or user has to act on (MC-89).
 
 *Consequence:* because the chain count is fixed at boot, the closed list (D8), the bounded metric
 cardinality (MC-102) and load-time verification (D11) are all achievable. A runtime-mutable chain
@@ -659,8 +660,11 @@ updated to the multi-chain configuration shape, since its shape is effectively p
 **MC-46** — The wallet-api MUST accept a list of chains it serves, replacing single-chain scalar
 configuration, and MUST validate it before serving traffic.
 
-**MC-47** — Single-chain scalar configuration MUST continue to be accepted as a shorthand for a
-one-chain list, so no existing deployment must be reconfigured to upgrade.
+**MC-47** — A deployment that serves one chain MUST be configured with a one-entry chain list. There
+MUST NOT be a scalar shorthand beside the list. A component MUST refuse to start while a variable
+that names a single chain outside the list is set, and the refusal MUST name the variable and the
+chain-list field to set instead, so a deployment never starts on a chain list that differs from
+what its environment says.
 
 **MC-48** — For each configured chain, the wallet-api MUST verify at load time that: the read endpoint
 reports the declared chain id; the EntryPoint contract is present at the configured address; the
@@ -680,11 +684,11 @@ MUST resolve it against the configured list before performing any work.
 **MC-52** — A request naming a chain the deployment does not serve MUST be refused with a distinct,
 machine-readable reason.
 
-**MC-53** — Where a *backend request* omits the chain, the backend MUST apply it to the single
-configured chain if exactly one is configured, and MUST refuse as ambiguous if more than one is. It
-MUST NOT guess. This is a single-chain affordance for the self-hosted profile (MC-88) and is not a
-default chain: it never applies when several chains are served, and it has no counterpart in the
-connection handshake, where naming the chain is mandatory (MC-11).
+**MC-53** — A *backend request* that acts on a chain and does not name it MUST be refused with a
+distinct, machine-readable reason that lists the served chains, whether the deployment serves one
+chain or several. The backend MUST NOT apply a request to a chain the request did not name: there
+is no default chain and no sole-chain exception, as there is none in the connection handshake
+(MC-11).
 
 **MC-54** — Chain health MUST be reported per chain. One chain being unreachable MUST NOT cause the
 deployment to report itself wholly unhealthy, and MUST NOT prevent it serving its other chains.
@@ -821,19 +825,20 @@ branch.
 serve both the self-hosted and the hosted profile. There MUST NOT be a separate single-chain
 build.
 
-**MC-88** — A deployment serving one chain MUST be configurable with no more information than a
-single-chain deployment requires today. It MUST NOT require any multi-chain configuration to be
-supplied, not even as an empty or default value.
+**MC-88** — A deployment serving one chain MUST be configurable with a chain list of one entry and
+no more information than that one chain requires: addresses the contracts registry knows default,
+and nothing MUST be supplied for a chain the deployment does not serve, not even as an empty or
+default value.
 
 **MC-89** — Where exactly one chain is served, every multi-chain surface MUST reduce to nothing the
 user has to act on: no chain picker, no chain-selection step, no per-chain funding ceremony beyond
 the one chain. The chain MUST still be named on consent screens (MC-80), which is correct in both
 profiles.
 
-**MC-90** — An operator of a single-chain deployment MUST NOT need to understand the multi-chain
-configuration shape in order to deploy, operate or upgrade it. Documentation MUST present
-single-chain as a complete configuration in its own right rather than as multi-chain with parts
-omitted.
+**MC-90** — An operator of a single-chain deployment MUST NOT need to learn a second configuration
+shape in order to deploy, operate or upgrade it: one chain is the chain list with one entry.
+Documentation MUST show a complete one-entry configuration, and MUST NOT describe a single-chain
+deployment as a different kind of deployment.
 
 **MC-91** — Chains MUST NOT be addable to a live deployment through an API or an administrative
 interface. Chain Adoption MUST be a deployment action.
@@ -1015,9 +1020,9 @@ clean-state assumption *(Q4)* removes the data-migration and wire-compatibility 
 would otherwise carry, and the requirements that encoded it are retained by id and marked removed
 rather than deleted, because other documents cite them.
 
-**MC-132** — A deployment serving one chain MUST remain configurable through the existing scalar
-configuration, normalised internally into a one-entry chain list. This is not a compatibility
-promise to existing deployments — there are none — but a simplicity promise to the self-hosted
+**MC-132** — A deployment serving one chain MUST be the chain list at one entry and nothing else:
+there MUST NOT be a configuration variable, a code path or a request rule that exists only for
+single-chain deployments. One way to name a chain is the simplicity promise to the self-hosted
 profile (MC-88, MC-90).
 
 **MC-133** — *(Removed — Q9. Naming the chain is mandatory, so an SDK that does not name one is
@@ -1199,11 +1204,14 @@ to **freeze a canonical build now, deploy it to every fleet chain, and remove al
 entries** (MC-19, MC-28). The hardcoded EntryPoint is generalised into MC-141, because it will
 otherwise recur on the first private chain.
 
-**Q2 — Where does the chain travel in a backend request? — ANSWERED: the body.** ERC-7677's fixed
-JSON-RPC shape already carries the chain in its params, so a path scheme would mean two conventions
-in one API. It would also be inconsistent across verbs — the receipt endpoints need no chain at all,
-since the operation hash commits to it and the log row records it — and a path segment cannot be
-omitted, which the single-chain profile needs (MC-53).
+**Q2 — Where does the chain travel in a backend request? — ANSWERED: the URL.** A JSON-RPC relay
+carries it as a path segment (`/v1/bundler/:chainId`, `/v1/rpc/:chainId`), and every other
+chain-scoped route as the `chainId` query parameter, for reads and writes alike. It is never read
+from a request body, and it is never optional (MC-53): the chain a request acts on is visible in
+its URL, to a proxy, a log line and a rate limiter as much as to the backend. Two routes carry no
+chain in the URL, for reasons of their own: ERC-7677's fixed JSON-RPC shape carries the chain in
+its params, and the receipt endpoints need none, since the operation hash commits to it and the log
+row records it.
 
 **Q3 — One backend process for all chains, or one per chain? — ANSWERED: one process.** The database
 is shared either way, because sessions and credentials are chain-agnostic. The decisive argument is

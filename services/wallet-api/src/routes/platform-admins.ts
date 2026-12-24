@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { platformRoute } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
@@ -12,7 +13,8 @@ import {
 	SESSION_HISTORY_DAYS,
 } from "../services/platform-admins.js";
 
-const HISTORY_LIMIT = 100;
+/** The default page of the admin history: what the route returned before it paged. */
+const HISTORY_PAGE_SIZE = 100;
 
 const errorSchema = errorBodyPassthroughSchema;
 const errors = {
@@ -199,7 +201,11 @@ export default async function platformAdminRoutes(
 			...route,
 			schema: {
 				...docs,
-				summary: `Every change to the platform admins, newest first, the latest ${HISTORY_LIMIT}`,
+				summary:
+					"Every change to the platform admins, newest first, a page at a time",
+				querystring: z.strictObject(
+					pageQueryFields({ max: 200, default: HISTORY_PAGE_SIZE }),
+				),
 				response: {
 					200: z.object({
 						entries: z.array(
@@ -212,20 +218,28 @@ export default async function platformAdminRoutes(
 								createdAt: z.string(),
 							}),
 						),
+						nextCursor: nextCursorSchema,
 					}),
 					...errors,
 				},
 			},
 		},
-		async () => ({
-			entries: (await opts.admins.history(HISTORY_LIMIT)).map((row) => ({
-				id: row.id,
-				adminId: row.adminId,
-				address: row.address,
-				action: row.action,
-				actor: row.actor,
-				createdAt: row.createdAt.toISOString(),
-			})),
-		}),
+		async (request) => {
+			const page = await opts.admins.history(
+				request.query.cursor,
+				request.query.limit,
+			);
+			return {
+				nextCursor: page.nextCursor,
+				entries: page.entries.map((row) => ({
+					id: row.id,
+					adminId: row.adminId,
+					address: row.address,
+					action: row.action,
+					actor: row.actor,
+					createdAt: row.createdAt.toISOString(),
+				})),
+			};
+		},
 	);
 }

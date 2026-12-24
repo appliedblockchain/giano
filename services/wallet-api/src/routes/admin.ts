@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { rorOrigins } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import { errorBodySchema } from "../http/schemas.js";
 import { requireAdminKeyIdOf, requireAdminTenantOf } from "../plugins/auth.js";
 import {
@@ -104,9 +105,7 @@ export default async function adminRoutes(
 				)
 				.returning({ id: rorOrigins.id });
 			if (deleted.length === 0) {
-				return reply
-					.code(404)
-					.send({ error: "not-found", message: "origin not found" });
+				throw new ApiError(404, "not-found", "origin not found");
 			}
 			return reply.code(204).send(null);
 		},

@@ -6,12 +6,7 @@ import {
 	SIGNER_KEY_REF_FORMATS,
 } from "../services/signer-key-ref.js";
 import type { ChainEnv } from "./chains.js";
-import {
-	addIssue,
-	addressSchema,
-	envFlag,
-	positiveInt,
-} from "./env-helpers.js";
+import { addIssue, envFlag, positiveInt } from "./env-helpers.js";
 
 /** Gas sponsorship: its env vars and the rules across them (the signer's kind, the paymaster, the windows). */
 
@@ -32,8 +27,6 @@ export const sponsorshipEnvFields = {
 
 	/** Deployment-wide master switch. Off means the sponsorship routes 404 and nothing is signed. */
 	SPONSORSHIP_ENABLED: envFlag(),
-	/** The production sponsorship paymaster. Defaults from the contracts registry for known chains. */
-	SPONSORSHIP_PAYMASTER_ADDRESS: addressSchema.optional(),
 	/**
 	 * Where this process itself runs, when that changes what a `local` key means. `tee`: wallet-api
 	 * runs inside a measured trusted execution environment (a TDX confidential VM, for example), and
@@ -120,7 +113,7 @@ export const sponsorshipEnvFields = {
 export type SponsorshipEnv = z.output<
 	z.ZodObject<typeof sponsorshipEnvFields>
 > &
-	Pick<ChainEnv, "GIANO_CHAINS" | "CHAIN_ID"> & {
+	Pick<ChainEnv, "GIANO_CHAINS"> & {
 		GIANO_ENVIRONMENT: string;
 		GIANO_DEPLOYMENT_CLASS: "development" | "testnet" | "production";
 	};
@@ -144,21 +137,15 @@ export function checkSponsorshipEnv(
 		);
 	}
 	if (env.SPONSORSHIP_ENABLED) {
-		const anyPaymaster = env.GIANO_CHAINS
-			? env.GIANO_CHAINS.some(
-					(d) =>
-						d.sponsorshipPaymaster ??
-						gianoAddresses[d.chainId]?.sponsorshipPaymaster,
-				)
-			: Boolean(
-					env.SPONSORSHIP_PAYMASTER_ADDRESS ??
-						(env.CHAIN_ID !== undefined &&
-							gianoAddresses[env.CHAIN_ID]?.sponsorshipPaymaster),
-				);
+		const anyPaymaster = (env.GIANO_CHAINS ?? []).some(
+			(d) =>
+				d.sponsorshipPaymaster ??
+				gianoAddresses[d.chainId]?.sponsorshipPaymaster,
+		);
 		if (!anyPaymaster) {
 			addIssue(
 				ctx,
-				"SPONSORSHIP_PAYMASTER_ADDRESS",
+				"GIANO_CHAINS",
 				"SPONSORSHIP_ENABLED=true but no configured chain resolves a sponsorship paymaster (sponsorshipPaymaster in GIANO_CHAINS, or the contracts registry)",
 			);
 		}

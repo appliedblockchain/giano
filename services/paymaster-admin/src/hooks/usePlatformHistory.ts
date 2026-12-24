@@ -9,8 +9,8 @@ export type PlatformHistoryOptions = {
 	key?: unknown;
 	/** The history is read again from its first page when this changes, like `key`: a version. */
 	trigger?: unknown;
-	/** A page was read and is shown; `before` is its cursor, absent for the first. Where the caller logs it. */
-	onRead?: (page: { before: string | undefined; count: number }) => void;
+	/** A page was read and is shown; `cursor` is the one it was asked with, absent for the first. Where the caller logs it. */
+	onRead?: (page: { cursor: string | undefined; count: number }) => void;
 	/** A page could not be read: the thrown value, or wallet-api's refusal. Where the caller logs it. */
 	onFailed?: (detail: unknown) => void;
 };
@@ -18,8 +18,8 @@ export type PlatformHistoryOptions = {
 export type PlatformHistory<E> = {
 	/** Newest first. Undefined until the first page is read. */
 	entries: E[] | undefined;
-	/** The cursor of the next older page, or null at the end. */
-	next: string | null;
+	/** The cursor of the next older page (wallet-api's `nextCursor`), or null at the end. */
+	nextCursor: string | null;
 	loadingMore: boolean;
 	error: string | undefined;
 	loadMore: () => Promise<void>;
@@ -32,13 +32,13 @@ export type PlatformHistory<E> = {
 export function usePlatformHistory<E>(
 	fetchPage: (
 		api: PlatformApi,
-		before: string | undefined,
+		cursor: string | undefined,
 	) => Promise<ApiResult<HistoryPage<E>>>,
 	options: PlatformHistoryOptions = {},
 ): PlatformHistory<E> {
 	const { run } = usePlatform();
 	const [entries, setEntries] = useState<E[]>();
-	const [next, setNext] = useState<string | null>(null);
+	const [nextCursor, setNextCursor] = useState<string | null>(null);
 	const [loadingMore, setLoadingMore] = useState(false);
 	const [error, setError] = useState<string>();
 	// The callbacks of the latest render, so `read` changes only with the session and the key.
@@ -48,10 +48,10 @@ export function usePlatformHistory<E>(
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `key` is a trigger: it is another history
 	const read = useCallback(
-		async (before?: string) => {
+		async (cursor?: string) => {
 			let result: ApiResult<HistoryPage<E>> | undefined;
 			try {
-				result = await run((api) => latest.current.fetchPage(api, before));
+				result = await run((api) => latest.current.fetchPage(api, cursor));
 			} catch (cause) {
 				// run() rethrows a network or decoding failure: show it, never leave "Reading…"
 				latest.current.onFailed?.(cause);
@@ -64,9 +64,9 @@ export function usePlatformHistory<E>(
 			}
 			const page = result.value;
 			setError(undefined);
-			setEntries((current) => mergeHistoryPage(current, page.entries, before));
-			setNext(page.next);
-			latest.current.onRead?.({ before, count: page.entries.length });
+			setEntries((current) => mergeHistoryPage(current, page.entries, cursor));
+			setNextCursor(page.nextCursor);
+			latest.current.onRead?.({ cursor, count: page.entries.length });
 		},
 		[run, key],
 	);
@@ -77,13 +77,13 @@ export function usePlatformHistory<E>(
 	}, [read, trigger]);
 
 	const loadMore = async () => {
-		if (!next) return;
+		if (!nextCursor) return;
 		setLoadingMore(true);
 		try {
-			await read(next);
+			await read(nextCursor);
 		} finally {
 			setLoadingMore(false);
 		}
 	};
-	return { entries, next, loadingMore, error, loadMore };
+	return { entries, nextCursor, loadingMore, error, loadMore };
 }

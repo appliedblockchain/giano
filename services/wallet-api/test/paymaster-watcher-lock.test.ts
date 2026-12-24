@@ -1,19 +1,18 @@
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import type pg from "pg";
 import type { PublicClient } from "viem";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createDb, type Db } from "../src/db/index.js";
-import { runMigrations } from "../src/migrate.js";
 import type { PaymasterReader } from "../src/services/paymaster-contract.js";
 import {
 	createPaymasterWatcher,
 	type PaymasterWatcher,
 } from "../src/services/paymaster-watcher.js";
 import type { LedgerService } from "../src/services/sponsorship-ledger.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The watcher's singleton lock across replicas.
@@ -60,14 +59,13 @@ async function waitFor(
 }
 
 describe("paymaster watcher lock", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let admin: { db: Db; pool: pg.Pool };
 	const replicas: Replica[] = [];
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri());
-		admin = createDb(container.getConnectionUri());
+		database = await createTestDatabase();
+		admin = createDb(database.getConnectionUri());
 	});
 
 	afterEach(async () => {
@@ -79,14 +77,14 @@ describe("paymaster watcher lock", () => {
 
 	afterAll(async () => {
 		await admin?.pool.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	/** One wallet-api replica: its own pool, as each process has. `metrics` lists the lag and activity calls in order. */
 	function replica(
 		options: { client?: PublicClient; metrics?: string[] } = {},
 	): Replica {
-		const { db, pool } = createDb(container.getConnectionUri());
+		const { db, pool } = createDb(database.getConnectionUri());
 		let active = false;
 		const watcher = createPaymasterWatcher({
 			db,
@@ -141,8 +139,11 @@ describe("paymaster watcher lock", () => {
 
 		// Postgres frees an advisory lock with its session: cutting the holder's connection is what a
 		// network partition or a database failover looks like from the replica's side.
+		// Only this database's lock holders: the server is shared with the rest of the run.
 		await admin.pool.query(
-			`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted`,
+			`SELECT pg_terminate_backend(pid) FROM pg_locks
+			 WHERE locktype = 'advisory' AND granted
+			   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
 		);
 
 		await waitFor(() => !first.active() && second.active());
