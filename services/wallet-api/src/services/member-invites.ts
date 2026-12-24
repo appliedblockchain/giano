@@ -1,6 +1,7 @@
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import type { Db, Tx } from "../db/index.js";
-import { pendingAdditions, walletManagementLog } from "../db/schema.js";
+import { pendingAdditions } from "../db/schema.js";
+import { insertWalletAudit } from "./wallet-audit.js";
 
 /** Why open member invites were closed, as the audit trail records it. */
 export type InviteCloseReason = "credential-removed" | "sessions-revoked";
@@ -35,7 +36,9 @@ export async function closeMemberInvites(
 			walletAddress: pendingAdditions.walletAddress,
 		});
 	if (closed.length > 0) {
-		await executor.insert(walletManagementLog).values(
+		// Not counted in the wallet-management metric: these rows never were.
+		await insertWalletAudit(
+			executor,
 			closed.map((row) => ({
 				tenantId,
 				userId: row.userId,

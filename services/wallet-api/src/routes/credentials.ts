@@ -3,12 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
-import {
-	credentials,
-	pendingAdditions,
-	tenants,
-	walletManagementLog,
-} from "../db/schema.js";
+import { credentials, pendingAdditions, tenants } from "../db/schema.js";
 import { ApiError } from "../errors.js";
 import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
@@ -18,6 +13,7 @@ import { closeMemberInvites } from "../services/member-invites.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
 import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionService } from "../services/sessions.js";
+import { createWalletAudit } from "../services/wallet-audit.js";
 
 /**
  * Identity ALWAYS comes from the session — no endpoint accepts a userId in the URL
@@ -29,6 +25,7 @@ export default async function credentialRoutes(
 ) {
 	const app = instance.withTypeProvider<ZodTypeProvider>();
 	const { db, sessions, registry } = opts;
+	const audit = createWalletAudit(db, app);
 
 	app.addHook("preHandler", app.requireSession);
 
@@ -330,26 +327,13 @@ export default async function credentialRoutes(
 				),
 				"credential-removed",
 			);
-			await db.insert(walletManagementLog).values({
-				tenantId: session.tenantId,
-				userId: session.userId,
-				sessionId: session.sessionId,
-				walletAddress: row.walletAddress,
-				action: "owner-removed",
-				outcome: "ok",
-				detail: {
-					ownerKind: "passkey",
-					credentialId: row.credentialId,
-					publicKeyX: row.publicKeyX,
-					publicKeyY: row.publicKeyY,
-					authorisedByCredential: session.credentialId,
-					removedCurrentSession,
-				},
-			});
-			app.metrics.walletManagement.inc({
-				action: "owner-removed",
-				outcome: "ok",
-				tenant: session.tenantId,
+			await audit(session, row.walletAddress, "owner-removed", "ok", {
+				ownerKind: "passkey",
+				credentialId: row.credentialId,
+				publicKeyX: row.publicKeyX,
+				publicKeyY: row.publicKeyY,
+				authorisedByCredential: session.credentialId,
+				removedCurrentSession,
 			});
 			return { ok: true as const, removedCurrentSession };
 		},

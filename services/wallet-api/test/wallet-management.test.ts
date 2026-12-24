@@ -7,11 +7,11 @@ import {
 	users,
 	walletManagementLog,
 } from "../src/db/schema.js";
+import { createChallengeService } from "../src/services/challenges.js";
 import {
 	generateClaimCode,
 	normaliseClaimCode,
-} from "../src/routes/wallet-management.js";
-import { createChallengeService } from "../src/services/challenges.js";
+} from "../src/services/pending-additions.js";
 import {
 	ownerKeyOf,
 	startTestStack,
