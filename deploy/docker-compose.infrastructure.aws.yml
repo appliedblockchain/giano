@@ -609,8 +609,8 @@ services:
   # thing the previous note said was missing: wallet-api's JSON-RPC bundler relay,
   # `POST /v1/bundler/:chainId`. The SPA's bundler client points at `/api/v1/bundler/<chainId>`,
   # which travels through the /api proxy like every other call — behind the session, with
-  # `eth_sendUserOperation` going through the identical policy, audit and idempotency pipeline
-  # as `POST /v1/userops`, estimation bound to the session's wallet, receipts forwarded. The
+  # `eth_sendUserOperation` going through the policy, audit and idempotency pipeline (it is the
+  # only route that submits an operation), estimation bound to the session's wallet, receipts forwarded. The
   # same relay closes R3 on wallet-web. The bundler stays private to wallet-api for both.
   # ════════════════════════════════════════════════════════════════════════════════════════
   wallet-byo:

@@ -1211,7 +1211,7 @@ P-256 passkey).
 | wallet-api won't boot: `chain … not in the registry` | set `ENTRYPOINT_ADDRESS` and `FACTORY_ADDRESS` explicitly |
 | `giano-doctor` reports P-256 unavailable | deploy the verifier with `pnpm deploy:cli p256 --rpc <url>` in `packages/contracts` (chain has no RIP-7212 and no FCL verifier) |
 | Sponsored tx never lands | check `giano-doctor chain` — paymaster deposit or executor balance likely low; check `giano_userop_policy_rejections_total` and `GET /v1/userops/:hash` |
-| Wallet shows "this app does not cover fees for this contract" | the contract is not on that tenant's allowlist — `GET /v1/admin/sponsorship`, then `PUT` an updated `allowlist` |
+| Wallet shows "this app does not cover fees for this contract" | the tenant has no active sponsorship rule for that contract — `GET /v1/admin/sponsorship/rules`, then `POST` a rule for it |
 | Every sponsorship refused as `sponsorship-disabled` | that tenant has no configuration, which is the correct default — it must `PUT /v1/admin/sponsorship` once |
 | Every sponsorship refused as `insufficient-balance` on a funded tenant | the tenant's `id` in wallet-api does not match the id it was registered under on chain, so the service is billing a tenant the contract has never heard of |
 | Sponsorship refused as `tenant-in-deficit` | a settlement exceeded the balance; `depositFor` clears the deficit and unblocks the tenant. Investigate why — the reservation ledger should have prevented it |

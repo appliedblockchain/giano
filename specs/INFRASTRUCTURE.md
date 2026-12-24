@@ -3164,8 +3164,8 @@ env var name, incompatible shape. It is the only chain configuration: the entryp
 removed single-chain variable (`GIANO_CHAIN_ID`, `GIANO_SPONSORSHIP_MODE`, …) is set, naming the
 field that replaces it. The browser talks to neither node nor bundler for either chain: chain
 reads go through `wallet-api`'s `/api/v1/rpc/:chainId` relay (tenant-bound, read-only allowlist) and
-bundler calls through `/api/v1/bundler/:chainId` (session-bound, submissions through the same policy
-pipeline as `POST /v1/userops`). Both keyed RPC URLs and the bundler stay private to `wallet-api`,
+bundler calls through `/api/v1/bundler/:chainId` (session-bound; it is the only route that submits an
+operation, behind the relay policy). Both keyed RPC URLs and the bundler stay private to `wallet-api`,
 and this task proxies nothing but `/api` and `/.well-known/webauthn`.
 
 | Variable | Value |
