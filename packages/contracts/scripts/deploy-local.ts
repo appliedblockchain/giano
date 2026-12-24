@@ -23,7 +23,11 @@ import {
 	type PublicClient,
 	parseEther,
 } from "viem";
-import { DEPLOYERS, ENTRY_POINT_V09, LOCAL_CHAIN_IDS } from "../deploy/config";
+import {
+	DEPLOYERS,
+	LOCAL_CHAIN_IDS,
+	PAYMASTER_DEFAULTS,
+} from "../deploy/config";
 import {
 	type DeployContext,
 	deployCore,
@@ -38,6 +42,7 @@ import {
 import { deployP256Verifier } from "../deploy/p256";
 import { readRecord, writeRecord } from "../deploy/records";
 import { latestRelease, loadRelease } from "../deploy/release";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 
 /** Anvil's first default account. Never used anywhere real. */
 const ANVIL_ACCOUNT_0 = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
@@ -84,16 +89,14 @@ async function main(): Promise<void> {
 	};
 	await deployP256Verifier(publicClient, walletClient, log);
 	await deployCore(ctx, release, {
-		entryPoint: ENTRY_POINT_V09,
+		entryPoint: ENTRY_POINT_ADDRESS,
 		roleAdmin: ANVIL_ACCOUNT_0,
-		defaultFeeWei: 100_000_000_000_000n,
-		postOpGasAllowance: 40_000,
-		penaltyBps: 1000,
+		...PAYMASTER_DEFAULTS,
 	});
 	await deployTesting(ctx, release, {
 		holder: ANVIL_ACCOUNT_0,
 		owner: ANVIL_ACCOUNT_0,
-		entryPoint: ENTRY_POINT_V09,
+		entryPoint: ENTRY_POINT_ADDRESS,
 		fundWei: parseEther(process.env.PAYMASTER_FUND_ETH ?? "500"),
 		privateTestErc20: privateTestErc20Wanted({ local: true }),
 	});

@@ -77,7 +77,7 @@ import {
 	redactRpcUrl,
 	redactRpcUrls,
 } from "../deploy/config";
-import { p256Report } from "../deploy/p256";
+import { P256_VERIFIER_ADDRESS, p256Report } from "../deploy/p256";
 import { type CoreKey, placements, undeclaredDeviations } from "../deploy/plan";
 import { chainPrerequisites, isContractAccount } from "../deploy/preflight";
 import { type ChainProfile, loadProfile } from "../deploy/profiles";
@@ -92,7 +92,12 @@ import {
 	iEntryPointAbi,
 	multiOwnableAbi,
 } from "../generated";
+import {
+	PAYMASTER_LOW_DEPOSIT_WEI as LOW_DEPOSIT_WEI,
+	PAYMASTER_MIN_STAKE_WEI as MIN_STAKE_WEI,
+} from "../paymaster";
 import { type ReleaseContractName, releaseOf } from "../release-code";
+import { type TenantIdHex, toTenantId, toTenantUuid } from "../tenant-id";
 import {
 	delayPolicyProblems,
 	delayShortfalls,
@@ -108,19 +113,6 @@ import { type DriftChain, driftLines, driftUrl } from "./doctor-drift";
 
 // --- well-known addresses (identical on every EVM chain) ---
 const RIP7212_PRECOMPILE = "0x0000000000000000000000000000000000000100";
-/** daimo p256-verifier — the in-contract FCL fallback webauthn-sol uses when RIP-7212 is absent. */
-const P256_VERIFIER = "0xc2b78104907F722DABAc4C69f826a522B2754De4";
-/**
- * Below this, sponsored operations start failing in ways that look like client bugs.
- *
- * This and {@link MIN_STAKE_WEI} are duplicated from `packages/paymaster-sdk/src/health.ts`, which
- * applies the same verdicts to paymaster-admin. They are duplicated rather than imported because
- * the SDK depends on this package — importing it back would close a workspace cycle. Change both.
- */
-const LOW_DEPOSIT_WEI = 20_000_000_000_000_000n; // 0.02 ETH
-/** A validating paymaster needs a stake before bundlers will accept its operations at all. */
-const MIN_STAKE_WEI = 100_000_000_000_000_000n; // 0.1 ETH
-
 /** Tenants per `getTenants` page — the roster is read in pages so a large one cannot blow the call. */
 const TENANT_PAGE_SIZE = 50;
 
@@ -241,30 +233,6 @@ function resolveDeployment(
 			registry?.testPaymaster,
 		),
 	};
-}
-
-/**
- * Normalises a tenant id to the contract's `bytes16` spelling, accepting the UUID form used
- * everywhere off-chain.
- *
- * Mirrors `toTenantId` in `packages/paymaster-sdk/src/tenant-id.ts`; see {@link LOW_DEPOSIT_WEI}
- * for why this package cannot import it. Rejects anything else loudly — an id that parsed by
- * accident would address a different tenant, and the contract reports that only as `UnknownTenant`.
- */
-function toTenantId(id: string): string {
-	const trimmed = id.trim().toLowerCase();
-	if (/^0x[0-9a-f]{32}$/.test(trimmed)) return trimmed;
-	const undashed = trimmed.replace(/-/g, "");
-	if (/^[0-9a-f]{32}$/.test(undashed)) return `0x${undashed}`;
-	throw new Error(
-		`"${id}" is not a tenant id: expected a UUID or a 16-byte hex string (0x + 32 hex characters)`,
-	);
-}
-
-/** Renders a `bytes16` tenant id as the UUID it is in the tenant table and in support tickets. */
-function toTenantUuid(id: string): string {
-	const body = id.trim().toLowerCase().replace(/^0x/, "");
-	return `${body.slice(0, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}-${body.slice(16, 20)}-${body.slice(20)}`;
 }
 
 type TenantRow = {
@@ -522,7 +490,7 @@ async function checkSponsorshipPaymaster(
 		let tenantTotal = 0n;
 		let anyFunded = false;
 		for (const row of rows) {
-			const uuid = toTenantUuid(row.id);
+			const uuid = toTenantUuid(row.id as TenantIdHex);
 			tenantTotal += row.balance;
 			if (row.balance > 0n) anyFunded = true;
 
@@ -1038,9 +1006,9 @@ async function checkP256(
 		/* precompile absent — fall through */
 	}
 	try {
-		if (await hasCode(provider, P256_VERIFIER)) {
+		if (await hasCode(provider, P256_VERIFIER_ADDRESS)) {
 			const verifierResult = await provider.call({
-				to: P256_VERIFIER,
+				to: P256_VERIFIER_ADDRESS,
 				data: input,
 			});
 			if (returnsOne(verifierResult)) return "verifier";

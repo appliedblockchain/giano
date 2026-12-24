@@ -14,13 +14,9 @@ import {
 	http,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { releaseOf } from "../release-code";
-import {
-	activateRehearsal,
-	CONTRACT_OF,
-	classDeployer,
-	ENTRY_POINT_V09,
-} from "./config";
+import { activateRehearsal, CONTRACT_OF, classDeployer } from "./config";
 import { deployCore } from "./deploy";
 import {
 	CORE_KEYS,
@@ -379,7 +375,7 @@ async function main() {
 			},
 			release,
 			{
-				entryPoint: ENTRY_POINT_V09,
+				entryPoint: ENTRY_POINT_ADDRESS,
 				roleAdmin: admin,
 				...paymasterParams(profile),
 			},

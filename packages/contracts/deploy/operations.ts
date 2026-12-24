@@ -4,13 +4,14 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type Address, createPublicClient, getAddress, http } from "viem";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import {
 	delayPolicyProblems,
 	formatDuration,
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
-import { activateRehearsal, ENTRY_POINT_V09 } from "./config";
+import { activateRehearsal } from "./config";
 import {
 	canonicalDeployerProblem,
 	operatorInputProblems,
@@ -273,7 +274,7 @@ async function main() {
 			GIANO_PROFILE_LOADED: "1",
 			// The scripts refuse development shortcuts (grant-all, a signer key) on a mainnet.
 			GIANO_NETWORK: profile.network,
-			ENTRYPOINT_ADDRESS: ENTRY_POINT_V09,
+			ENTRYPOINT_ADDRESS: ENTRY_POINT_ADDRESS,
 			CHAIN_ID: String(profile.chainId),
 			CHAIN_NAME: profile.name,
 			RPC_URL: rpc,

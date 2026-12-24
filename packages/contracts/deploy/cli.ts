@@ -112,6 +112,7 @@ import {
 	zeroAddress,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { gianoPaymasterAbi, gianoTimelockAbi } from "../generated";
 import { waitForReceipt } from "../receipt";
 import {
@@ -128,12 +129,12 @@ import {
 	assertNetworkClass,
 	classDeployer,
 	DEPLOYERS,
-	ENTRY_POINT_V09,
 	LABELS,
 	type LabelKey,
 	LOCAL_CHAIN_IDS,
 	type NetworkClass,
 	type OverrideKey,
+	PAYMASTER_DEFAULTS,
 	PROFILE_NETWORKS,
 	redactRpcUrl,
 	redactRpcUrls,
@@ -226,7 +227,7 @@ const { positionals, values } = parseArgs({
 		network: { type: "string" },
 		// core
 		"role-admin": { type: "string" },
-		"entry-point": { type: "string", default: ENTRY_POINT_V09 },
+		"entry-point": { type: "string", default: ENTRY_POINT_ADDRESS },
 		// The paymaster parameters: these flags, else the chain profile's, else PAYMASTER_DEFAULTS.
 		"default-fee-wei": { type: "string" },
 		"post-op-gas-allowance": { type: "string" },
@@ -257,13 +258,6 @@ const { positionals, values } = parseArgs({
 
 const log = (line: string) => console.log(line);
 
-const PAYMASTER_DEFAULTS = {
-	defaultFeeWei: "100000000000000", // 0.0001 ETH per sponsored op
-	// Gas units charged for settlement's own gas: ~9.7k warm, ~49k cold (test/GianoPaymaster/Gas.t.sol).
-	postOpGasAllowance: "40000",
-	// Basis points of the execution gas limits charged against the EntryPoint's unused-gas penalty.
-	penaltyBps: "1000",
-};
 const [command] = positionals;
 
 function required(name: keyof typeof values): string {
@@ -433,11 +427,11 @@ function paymasterConfig(target: Network): CoreConfig {
 	// one could never sponsor a Giano account. Only a local chain may point elsewhere.
 	if (
 		target.network !== "local" &&
-		getAddress(values["entry-point"] ?? ENTRY_POINT_V09) !==
-			getAddress(ENTRY_POINT_V09)
+		getAddress(values["entry-point"] ?? ENTRY_POINT_ADDRESS) !==
+			getAddress(ENTRY_POINT_ADDRESS)
 	)
 		throw new Error(
-			`--entry-point is for local chains only: the wallet implementation is bound to the canonical EntryPoint v0.9 (${ENTRY_POINT_V09})`,
+			`--entry-point is for local chains only: the wallet implementation is bound to the canonical EntryPoint v0.9 (${ENTRY_POINT_ADDRESS})`,
 		);
 	return {
 		entryPoint: address("entry-point"),

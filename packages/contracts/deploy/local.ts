@@ -12,8 +12,8 @@ import {
 	parseEther,
 	type TestClient,
 } from "viem";
-import { isCanonicalEntryPointCode } from "../entrypoint";
-import { ENTRY_POINT_V09 } from "./config";
+import { ENTRY_POINT_ADDRESS, isCanonicalEntryPointCode } from "../entrypoint";
+
 import { CREATEX_ADDRESS } from "./create3";
 import { presignedDeployment } from "./createx";
 import { ARACHNID_PRESIGNED_TX, ARACHNID_PROXY, ARACHNID_SIGNER } from "./p256";
@@ -88,11 +88,11 @@ export async function installEntryPoint(
 	from: Address,
 	log: (line: string) => void,
 ): Promise<void> {
-	const existing = await publicClient.getCode({ address: ENTRY_POINT_V09 });
+	const existing = await publicClient.getCode({ address: ENTRY_POINT_ADDRESS });
 	if (existing && existing !== "0x") {
 		if (!isCanonicalEntryPointCode(existing, await publicClient.getChainId()))
 			throw new Error("EntryPoint v0.9 code mismatch");
-		log(`  = EntryPoint v0.9 already at ${ENTRY_POINT_V09}`);
+		log(`  = EntryPoint v0.9 already at ${ENTRY_POINT_ADDRESS}`);
 		return;
 	}
 	await ensureArachnidProxy(publicClient, testClient);
@@ -110,14 +110,14 @@ export async function installEntryPoint(
 		gas: 8_000_000n,
 	});
 	const receipt = await publicClient.waitForTransactionReceipt({ hash });
-	const code = await publicClient.getCode({ address: ENTRY_POINT_V09 });
+	const code = await publicClient.getCode({ address: ENTRY_POINT_ADDRESS });
 	if (receipt.status !== "success" || !code || code === "0x") {
 		throw new Error(
-			`EntryPoint v0.9 did not land at ${ENTRY_POINT_V09} (${hash}); the @account-abstraction/contracts artifact may not be the canonical build`,
+			`EntryPoint v0.9 did not land at ${ENTRY_POINT_ADDRESS} (${hash}); the @account-abstraction/contracts artifact may not be the canonical build`,
 		);
 	}
 	log(
-		`  + EntryPoint v0.9 at ${ENTRY_POINT_V09} (${keccak256(code).slice(0, 10)}…)`,
+		`  + EntryPoint v0.9 at ${ENTRY_POINT_ADDRESS} (${keccak256(code).slice(0, 10)}…)`,
 	);
 }
 

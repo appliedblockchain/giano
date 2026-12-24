@@ -24,7 +24,6 @@ import { anvil as anvilChain } from "viem/chains";
 import {
 	CONTRACT_OF,
 	DEPLOYERS,
-	ENTRY_POINT_V09,
 	LABELS,
 	type NetworkClass,
 } from "../deploy/config";
@@ -37,6 +36,7 @@ import {
 } from "../deploy/local";
 import { CORE_KEYS } from "../deploy/plan";
 import { latestRelease, loadRelease } from "../deploy/release";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { releaseOf } from "../release-code";
 
 async function freePort(): Promise<number> {
@@ -98,7 +98,7 @@ async function check(
 			log: quiet,
 		};
 		await deployCore(ctx, release, {
-			entryPoint: ENTRY_POINT_V09,
+			entryPoint: ENTRY_POINT_ADDRESS,
 			roleAdmin: deployer,
 			defaultFeeWei: 0n,
 			// The lowest values the paymaster accepts: the parameters enter neither address nor code.

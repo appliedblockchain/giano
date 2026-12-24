@@ -20,9 +20,10 @@ import {
 	http,
 	type PublicClient,
 } from "viem";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { gianoSmartWalletFactoryAbi } from "../generated";
 import { releaseOf } from "../release-code";
-import { ENTRY_POINT_V09, LABELS } from "./config";
+import { LABELS } from "./config";
 import { create3Address } from "./create3";
 import { type DeployContext, deployCore } from "./deploy";
 import { impersonate, installCreateX, installEntryPoint } from "./local";
@@ -80,7 +81,7 @@ test("overridden wallet implementation and paymaster are verified and reused, de
 		await installCreateX(client, testClient, log);
 		await installEntryPoint(client, testClient, EARLIER_KEY, log);
 		const params = {
-			entryPoint: ENTRY_POINT_V09,
+			entryPoint: ENTRY_POINT_ADDRESS,
 			roleAdmin: EARLIER_KEY,
 			...paymasterParams(profile),
 		};

@@ -44,6 +44,7 @@
 		"gasless.ts",
 		"paymaster.ts",
 		"receipt.ts",
+		"tenant-id.ts",
 		"timelock.ts"
 	],
 	"publishConfig": {
