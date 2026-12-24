@@ -50,7 +50,7 @@ Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (connector) 
 `wallet-transport` client/host · `wallet-web/src/host.ts` + `wallet.ts` + `config.ts` ·
 `wallet-core/src/provider/` · `account/toGianoSmartAccount.ts` ·
 `create-wallet-api-injection.ts` · `wallet-api/src/plugins/tenant.ts` + `plugins/auth.ts` ·
-`wallet-api/src/routes/userops.ts` + `services/userop-policy.ts` + `services/tenant-policy.ts` +
+`wallet-api/src/routes/bundler-relay.ts` + `services/userop-relay.ts` + `services/userop-policy.ts` + `services/tenant-policy.ts` +
 `services/bundler.ts`.
 
 ```mermaid
@@ -149,7 +149,7 @@ sequenceDiagram
 
     %% ---------- 6. Policied, tenant-scoped relay ----------
     Note over GP: signedUserOp = prepared + sender + signature
-    GP->>API: POST {walletOrigin}/api/v1/userops<br/>{ userOperation } · Bearer session<br/>Origin: https://wallet.a.example
+    GP->>API: POST {walletOrigin}/api/v1/bundler/:chainId<br/>eth_sendUserOperation [userOperation, entryPoint] · Bearer session<br/>Origin: https://wallet.a.example
     activate API
     Note over API: onRequest: tenant ← getByOrigin(Origin)<br/>(wallet_origin or expected_origins)
     alt session's tenant ≠ Origin's tenant
@@ -158,19 +158,19 @@ sequenceDiagram
     else same tenant
         Note over API: relayLimit: fixed window keyed by session.tenantId<br/>max = tenant policy.relayRateLimitPerMinute<br/>?? USEROP_RATE_LIMIT_PER_MINUTE
         opt tenant over its own relay quota
-            API-->>GP: 429 rate-limited<br/>(giano_userop_relayed_total{status="rate-limited"})
+            API-->>GP: JSON-RPC error -32021 rate-limited<br/>(giano_userop_relayed_total{status="rate-limited"})
         end
-        Note over API: hash = getUserOperationHash(config.CHAIN_ID,<br/>bundler.entryPoint) — SERVER values only.<br/>schema .strip() drops any client-sent entryPoint
-        Note over API: policy = mergePolicy(env USEROP_* defaults,<br/>tenants.policy jsonb) — per-field override<br/>rules: sender-binding · call-gas-cap ·<br/>verification-gas-cap · max-fee-cap ·<br/>priority-fee-cap · target-allowlist ·<br/>paymaster-allowlist
+        Note over API: chain ← the path's :chainId (requireChain).<br/>hash = getUserOperationHash(chain.chainId,<br/>chain.entryPoint) — SERVER values only.<br/>another entryPoint in the call → -32010
+        Note over API: policy = the chain's relay policy (stored row,<br/>GIANO_CHAINS and USEROP_MAX_* overrides), then<br/>tenants.policy jsonb — per-field override<br/>rules: sender-binding · call-gas-cap ·<br/>verification-gas-cap · max-fee-cap ·<br/>priority-fee-cap · target-allowlist ·<br/>paymaster-allowlist
         alt policy rejects
             Note over API: userop_log row (tenant_id, user_id, session_id,<br/>status: rejected, full policyResults)<br/>giano_userop_policy_rejections_total{rule,tenant}++
-            API-->>GP: 403 policy-rejected (+ rule results)
+            API-->>GP: JSON-RPC error -32020 policy-rejected<br/>(data.reason = the rule, data.policy = rule results)
             GP-->>Host: error
             Host-->>UI: rejected
         else policy allows
             Note over API: userop_log row (status: accepted)<br/>ON CONFLICT (userop_hash) DO NOTHING
             opt hash already logged
-                Note over API: duplicate:true only when the row's tenant_id<br/>AND user_id match the caller — otherwise 409 generic
+                Note over API: sent again, and answered with the same hash, only when<br/>the row's tenant_id AND user_id match the caller —<br/>otherwise -32022, generic
             end
             API->>Bundler: eth_sendUserOperation(rpcOp,<br/>SERVER-configured entryPoint)
             activate Bundler
@@ -182,7 +182,7 @@ sequenceDiagram
             Bundler-->>API: userOpHash
             deactivate Bundler
             Note over API: userop_log → status: submitted<br/>giano_userop_relayed_total{status="submitted",tenant}++<br/>giano_userop_relay_seconds{tenant} observed
-            API-->>GP: { userOperationHash }
+            API-->>GP: result: userOperationHash
         end
     end
     deactivate API
@@ -219,7 +219,7 @@ this flow:
 
 | Request on this path | Tenant resolved from | Failure mode |
 | --- | --- | --- |
-| `POST /v1/userops` | `Origin` (browsers send it on POST even same-origin) → `getByOrigin`, then **cross-checked** against `session.tenantId` | mismatch → `401` + `giano_cross_tenant_rejections_total{kind="session"}` |
+| `POST /v1/bundler/:chainId` (`eth_sendUserOperation`, and the estimate before it) | `Origin` (browsers send it on POST even same-origin) → `getByOrigin`, then **cross-checked** against `session.tenantId` | mismatch → `401` + `giano_cross_tenant_rejections_total{kind="session"}` |
 | `GET /v1/me/credentials/:id/public-key` (silent restore) | no resolvable `Origin` on this same-origin GET ⇒ the **session** is the tenant authority (`request.tenant` backfilled from `session.tenantId`) | no session → `401`; unknown credential for that user → `404` |
 | `GET /v1/userops/:hash/receipt` | **nothing** — deliberately tenant-free and unauthenticated (public chain state, so thin-SDK dApps need no bundler URL) | n/a |
 | `GET /v1/userops/:hash` (relay status, not on the happy path) | session; row must match **both** `tenantId` and `userId` | otherwise `404 not-found` (never "forbidden") |
@@ -272,9 +272,10 @@ cannot legitimately collide).
 
 - **With the wallet-api injection hook (shown above, the default for `wallet-web` and for
   the BYO reference SPA)** — the provider estimates + prepares + signs locally, then hands
-  the *signed* op to `injection.submitUserOperation`, which `POST`s to `wallet-api`. The
-  bundler is only ever reached by the backend: for estimation and receipts through the
-  session-bound `/v1/bundler/:chainId` relay, for submission after tenant resolution and
+  the *signed* op to `injection.submitUserOperation`, which sends it to `wallet-api` as
+  `eth_sendUserOperation` on the session-bound `/v1/bundler/:chainId` relay: the one way to
+  submit, with no REST route beside it. The bundler is only ever reached by the backend: for
+  estimation and receipts through the same relay, for submission after tenant resolution and
   policy. Neither the dApp nor the wallet origin holds a route to a bundler.
 - **Without the hook** — the provider calls `bundler.sendUserOperation(userOpRequest)`
   directly (viem's account-abstraction client builds, signs and submits in one call). This is
