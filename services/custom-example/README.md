@@ -59,8 +59,7 @@ pnpm demo:byo     # http://demo-byo.localhost  wallet http://wallet-byo.localhos
 
 To try a connector change before it is released, run the demo on this repository's connector:
 `pnpm demo:workspace` (tenant stock). It builds the connector and starts the dev server on it; the
-installed package and `pnpm build` are not affected. `signOut()` in the **Sign-in** tab needs this until
-the demo installs a connector that has it.
+installed package and `pnpm build` are not affected.
 
 `demo.localhost` / `demo-byo.localhost` are distinct from the Playwright fixture's `app.localhost` /
 `app-byo.localhost` on purpose: the two used to share ports and the suite would silently adopt this
