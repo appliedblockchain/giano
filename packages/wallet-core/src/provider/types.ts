@@ -37,33 +37,48 @@ export type PrepareUserOperationOptions = Partial<
 	>
 >;
 
+/**
+ * One chain a provider serves, with everything that is bound to it. One entry per chain, so a
+ * chain cannot be configured for reads and not for submission: submission is a chain-bound
+ * resource, and no operation for one chain may ever be submitted through another chain's endpoint
+ * (MC-43, MC-58).
+ */
+export type GianoProviderChain = {
+	chain: Chain;
+	/** The read transport of this chain's node. */
+	transport: Transport;
+	/**
+	 * This chain's bundler client. The provider submits every user operation through it. Give it
+	 * `userOperation.estimateFeesPerGas` unless the provider gets `estimateFeesPerGas`: one of the
+	 * two is required, so fees are resolved before the paymaster hooks run (WK-04).
+	 */
+	bundler: BundlerClient;
+	/**
+	 * The factory on this chain. Per chain even though address identity (MC-19) makes the values
+	 * equal on a canonical deployment: a deployment that is NOT address-identical must still be
+	 * expressible.
+	 */
+	factoryAddress: Address;
+};
+
 export type CreateGianoProviderParams = {
 	passkeyDevicePreference?: PasskeyDevicePreference;
+	/** The chain the provider starts on. It must be one of `chains`. */
 	initialChainId: number;
 	/**
-	 * One bundler per chain. A map even when one chain is configured: submission is a
-	 * chain-bound resource, and no operation for one chain may ever be submitted through
-	 * another chain's endpoint (MC-43, MC-58).
+	 * The chains the provider serves. Checked when the provider is created: an empty list, a chain
+	 * listed twice, an entry that lacks a field, or an `initialChainId` that is not listed fails
+	 * there, with the chain id and the field in the message.
 	 */
-	bundlers: Record<number, BundlerClient>;
-	chains: readonly Chain[];
-	transports: Record<number, Transport> | undefined;
+	chains: readonly GianoProviderChain[];
 	injection: GianoProviderInjection;
-	/**
-	 * One factory address per chain. Deliberately a map even though address identity (MC-19)
-	 * guarantees the values are equal on a canonical deployment: passing one address would
-	 * encode the invariant in the type where nothing checks it, and a deployment that is NOT
-	 * address-identical must still be expressible.
-	 */
-	factoryAddresses: Record<number, Address>;
 	/** Optional logger; defaults to silent-except-errors. */
 	logger?: GianoLogger;
 	/**
-	 * Fallback fee estimation used when neither the request nor the bundler's
-	 * prepared op carries fees, resolved per chain — fee levels differ between chains
-	 * by orders of magnitude, so one figure cannot serve them all. Defaults to the current
-	 * chain's own estimate (`eth_maxPriorityFeePerGas` and the latest base fee, or `eth_gasPrice`
-	 * as both fields on a chain without EIP-1559 fees).
+	 * Fee estimation for a request that carries no fees, resolved per chain: fee levels differ
+	 * between chains by orders of magnitude, so one figure cannot serve them all. Required unless
+	 * every chain's bundler client has its own `userOperation.estimateFeesPerGas`; a bundler
+	 * client's own estimate is used for the operations sent through it.
 	 */
 	estimateFeesPerGas?: (
 		chainId: number,

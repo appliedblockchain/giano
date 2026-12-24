@@ -37,6 +37,7 @@ import {
 	GianoChainMismatchError,
 	GianoNotConnectedError,
 	type GianoProvider,
+	type GianoProviderChain,
 	GianoUnsupportedMethodError,
 	isChainType,
 	PROVIDER_CHAIN_READ_METHODS,
@@ -50,8 +51,10 @@ import {
 	createMockBundler,
 	createMockInjection,
 	createMockTransport,
-	FACTORY_ADDRESS,
+	createRpcBundler,
+	MOCK_BUNDLER_FEES,
 	type MockClientOptions,
+	providerChain,
 	TEST_CHAIN_ID,
 	testChain,
 	WALLET_ADDRESS,
@@ -69,7 +72,7 @@ afterEach(() => mock.uninstall());
 type BuildOptions = {
 	transportOptions?: MockClientOptions;
 	injection?: CreateGianoProviderParams["injection"];
-	bundler?: CreateGianoProviderParams["bundlers"][number];
+	bundler?: GianoProviderChain["bundler"];
 	overrides?: Partial<CreateGianoProviderParams>;
 };
 
@@ -86,14 +89,11 @@ function buildProvider(
 	const { bundler, sentUserOps } = createMockBundler();
 	const provider = createGianoProvider({
 		initialChainId: TEST_CHAIN_ID,
-		bundlers: { [TEST_CHAIN_ID]: opts.bundler ?? bundler },
-		chains: [testChain],
-		transports: { [TEST_CHAIN_ID]: transport },
+		chains: [providerChain({ transport, bundler: opts.bundler ?? bundler })],
 		injection: opts.injection ?? createMockInjection(authenticator),
-		factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
 		logger: silentLogger,
 		...opts.overrides,
-	}).gianoProvider;
+	});
 	return { provider, sentUserOps };
 }
 
@@ -220,15 +220,16 @@ describe("connection", () => {
 		expect(provider.getSmartAccount()).not.toBeNull();
 	});
 
-	it("honours an address returned by onCredentialCreated (handler-managed deployment)", async () => {
+	it("ignores an address onCredentialCreated resolves to: the wallet is the one derived from the passkey", async () => {
 		const handlerAddress =
 			"0x000000000000000000000000000000000000cafe" as `0x${string}`;
 		const injection = createMockInjection(mock.authenticator, {
-			onCredentialCreated: async () => handlerAddress,
+			// An injection written for an earlier release, which could name the wallet itself.
+			onCredentialCreated: (async () => handlerAddress) as never,
 		});
 		const { provider } = buildProvider(mock.authenticator, { injection });
 		const [address] = await provider.request({ method: "eth_requestAccounts" });
-		expect(address).toBe(handlerAddress);
+		expect(address.toLowerCase()).toBe(WALLET_ADDRESS.toLowerCase());
 	});
 
 	it("signs in with an existing resident credential (sign-in path)", async () => {
@@ -620,14 +621,8 @@ describe("explicit smart account address (secondary owner)", () => {
 
 	it("sends a secondary owner's transactions from the shared account", async () => {
 		const { credentialId, ownerBytes } = await registerCredential();
-		const submitUserOperation = vi.fn(
-			async (_op: { sender: Address }, _chainId: number) =>
-				`0x${"ab".repeat(32)}` as Hex,
-		);
-		const { provider } = buildProvider(mock.authenticator, {
-			injection: injectionWithAddress(credentialId, SHARED_ADDRESS, {
-				submitUserOperation: submitUserOperation as never,
-			}),
+		const { provider, sentUserOps } = buildProvider(mock.authenticator, {
+			injection: injectionWithAddress(credentialId, SHARED_ADDRESS),
 			transportOptions: { isOwner: ownsSharedAccount(ownerBytes) },
 		});
 		await provider.request({ method: "eth_requestAccounts" });
@@ -639,8 +634,10 @@ describe("explicit smart account address (secondary owner)", () => {
 			] as never,
 		});
 
-		expect(submitUserOperation).toHaveBeenCalledOnce();
-		expect(submitUserOperation.mock.calls[0][0].sender).toBe(SHARED_ADDRESS);
+		expect(sentUserOps).toHaveLength(1);
+		expect(
+			(sentUserOps[0] as { account: { address: Address } }).account.address,
+		).toBe(SHARED_ADDRESS);
 	});
 
 	it("refuses a passkey that does not own the requested account", async () => {
@@ -766,7 +763,7 @@ describe("explicit smart account address (secondary owner)", () => {
 
 	it("refuses an address for a credential that is being created, before the passkey prompt", async () => {
 		const create = vi.spyOn(mock.authenticator, "create");
-		const onCredentialCreated = vi.fn(async () => null);
+		const onCredentialCreated = vi.fn(async () => {});
 		const { provider } = buildProvider(mock.authenticator, {
 			injection: injectionWithAddress(null, SHARED_ADDRESS, {
 				onCredentialCreated,
@@ -1119,73 +1116,103 @@ describe("chain management", () => {
 		).rejects.toThrow(/Unknown chain/);
 	});
 
-	it("createGianoProvider throws the real error when the initial chain cannot be selected", () => {
-		const { transport } = createMockTransport({ code: "0xabcd" });
-		const { bundler } = createMockBundler();
-		const params = {
-			chains: [testChain],
-			transports: { [TEST_CHAIN_ID]: transport },
-			injection: createMockInjection(mock.authenticator),
-			logger: silentLogger,
-		};
-		expect(() =>
+	describe("the chain configuration is checked when the provider is created", () => {
+		const build = (overrides: Partial<CreateGianoProviderParams>) =>
 			createGianoProvider({
-				...params,
-				initialChainId: 9999,
-				bundlers: { [TEST_CHAIN_ID]: bundler },
-				factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
-			}),
-		).toThrow("Unknown chain: 9999");
-		expect(() =>
-			createGianoProvider({
-				...params,
 				initialChainId: TEST_CHAIN_ID,
-				bundlers: {},
-				factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
-			}),
-		).toThrow(`No bundler for chain ${TEST_CHAIN_ID}`);
+				chains: [providerChain()],
+				injection: createMockInjection(mock.authenticator),
+				logger: silentLogger,
+				...overrides,
+			});
+		const base = { ...testChain, id: 8453, name: "giano-test-b" };
+
+		it("refuses an empty or missing chain list", () => {
+			expect(() => build({ chains: [] })).toThrow(
+				/`chains` must list at least one chain/,
+			);
+			expect(() => build({ chains: undefined as never })).toThrow(
+				/`chains` must list at least one chain/,
+			);
+		});
+
+		it("refuses a chain listed twice", () => {
+			expect(() =>
+				build({ chains: [providerChain(), providerChain()] }),
+			).toThrow(`chain ${TEST_CHAIN_ID} is listed twice`);
+		});
+
+		it.each(["transport", "bundler", "factoryAddress"] as const)(
+			"refuses a chain without a %s, naming the chain and the field",
+			(field) => {
+				// A chain configured for reads but not for submission is a misconfiguration: silently
+				// keeping the previous chain's bundler is exactly the defect §7.3 closes. It fails here,
+				// not at the first switch to that chain.
+				expect(() =>
+					build({
+						chains: [
+							providerChain(),
+							providerChain({ chain: base, [field]: undefined }),
+						],
+					}),
+				).toThrow(`chain 8453 has no \`${field}\``);
+			},
+		);
+
+		it("refuses an entry without a chain, naming its position", () => {
+			expect(() =>
+				build({
+					chains: [providerChain(), providerChain({ chain: undefined })],
+				}),
+			).toThrow(/chains\[1\] has no `chain`/);
+		});
+
+		it("refuses an initial chain that is not listed, naming the listed ones", () => {
+			expect(() => build({ initialChainId: 9999 })).toThrow(
+				`\`initialChainId\` 9999 is not in \`chains\` (${TEST_CHAIN_ID})`,
+			);
+		});
+
+		it("refuses a chain with no fee estimation, and accepts either source of one", () => {
+			const noFees = () =>
+				providerChain({
+					bundler: createMockBundler({ estimatesFees: false }).bundler,
+				});
+			expect(() => build({ chains: [noFees()] })).toThrow(
+				`chain ${TEST_CHAIN_ID} has no fee estimation`,
+			);
+			// The second chain's bundler is the one without: the message names it.
+			expect(() =>
+				build({ chains: [providerChain(), { ...noFees(), chain: base }] }),
+			).toThrow("chain 8453 has no fee estimation");
+			expect(() =>
+				build({
+					chains: [noFees()],
+					estimateFeesPerGas: async () => MOCK_BUNDLER_FEES,
+				}),
+			).not.toThrow();
+			expect(() => build({ chains: [providerChain()] })).not.toThrow();
+		});
+
+		it("returns the provider itself", () => {
+			const provider = build({});
+			expect(typeof provider.request).toBe("function");
+			expect(provider).not.toHaveProperty("gianoProvider");
+			expect(provider).not.toHaveProperty("gianoClient");
+		});
 	});
 
-	it("wallet_switchEthereumChain errors when the target chain has no transport", async () => {
-		const { transport } = createMockTransport({ code: "0xabcd" });
-		const otherChain = { ...testChain, id: 999 };
-		const { bundler } = createMockBundler();
-		const provider = createGianoProvider({
-			initialChainId: TEST_CHAIN_ID,
-			bundlers: { [TEST_CHAIN_ID]: bundler },
-			chains: [testChain, otherChain],
-			transports: { [TEST_CHAIN_ID]: transport }, // no transport for 999
-			injection: createMockInjection(mock.authenticator),
-			factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
-		}).gianoProvider;
+	it("wallet_switchEthereumChain refuses a chain that is not listed, and stays on the current one", async () => {
+		const { provider } = buildProvider(mock.authenticator);
 		await expect(
 			provider.request({
 				method: "wallet_switchEthereumChain",
 				params: [{ chainId: "0x3e7" }],
 			}),
-		).rejects.toThrow(/No transport/);
-	});
-
-	it("wallet_switchEthereumChain errors when the target chain has no bundler or no factory", async () => {
-		const { transport } = createMockTransport({ code: "0xabcd" });
-		const otherChain = { ...testChain, id: 999 };
-		const { bundler } = createMockBundler();
-		// A chain configured for reads but not for submission is a misconfiguration — silently
-		// keeping the previous chain's bundler is exactly the defect §7.3 closes.
-		const provider = createGianoProvider({
-			initialChainId: TEST_CHAIN_ID,
-			bundlers: { [TEST_CHAIN_ID]: bundler },
-			chains: [testChain, otherChain],
-			transports: { [TEST_CHAIN_ID]: transport, 999: transport },
-			injection: createMockInjection(mock.authenticator),
-			factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
-		}).gianoProvider;
-		await expect(
-			provider.request({
-				method: "wallet_switchEthereumChain",
-				params: [{ chainId: "0x3e7" }],
-			}),
-		).rejects.toThrow(/No bundler/);
+		).rejects.toThrow(/Unknown chain: 999/);
+		expect(await provider.request({ method: "eth_chainId" })).toBe(
+			toHex(TEST_CHAIN_ID),
+		);
 	});
 
 	it("a chain change swaps the bundler — operations reach the NEW chain's bundler (MC-113)", async () => {
@@ -1207,16 +1234,17 @@ describe("chain management", () => {
 		})();
 		const provider = createGianoProvider({
 			initialChainId: TEST_CHAIN_ID,
-			bundlers: { [TEST_CHAIN_ID]: bundlerA, 31338: bundlerB },
-			chains: [testChain, chainB],
-			transports: { [TEST_CHAIN_ID]: transportA, 31338: transportB },
+			chains: [
+				providerChain({ transport: transportA, bundler: bundlerA }),
+				providerChain({
+					chain: chainB,
+					transport: transportB,
+					bundler: bundlerB,
+				}),
+			],
 			injection: createMockInjection(mock.authenticator, { credentialId }),
-			factoryAddresses: {
-				[TEST_CHAIN_ID]: FACTORY_ADDRESS,
-				31338: FACTORY_ADDRESS,
-			},
 			logger: silentLogger,
-		}).gianoProvider;
+		});
 
 		await provider.request({ method: "eth_requestAccounts" });
 		await provider.request({
@@ -1299,14 +1327,11 @@ describe("transactions & user operations", () => {
 		).rejects.toThrow(/`to` field is required/);
 	});
 
-	it("routes through injection.submitUserOperation when provided", async () => {
-		const submitUserOperation = vi.fn(
-			async () => `0x${"ab".repeat(32)}` as `0x${string}`,
-		);
-		const injection = createMockInjection(mock.authenticator, {
-			submitUserOperation,
+	it("submits through the chain's bundler client, with the bundler's own fee estimate", async () => {
+		const estimateFeesPerGas = vi.fn(async () => MOCK_BUNDLER_FEES);
+		const { provider, sentUserOps } = buildProvider(mock.authenticator, {
+			overrides: { estimateFeesPerGas },
 		});
-		const { provider } = buildProvider(mock.authenticator, { injection });
 		await connect(provider);
 		const hash = await provider.request({
 			method: "eth_sendTransaction",
@@ -1318,8 +1343,46 @@ describe("transactions & user operations", () => {
 				},
 			] as never,
 		});
-		expect(submitUserOperation).toHaveBeenCalledOnce();
-		expect(hash).toBe(`0x${"ab".repeat(32)}`);
+		expect(hash).toBe(`0x${"11".repeat(32)}`);
+		expect(sentUserOps).toHaveLength(1);
+		// The bundler client resolves the fees itself, before it asks the paymaster for anything.
+		expect(estimateFeesPerGas).not.toHaveBeenCalled();
+		expect(sentUserOps[0]).not.toHaveProperty("maxFeePerGas");
+	});
+
+	it("resolves the fees before the bundler prepares, when the bundler client does not estimate them (WK-04)", async () => {
+		const order: string[] = [];
+		const { bundler, sentUserOps } = createMockBundler({
+			estimatesFees: false,
+			onSend: () => void order.push("send"),
+		});
+		const estimateFeesPerGas = vi.fn(async (_chainId: number) => {
+			order.push("fees");
+			return { maxFeePerGas: parseGwei("5"), maxPriorityFeePerGas: 7n };
+		});
+		const { provider } = buildProvider(mock.authenticator, {
+			bundler,
+			overrides: { estimateFeesPerGas },
+		});
+		await connect(provider);
+		await provider.request({
+			method: "eth_sendTransaction",
+			params: [
+				{
+					to: "0x1111111111111111111111111111111111111111",
+					value: "0x0",
+					data: "0x",
+				},
+			] as never,
+		});
+		expect(estimateFeesPerGas).toHaveBeenCalledExactlyOnceWith(TEST_CHAIN_ID);
+		expect(order).toEqual(["fees", "send"]);
+		// One send, carrying the fees: the paymaster hooks inside it sign these and no others.
+		expect(sentUserOps).toHaveLength(1);
+		expect(sentUserOps[0]).toMatchObject({
+			maxFeePerGas: parseGwei("5"),
+			maxPriorityFeePerGas: 7n,
+		});
 	});
 
 	describe("wallet_sendCalls", () => {
@@ -1345,12 +1408,10 @@ describe("transactions & user operations", () => {
 
 		it("submits a two-call batch as one executeBatch operation, signed once, and answers its hash as the id", async () => {
 			const userOpHash = `0x${"ab".repeat(32)}` as Hex;
-			const submitUserOperation = vi.fn(async () => userOpHash);
-			const { provider } = buildProvider(mock.authenticator, {
-				injection: createMockInjection(mock.authenticator, {
-					submitUserOperation,
-				}),
+			const { bundler, sentUserOps, methods } = createRpcBundler({
+				userOpHash,
 			});
+			const { provider } = buildProvider(mock.authenticator, { bundler });
 			const sender = await connect(provider);
 			const account = provider.getSmartAccount();
 			if (!account) throw new Error("not connected");
@@ -1363,13 +1424,14 @@ describe("transactions & user operations", () => {
 			});
 
 			expect(response).toEqual({ id: userOpHash });
-			// One operation, one signature, one passkey prompt.
-			expect(submitUserOperation).toHaveBeenCalledOnce();
+			// One operation, prepared once, one signature, one passkey prompt.
+			expect(sentUserOps).toHaveLength(1);
+			expect(
+				methods.filter((method) => method === "eth_estimateUserOperationGas"),
+			).toHaveLength(1);
 			expect(sign).toHaveBeenCalledOnce();
 			expect(prompts.count).toBe(1);
-			const [[operation, chainId]] = submitUserOperation.mock
-				.calls as unknown as [[{ callData: Hex; signature: Hex }, number]];
-			expect(chainId).toBe(TEST_CHAIN_ID);
+			const operation = sentUserOps[0] as { callData: Hex; signature: Hex };
 			expect(operation.signature).toBe(await sign.mock.results[0].value);
 			// Both calls, in the order given, in the account's own batch call.
 			expect(
@@ -1388,7 +1450,7 @@ describe("transactions & user operations", () => {
 			});
 		});
 
-		it("sends the same batch through the bundler when the injection does not submit", async () => {
+		it("hands the batch's calls to the bundler client as one operation", async () => {
 			const { provider, sentUserOps } = buildProvider(mock.authenticator);
 			const sender = await connect(provider);
 			const response = await provider.request({
@@ -1406,14 +1468,7 @@ describe("transactions & user operations", () => {
 		});
 
 		it("needs a connection, and refuses a bad request before it prepares or signs anything", async () => {
-			const submitUserOperation = vi.fn(
-				async () => `0x${"ab".repeat(32)}` as Hex,
-			);
-			const { provider } = buildProvider(mock.authenticator, {
-				injection: createMockInjection(mock.authenticator, {
-					submitUserOperation,
-				}),
-			});
+			const { provider, sentUserOps } = buildProvider(mock.authenticator);
 			await expect(
 				provider.request({
 					method: "wallet_sendCalls",
@@ -1443,7 +1498,7 @@ describe("transactions & user operations", () => {
 					}),
 				}),
 			).rejects.toMatchObject({ code: 5700 });
-			expect(submitUserOperation).not.toHaveBeenCalled();
+			expect(sentUserOps).toHaveLength(0);
 			expect(prompts.count).toBe(0);
 		});
 	});
@@ -1582,21 +1637,13 @@ describe("transactions & user operations", () => {
 	});
 
 	it("submits a raw signed operation unchanged without preparing or signing again", async () => {
-		const { bundler } = createMockBundler();
+		const { bundler, sentUserOps } = createMockBundler();
 		// prepareUserOperation is generic over its request, which vi.spyOn's typing collapses to never.
 		const prepare = vi.spyOn(
 			bundler,
 			"prepareUserOperation",
 		) as unknown as MockInstance;
-		const submitUserOperation = vi.fn(
-			async () => `0x${"ab".repeat(32)}` as `0x${string}`,
-		);
-		const { provider } = buildProvider(mock.authenticator, {
-			bundler,
-			injection: createMockInjection(mock.authenticator, {
-				submitUserOperation,
-			}),
-		});
+		const { provider } = buildProvider(mock.authenticator, { bundler });
 		await connect(provider);
 		const prepared = await provider.request({
 			method: "giano_prepareUserOperation",
@@ -1613,10 +1660,16 @@ describe("transactions & user operations", () => {
 			params: [signed] as never,
 		});
 		expect(prepare).not.toHaveBeenCalled();
-		expect(submitUserOperation).toHaveBeenCalledWith(
-			expect.objectContaining(signed),
-			TEST_CHAIN_ID,
-		);
+		// It went to the bundler as it was signed, in the RPC encoding.
+		expect(sentUserOps).toHaveLength(1);
+		expect(sentUserOps[0]).toMatchObject({
+			sender: signed.sender,
+			callData: signed.callData,
+			signature,
+			nonce: toHex(signed.nonce),
+			maxFeePerGas: toHex(signed.maxFeePerGas),
+			maxPriorityFeePerGas: toHex(signed.maxPriorityFeePerGas),
+		});
 		await expect(
 			provider.request({
 				method: "giano_sendSignedUserOperation",
@@ -1625,7 +1678,7 @@ describe("transactions & user operations", () => {
 				] as never,
 			}),
 		).rejects.toThrow("Address mismatch");
-		expect(submitUserOperation).toHaveBeenCalledOnce();
+		expect(sentUserOps).toHaveLength(1);
 	});
 
 	it("uses the real viem action without account hooks or paymaster refresh for signed operations", async () => {
@@ -1637,6 +1690,7 @@ describe("transactions & user operations", () => {
 		const bundler = createBundlerClient({
 			chain: testChain,
 			transport: custom({ request }, { retryCount: 0 }),
+			userOperation: { estimateFeesPerGas: async () => MOCK_BUNDLER_FEES },
 		});
 		// prepareUserOperation is generic over its request, which vi.spyOn's typing collapses to never.
 		const prepare = vi.spyOn(

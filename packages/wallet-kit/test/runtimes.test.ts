@@ -64,8 +64,25 @@ describe("createWalletRuntimes (WK-01…WK-03)", () => {
 		const runtimes = createWalletRuntimes(config);
 		const { injection } = runtimes.runtimeFor(31337);
 		expect(await injection.getNameForCredential()).toBe("Test Wallet");
-		// Without it, the provider never calls the Signal API.
-		expect(injection.getNameForWallet).toBeUndefined();
+		// The provider has no hook that renames a passkey after its wallet.
+		expect(injection).not.toHaveProperty("getNameForWallet");
+	});
+
+	it("builds each runtime's provider on its own chain, with no submission hook on the injection", async () => {
+		const runtimes = createWalletRuntimes(config);
+		const a = runtimes.runtimeFor(31337);
+		const b = runtimes.runtimeFor(31338);
+		expect(await a.provider.request({ method: "eth_chainId" })).toBe("0x7a69");
+		expect(await b.provider.request({ method: "eth_chainId" })).toBe("0x7a6a");
+		// One chain per provider: it cannot be switched to another chain's bundler (MC-43).
+		await expect(
+			a.provider.request({
+				method: "wallet_switchEthereumChain",
+				params: [{ chainId: "0x7a6a" }],
+			}),
+		).rejects.toThrow(/Unknown chain: 31338/);
+		// Operations go through the bundler client, which is pointed at wallet-api's relay.
+		expect(a.injection).not.toHaveProperty("submitUserOperation");
 	});
 
 	it("hands over a registration once, then forgets it", async () => {

@@ -1,4 +1,4 @@
-import type { Hash, Hex } from "viem";
+import type { Hex } from "viem";
 import {
 	type PasskeyDevicePreference,
 	resolvePasskeyDevicePreference,
@@ -13,7 +13,6 @@ import {
 	fromBase64Url,
 	serializeAuthenticationCredential,
 	serializeRegistrationCredential,
-	serializeUserOperation,
 	toBase64Url,
 } from "./serialization";
 import {
@@ -34,13 +33,6 @@ export type CreateWalletApiInjectionOptions = {
 	 * it, and a wallet shows it by the device and browser it was added from until then.
 	 */
 	credentialName?: string | (() => string);
-	/**
-	 * The name a new passkey should carry in the browser's and the password manager's picker once its
-	 * wallet is known, for example the brand and the shortened address. The provider asks the browser
-	 * to rename the passkey after creating it, through the WebAuthn Signal API where offered. Like
-	 * `credentialName`, it reaches the authenticator only, never wallet-api.
-	 */
-	walletName?: (walletAddress: Hex) => string;
 	/**
 	 * Called once wallet-api has registered a new passkey and its wallet, before the connect returns:
 	 * the registry id of the credential and the wallet it is bound to. The wallet uses it to offer
@@ -152,8 +144,8 @@ export type WalletApiInjection = GianoProviderInjection & {
 /**
  * Reference implementation of the `GianoProviderInjection` seam backed by the
  * giano-wallet-api service: full server-side @simplewebauthn verification, DB-backed
- * credentials and sessions, and policied user-operation relay — replacing the demo's
- * in-memory, unauthenticated storage API.
+ * credentials and sessions. User operations are not its business: the provider submits them
+ * through its bundler client, which a wallet points at wallet-api's relay.
  *
  * The seam already passes complete `PublicKeyCredential` objects, so this is a pure
  * client of the existing interface — no connector/provider changes required.
@@ -168,7 +160,6 @@ export function createWalletApiInjection(
 		onSessionChanged,
 		onExternalUserIdChanged,
 		onUnknownCredential,
-		walletName,
 		onCredentialRegistered,
 		fetch: fetchImpl = globalThis.fetch.bind(globalThis),
 	} = options;
@@ -467,10 +458,6 @@ export function createWalletApiInjection(
 		getNameForCredential: () =>
 			typeof credentialName === "function" ? credentialName() : credentialName,
 
-		...(walletName
-			? { getNameForWallet: (walletAddress: Hex) => walletName(walletAddress) }
-			: {}),
-
 		getCredentialInfo: async (options) => {
 			// The choice travels with the call (`eth_requestAccounts` with params `[{ connectChoice }]`):
 			// it is never state on the injection, which another request could read while a connect runs.
@@ -576,9 +563,8 @@ export function createWalletApiInjection(
 			} catch {
 				// A listener's failure is not the registration's: the passkey and wallet exist.
 			}
-			// Phase 2: no server-side wallet deployment — returning null lets the provider
-			// keep the counterfactual first-userop factory/factoryData deployment path.
-			return null;
+			// Nothing is returned: the provider derives the wallet from the passkey's own key and keeps
+			// the counterfactual first-userop factory/factoryData deployment path.
 		},
 
 		onCredentialSignedIn: async (credential) => {
@@ -629,10 +615,6 @@ export function createWalletApiInjection(
 			return { x: result.x, y: result.y };
 		},
 
-		onCredentialKey: async () => {
-			// The server already derived and stored the public key during registration verify.
-		},
-
 		// Layout: id(16) ‖ factory(20) ‖ chainType(1) = 37 bytes. Deliberately NO chain id
 		// (MC-78): the credential is valid on every served chain, and the handle is written
 		// into the authenticator at registration and can never be rewritten — a chain stamped
@@ -651,43 +633,6 @@ export function createWalletApiInjection(
 			for (let i = 0; i < out.length; i++)
 				out[i] = parseInt(packed.slice(i * 2, i * 2 + 2), 16);
 			return out;
-		},
-
-		decodeUserId: (userId: BufferSource) => {
-			const bytes =
-				userId instanceof Uint8Array
-					? userId
-					: new Uint8Array(userId as ArrayBuffer);
-			const hex = (slice: Uint8Array) =>
-				Array.from(slice, (b) => b.toString(16).padStart(2, "0")).join("");
-			const idHex = hex(bytes.slice(0, 16));
-			return {
-				userId: [
-					idHex.slice(0, 8),
-					idHex.slice(8, 12),
-					idHex.slice(12, 16),
-					idHex.slice(16, 20),
-					idHex.slice(20),
-				].join("-"),
-				walletFactoryAddress: `0x${hex(bytes.slice(16, 36))}`,
-				chainType: parseInt(hex(bytes.slice(36, 37)), 16) as ChainType,
-			};
-		},
-
-		submitUserOperation: async (signedUserOp, chainId): Promise<Hash> => {
-			const result = await api<{ userOperationHash: Hash }>("/v1/userops", {
-				method: "POST",
-				auth: true,
-				// chainId names the chain the op was signed for; the backend validates it against
-				// its closed registry and computes the hash from the RESOLVED chain (MC-51, MC-57).
-				body: JSON.stringify({
-					chainId,
-					userOperation: serializeUserOperation(
-						signedUserOp as unknown as Record<string, unknown>,
-					),
-				}),
-			});
-			return result.userOperationHash;
 		},
 	};
 }
