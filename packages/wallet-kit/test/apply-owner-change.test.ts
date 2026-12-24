@@ -49,7 +49,7 @@ function runtimes(preflights: Record<number, SponsorshipPreflight>) {
 						sent.push(chainId);
 						return "0xhash";
 					}
-					if (method === "waitForUserOperationReceipt")
+					if (method === "giano_waitForUserOperationReceipt")
 						return { success: true };
 					return undefined;
 				}),
@@ -223,7 +223,7 @@ describe("the code of each network's failure (D6)", () => {
 	it("keeps the hash of an operation whose confirmation could not be read", async () => {
 		expect(
 			await rowWhenSending(
-				"waitForUserOperationReceipt",
+				"giano_waitForUserOperationReceipt",
 				new Error("timed out"),
 			),
 		).toMatchObject({

@@ -26,9 +26,14 @@ import {
 	assertConnected,
 	assertOwnAddress,
 	GianoChainMismatchError,
+	GianoUnsupportedMethodError,
 	requireAccount,
 } from "./errors";
 import { createFeesFor } from "./fees";
+import {
+	canonicalProviderMethod,
+	PROVIDER_CHAIN_READ_METHODS,
+} from "./methods";
 import { toPersonalMessageBytes } from "./personal-message";
 import { createChainAccessors, createProviderState } from "./state";
 import { createStaticCallReader } from "./static-call-reader";
@@ -48,8 +53,14 @@ export {
 	GianoAddressMismatchError,
 	GianoChainMismatchError,
 	GianoNotConnectedError,
+	GianoUnsupportedMethodError,
 } from "./errors";
 export { type FeeValues, resolveUserOpFees } from "./fees";
+export {
+	canonicalProviderMethod,
+	PROVIDER_CHAIN_READ_METHODS,
+	PROVIDER_METHOD_ALIASES,
+} from "./methods";
 export { toPersonalMessageBytes } from "./personal-message";
 export type {
 	CreateGianoProviderParams,
@@ -77,7 +88,7 @@ export const createGianoProvider = (
 	const { requireChain, requireClient, requireBundler, requireFactoryAddress } =
 		createChainAccessors(state);
 	const feesFor = createFeesFor(options, { requireChain, requireClient });
-	// Authenticated-read signatures (signed_eth_call): the reader owns their cache.
+	// Authenticated-read signatures (giano_signedCall): the reader owns their cache.
 	const staticCalls = createStaticCallReader({ state, requireClient, logger });
 	const clearStaticSignatures = staticCalls.clear;
 	const eventListeners: Partial<EventListeners> = {};
@@ -194,7 +205,7 @@ export const createGianoProvider = (
 
 			return requireClient().request({ method: "eth_call", params });
 		},
-		signed_eth_call: staticCalls.signedEthCall,
+		giano_signedCall: staticCalls.signedEthCall,
 		wallet_addEthereumChain: async () => {
 			// MC-14: an explicit, typed refusal — never a silent no-op that appears to succeed.
 			// A chain is a member of the deployment's closed configured list (D8), never a value
@@ -249,7 +260,7 @@ export const createGianoProvider = (
 			const id = await submitUserOperation({ calls, account });
 			return { id };
 		},
-		waitForUserOperationReceipt: async ([hash]: [Hash]) => {
+		giano_waitForUserOperationReceipt: async ([hash]: [Hash]) => {
 			return requireBundler().waitForUserOperationReceipt({ hash });
 		},
 		personal_sign: async ([message, address]: [string, Address]) => {
@@ -281,8 +292,8 @@ export const createGianoProvider = (
 				typeof typedData === "string" ? JSON.parse(typedData) : typedData;
 			return state.smartAccount.signTypedData(parsedTypedData);
 		},
-		eth_signUserOperation: async ([userOp]: [SignUserOperationRequest]) => {
-			logger.debug("eth_signUserOperation", { userOp });
+		giano_signUserOperation: async ([userOp]: [SignUserOperationRequest]) => {
+			logger.debug("giano_signUserOperation", { userOp });
 			// Check and sign with one account instance. A restore or login can replace
 			// `smartAccount` during the await below, and the new account would sign as itself.
 			const account = requireAccount(state.smartAccount);
@@ -301,10 +312,10 @@ export const createGianoProvider = (
 
 			return account.signUserOperation(operation);
 		},
-		eth_sendSignedUserOperation: async ([signedUserOp]: [
+		giano_sendSignedUserOperation: async ([signedUserOp]: [
 			UserOperation<GianoEntryPointVersion>,
 		]) => {
-			logger.debug("eth_sendSignedUserOperation", { signedUserOp });
+			logger.debug("giano_sendSignedUserOperation", { signedUserOp });
 			assertConnected(state.smartAccount);
 
 			// Submit the exact operation the caller already signed. Preparing or signing it
@@ -330,8 +341,8 @@ export const createGianoProvider = (
 				},
 			);
 		},
-		eth_prepareUserOperation: async ([calls, options = {}]) => {
-			logger.debug("eth_prepareUserOperation", { calls, options });
+		giano_prepareUserOperation: async ([calls, options = {}]) => {
+			logger.debug("giano_prepareUserOperation", { calls, options });
 			assertConnected(state.smartAccount);
 
 			const op = {
@@ -362,10 +373,17 @@ export const createGianoProvider = (
 	const provider: GianoProvider = {
 		getSmartAccount: () => state.smartAccount,
 		request: (async (args: EIP1193Parameters, options?: unknown) => {
-			const { method, params } = args;
+			const { params } = args;
+			// A former name is the method it stands for, before anything else looks at it (B7).
+			const method = canonicalProviderMethod(args.method);
 
-			if (!(method in methods)) {
-				return requireClient().request({ ...args } as Parameters<
+			if (!Object.hasOwn(methods, method)) {
+				// Only the listed reads go to the chain's node. Any other name is refused here: a
+				// method the provider does not know must never reach the node unchecked.
+				if (!PROVIDER_CHAIN_READ_METHODS.has(method)) {
+					throw new GianoUnsupportedMethodError(method);
+				}
+				return requireClient().request({ method, params } as Parameters<
 					PublicClient["request"]
 				>[0]);
 			}

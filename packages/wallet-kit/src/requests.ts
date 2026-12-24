@@ -1,6 +1,7 @@
 import {
 	GianoAccountOwnerError,
 	GianoNotConnectedError,
+	GianoUnsupportedMethodError,
 	isSessionEndedError,
 	type RegistryCredential,
 	SendCallsRequestError,
@@ -59,7 +60,7 @@ export type PendingRequest = {
 	/** The request's parameters, as the application sent them. */
 	params: unknown;
 	/**
-	 * For 'transaction', and for the 'sign' of an `eth_signUserOperation`: the calls the request
+	 * For 'transaction', and for the 'sign' of an `giano_signUserOperation`: the calls the request
 	 * makes, in order. One entry for `eth_sendTransaction`, every call of the batch for
 	 * `wallet_sendCalls`, and the calls of a user operation's execute / executeBatch callData. A
 	 * view renders this one shape for every method: a single transaction is a batch of one. An
@@ -339,6 +340,13 @@ export function toRpcError(
 	}
 	// The account couldn't be (re)established — the popup was reopened and the persisted
 	// session is gone/expired. Surface a clean EIP-1193 disconnect so the dApp reconnects.
+	// A method the provider does not serve: neither one of its own nor a chain read it forwards.
+	if (
+		error instanceof GianoUnsupportedMethodError ||
+		name === "GianoUnsupportedMethodError"
+	) {
+		return new TransportRpcError(RPC_ERRORS.UNSUPPORTED_METHOD, message);
+	}
 	// The provider's typed error decides, by class, or by name when a second copy of wallet-core in
 	// the bundle made it. Never by what the message says.
 	if (

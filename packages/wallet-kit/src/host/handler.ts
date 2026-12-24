@@ -1,4 +1,5 @@
 import {
+	canonicalWalletMethod,
 	invalidParamsReason,
 	NOT_CONNECTED_REASON,
 	RPC_ERRORS,
@@ -11,6 +12,7 @@ import {
 	ACCOUNT_METHODS,
 	type HostContext,
 	INTERNAL_METHODS,
+	isServedMethod,
 	type RequestContext,
 } from "./context";
 import { handleConnect } from "./handlers/connect";
@@ -163,9 +165,13 @@ export function createHostRequestHandler({
 	// Not an `async` function, on purpose: the promise it returns is the family handler's own, so
 	// splitting the families out adds no step between a handler's last line and the answer. A guard
 	// that throws answers with a rejected promise, as it would inside an `async` function.
-	return (method, params, context) => {
+	return (incomingMethod, params, context) => {
 		try {
 			sessionOrigin = context.dappOrigin;
+			// B7: a former method name is the `giano_*` method it stands for, from here on. It is
+			// replaced before any check, so it gets the same grant, consent and parameter checks, and
+			// every screen and the provider see the one name.
+			const method = canonicalWalletMethod(incomingMethod);
 
 			// MC-14/WK-11: chain switching is refused explicitly with EIP-1193 4200 — never silently
 			// ignored, never answered by the read path, never appearing to succeed. A dApp that
@@ -184,6 +190,14 @@ export function createHostRequestHandler({
 				throw new TransportRpcError(
 					RPC_ERRORS.UNSUPPORTED_METHOD,
 					`${method} is not available to applications`,
+				);
+			}
+			// A name the wallet does not know is refused, and never passed on: before this it had no
+			// grant or consent check and went to the chain's node as the application wrote it.
+			if (!isServedMethod(method)) {
+				throw new TransportRpcError(
+					RPC_ERRORS.UNSUPPORTED_METHOD,
+					`${method} is not supported by this wallet`,
 				);
 			}
 

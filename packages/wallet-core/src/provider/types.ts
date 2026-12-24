@@ -85,7 +85,7 @@ export type Emit = <E extends keyof EIP1193EventMap>(
 
 export type GianoProviderCustomMethods = [
 	{
-		Method: "waitForUserOperationReceipt";
+		Method: "giano_waitForUserOperationReceipt";
 		Parameters: [hash: Hash];
 		ReturnType: UserOperationReceipt;
 	},
@@ -112,22 +112,22 @@ export type GianoProviderCustomMethods = [
 		ReturnType: null;
 	},
 	{
-		Method: "signed_eth_call";
+		Method: "giano_signedCall";
 		Parameters: readonly [call: ExactPartial<RpcTransactionRequest>];
 		ReturnType: Hex;
 	},
 	{
-		Method: "eth_prepareUserOperation";
+		Method: "giano_prepareUserOperation";
 		Parameters: [calls: Call[], options?: PrepareUserOperationOptions];
 		ReturnType: UserOperation<GianoEntryPointVersion>;
 	},
 	{
-		Method: "eth_signUserOperation";
+		Method: "giano_signUserOperation";
 		Parameters: [userOp: UserOperation<GianoEntryPointVersion>];
 		ReturnType: Hex;
 	},
 	{
-		Method: "eth_sendSignedUserOperation";
+		Method: "giano_sendSignedUserOperation";
 		Parameters: [signedUserOp: UserOperation<GianoEntryPointVersion>];
 		ReturnType: Hash;
 	},
@@ -181,7 +181,7 @@ export type GianoProvider = EIP1193Provider & {
 };
 
 /**
- * What eth_signUserOperation accepts: the account's own signing parameters. `sender` is optional,
+ * What giano_signUserOperation accepts: the account's own signing parameters. `sender` is optional,
  * and `chainId` is accepted only to be checked against the connected chain.
  */
 export type SignUserOperationRequest = Parameters<

@@ -426,21 +426,21 @@ describe("every signature through the provider (1.3)", () => {
 						method: "eth_signTypedData_v4",
 						params: [address, JSON.stringify(typedData)] as never,
 					}),
-				eth_signUserOperation: async () => {
+				giano_signUserOperation: async () => {
 					const prepared = await provider.request({
-						method: "eth_prepareUserOperation",
+						method: "giano_prepareUserOperation",
 						params: [[{ to: OTHER, value: 0n, data: "0x" }]] as never,
 					});
 					// Preparing alone raises no prompt: only the signature does.
 					expect(get).not.toHaveBeenCalled();
 					return provider.request({
-						method: "eth_signUserOperation",
+						method: "giano_signUserOperation",
 						params: [prepared] as never,
 					});
 				},
-				signed_eth_call: () =>
+				giano_signedCall: () =>
 					provider.request({
-						method: "signed_eth_call",
+						method: "giano_signedCall",
 						params: [{ to: OTHER, data: "0xabcd" }] as never,
 					}),
 				// The wallet's self-call that authorises a new owner: an existing owner's signature.

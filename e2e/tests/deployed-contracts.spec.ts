@@ -201,7 +201,7 @@ async function openSend(
 					});
 					giano.log(`${label}:userOpHash`, hash);
 					const receipt = await giano.provider.request<{ success: boolean }>({
-						method: "waitForUserOperationReceipt",
+						method: "giano_waitForUserOperationReceipt",
 						params: [hash],
 					});
 					giano.log(`${label}:success`, receipt.success);

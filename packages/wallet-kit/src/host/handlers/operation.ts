@@ -72,7 +72,7 @@ export async function handleOperation(
 		batch ??
 		(method === "eth_sendTransaction"
 			? transactionCalls(params)
-			: method === "eth_signUserOperation"
+			: method === "giano_signUserOperation"
 				? signedOperationCalls(params)
 				: undefined);
 	if (needsConsent) refuseWhileConnectOpens();

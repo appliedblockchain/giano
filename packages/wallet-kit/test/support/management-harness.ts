@@ -154,7 +154,7 @@ export function harness({
 							);
 							return "0xhash";
 						}
-						if (method === "waitForUserOperationReceipt") {
+						if (method === "giano_waitForUserOperationReceipt") {
 							events.push(`receipt:${chainId}`);
 							return { success: true };
 						}

@@ -45,7 +45,7 @@ export type FakeOptions = {
 	session?: string | null;
 };
 
-/** A user operation's calls that only call a dApp contract, as eth_prepareUserOperation takes them. */
+/** A user operation's calls that only call a dApp contract, as giano_prepareUserOperation takes them. */
 export const DAPP_CALL = [[{ to: DAPP_CONTRACT, data: "0x" }]];
 
 export function hostRuntime(

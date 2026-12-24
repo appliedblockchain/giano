@@ -1,6 +1,8 @@
 import {
+	isWalletMethod,
 	type RpcError,
 	WALLET_ACCOUNT_METHODS,
+	WALLET_CHAIN_READ_METHODS,
 	WALLET_CONSENT_METHODS,
 	WALLET_INTERNAL_METHODS,
 	WALLET_TRANSACTION_METHODS,
@@ -28,6 +30,30 @@ export const ACCOUNT_METHODS: ReadonlySet<string> = WALLET_ACCOUNT_METHODS;
  * learn the address without connecting; `giano_clearAccount` is the wallet's own bookkeeping.
  */
 export const INTERNAL_METHODS: ReadonlySet<string> = WALLET_INTERNAL_METHODS;
+
+/**
+ * The standard methods the wallet's provider answers itself, with no screen and no entry in the
+ * method table. The two chain methods are refused by the host before this is asked.
+ */
+const PROVIDER_STANDARD_METHODS: ReadonlySet<string> = new Set([
+	"eth_accounts",
+	"eth_chainId",
+	"wallet_revokePermissions",
+]);
+
+/**
+ * Whether the host serves `method`: a method of the table, a standard method the provider answers,
+ * or a chain read it forwards to the node. Any other name is refused with 4200 and reaches neither
+ * the provider nor the node: a name the wallet does not know must not skip its checks by being
+ * passed on. Given the name AFTER `canonicalWalletMethod`.
+ */
+export function isServedMethod(method: string): boolean {
+	return (
+		isWalletMethod(method) ||
+		PROVIDER_STANDARD_METHODS.has(method) ||
+		WALLET_CHAIN_READ_METHODS.has(method)
+	);
+}
 
 /** What the transport gives with each request. */
 export type RequestContext = {

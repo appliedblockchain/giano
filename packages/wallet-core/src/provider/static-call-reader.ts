@@ -54,15 +54,15 @@ export type StaticCallReader = {
 	clear: () => void;
 	/** Forgets the signature lifetime read from the account: it is read again on the next read. */
 	resetLifetime: () => void;
-	/** The `signed_eth_call` method. */
+	/** The `giano_signedCall` method. */
 	signedEthCall: ProviderRequestMethod<
 		GianoProviderCustomMethods,
-		"signed_eth_call"
+		"giano_signedCall"
 	>;
 };
 
 /**
- * The authenticated reads of one provider (`signed_eth_call`) and the cache of the signatures they
+ * The authenticated reads of one provider (`giano_signedCall`) and the cache of the signatures they
  * are sent with. The cache belongs to the reader alone; the provider only clears it.
  */
 export function createStaticCallReader({
@@ -109,7 +109,7 @@ export function createStaticCallReader({
 		const assertCurrent = () => {
 			if (!isCurrent())
 				throw new GianoError(
-					"signed_eth_call: the session changed during the read; send it again",
+					"giano_signedCall: the session changed during the read; send it again",
 				);
 		};
 
@@ -127,10 +127,10 @@ export function createStaticCallReader({
 		const [transaction] = params;
 
 		if (!transaction.to) {
-			throw new GianoError("signed_eth_call: `transaction.to` is required");
+			throw new GianoError("giano_signedCall: `transaction.to` is required");
 		}
 		if (!transaction.data) {
-			throw new GianoError("signed_eth_call: `transaction.data` is required");
+			throw new GianoError("giano_signedCall: `transaction.data` is required");
 		}
 		const target = transaction.to;
 		const data = transaction.data;

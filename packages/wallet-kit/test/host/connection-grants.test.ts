@@ -24,10 +24,10 @@ describe("connection grants (WK-34)", () => {
 		"personal_sign",
 		"eth_sign",
 		"eth_signTypedData_v4",
-		"eth_signUserOperation",
-		"signed_eth_call",
-		"eth_prepareUserOperation",
-		"eth_sendSignedUserOperation",
+		"giano_signUserOperation",
+		"giano_signedCall",
+		"giano_prepareUserOperation",
+		"giano_sendSignedUserOperation",
 	];
 
 	it("refuses giano_restoreAccount from an application, connected or not", async () => {
@@ -113,10 +113,10 @@ describe("connection grants (WK-34)", () => {
 		expect(grants.has(DAPP)).toBe(true);
 
 		await expect(
-			handler("eth_prepareUserOperation", DAPP_CALL, context),
-		).resolves.toBe("result:eth_prepareUserOperation");
+			handler("giano_prepareUserOperation", DAPP_CALL, context),
+		).resolves.toBe("result:giano_prepareUserOperation");
 		await expect(
-			handler("eth_prepareUserOperation", DAPP_CALL, {
+			handler("giano_prepareUserOperation", DAPP_CALL, {
 				...context,
 				dappOrigin: "https://other.test",
 			}),
@@ -151,7 +151,7 @@ describe("connection grants (WK-34)", () => {
 		await handler("wallet_revokePermissions", [{ eth_accounts: {} }], context);
 		expect(grants.has(DAPP)).toBe(false);
 		await expect(
-			handler("eth_prepareUserOperation", DAPP_CALL, context),
+			handler("giano_prepareUserOperation", DAPP_CALL, context),
 		).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
 	});
 
@@ -181,12 +181,12 @@ describe("connection grants (WK-34)", () => {
 			handler("wallet_revokePermissions", [{ eth_accounts: {} }], context),
 		).rejects.toMatchObject({ code: RPC_ERRORS.INTERNAL });
 		await expect(
-			handler("eth_prepareUserOperation", DAPP_CALL, context),
+			handler("giano_prepareUserOperation", DAPP_CALL, context),
 		).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
 	});
 
 	it.each([
-		["eth_prepareUserOperation", DAPP_CALL],
+		["giano_prepareUserOperation", DAPP_CALL],
 		["personal_sign", ["0x68690a", ACCOUNT]],
 	])(
 		"refuses %s with the marked 4100 when another popup revokes the origin during the restore",

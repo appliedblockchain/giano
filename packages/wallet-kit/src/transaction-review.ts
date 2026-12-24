@@ -49,7 +49,7 @@ export type TransactionReviewState = {
 export type TransactionReviewOptions = {
 	/**
 	 * False to skip the sponsorship pre-flight, for a request the wallet signs and does not submit
-	 * (`eth_signUserOperation`): it is approvable once its calls are described. Default: true for a
+	 * (`giano_signUserOperation`): it is approvable once its calls are described. Default: true for a
 	 * 'transaction' request, false for any other.
 	 */
 	sponsorship?: boolean;
@@ -152,7 +152,7 @@ export function reviewAtStart(pending: PendingRequest): TransactionReviewState {
 
 /**
  * Starts the review of a pending request that makes calls: a 'transaction', or the 'sign' of an
- * `eth_signUserOperation`. Framework-free; `useTransactionReview` (the React entry) wraps it.
+ * `giano_signUserOperation`. Framework-free; `useTransactionReview` (the React entry) wraps it.
  *
  * Stop it when the request leaves the screen. The request's own `approve` and `reject` are not
  * touched: the gate only says whether a view may offer them.

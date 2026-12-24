@@ -37,7 +37,10 @@ import {
 	GianoChainMismatchError,
 	GianoNotConnectedError,
 	type GianoProvider,
+	GianoUnsupportedMethodError,
 	isChainType,
+	PROVIDER_CHAIN_READ_METHODS,
+	PROVIDER_METHOD_ALIASES,
 	resolveUserOpFees,
 	toPersonalMessageBytes,
 } from "../src/provider";
@@ -1445,11 +1448,11 @@ describe("transactions & user operations", () => {
 		});
 	});
 
-	it("eth_prepareUserOperation returns a prepared op with resolved fees", async () => {
+	it("giano_prepareUserOperation returns a prepared op with resolved fees", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);
 		const op = await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{
@@ -1465,11 +1468,11 @@ describe("transactions & user operations", () => {
 		expect(() => structuredClone(op)).not.toThrow();
 	});
 
-	it("eth_signUserOperation and eth_sendSignedUserOperation", async () => {
+	it("giano_signUserOperation and giano_sendSignedUserOperation", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);
 		const prepared = await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{
@@ -1481,22 +1484,22 @@ describe("transactions & user operations", () => {
 			] as never,
 		});
 		const signature = await provider.request({
-			method: "eth_signUserOperation",
+			method: "giano_signUserOperation",
 			params: [prepared] as never,
 		});
 		expect(signature).toMatch(/^0x/);
 		const hash = await provider.request({
-			method: "eth_sendSignedUserOperation",
+			method: "giano_sendSignedUserOperation",
 			params: [{ ...prepared, signature }] as never,
 		});
 		expect(hash).toMatch(/^0x/);
 	});
 
-	it("eth_signUserOperation signs only for the connected chain and account", async () => {
+	it("giano_signUserOperation signs only for the connected chain and account", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);
 		const prepared = (await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{
@@ -1511,13 +1514,13 @@ describe("transactions & user operations", () => {
 
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [{ ...operation, chainId: TEST_CHAIN_ID }] as never,
 			}),
 		).resolves.toMatch(/^0x/);
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [
 					{ ...operation, chainId: `0x${TEST_CHAIN_ID.toString(16)}` },
 				] as never,
@@ -1526,19 +1529,19 @@ describe("transactions & user operations", () => {
 
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [{ ...operation, chainId: TEST_CHAIN_ID + 1 }] as never,
 			}),
 		).rejects.toThrow("Chain mismatch");
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [{ ...operation, chainId: TEST_CHAIN_ID + 1 }] as never,
 			}),
 		).rejects.toBeInstanceOf(GianoChainMismatchError);
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [
 					{
 						...operation,
@@ -1549,11 +1552,11 @@ describe("transactions & user operations", () => {
 		).rejects.toThrow("Address mismatch");
 	});
 
-	it("eth_signUserOperation signs with the account it checked when the account changes during the check", async () => {
+	it("giano_signUserOperation signs with the account it checked when the account changes during the check", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);
 		const prepared = await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [[{ to: WALLET_ADDRESS, value: 0n, data: "0x" }]] as never,
 		});
 		const checked = provider.getSmartAccount();
@@ -1570,7 +1573,7 @@ describe("transactions & user operations", () => {
 		});
 
 		const signature = await provider.request({
-			method: "eth_signUserOperation",
+			method: "giano_signUserOperation",
 			params: [prepared] as never,
 		});
 		expect(provider.getSmartAccount()).toBeNull();
@@ -1596,17 +1599,17 @@ describe("transactions & user operations", () => {
 		});
 		await connect(provider);
 		const prepared = await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [[{ to: WALLET_ADDRESS, value: 0n, data: "0x" }]] as never,
 		});
 		const signature = await provider.request({
-			method: "eth_signUserOperation",
+			method: "giano_signUserOperation",
 			params: [prepared] as never,
 		});
 		const signed = { ...prepared, signature };
 		prepare.mockClear();
 		await provider.request({
-			method: "eth_sendSignedUserOperation",
+			method: "giano_sendSignedUserOperation",
 			params: [signed] as never,
 		});
 		expect(prepare).not.toHaveBeenCalled();
@@ -1616,7 +1619,7 @@ describe("transactions & user operations", () => {
 		);
 		await expect(
 			provider.request({
-				method: "eth_sendSignedUserOperation",
+				method: "giano_sendSignedUserOperation",
 				params: [
 					{ ...signed, sender: "0x1111111111111111111111111111111111111111" },
 				] as never,
@@ -1665,7 +1668,7 @@ describe("transactions & user operations", () => {
 		};
 		await expect(
 			provider.request({
-				method: "eth_sendSignedUserOperation",
+				method: "giano_sendSignedUserOperation",
 				params: [signed] as never,
 			}),
 		).resolves.toBe(`0x${"ab".repeat(32)}`);
@@ -1698,7 +1701,7 @@ describe("transactions & user operations", () => {
 	it("waitForUserOperationReceipt delegates to the bundler", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		const receipt = await provider.request({
-			method: "waitForUserOperationReceipt",
+			method: "giano_waitForUserOperationReceipt",
 			params: [`0x${"11".repeat(32)}`] as never,
 		});
 		expect(receipt).toMatchObject({ success: true });
@@ -1708,19 +1711,19 @@ describe("transactions & user operations", () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await expect(
 			provider.request({
-				method: "eth_signUserOperation",
+				method: "giano_signUserOperation",
 				params: [{}] as never,
 			}),
 		).rejects.toThrow(/not connected/);
 		await expect(
 			provider.request({
-				method: "eth_prepareUserOperation",
+				method: "giano_prepareUserOperation",
 				params: [[]] as never,
 			}),
 		).rejects.toThrow(/not connected/);
 		await expect(
 			provider.request({
-				method: "eth_sendSignedUserOperation",
+				method: "giano_sendSignedUserOperation",
 				params: [{}] as never,
 			}),
 		).rejects.toThrow(/not connected/);
@@ -1869,7 +1872,7 @@ describe("message signing", () => {
 	});
 });
 
-describe("reads: eth_call & signed_eth_call", () => {
+describe("reads: eth_call & giano_signedCall", () => {
 	it("eth_call delegates to the public client", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		expect(
@@ -1880,17 +1883,17 @@ describe("reads: eth_call & signed_eth_call", () => {
 		).toBe("0x");
 	});
 
-	it("signed_eth_call falls back to a plain call when disconnected", async () => {
+	it("giano_signedCall falls back to a plain call when disconnected", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		expect(
 			await provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ to: WALLET_ADDRESS, data: "0x12345678" }] as never,
 			}),
 		).toBe("0x");
 	});
 
-	it("signed_eth_call falls back to a plain call when the account is not deployed", async () => {
+	it("giano_signedCall falls back to a plain call when the account is not deployed", async () => {
 		const { provider } = buildProvider(mock.authenticator, {
 			transportOptions: { code: (i) => (i < 2 ? "0xabcd" : "0x") },
 		});
@@ -1898,19 +1901,19 @@ describe("reads: eth_call & signed_eth_call", () => {
 		// subsequent getCode returns '0x' → treated as undeployed → fallback
 		expect(
 			await provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ to: WALLET_ADDRESS, data: "0x12345678" }] as never,
 			}),
 		).toBe("0x");
 	});
 
-	it("signed_eth_call performs an authenticated static call when deployed", async () => {
+	it("giano_signedCall performs an authenticated static call when deployed", async () => {
 		const { provider } = buildProvider(mock.authenticator, {
 			transportOptions: { code: "0xabcd", staticCallResult: "0xc0ffee" },
 		});
 		await connect(provider);
 		const result = await provider.request({
-			method: "signed_eth_call",
+			method: "giano_signedCall",
 			params: [
 				{ to: "0x1111111111111111111111111111111111111111", data: "0xabcd" },
 			] as never,
@@ -1918,7 +1921,7 @@ describe("reads: eth_call & signed_eth_call", () => {
 		expect(result).toBe("0xc0ffee");
 	});
 
-	it("signed_eth_call signs each read over its own target and data, and reuses it only for that read", async () => {
+	it("giano_signedCall signs each read over its own target and data, and reuses it only for that read", async () => {
 		const staticCalls: {
 			target: string;
 			data: string;
@@ -1949,7 +1952,7 @@ describe("reads: eth_call & signed_eth_call", () => {
 		const prompts = countPasskeyPrompts(mock.authenticator);
 		const read = (to: string, data: string) =>
 			provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ to, data }] as never,
 			});
 		const A = "0x1111111111111111111111111111111111111111";
@@ -1973,7 +1976,7 @@ describe("reads: eth_call & signed_eth_call", () => {
 		expect(staticCalls[0].signedAt).toBe(1_799_999_970n);
 	});
 
-	it("signed_eth_call validates to and data before it asks for a signature", async () => {
+	it("giano_signedCall validates to and data before it asks for a signature", async () => {
 		const { provider } = buildProvider(mock.authenticator, {
 			transportOptions: { code: "0xabcd" },
 		});
@@ -1981,34 +1984,34 @@ describe("reads: eth_call & signed_eth_call", () => {
 		const prompts = countPasskeyPrompts(mock.authenticator);
 		await expect(
 			provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ data: "0xabcd" } as never],
 			}),
 		).rejects.toThrow(/`transaction.to` is required/);
 		expect(prompts.count).toBe(0);
 	});
 
-	it("signed_eth_call requires to and data", async () => {
+	it("giano_signedCall requires to and data", async () => {
 		const { provider } = buildProvider(mock.authenticator, {
 			transportOptions: { code: "0xabcd" },
 		});
 		await connect(provider);
 		await expect(
 			provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ data: "0xabcd" } as never],
 			}),
 		).rejects.toThrow(/`transaction.to` is required/);
 		await expect(
 			provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ to: WALLET_ADDRESS } as never],
 			}),
 		).rejects.toThrow(/`transaction.data` is required/);
 	});
 });
 
-describe("signed_eth_call signature cache", () => {
+describe("giano_signedCall signature cache", () => {
 	const A = "0x1111111111111111111111111111111111111111";
 	// the mock's default signature lifetime, in seconds
 	const LIFETIME = 3600;
@@ -2045,7 +2048,7 @@ describe("signed_eth_call signature cache", () => {
 		const prompts = countPasskeyPrompts(mock.authenticator, duringPrompt);
 		const read = (data: Hex = "0xabcd") =>
 			provider.request({
-				method: "signed_eth_call",
+				method: "giano_signedCall",
 				params: [{ to: A, data }] as never,
 			});
 		return { provider, prompts, read };
@@ -2302,7 +2305,7 @@ describe("signed_eth_call signature cache", () => {
 });
 
 describe("request routing & events", () => {
-	it("delegates unknown methods to the public client", async () => {
+	it("forwards a listed chain read to the public client", async () => {
 		const onRequest = vi.fn();
 		const { provider } = buildProvider(mock.authenticator, {
 			transportOptions: { onRequest },
@@ -2313,6 +2316,83 @@ describe("request routing & events", () => {
 			params: [WALLET_ADDRESS, "latest"],
 		} as never); // pass-through
 		expect(onRequest).toHaveBeenCalledWith("eth_getCode", expect.anything());
+	});
+
+	it.each([
+		"giano_somethingNew",
+		"eth_sendRawTransaction",
+		"eth_sendUserOperation",
+		"debug_traceCall",
+		"constructor",
+		"toString",
+	])(
+		"refuses %s with 4200 and sends no request to the chain's node (B7)",
+		async (method) => {
+			const onRequest = vi.fn();
+			const { provider } = buildProvider(mock.authenticator, {
+				transportOptions: { onRequest },
+			});
+			onRequest.mockClear();
+			const error = await provider
+				.request({ method, params: [] } as never)
+				.catch((caught: unknown) => caught);
+			expect(error).toBeInstanceOf(GianoUnsupportedMethodError);
+			expect(error).toMatchObject({ code: 4200, method });
+			expect(onRequest).not.toHaveBeenCalled();
+		},
+	);
+
+	it("forwards every listed chain read, and only under its own name", async () => {
+		const onRequest = vi.fn();
+		const { provider } = buildProvider(mock.authenticator, {
+			transportOptions: { onRequest },
+		});
+		for (const method of PROVIDER_CHAIN_READ_METHODS) {
+			onRequest.mockClear();
+			await provider
+				.request({ method, params: [] } as never)
+				.catch(() => undefined);
+			expect(onRequest).toHaveBeenCalledWith(method, expect.anything());
+		}
+	});
+
+	it("treats each former method name as the giano_* method it stands for (B7)", async () => {
+		expect(PROVIDER_METHOD_ALIASES).toEqual({
+			signed_eth_call: "giano_signedCall",
+			eth_prepareUserOperation: "giano_prepareUserOperation",
+			eth_signUserOperation: "giano_signUserOperation",
+			eth_sendSignedUserOperation: "giano_sendSignedUserOperation",
+			waitForUserOperationReceipt: "giano_waitForUserOperationReceipt",
+		});
+		const onRequest = vi.fn();
+		const { provider } = buildProvider(mock.authenticator, {
+			transportOptions: { onRequest },
+		});
+		const request = (method: string, params: unknown) =>
+			provider.request({ method, params } as never);
+		// The same answers as the new names give (see the tests of each above).
+		expect(
+			await request("waitForUserOperationReceipt", [`0x${"11".repeat(32)}`]),
+		).toMatchObject({ success: true });
+		expect(
+			await request("signed_eth_call", [
+				{ to: WALLET_ADDRESS, data: "0x12345678" },
+			]),
+		).toBe("0x");
+		// The same checks: none of the three runs without a connected account.
+		for (const [method, params] of [
+			["eth_signUserOperation", [{}]],
+			["eth_prepareUserOperation", [[]]],
+			["eth_sendSignedUserOperation", [{}]],
+		] as const) {
+			await expect(request(method, params)).rejects.toBeInstanceOf(
+				GianoNotConnectedError,
+			);
+		}
+		// A former name never reaches the node under that name.
+		for (const former of Object.keys(PROVIDER_METHOD_ALIASES)) {
+			expect(onRequest).not.toHaveBeenCalledWith(former, expect.anything());
+		}
 	});
 
 	it("logs and rethrows handler errors via the injected logger", async () => {
@@ -2347,7 +2427,7 @@ describe("request routing & events", () => {
 		});
 		await connect(provider);
 		const prepared = (await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{
@@ -2386,7 +2466,7 @@ describe("request routing & events", () => {
 		await connect(provider);
 		await expect(
 			provider.request({
-				method: "eth_prepareUserOperation",
+				method: "giano_prepareUserOperation",
 				params: [
 					[
 						{
@@ -2410,7 +2490,7 @@ describe("request routing & events", () => {
 		});
 		await connect(provider);
 		await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{
@@ -2435,7 +2515,7 @@ describe("request routing & events", () => {
 		});
 		await connect(provider);
 		await provider.request({
-			method: "eth_prepareUserOperation",
+			method: "giano_prepareUserOperation",
 			params: [
 				[
 					{

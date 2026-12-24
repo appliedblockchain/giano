@@ -25,7 +25,7 @@ export function invalidParamsReason(
 			? null
 			: `${method}: the message must be a string`;
 	}
-	if (method !== "eth_sendTransaction" && method !== "signed_eth_call") {
+	if (method !== "eth_sendTransaction" && method !== "giano_signedCall") {
 		return null;
 	}
 	if (!Array.isArray(params)) return null;
@@ -39,12 +39,12 @@ export function invalidParamsReason(
 	}
 	const { to, data } = transaction as { to?: unknown; data?: unknown };
 
-	if (method === "signed_eth_call") {
+	if (method === "giano_signedCall") {
 		if (to === undefined || to === null) {
-			return "signed_eth_call: `to` is required";
+			return `${method}: \`to\` is required`;
 		}
 		if (data === undefined || data === null || data === "" || data === "0x") {
-			return "signed_eth_call: `data` is required";
+			return `${method}: \`data\` is required`;
 		}
 	}
 	// eth_sendTransaction without `to` deploys a contract; the wallet shows it as such.

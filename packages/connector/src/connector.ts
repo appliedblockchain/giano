@@ -104,7 +104,7 @@ export function createGianoConnector({
 			onChainChanged: () => {},
 			onDisconnect: () => {},
 			waitForUserOperationReceipt: async (hash: Hash) => {
-				return (await request("waitForUserOperationReceipt", [
+				return (await request("giano_waitForUserOperationReceipt", [
 					hash,
 				])) as UserOperationReceipt;
 			},
