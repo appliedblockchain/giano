@@ -13,6 +13,7 @@ export const TABS = [
 	{ id: "home", label: "Home" },
 	{ id: "setup", label: "Setup" },
 	{ id: "wallet", label: "Wallet" },
+	{ id: "sign-in", label: "Sign-in" },
 	{ id: "transactions", label: "Transactions" },
 	{ id: "tokens", label: "Tokens" },
 	{ id: "advanced", label: "Advanced" },

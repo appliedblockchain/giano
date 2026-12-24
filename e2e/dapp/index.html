@@ -38,6 +38,10 @@
          the served chains reported (MC-109). -->
     <button type="button" id="connect-unserved">Connect on an unserved chain</button>
     <button type="button" id="disconnect">Disconnect</button>
+    <!-- The dApp's own sign-out (openspec app-sign-out): also ends the wallet session. The second
+         button leaves the page at once, as an application that redirects after sign-out does. -->
+    <button type="button" id="sign-out">Sign out</button>
+    <button type="button" id="sign-out-and-leave">Sign out and leave</button>
     <pre id="out" data-testid="out"></pre>
     <script type="module" src="/main.js"></script>
   </body>

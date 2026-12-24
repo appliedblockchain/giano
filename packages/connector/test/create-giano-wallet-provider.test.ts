@@ -10,6 +10,8 @@ const popup = vi.hoisted(() => ({
 		method: string,
 		params: unknown,
 	) => Promise<unknown>,
+	/** The wallet's events, as the newest provider listens to them. */
+	handlers: new Map<string, (data: unknown) => void>(),
 }));
 
 // The popup transport is the one part that needs a browser: everything else runs as shipped.
@@ -26,11 +28,13 @@ vi.mock("@appliedblockchain/giano-wallet-transport", async (original) => {
 			popup.requests.push({ method, params, options });
 			return popup.answer(method, params);
 		}
-		on() {
+		on(event: string, handler: (data: unknown) => void) {
+			popup.handlers.set(event, handler);
 			return () => {};
 		}
 		dismissPopup() {
 			popup.events.push("dismiss");
+			this.isConnected = false;
 		}
 		disconnect() {
 			this.isConnected = false;
@@ -49,6 +53,9 @@ const {
 	TransportError,
 	TransportRpcError,
 } = await import("../src");
+const { TransportClient } = await import(
+	"@appliedblockchain/giano-wallet-transport"
+);
 
 const chain = defineChain({
 	id: 31337,
@@ -115,7 +122,7 @@ function build(
 		},
 		...options,
 	});
-	return { provider, readPath };
+	return { provider, readPath, stored };
 }
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -620,6 +627,277 @@ describe("loginHint and prompt (openspec account-selection-on-connect)", () => {
 		const { provider } = build({ loginHint: ACCOUNT, prompt: "create" });
 		await createGianoConnector({ provider })({} as never).connect();
 		expect(sent()).toEqual([[{ loginHint: ACCOUNT, prompt: "create" }]]);
+	});
+});
+
+describe("signOut (openspec app-sign-out)", () => {
+	const connect = { method: "eth_requestAccounts" };
+	const KEY = "giano:sdk:sign-out:https://wallet.test";
+	let handle: unknown;
+
+	beforeEach(() => {
+		handle = "handle-1";
+		popup.answer = async (method) => {
+			if (method === "eth_requestAccounts") return [ACCOUNT];
+			if (method !== "giano_getSignOutHandle") return HEX_CHAIN;
+			if (handle instanceof Error) throw handle;
+			return handle;
+		};
+		fetchMock.mockImplementation(async () => Response.json({ ok: true }));
+	});
+
+	it("ends the wallet session with one form request that survives a navigation, and opens no popup", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		popup.events.length = 0;
+		await expect(provider.signOut()).resolves.toEqual({ ended: true });
+		expect(popup.events).toEqual([]);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe("https://wallet.test/api/v1/sessions/revoke");
+		expect(init).toMatchObject({
+			method: "POST",
+			keepalive: true,
+			credentials: "omit",
+		});
+		// No header of ours: with one, the browser would send a CORS preflight first.
+		expect(init?.headers).toBeUndefined();
+		expect(String(init?.body)).toBe("token=handle-1");
+		expect(stored.size).toBe(0);
+	});
+
+	it("starts the request before the application hears of the disconnect, which may leave the page", async () => {
+		const { provider } = build();
+		await provider.request(connect);
+		const calls: number[] = [];
+		provider.on("disconnect", () => calls.push(fetchMock.mock.calls.length));
+		const done = provider.signOut();
+		expect(calls).toEqual([1]);
+		await done;
+	});
+
+	it.each([
+		["is unreachable", async () => Promise.reject(new TypeError("offline"))],
+		["answers an error", async () => new Response(null, { status: 503 })],
+	])(
+		"says so when the wallet service %s, and can be tried again",
+		async (_, answer) => {
+			const { provider } = build();
+			await provider.request(connect);
+			fetchMock.mockImplementationOnce(answer as typeof fetch);
+			await expect(provider.signOut()).resolves.toEqual({ ended: false });
+			await expect(provider.signOut()).resolves.toEqual({ ended: true });
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			// The handle is used up.
+			await expect(provider.signOut()).resolves.toEqual({ ended: false });
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		},
+	);
+
+	it("still ends the wallet session after a disconnect()", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		provider.disconnect();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(stored.get(KEY)).toBe("handle-1");
+		await expect(provider.signOut()).resolves.toEqual({ ended: true });
+	});
+
+	it.each([
+		["refuses the method", new TransportRpcError(4200, "unsupported")],
+		["has no handle", null],
+	])(
+		"connects to a wallet that %s, and then reports that it ended nothing",
+		async (_, answer) => {
+			const { provider, stored } = build();
+			// From an earlier session: it must not be reported as this one's.
+			stored.set(KEY, "handle-0");
+			handle = answer;
+			await expect(provider.request(connect)).resolves.toEqual([ACCOUNT]);
+			await expect(provider.signOut()).resolves.toEqual({ ended: false });
+			expect(fetchMock).not.toHaveBeenCalled();
+		},
+	);
+
+	it("follows the wallet to a new session of the same user", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		handle = "handle-2";
+		// The user signs in again in the management view, which then closes.
+		const answer = popup.answer;
+		popup.answer = async (method, params) => {
+			if (method !== "giano_openWalletManagement")
+				return answer(method, params);
+			popup.handlers.get("accountsChanged")?.([ACCOUNT]);
+			await vi.waitFor(() => expect(stored.get(KEY)).toBe("handle-2"));
+		};
+		await provider.openWalletManagement();
+		expect(stored.get(KEY)).toBe("handle-2");
+	});
+
+	/** Makes the wallet answer this method in this way, and every other one as before. */
+	const answerTo = (asked: string, answer: () => Promise<unknown>) => {
+		const others = popup.answer;
+		popup.answer = (method, params) =>
+			method === asked ? answer() : others(method, params);
+	};
+	const revokedHandles = () =>
+		fetchMock.mock.calls.map(([, init]) => String(init?.body));
+	const notConnected = () =>
+		new TransportRpcError(4100, "not connected", { reason: "not-connected" });
+	const popupClosed = () =>
+		new TransportError("POPUP_CLOSED", "the wallet popup was closed");
+
+	it("ends the session of a sign-in made in a wallet view, which the wallet does not announce", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		answerTo("giano_openWalletManagement", async () => {
+			handle = "handle-2";
+		});
+		await provider.openWalletManagement();
+		expect(stored.get(KEY)).toBe("handle-2");
+		expect(popup.events.at(-1)).toBe("dismiss");
+		await expect(provider.signOut()).resolves.toEqual({ ended: true });
+		expect(revokedHandles()).toEqual(["token=handle-2"]);
+	});
+
+	it("does not confirm the sign-out when another user signed in in a wallet view", async () => {
+		const { provider } = build();
+		await provider.request(connect);
+		answerTo("giano_openWalletManagement", async () => {
+			handle = notConnected();
+		});
+		await provider.openWalletManagement();
+		await expect(provider.signOut()).resolves.toEqual({ ended: false });
+	});
+
+	it.each([
+		["giano_openWalletManagement", () => popupClosed()],
+		["eth_requestAccounts", () => popupClosed()],
+	])(
+		"when the user closes the window during %s, ends the session it knows without confirming it",
+		async (method, closed) => {
+			const { provider } = build();
+			await provider.request(connect);
+			answerTo(method, async () => {
+				handle = closed();
+				throw closed();
+			});
+			await expect(provider.request({ method })).rejects.toThrow();
+			await expect(provider.signOut()).resolves.toEqual({ ended: false });
+			expect(revokedHandles()).toEqual(["token=handle-1"]);
+		},
+	);
+
+	it("keeps the handle when the popup never opened, because nobody could sign in", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		const open = vi
+			.spyOn(TransportClient.prototype, "connect")
+			.mockRejectedValueOnce(new TransportError("POPUP_BLOCKED", "blocked"));
+		await expect(provider.request(connect)).rejects.toMatchObject({
+			code: "POPUP_BLOCKED",
+		});
+		open.mockRestore();
+		expect(stored.get(KEY)).toBe("handle-1");
+	});
+
+	it("does not confirm the sign-out after a connect that signed another user in and then failed", async () => {
+		const { provider } = build();
+		await provider.request(connect);
+		provider.disconnect();
+		answerTo("eth_requestAccounts", async () => {
+			handle = notConnected();
+			throw new TransportRpcError(4001, "user rejected");
+		});
+		await expect(provider.request(connect)).rejects.toMatchObject({
+			code: 4001,
+		});
+		await expect(provider.signOut()).resolves.toEqual({ ended: false });
+	});
+
+	it("keeps the handle after a connect the user cancelled without signing in", async () => {
+		const { provider } = build();
+		await provider.request(connect);
+		answerTo("eth_requestAccounts", async () => {
+			throw new TransportRpcError(4001, "user rejected");
+		});
+		await expect(provider.request(connect)).rejects.toMatchObject({
+			code: 4001,
+		});
+		await expect(provider.signOut()).resolves.toEqual({ ended: true });
+	});
+
+	it.each([
+		["signOut", "giano_getSignOutHandle"],
+		["disconnect", "eth_chainId"],
+	] as const)(
+		"does not connect an application that calls %s() while its connect finishes",
+		async (leave, during) => {
+			const { provider } = build();
+			const connected = vi.fn();
+			provider.on("connect", connected);
+			answerTo(during, async () => {
+				await provider[leave]();
+				throw new TransportError("DISCONNECTED", "disconnected");
+			});
+			await expect(provider.request(connect)).rejects.toMatchObject({
+				code: "DISCONNECTED",
+			});
+			expect(provider.isConnected()).toBe(false);
+			expect(connected).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["accountsChanged", "disconnect"])(
+		"resolves when the application's %s listener throws, and the application is disconnected",
+		async (event) => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const { provider, stored } = build();
+			await provider.request(connect);
+			const heard = vi.fn();
+			provider.on("disconnect", heard);
+			provider.on(event, () => {
+				throw new Error("a bug in the application");
+			});
+			await expect(provider.signOut()).resolves.toEqual({ ended: true });
+			expect(provider.isConnected()).toBe(false);
+			expect(heard).toHaveBeenCalledOnce();
+			expect(stored.size).toBe(0);
+			expect(error).toHaveBeenCalledOnce();
+			error.mockRestore();
+		},
+	);
+
+	it("reads the handle in a later popup when it could not be read at the connect", async () => {
+		const { provider, stored } = build();
+		await provider.request(connect);
+		handle = new TransportRpcError(-32603, "the wallet service is down");
+		await provider.request(connect);
+		// Until then, the handle it knows is used, and nothing is confirmed.
+		await expect(provider.signOut()).resolves.toEqual({ ended: false });
+		expect(revokedHandles()).toEqual(["token=handle-1"]);
+
+		handle = "handle-2";
+		answerTo("personal_sign", async () => {
+			popup.handlers.get("accountsChanged")?.([ACCOUNT]);
+			await vi.waitFor(() => expect(stored.get(KEY)).toBe("handle-2"));
+			return "0x";
+		});
+		await provider.request({
+			method: "personal_sign",
+			params: ["0x68656c6c6f", ACCOUNT],
+		});
+		await expect(provider.signOut()).resolves.toEqual({ ended: true });
+	});
+
+	it("asks a wallet that never gave a handle only at a connect", async () => {
+		const { provider } = build();
+		handle = null;
+		await provider.request(connect);
+		popup.requests.length = 0;
+		popup.handlers.get("accountsChanged")?.([ACCOUNT]);
+		expect(popup.requests).toEqual([]);
 	});
 });
 

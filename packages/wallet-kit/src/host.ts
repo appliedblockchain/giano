@@ -6,6 +6,7 @@ import {
 	createHostAccounts,
 	createHostInvites,
 	createHostNewPasskeys,
+	createHostSessionRefused,
 } from "./host/wallet-api-adapters";
 import { createRequestStore, type RequestStore } from "./requests";
 import type { WalletRuntimes } from "./runtimes";
@@ -20,9 +21,11 @@ export {
 	createHostAccounts,
 	createHostInvites,
 	createHostNewPasskeys,
+	createHostSessionRefused,
 	type HostAccounts,
 	type HostInvites,
 	type HostNewPasskeys,
+	type HostSessionRefused,
 	INVITES_NOT_ENABLED_REASON,
 	NEW_PASSKEY_READ_TIMEOUT_MS,
 } from "./host/wallet-api-adapters";
@@ -118,7 +121,7 @@ export function createWalletHost({
 		...(appPasskeyNames ? { appPasskeyBrand: config.branding.name } : {}),
 		...(accountSelection
 			? { accounts: createHostAccounts(config.walletApiUrl) }
-			: {}),
+			: { sessionRefused: createHostSessionRefused(config.walletApiUrl) }),
 		pendingMembers,
 	});
 

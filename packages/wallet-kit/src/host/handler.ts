@@ -17,10 +17,12 @@ import { handleConnect } from "./handlers/connect";
 import { handleInvite } from "./handlers/invite";
 import { handleManage } from "./handlers/manage";
 import { handleOperation } from "./handlers/operation";
+import { handleSignOutHandle } from "./handlers/sign-out";
 import type {
 	HostAccounts,
 	HostInvites,
 	HostNewPasskeys,
+	HostSessionRefused,
 } from "./wallet-api-adapters";
 
 /** Provider events relayed to the dApp. */
@@ -42,7 +44,7 @@ export type HostRequestHandler = (
  * testable without a live postMessage transport. Not part of the kit's public surface.
  *
  * It runs the guards every request passes, in order, then hands the request to the handler of its
- * family (`handlers/`): the management views, a member invite, the connect, or everything that
+ * family (`handlers/`): the sign-out handle, the management views, a member invite, the connect, or everything that
  * reaches the provider.
  */
 export function createHostRequestHandler({
@@ -54,6 +56,7 @@ export function createHostRequestHandler({
 	newPasskeys,
 	appPasskeyBrand,
 	accounts,
+	sessionRefused,
 	pendingMembers = false,
 }: {
 	runtimes: WalletRuntimes;
@@ -69,6 +72,11 @@ export function createHostRequestHandler({
 	appPasskeyBrand?: string;
 	/** wallet-api for account selection; without it, applications' `loginHint` and `prompt` are ignored. */
 	accounts?: HostAccounts;
+	/**
+	 * Without account selection, checks the stored session before a connect offers to continue it.
+	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
+	 */
+	sessionRefused?: HostSessionRefused;
 	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
 	pendingMembers?: boolean;
 }): HostRequestHandler {
@@ -96,6 +104,7 @@ export function createHostRequestHandler({
 		newPasskeys,
 		appPasskeyBrand,
 		accounts,
+		sessionRefused,
 		pendingMembers,
 		openingConnect: false,
 		checkingAccount: false,
@@ -206,6 +215,9 @@ export function createHostRequestHandler({
 
 			const runtime = runtimeForSession(context.chainId);
 
+			if (method === "giano_getSignOutHandle") {
+				return handleSignOutHandle(host, runtime, method, params, context);
+			}
 			if (
 				method === "giano_openWalletManagement" ||
 				method === "giano_reviewPendingMembers"

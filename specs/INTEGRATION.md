@@ -528,6 +528,55 @@ if (user?.walletAddress && address.toLowerCase() !== user.walletAddress.toLowerC
 A wallet UI of your own must enable this: see the `accountSelection` option in
 `packages/wallet-kit/README.md`. A wallet that did not enable it ignores both values.
 
+### Signing the user out (`signOut`)
+
+Your application and Giano each have a session, as with "Sign in with Google". Giano's stays open until
+it expires (by default after an hour without use, or a day at most), whatever yours does:
+
+| You call | Your application | Giano session on this browser | The user's other devices |
+| --- | --- | --- | --- |
+| `provider.disconnect()`, `wallet_revokePermissions`, or wagmi's `disconnect` | disconnected | open | signed in |
+| `provider.signOut()` | disconnected | **ended** | signed in |
+| `POST /v1/admin/sessions/revoke` from your backend, with the tenant admin key and `{ walletAddress }` | unchanged | **ended** | **signed out** |
+
+On a browser that other people may use, call `signOut()` from your own sign-out and from your inactivity
+timeout:
+
+```ts
+async function signOutUser() {
+  const { ended } = await provider.signOut();
+  if (!ended) console.warn('The Giano session may still be open on this browser');
+  await endMyOwnSession();
+}
+```
+
+- **No popup.** It works without a user gesture, and the request survives a redirect started right after
+  the call.
+- **What `ended` means.** `true`: the Giano session your application connected with is over, also if it
+  had already ended. `false`: that is not confirmed, because the wallet service did not answer, the
+  wallet does not support this yet, or the user closed a wallet window in which they may have signed in
+  again. Your application is disconnected either way. After a failed request, call `signOut()` again to
+  retry.
+- **A connect in progress.** One that is still finishing when you call `signOut()` or `disconnect()`
+  rejects, so your application stays disconnected.
+- **wagmi and RainbowKit.** Also call wagmi's `disconnect` after `signOut()`. wagmi does not hear of the
+  provider's sign-out, so `useAccount()` would still show the account.
+- **Shared by applications.** Applications of one tenant share the wallet and its session, so the user is
+  signed out of Giano for all of them. The others find out at their next wallet request, which fails with
+  `4900` or asks the user to sign in.
+- **Another session.** If the user has since signed in to Giano again without your application open, that
+  newer session is not ended.
+- **CORS.** Your origin must be in the tenant's `corsOrigins`, as for transaction receipts. Without it the
+  session ends, but the browser hides the answer and `ended` is `false`.
+
+How it works: on connect, the wallet gives the connector a *sign-out handle*, a value that can end that one
+session and do nothing else. `signOut()` sends it to `POST /v1/sessions/revoke`, which follows OAuth 2.0
+Token Revocation (RFC 7009). In OpenID Connect terms it plays the part of `id_token_hint` in RP-Initiated
+Logout. Unlike that standard, there is no redirect to the wallet and no question to the user, who has just
+chosen to sign out.
+
+To try it, open the **Sign-in** tab of the reference dApp (`services/custom-example`).
+
 ### Batches: several calls, one approval (`wallet_sendCalls`)
 
 When several calls belong together, such as an ERC-20 `approve` followed by the call that spends

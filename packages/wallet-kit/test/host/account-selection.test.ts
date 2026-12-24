@@ -8,6 +8,7 @@ import { createConnectionGrants } from "../../src/grants";
 import {
 	createHostAccounts,
 	createHostRequestHandler,
+	createHostSessionRefused,
 	type HostAccounts,
 } from "../../src/host";
 import {
@@ -104,7 +105,9 @@ function harness({
 		grants,
 		sendEvent,
 		appPasskeyBrand,
-		...(enabled ? { accounts } : {}),
+		...(enabled
+			? { accounts }
+			: { sessionRefused: async () => current === "signed-out" }),
 	});
 	const send = (method: string, params?: unknown) =>
 		handler(method, params, { dappOrigin: DAPP, chainId: 31337 });
@@ -310,6 +313,43 @@ describe("what the connect screen is told", () => {
 		await expect(call).resolves.toEqual([NEW]);
 		expect(signIns).toEqual([{ choice: "new", passkeyName: "Brand · Maria" }]);
 	});
+});
+
+describe("a wallet without account selection", () => {
+	it("offers a new account when wallet-api refuses the stored session, as after an application's signOut()", async () => {
+		const { connect, screen, signIns } = harness({
+			enabled: false,
+			signedIn: "signed-out",
+			connects: [NEW],
+		});
+		const call = connect();
+		const pending = await screen("connect");
+		expect(pending.connect).toEqual({
+			primary: "default",
+			alternative: "held-passkey",
+		});
+		pending.approve();
+		await expect(call).resolves.toEqual([NEW]);
+		expect(signIns).toHaveLength(1);
+	});
+
+	it.each([
+		["accepts", accountOf(ANA, "a")],
+		["does not answer for", "unreadable"],
+	] as const)(
+		"offers to continue a session wallet-api %s",
+		async (_, signedIn) => {
+			const { connect, screen } = harness({ enabled: false, signedIn });
+			const call = connect();
+			const pending = await screen("connect");
+			expect(pending.connect).toEqual({
+				primary: "session",
+				alternative: "other-passkey",
+			});
+			pending.reject();
+			await expect(call).rejects.toThrow();
+		},
+	);
 });
 
 describe("what each action does with a session", () => {
@@ -553,5 +593,18 @@ describe("createHostAccounts", () => {
 		await expect(
 			createHostAccounts("https://api.test", 20).current(runtime),
 		).resolves.toBeNull();
+	});
+
+	it.each([
+		["refuses the session", async () => json({}, 401), true],
+		["accepts it", async () => json(ME), false],
+		["is down", async () => json({}, 503), false],
+		["stalls", never, false],
+	])("createHostSessionRefused, when wallet-api %s", async (_, me, refused) => {
+		stub(me, async () => json({ credentials: [] }));
+		await expect(
+			createHostSessionRefused("https://api.test", 20)(runtime),
+		).resolves.toBe(refused);
+		expect(ended).not.toHaveBeenCalled();
 	});
 });

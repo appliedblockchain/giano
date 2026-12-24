@@ -10,6 +10,7 @@ import type { Attribution, Payer, UserOpReceipt } from "./receipt";
 export type Section =
 	| "preflight"
 	| "session"
+	| "app-sign-in"
 	| "chain"
 	| "identity"
 	| "transactions"

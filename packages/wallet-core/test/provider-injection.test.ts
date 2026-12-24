@@ -840,6 +840,37 @@ describe("createWalletApiInjection", () => {
 			expect(ended).toHaveBeenCalledWith("logout-all");
 		});
 
+		it("getSignOutHandle reads the session's handle, and none without a session or from an older wallet-api", async () => {
+			const fetchImpl = vi.fn(async () => Response.json({ handle: "h-1" }));
+			const { injection } = make(fetchImpl as never);
+			await expect(injection.getSignOutHandle()).resolves.toBe("h-1");
+			expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+				"https://wallet.test/api/v1/sessions/sign-out-handle",
+				expect.objectContaining({
+					method: "POST",
+					headers: { authorization: "Bearer tok" },
+				}),
+			);
+			await injection.logout();
+			fetchImpl.mockClear();
+			await expect(injection.getSignOutHandle()).resolves.toBeNull();
+			expect(fetchImpl).not.toHaveBeenCalled();
+
+			const older = make(respond(404));
+			await expect(older.injection.getSignOutHandle()).resolves.toBeNull();
+			expect(older.ended).not.toHaveBeenCalled();
+		});
+
+		it("getSignOutHandle tells a failed read from a session with no handle", async () => {
+			const refused = make(respond(401));
+			await expect(refused.injection.getSignOutHandle()).resolves.toBeNull();
+			const down = make(respond(503));
+			await expect(down.injection.getSignOutHandle()).rejects.toMatchObject({
+				status: 503,
+			});
+			expect(down.ended).not.toHaveBeenCalled();
+		});
+
 		it("sends the bodyless sign-out calls without a JSON content type, which wallet-api would refuse", async () => {
 			for (const call of ["logout", "logoutAll"] as const) {
 				const fetchImpl = respond(200);

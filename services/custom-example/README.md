@@ -24,6 +24,7 @@ defect in one of them. Requirements and decisions: [`specs/DEMO-REQUIREMENTS.md`
 | **Private token** | Shown only for a chain whose `GIANO_CHAINS` entry names `privateToken`. A balance only the holder can read: a signed `balanceOf` through a read delegate the wallet approves with one `personal_sign` per hour, `mint` and `transfer` (sponsored), and the outsider view: the same balance read unsigned, another address's balance read signed for the wallet, and the latest transfer's bundle transaction read unsigned | An outsider read that returns a balance raises a violation banner and a `violation` ledger row; a counterfactual wallet cannot sign reads ("deploy the wallet first") |
 | **Wallet management** | `openWalletManagement()` — the app passes nothing and learns nothing | Any returned data is a violation |
 | **Invite a member** | `provider.inviteMember({ label })` — the signed-in admin confirms in the wallet, and the app gets back `{ inviteUrl, expiresAt }` to deliver. The ledger stores the link with its token redacted | A tenant with member invites off (4200 `invites-not-enabled`); an empty or 121-character label (-32602) |
+| **Sign-in** | A pretend app login beside the Giano session: switch users on one browser, connect with `loginHint` / `prompt`, check the returned address, then sign out with `disconnect()`, with `provider.signOut()`, or on a timeout | Sign out of the app only, then connect as another user and continue with the previous user's account: the app refuses the address |
 | **Adapters** | wagmi `createGianoConnector` (connect, `switchChain` → `UnsupportedChainSwitchError`, send + `waitForUserOperationReceipt`) and RainbowKit `giano()` | `switchChain` succeeding would be the finding |
 | **Failure lab** | Popup blocked (call after the gesture expired), unserved chain, disallowed origin (`origin-not-allowed` against the other tenant), user rejection, revoke then `eth_accounts`, invalid address, invalid calldata | These are the failures |
 | **Ledger** | Every action with method, params, chain, wallet origin, hashes, receipt, balances, typed error, duration. Persists across reloads (per wallet origin). Capped at 500 entries: past the cap the oldest are evicted and the eviction count is shown. Export JSON copies everything a bug report needs | `Clear` is the only other way out |
@@ -55,6 +56,11 @@ pnpm -F @appliedblockchain/giano-e2e portless:up
 pnpm demo:stock   # http://demo.localhost      wallet http://wallet.localhost
 pnpm demo:byo     # http://demo-byo.localhost  wallet http://wallet-byo.localhost (needs `pnpm -F @appliedblockchain/giano-e2e wallet-byo`)
 ```
+
+To try a connector change before it is released, run the demo on this repository's connector:
+`pnpm demo:workspace` (tenant stock). It builds the connector and starts the dev server on it; the
+installed package and `pnpm build` are not affected. `signOut()` in the **Sign-in** tab needs this until
+the demo installs a connector that has it.
 
 `demo.localhost` / `demo-byo.localhost` are distinct from the Playwright fixture's `app.localhost` /
 `app-byo.localhost` on purpose: the two used to share ports and the suite would silently adopt this

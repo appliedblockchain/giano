@@ -12,6 +12,7 @@ import type {
 	HostAccounts,
 	HostInvites,
 	HostNewPasskeys,
+	HostSessionRefused,
 } from "./wallet-api-adapters";
 
 // The method lists come from the one table in wallet-transport (WALLET_METHOD_TABLE).
@@ -54,6 +55,11 @@ export type HostContext = {
 	readonly appPasskeyBrand?: string;
 	/** wallet-api for account selection; without it, applications' `loginHint` and `prompt` are ignored. */
 	readonly accounts?: HostAccounts;
+	/**
+	 * Without account selection, checks the stored session before a connect offers to continue it.
+	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
+	 */
+	readonly sessionRefused?: HostSessionRefused;
 	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
 	readonly pendingMembers: boolean;
 

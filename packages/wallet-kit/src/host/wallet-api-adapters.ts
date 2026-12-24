@@ -6,7 +6,7 @@ import type { SignedInAccount } from "../requests";
 import type { WalletRuntime } from "../runtimes";
 import { managementApiFor } from "../wallet-api";
 
-// What the host needs of wallet-api, as three small interfaces a test can replace, and their
+// What the host needs of wallet-api, as four small interfaces a test can replace, and their
 // defaults over wallet-api's management API with each runtime's session.
 
 /** The `data.reason` of the 4200 a wallet answers `giano_inviteMember` with when invites are off. */
@@ -79,6 +79,30 @@ export function createHostAccounts(
 				return isSessionEndedError(error) ? "signed-out" : null;
 			}
 		},
+	};
+}
+
+/**
+ * Whether wallet-api refuses the runtime's session, for a wallet without account selection. False
+ * when it did not say in time. Never rejects, and never ends the session (see createHostAccounts).
+ */
+export type HostSessionRefused = (runtime: WalletRuntime) => Promise<boolean>;
+
+/** The default {@link HostSessionRefused}: wallet-api's `/v1/me` with the runtime's session. */
+export function createHostSessionRefused(
+	walletApiUrl: string,
+	readTimeoutMs: number = ACCOUNT_READ_TIMEOUT_MS,
+): HostSessionRefused {
+	return async (runtime) => {
+		const api = managementApiFor(walletApiUrl, runtime, {
+			reportUnauthorized: false,
+		});
+		try {
+			await withinTime(api.me(), readTimeoutMs);
+			return false;
+		} catch (error) {
+			return isSessionEndedError(error);
+		}
 	};
 }
 

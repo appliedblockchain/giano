@@ -213,6 +213,8 @@ Swagger UI at `/docs` outside production).
 | `GET /v1/wallet/pending-additions?kind=invite` | session | the user's member invites that are open or waiting for approval, with label, where the passkey was set up, its provider and its public key |
 | `POST /v1/wallet/pending-additions/claim`, `…/claim/fill`, `…/invite/status` | `Origin` → tenant; no session; per-IP ceremony rate limit | the new device's side: resolve a claim code or invite token to a `pending-addition` challenge, deposit an inert passkey (no owner, no session), and for an invite read only its state and whether its fingerprint is to be compared |
 | `POST /v1/sessions/logout` | session | revoke session |
+| `POST /v1/sessions/sign-out-handle` | session | the session's sign-out handle, which the wallet gives to a connected application (openspec `app-sign-out`) |
+| `POST /v1/sessions/revoke` | the sign-out handle, as the form field `token`; per-IP rate limit | an application ends that one session on its own sign-out, after RFC 7009: `200` for a valid, unknown or used handle alike |
 | `POST /v1/userops` | session; per-tenant policy + rate limit | policy-checked relay to the bundler |
 | `POST /v1/bundler/:chainId` | session; per-tenant rate limits | JSON-RPC bundler facade for wallet origins: `eth_sendUserOperation` through the same pipeline as `/v1/userops`, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
 | `POST /v1/rpc/:chainId` | `Origin` → tenant; per-tenant rate limit | JSON-RPC read relay to the chain node (allowlisted `eth_*` reads only) — so a wallet origin needs no node URL and a keyed provider URL never reaches a browser |

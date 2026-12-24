@@ -126,6 +126,7 @@ export async function handleConnect(
 		newPasskeys,
 		appPasskeyBrand,
 		accounts,
+		sessionRefused: isSessionRefused,
 		refuseWhileConnectOpens,
 		acquireConnect,
 	} = host;
@@ -135,15 +136,17 @@ export async function handleConnect(
 	refuseWhileConnectOpens();
 	let signedIn = !!runtime.injection.getSessionToken();
 	let account: SignedInAccount | null = null;
-	if (accounts && signedIn) {
+	if (signedIn && (accounts || isSessionRefused)) {
 		host.openingConnect = true;
-		let current: Awaited<ReturnType<HostAccounts["current"]>>;
+		let current: Awaited<ReturnType<HostAccounts["current"]>> = null;
 		try {
-			current = await accounts.current(runtime);
+			if (accounts) current = await accounts.current(runtime);
+			else if (await isSessionRefused?.(runtime)) current = "signed-out";
 		} finally {
 			host.openingConnect = false;
 		}
-		// A session wallet-api refuses is no session: the screen must not offer to continue it.
+		// A session wallet-api refuses is no session: the screen must not offer to continue it. An
+		// application's signOut() leaves one here every time.
 		if (current === "signed-out") {
 			signedIn = false;
 			sessionRefused = true;
