@@ -14,7 +14,6 @@ import {
 	type TimelockedFunctionName,
 	type TimelockedOperation,
 	type TimelockProposal,
-	waitForReceipt,
 } from "@appliedblockchain/giano-contracts";
 import {
 	type Address,
@@ -31,19 +30,9 @@ import {
 	zeroHash,
 } from "viem";
 import type { PaymasterPublicClient, PaymasterWalletClient } from "./client";
-import {
-	PaymasterSdkError,
-	SignerRequiredError,
-	translateContractError,
-} from "./errors";
-import { checkWriteGasLimit, prepareWrite } from "./gas";
-import {
-	type BlockRange,
-	DEFAULT_LOG_WINDOW,
-	type Page,
-	readWindow,
-	resolveWindow,
-} from "./log-window";
+import { PaymasterSdkError } from "./errors";
+import { ContractIo } from "./internal/contract";
+import type { BlockRange, Page } from "./log-window";
 import {
 	PAYMASTER_ROLES,
 	type PaymasterRoleName,
@@ -277,17 +266,28 @@ export class GianoTimelockClient {
 	readonly publicClient: PaymasterPublicClient;
 	readonly walletClient?: PaymasterWalletClient;
 
-	private logWindow: bigint;
-	private readonly writeGasLimit?: bigint;
+	/** Reads, writes and log windows against the timelock; holds the log span and the gas limit. */
+	private readonly io: ContractIo<
+		typeof gianoTimelockAbi,
+		typeof EXECUTION_ABI
+	>;
 
 	constructor(config: TimelockClientConfig) {
 		this.address = config.address;
 		this.paymaster = config.paymaster;
 		this.publicClient = config.publicClient;
 		this.walletClient = config.walletClient;
-		this.logWindow = config.logWindow ?? DEFAULT_LOG_WINDOW;
-		checkWriteGasLimit(config.writeGasLimit);
-		this.writeGasLimit = config.writeGasLimit;
+		this.io = new ContractIo({
+			address: config.address,
+			abi: gianoTimelockAbi,
+			writeAbi: EXECUTION_ABI,
+			publicClient: config.publicClient,
+			walletClient: config.walletClient,
+			logWindow: config.logWindow,
+			writeGasLimit: config.writeGasLimit,
+			lookupRoleName: (role) =>
+				timelockRoleName(role) ?? paymasterRoleName(role),
+		});
 	}
 
 	/** A copy of this client bound to a different (or a newly connected) wallet. */
@@ -297,21 +297,9 @@ export class GianoTimelockClient {
 			paymaster: this.paymaster,
 			publicClient: this.publicClient,
 			walletClient,
-			logWindow: this.logWindow,
-			writeGasLimit: this.writeGasLimit,
+			logWindow: this.io.logWindow,
+			writeGasLimit: this.io.writeGasLimit,
 		});
-	}
-
-	private read<T>(
-		functionName: string,
-		args: readonly unknown[] = [],
-	): Promise<T> {
-		return this.publicClient.readContract({
-			address: this.address,
-			abi: gianoTimelockAbi,
-			functionName,
-			args,
-		} as never) as Promise<T>;
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -319,19 +307,19 @@ export class GianoTimelockClient {
 	// -------------------------------------------------------------------------------------------
 
 	getMinDelay(): Promise<bigint> {
-		return this.read<bigint>("getMinDelay");
+		return this.io.read("getMinDelay");
 	}
 
 	/** The delay a call to `functionName` on the paymaster waits: `max(minDelay, its own)`. */
 	getEffectiveDelay(functionName: TimelockedFunctionName): Promise<bigint> {
-		return this.read<bigint>("getEffectiveDelay", [
+		return this.io.read("getEffectiveDelay", [
 			this.paymaster,
 			paymasterSelector(functionName),
 		]);
 	}
 
 	hasRole(role: TimelockRoleName, account: Address): Promise<boolean> {
-		return this.read<boolean>("hasRole", [TIMELOCK_ROLES[role], account]);
+		return this.io.read("hasRole", [TIMELOCK_ROLES[role], account]);
 	}
 
 	/** Whether anyone may execute a ready operation (`EXECUTOR_ROLE` held by `address(0)`). */
@@ -353,11 +341,8 @@ export class GianoTimelockClient {
 					TIMELOCKED_FUNCTION_NAMES.map(async (functionName) => {
 						const selector = paymasterSelector(functionName);
 						const [functionDelay, effectiveDelay] = await Promise.all([
-							this.read<bigint>("getFunctionDelay", [this.paymaster, selector]),
-							this.read<bigint>("getEffectiveDelay", [
-								this.paymaster,
-								selector,
-							]),
+							this.io.read("getFunctionDelay", [this.paymaster, selector]),
+							this.io.read("getEffectiveDelay", [this.paymaster, selector]),
 						]);
 						const { role, why } = TIMELOCKED_OPERATIONS[functionName];
 						return {
@@ -371,14 +356,13 @@ export class GianoTimelockClient {
 					}),
 				),
 				Promise.all(
-					TIMELOCKED_ROLES.map(
-						(role) =>
-							this.publicClient.readContract({
-								address: this.paymaster,
-								abi: gianoPaymasterAbi,
-								functionName: "hasRole",
-								args: [PAYMASTER_ROLES[role], this.address],
-							} as never) as Promise<boolean>,
+					TIMELOCKED_ROLES.map((role) =>
+						this.publicClient.readContract({
+							address: this.paymaster,
+							abi: gianoPaymasterAbi,
+							functionName: "hasRole",
+							args: [PAYMASTER_ROLES[role], this.address],
+						}),
 					),
 				),
 			]);
@@ -402,7 +386,7 @@ export class GianoTimelockClient {
 
 	/** The on-chain state of one operation. `cancelled` needs the logs; see {@link getOperations}. */
 	async getOperationState(id: Hex): Promise<TimelockOperationState> {
-		const state = await this.read<number>("getOperationState", [id]);
+		const state = await this.io.read("getOperationState", [id]);
 		return ON_CHAIN_STATES[Number(state)] ?? "unset";
 	}
 
@@ -459,7 +443,7 @@ export class GianoTimelockClient {
 	): Promise<TimelockOperation> {
 		const [state, timestamp] = await Promise.all([
 			this.getOperationState(partial.id),
-			this.read<bigint>("getTimestamp", [partial.id]),
+			this.io.read("getTimestamp", [partial.id]),
 		]);
 		return {
 			...partial,
@@ -481,22 +465,7 @@ export class GianoTimelockClient {
 
 	/** Every timelock event in one window, with the node's real span discovered on refusal. */
 	private readLogs(range: Partial<BlockRange> | undefined) {
-		return resolveWindow(this.publicClient, range, this.logWindow).then(
-			(resolved) =>
-				readWindow<TimelockLog>(
-					resolved,
-					({ fromBlock, toBlock }) =>
-						this.publicClient.getContractEvents({
-							address: this.address,
-							abi: gianoTimelockAbi,
-							fromBlock,
-							toBlock,
-						} as never) as unknown as Promise<readonly TimelockLog[]>,
-					(narrowed) => {
-						this.logWindow = narrowed;
-					},
-				),
-		);
+		return this.io.readLogs<TimelockLog>(range);
 	}
 
 	/**
@@ -549,8 +518,8 @@ export class GianoTimelockClient {
 		const [chainId, requiredDelay, head] = await Promise.all([
 			this.publicClient.getChainId(),
 			calls.length === 1
-				? this.read<bigint>("getDelay", [calls[0].target, calls[0].data])
-				: this.read<bigint>("getBatchDelay", [
+				? this.io.read("getDelay", [calls[0].target, calls[0].data])
+				: this.io.read("getBatchDelay", [
 						calls.map((call) => call.target),
 						calls.map((call) => call.data),
 					]),
@@ -860,19 +829,20 @@ export class GianoTimelockClient {
 		const targets = found.calls.map((call) => call.target);
 		const values = found.calls.map((call) => call.value);
 		const payloads = found.calls.map((call) => call.data);
-		const value = values.reduce((sum, each) => sum + each, 0n);
+		// A zero value is sent as none.
+		const sent = values.reduce((sum, each) => sum + each, 0n) || undefined;
 		return found.calls.length === 1
-			? this.send(
+			? this.io.send(
 					"execute",
 					[targets[0], values[0], payloads[0], found.predecessor, found.salt],
 					`execute timelock operation ${id}`,
-					value,
+					sent,
 				)
-			: this.send(
+			: this.io.send(
 					"executeBatch",
 					[targets, values, payloads, found.predecessor, found.salt],
 					`execute timelock operation ${id}`,
-					value,
+					sent,
 				);
 	}
 
@@ -885,7 +855,7 @@ export class GianoTimelockClient {
 		const values = proposal.calls.map((call) => call.value ?? 0n);
 		const payloads = proposal.calls.map((call) => call.data);
 		return proposal.calls.length === 1
-			? this.send(
+			? this.io.send(
 					"schedule",
 					[
 						targets[0],
@@ -897,7 +867,7 @@ export class GianoTimelockClient {
 					],
 					`schedule timelock operation ${proposal.id}`,
 				)
-			: this.send(
+			: this.io.send(
 					"scheduleBatch",
 					[
 						targets,
@@ -913,52 +883,7 @@ export class GianoTimelockClient {
 
 	/** Cancels a pending operation. Needs `CANCELLER_ROLE`, which the proposers hold. */
 	cancel(id: Hex): Promise<WriteResult> {
-		return this.send("cancel", [id], `cancel timelock operation ${id}`);
-	}
-
-	/** Simulate, then send — as `GianoPaymasterClient` does, and for the same reason. */
-	private async send(
-		functionName: string,
-		args: readonly unknown[],
-		operation: string,
-		value?: bigint,
-	): Promise<WriteResult> {
-		const walletClient = this.walletClient;
-		if (!walletClient) throw new SignerRequiredError(operation);
-		const account = walletClient.account;
-		if (!account)
-			throw new PaymasterSdkError(
-				`${operation} needs an account: the supplied wallet client has none. Pass one when creating it, or connect first.`,
-			);
-
-		try {
-			const request = await prepareWrite(
-				this.publicClient,
-				{
-					address: this.address,
-					abi: EXECUTION_ABI,
-					functionName,
-					args,
-					account,
-					value: value || undefined,
-					chain: walletClient.chain ?? this.publicClient.chain,
-				},
-				this.writeGasLimit,
-			);
-			const hash = await walletClient.writeContract(request as never);
-			return {
-				hash,
-				wait: (confirmations?: number) =>
-					waitForReceipt(this.publicClient, { hash, confirmations }),
-			};
-		} catch (error) {
-			throw translateContractError(error, {
-				operation,
-				account: account.address,
-				lookupRoleName: (role) =>
-					timelockRoleName(role) ?? paymasterRoleName(role),
-			});
-		}
+		return this.io.send("cancel", [id], `cancel timelock operation ${id}`);
 	}
 }
 

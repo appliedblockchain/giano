@@ -4,7 +4,6 @@ import {
 	iEntryPointAbi,
 	proxyImplementationWithSource,
 	type UpgradedLogWalkOptions,
-	waitForReceipt,
 } from "@appliedblockchain/giano-contracts";
 import {
 	type Account,
@@ -23,16 +22,11 @@ import {
 	enrichAdminEvents,
 	readAdminEvents,
 } from "./admin-events";
-import {
-	PaymasterSdkError,
-	SignerRequiredError,
-	translateContractError,
-} from "./errors";
-import { checkWriteGasLimit, prepareWrite } from "./gas";
+import { PaymasterSdkError } from "./errors";
 import { assessHealth, type HealthContext } from "./health";
+import { ContractIo } from "./internal/contract";
 import {
 	type BlockRange,
-	DEFAULT_LOG_WINDOW,
 	type Page,
 	readWindow,
 	resolveWindow,
@@ -152,22 +146,32 @@ export class GianoPaymasterClient {
 	readonly walletClient?: PaymasterWalletClient;
 
 	private entryPointAddress?: Address;
-	/**
-	 * The span this node has actually served. Starts at the configured window and only ever narrows,
-	 * so a provider with a tighter cap is discovered once rather than at every read.
-	 */
-	private logWindow: bigint;
+	/** Reads, writes and log windows against the proxy; holds the log span and the gas limit. */
+	private readonly io: ContractIo<typeof gianoPaymasterAbi>;
 	private readonly deployBlock?: bigint;
-	private readonly writeGasLimit?: bigint;
+	/**
+	 * Every view call on the paymaster goes through here. A member of its own, not `io.read` at each
+	 * call site, so a test can replace the reads of one client.
+	 */
+	private read: ContractIo<typeof gianoPaymasterAbi>["read"] = (
+		functionName,
+		...args
+	) => this.io.read(functionName, ...args);
 
 	constructor(config: PaymasterClientConfig) {
 		this.address = config.address;
 		this.publicClient = config.publicClient;
 		this.walletClient = config.walletClient;
-		this.logWindow = config.logWindow ?? DEFAULT_LOG_WINDOW;
 		this.deployBlock = config.deployBlock;
-		checkWriteGasLimit(config.writeGasLimit);
-		this.writeGasLimit = config.writeGasLimit;
+		this.io = new ContractIo({
+			address: config.address,
+			abi: gianoPaymasterAbi,
+			publicClient: config.publicClient,
+			walletClient: config.walletClient,
+			logWindow: config.logWindow,
+			writeGasLimit: config.writeGasLimit,
+			lookupRoleName: (role) => roleName(role),
+		});
 	}
 
 	/**
@@ -208,9 +212,9 @@ export class GianoPaymasterClient {
 			address: this.address,
 			publicClient: this.publicClient,
 			walletClient,
-			logWindow: this.logWindow,
+			logWindow: this.io.logWindow,
 			deployBlock: this.deployBlock,
-			writeGasLimit: this.writeGasLimit,
+			writeGasLimit: this.io.writeGasLimit,
 		});
 	}
 
@@ -225,8 +229,8 @@ export class GianoPaymasterClient {
 			paymaster: this.address,
 			publicClient: this.publicClient,
 			walletClient: this.walletClient,
-			logWindow: this.logWindow,
-			writeGasLimit: this.writeGasLimit,
+			logWindow: this.io.logWindow,
+			writeGasLimit: this.io.writeGasLimit,
 		});
 	}
 
@@ -234,21 +238,9 @@ export class GianoPaymasterClient {
 	// Reads — configuration
 	// -------------------------------------------------------------------------------------------
 
-	private read<T>(
-		functionName: string,
-		args: readonly unknown[] = [],
-	): Promise<T> {
-		return this.publicClient.readContract({
-			address: this.address,
-			abi: gianoPaymasterAbi,
-			functionName,
-			args,
-		} as never) as Promise<T>;
-	}
-
 	/** The EntryPoint this paymaster is bound to. Cached: it is immutable after initialisation. */
 	async getEntryPoint(): Promise<Address> {
-		this.entryPointAddress ??= await this.read<Address>("entryPoint");
+		this.entryPointAddress ??= await this.read("entryPoint");
 		return this.entryPointAddress;
 	}
 
@@ -350,10 +342,10 @@ export class GianoPaymasterClient {
 		const [entryPoint, defaultFeeWei, postOpGasAllowance, penaltyBps, paused] =
 			await Promise.all([
 				this.getEntryPoint(),
-				this.read<bigint>("defaultFeeWei"),
-				this.read<number>("postOpGasAllowance"),
-				this.read<number>("penaltyBps"),
-				this.read<boolean>("paused"),
+				this.read("defaultFeeWei"),
+				this.read("postOpGasAllowance"),
+				this.read("penaltyBps"),
+				this.read("paused"),
 			]);
 		return {
 			entryPoint,
@@ -365,17 +357,17 @@ export class GianoPaymasterClient {
 	}
 
 	isPaused(): Promise<boolean> {
-		return this.read<boolean>("paused");
+		return this.read("paused");
 	}
 
 	/** Accrued platform fees awaiting collection. */
 	getTreasury(): Promise<bigint> {
-		return this.read<bigint>("treasury");
+		return this.read("treasury");
 	}
 
 	/** The pooled deposit at the EntryPoint — the right-hand side of the solvency invariant. */
 	getDeposit(): Promise<bigint> {
-		return this.read<bigint>("getDeposit");
+		return this.read("getDeposit");
 	}
 
 	/** Deposit and stake together, read from the EntryPoint itself. */
@@ -408,7 +400,7 @@ export class GianoPaymasterClient {
 	// -------------------------------------------------------------------------------------------
 
 	getTenantCount(): Promise<bigint> {
-		return this.read<bigint>("tenantCount");
+		return this.read("tenantCount");
 	}
 
 	/**
@@ -430,19 +422,19 @@ export class GianoPaymasterClient {
 
 	/** Every registered tenant id, straight from the on-chain roster. */
 	getTenantIds(): Promise<readonly Hex[]> {
-		return this.read<readonly Hex[]>("getTenantIds");
+		return this.read("getTenantIds");
 	}
 
 	/** The fee in force for a tenant: its override if set, otherwise the deployment default. */
 	feeFor(tenantId: string): Promise<bigint> {
-		return this.read<bigint>("feeFor", [toTenantId(tenantId)]);
+		return this.read("feeFor", [toTenantId(tenantId)]);
 	}
 
 	async getTenant(tenantId: string): Promise<TenantView> {
 		const id = toTenantId(tenantId);
 		const [tenant, effectiveFeeWei] = await Promise.all([
-			this.read<Tenant>("getTenant", [id]),
-			this.read<bigint>("feeFor", [id]),
+			this.read("getTenant", [id]),
+			this.read("feeFor", [id]),
 		]);
 		if (!tenant.registered) {
 			throw new PaymasterSdkError(
@@ -462,16 +454,17 @@ export class GianoPaymasterClient {
 	async listTenants(
 		options: TenantListOptions = {},
 	): Promise<readonly TenantView[]> {
-		const defaultFeeWei = await this.read<bigint>("defaultFeeWei");
+		const defaultFeeWei = await this.read("defaultFeeWei");
 
 		let views: TenantView[];
 		try {
 			const total = await this.getTenantCount();
 			views = [];
 			for (let start = 0n; start < total; start += TENANT_PAGE_SIZE) {
-				const [ids, records] = await this.read<
-					[readonly Hex[], readonly Tenant[]]
-				>("getTenants", [start, TENANT_PAGE_SIZE]);
+				const [ids, records] = await this.read("getTenants", [
+					start,
+					TENANT_PAGE_SIZE,
+				]);
 				ids.forEach((id, index) => {
 					const record = records[index];
 					const fee = record.hasFeeOverride
@@ -510,7 +503,7 @@ export class GianoPaymasterClient {
 	): Promise<TenantView[]> {
 		const ids = [...(await this.getTenantSlugs()).slugs.keys()];
 		const records = await Promise.all(
-			ids.map((id) => this.read<Tenant>("getTenant", [id])),
+			ids.map((id) => this.read("getTenant", [id])),
 		);
 
 		return ids
@@ -566,24 +559,7 @@ export class GianoPaymasterClient {
 		range: Partial<BlockRange> | undefined,
 		args?: Record<string, unknown>,
 	) {
-		return resolveWindow(this.publicClient, range, this.logWindow).then(
-			(resolved) =>
-				readWindow<T>(
-					resolved,
-					({ fromBlock, toBlock }) =>
-						this.publicClient.getContractEvents({
-							address: this.address,
-							abi: gianoPaymasterAbi,
-							eventName,
-							args,
-							fromBlock,
-							toBlock,
-						} as never) as unknown as Promise<readonly T[]>,
-					(narrowed) => {
-						this.logWindow = narrowed;
-					},
-				),
-		);
+		return this.io.readLogs<T>(range, { eventName, args });
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -592,15 +568,15 @@ export class GianoPaymasterClient {
 
 	/** The authorised sponsorship signing keys. */
 	getSigners(): Promise<readonly Address[]> {
-		return this.read<readonly Address[]>("getSigners");
+		return this.read("getSigners");
 	}
 
 	isSigner(signer: Address): Promise<boolean> {
-		return this.read<boolean>("isSigner", [signer]);
+		return this.read("isSigner", [signer]);
 	}
 
 	hasRole(role: PaymasterRoleName, account: Address): Promise<boolean> {
-		return this.read<boolean>("hasRole", [PAYMASTER_ROLES[role], account]);
+		return this.read("hasRole", [PAYMASTER_ROLES[role], account]);
 	}
 
 	/**
@@ -625,7 +601,7 @@ export class GianoPaymasterClient {
 			roles.map(async ({ name, role }) => ({
 				name,
 				role,
-				holders: await this.read<readonly Address[]>("getRoleMembers", [role]),
+				holders: await this.read("getRoleMembers", [role]),
 			})),
 		);
 	}
@@ -784,7 +760,7 @@ export class GianoPaymasterClient {
 			? this.timelock(options.timelock)
 			: undefined;
 		const [resolved, entryPoint] = await Promise.all([
-			resolveWindow(this.publicClient, options.range, this.logWindow),
+			resolveWindow(this.publicClient, options.range, this.io.logWindow),
 			this.getEntryPoint(),
 		]);
 		const { logs, ...page } = await readWindow(
@@ -800,7 +776,7 @@ export class GianoPaymasterClient {
 						: undefined,
 				}),
 			(narrowed) => {
-				this.logWindow = narrowed;
+				this.io.logWindow = narrowed;
 			},
 		);
 		const tenant = options.tenantId
@@ -861,58 +837,6 @@ export class GianoPaymasterClient {
 	// Writes
 	// -------------------------------------------------------------------------------------------
 
-	/**
-	 * Simulate, then send.
-	 *
-	 * The simulation is not an optimisation — it is where the legible failure comes from. A write
-	 * sent blind reverts on-chain and costs gas to learn "you do not hold FEE_COLLECTOR_ROLE";
-	 * simulated first, the same fact arrives as a typed error before anything is signed.
-	 */
-	private async send(
-		functionName: string,
-		args: readonly unknown[],
-		operation: string,
-		value?: bigint,
-	): Promise<WriteResult> {
-		const walletClient = this.walletClient;
-		if (!walletClient) throw new SignerRequiredError(operation);
-
-		const account = walletClient.account;
-		if (!account) {
-			throw new PaymasterSdkError(
-				`${operation} needs an account: the supplied wallet client has none. Pass one when creating it, or connect first.`,
-			);
-		}
-
-		try {
-			const request = await prepareWrite(
-				this.publicClient,
-				{
-					address: this.address,
-					abi: gianoPaymasterAbi,
-					functionName,
-					args,
-					account,
-					value,
-					chain: walletClient.chain ?? this.publicClient.chain,
-				},
-				this.writeGasLimit,
-			);
-			const hash = await walletClient.writeContract(request as never);
-			return {
-				hash,
-				wait: (confirmations?: number) =>
-					waitForReceipt(this.publicClient, { hash, confirmations }),
-			};
-		} catch (error) {
-			throw translateContractError(error, {
-				operation,
-				account: account.address,
-				lookupRoleName: (role) => roleName(role),
-			});
-		}
-	}
-
 	// --- tenant administration (TENANT_ADMIN_ROLE) ---------------------------------------------
 
 	/**
@@ -926,7 +850,7 @@ export class GianoPaymasterClient {
 		slug: string,
 	): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send(
+		return this.io.send(
 			"registerTenant",
 			[id, withdrawAddress, slug],
 			`register tenant ${id}`,
@@ -946,7 +870,7 @@ export class GianoPaymasterClient {
 		withdrawAddress: Address,
 	): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send(
+		return this.io.send(
 			"setTenantWithdrawAddress",
 			[id, withdrawAddress],
 			`set the withdrawal address for tenant ${id}`,
@@ -956,7 +880,7 @@ export class GianoPaymasterClient {
 	/** Disabling stops new sponsorships for the tenant. It does not touch, or trap, its balance. */
 	setTenantEnabled(tenantId: string, enabled: boolean): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send(
+		return this.io.send(
 			"setTenantEnabled",
 			[id, enabled],
 			`${enabled ? "enable" : "disable"} tenant ${id}`,
@@ -973,7 +897,7 @@ export class GianoPaymasterClient {
 	 */
 	depositFor(tenantId: string, amountWei: bigint): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send("depositFor", [id], `fund tenant ${id}`, amountWei);
+		return this.io.send("depositFor", [id], `fund tenant ${id}`, amountWei);
 	}
 
 	/**
@@ -989,7 +913,7 @@ export class GianoPaymasterClient {
 		to: Address,
 	): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send(
+		return this.io.send(
 			"withdrawTenant",
 			[id, amountWei, to],
 			`withdraw from tenant ${id}`,
@@ -998,13 +922,17 @@ export class GianoPaymasterClient {
 
 	/** Withdraws accrued platform fees, capped at what has accrued. (FEE_COLLECTOR_ROLE) */
 	withdrawFees(to: Address, amountWei: bigint): Promise<WriteResult> {
-		return this.send("withdrawFees", [to, amountWei], "withdraw treasury fees");
+		return this.io.send(
+			"withdrawFees",
+			[to, amountWei],
+			"withdraw treasury fees",
+		);
 	}
 
 	// --- signing keys (SIGNER_ADMIN_ROLE) -------------------------------------------------------
 
 	addSigner(signer: Address): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"addSigner",
 			[signer],
 			`authorise sponsorship signer ${signer}`,
@@ -1012,7 +940,7 @@ export class GianoPaymasterClient {
 	}
 
 	removeSigner(signer: Address): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"removeSigner",
 			[signer],
 			`revoke sponsorship signer ${signer}`,
@@ -1024,7 +952,11 @@ export class GianoPaymasterClient {
 	// timelock holds it: see `GianoTimelockClient.proposeSetDefaultFee` / `proposeSetTenantFee`.
 
 	setDefaultFee(feeWei: bigint): Promise<WriteResult> {
-		return this.send("setDefaultFee", [feeWei], "set the default platform fee");
+		return this.io.send(
+			"setDefaultFee",
+			[feeWei],
+			"set the default platform fee",
+		);
 	}
 
 	/** Sets or clears a tenant's fee override. Pass `hasOverride: false` to fall back to the default. */
@@ -1034,7 +966,7 @@ export class GianoPaymasterClient {
 		feeWei: bigint,
 	): Promise<WriteResult> {
 		const id = toTenantId(tenantId);
-		return this.send(
+		return this.io.send(
 			"setTenantFee",
 			[id, hasOverride, hasOverride ? feeWei : 0n],
 			`set the fee override for tenant ${id}`,
@@ -1044,7 +976,7 @@ export class GianoPaymasterClient {
 	// --- operational parameters (PARAM_ADMIN_ROLE) ----------------------------------------------
 
 	setPostOpGasAllowance(gasUnits: number): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"setPostOpGasAllowance",
 			[gasUnits],
 			"set the post-op gas allowance",
@@ -1053,33 +985,33 @@ export class GianoPaymasterClient {
 
 	/** Capped at 5000 by the contract; the EntryPoint's own penalty is 1000 (10%). */
 	setPenaltyBps(bps: number): Promise<WriteResult> {
-		return this.send("setPenaltyBps", [bps], "set the penalty basis points");
+		return this.io.send("setPenaltyBps", [bps], "set the penalty basis points");
 	}
 
 	// --- pause (PAUSER_ROLE) --------------------------------------------------------------------
 
 	pause(): Promise<WriteResult> {
-		return this.send("pause", [], "pause the paymaster");
+		return this.io.send("pause", [], "pause the paymaster");
 	}
 
 	unpause(): Promise<WriteResult> {
-		return this.send("unpause", [], "unpause the paymaster");
+		return this.io.send("unpause", [], "unpause the paymaster");
 	}
 
 	// --- stake (STAKE_ADMIN_ROLE) ---------------------------------------------------------------
 
 	/** Bundlers reject an unstaked validating paymaster, which reads to a client as a bug. */
 	addStake(amountWei: bigint, unstakeDelaySec: number): Promise<WriteResult> {
-		return this.send("addStake", [unstakeDelaySec], "add stake", amountWei);
+		return this.io.send("addStake", [unstakeDelaySec], "add stake", amountWei);
 	}
 
 	/** Starts the unstake delay. The stake is only withdrawable once it has elapsed. */
 	unlockStake(): Promise<WriteResult> {
-		return this.send("unlockStake", [], "unlock the stake");
+		return this.io.send("unlockStake", [], "unlock the stake");
 	}
 
 	withdrawStake(to: Address): Promise<WriteResult> {
-		return this.send("withdrawStake", [to], "withdraw the stake");
+		return this.io.send("withdrawStake", [to], "withdraw the stake");
 	}
 
 	// --- upgrade (UPGRADER_ROLE, timelocked) ---------------------------------------------------
@@ -1091,7 +1023,7 @@ export class GianoPaymasterClient {
 		implementation: Address,
 		data: Hex = "0x",
 	): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"upgradeToAndCall",
 			[implementation, data],
 			"upgrade the paymaster",
@@ -1103,7 +1035,7 @@ export class GianoPaymasterClient {
 	// `proposeRevokeRole` on the timelock client.
 
 	grantRole(role: PaymasterRoleName, account: Address): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"grantRole",
 			[PAYMASTER_ROLES[role], account],
 			`grant ${role} to ${account}`,
@@ -1118,7 +1050,7 @@ export class GianoPaymasterClient {
 		role: PaymasterRoleName | "DEFAULT_ADMIN_ROLE",
 		account: Address,
 	): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"revokeRole",
 			[roleHash(role), account],
 			`revoke ${role} from ${account}`,
@@ -1133,7 +1065,7 @@ export class GianoPaymasterClient {
 		role: PaymasterRoleName | "DEFAULT_ADMIN_ROLE",
 		account: Address,
 	): Promise<WriteResult> {
-		return this.send(
+		return this.io.send(
 			"renounceRole",
 			[roleHash(role), account],
 			`renounce ${role}`,
