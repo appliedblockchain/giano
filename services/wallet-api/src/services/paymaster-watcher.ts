@@ -1,3 +1,4 @@
+import { toTenantId } from "@appliedblockchain/giano-contracts";
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type pg from "pg";
 import type { Address, PublicClient } from "viem";
@@ -154,11 +155,6 @@ export type PaymasterWatcher = {
 		divergenceWei: bigint;
 	}>;
 };
-
-/** UUID → the 16-byte id the contract keys on. */
-function uuidToBytes16(tenantUuid: string): `0x${string}` {
-	return `0x${tenantUuid.replace(/-/g, "").toLowerCase()}`;
-}
 
 /** bytes16 tenant id → the UUID form the database keys on. */
 function bytes16ToUuid(id: string): string {
@@ -544,7 +540,9 @@ export function createPaymasterWatcher(
 			for (const row of known.rows as Array<{ tenant_id: string }>) {
 				let onChain: Awaited<ReturnType<PaymasterReader["tenant"]>>;
 				try {
-					onChain = await paymaster.tenant(uuidToBytes16(row.tenant_id));
+					// `tenant_id` is a Postgres uuid column in both tables, so it is always a canonical
+					// UUID here and `toTenantId` cannot refuse it.
+					onChain = await paymaster.tenant(toTenantId(row.tenant_id));
 				} catch (error) {
 					log.warn(
 						{ err: error, tenantId: row.tenant_id },
@@ -864,4 +862,4 @@ export function createSerialRunner() {
 	};
 }
 
-export { bytes16ToUuid, uuidToBytes16 };
+export { bytes16ToUuid };

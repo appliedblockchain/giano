@@ -1,3 +1,4 @@
+import { toTenantId } from "@appliedblockchain/giano-contracts";
 import { and, eq } from "drizzle-orm";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { Hex } from "viem";
@@ -138,8 +139,9 @@ export function createUseropRelay({
 				: {}),
 			// The 16-byte id the paymaster bills, so `sponsored-tenant-match` can cross-check a sponsored
 			// operation against the session that submitted it.
-			sponsorshipTenantId:
-				`0x${caller.session.tenantId.replace(/-/g, "")}` as Hex,
+			// A session's tenant id is read from the `users.tenant_id` uuid column (sessions.ts), so
+			// it is always a canonical lowercase UUID here and `toTenantId` cannot refuse it.
+			sponsorshipTenantId: toTenantId(caller.session.tenantId),
 			// The only factory `factory-binding` lets a deploying operation name on this chain.
 			walletFactory: chain.factory,
 		};
