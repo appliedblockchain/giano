@@ -347,9 +347,10 @@ export const TOOLS = [
 		source: { type: "npm", package: "pnpm" },
 	},
 	// Foundry moves together everywhere: e2e/devnet/state.json must match anvil's format.
+	// The toolchain step lives in a local action (.github/actions/setup-foundry) the workflows use.
 	{
 		name: "foundry",
-		files: [".github/workflows/*.yml"],
+		files: [".github/workflows/*.yml", ".github/actions/**/action.yml"],
 		pattern:
 			/foundry-toolchain@\S+[^\n]*\n(?:[^\n]*\n){0,8}?\s+version:\s*v(\d+\.\d+\.\d+)/,
 		source: { type: "github", repo: "foundry-rs/foundry" },

@@ -497,6 +497,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 			"e2e/",
 			"deploy/docker-compose.e2e.yml",
 			".github/workflows/e2e.yml",
+			".github/actions/",
 		],
 		needs: {
 			tools: [pnpm, docker, curl, bash],
