@@ -11,7 +11,7 @@ import {
 	sql,
 } from "drizzle-orm";
 import type { Address, Hex } from "viem";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	tenantSponsorship,
 	tenantSponsorshipRuleEvents,
@@ -32,8 +32,6 @@ import type {
  */
 
 type Executor = Pick<Db, "select">;
-/** A transaction: every rule write runs in one, under the tenant's rule lock. */
-export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export type RuleRow = typeof tenantSponsorshipRules.$inferSelect;
 type RuleAction = (typeof tenantSponsorshipRuleEvents.$inferInsert)["action"];

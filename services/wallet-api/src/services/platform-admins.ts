@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	platformAdminHistory,
 	platformAdminSessions,
@@ -9,7 +9,7 @@ import {
 import type { PlatformAdminSeed } from "../environments.js";
 import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
-import { TenantWriteError, type Tx } from "./tenants.js";
+import { TenantWriteError } from "./tenant-writes.js";
 
 /**
  * The platform admins (specs/PLATFORM-ADMIN-SPECS.md §4.1). A row, not configuration: the init step seeds

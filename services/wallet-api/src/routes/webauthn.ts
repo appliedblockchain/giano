@@ -17,7 +17,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import { credentials, pendingAdditions, users } from "../db/schema.js";
 import { errorBodySchema } from "../http/schemas.js";
 import { ApiError } from "../plugins/error-handler.js";
@@ -25,7 +25,6 @@ import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
 import type { SessionService } from "../services/sessions.js";
-import type { Tx } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { computeWalletAddress } from "../services/wallet-address.js";
 

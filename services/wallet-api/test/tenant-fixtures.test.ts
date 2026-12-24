@@ -4,6 +4,7 @@ import {
 } from "@testcontainers/postgresql";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sha256hex } from "../src/crypto.js";
 import { createDb, type Db } from "../src/db/index.js";
 import { tenantAdminKeys, tenantHistory, tenants } from "../src/db/schema.js";
 import { runMigrations } from "../src/migrate.js";
@@ -15,9 +16,8 @@ import {
 } from "../src/services/tenant-fixtures.js";
 import {
 	checkOriginClaims,
-	sha256hex,
 	tenantUniqueViolation,
-} from "../src/services/tenants.js";
+} from "../src/services/tenant-writes.js";
 import { stopPostgres } from "./postgres.js";
 
 /**

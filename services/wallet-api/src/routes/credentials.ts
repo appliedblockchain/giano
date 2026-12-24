@@ -13,11 +13,11 @@ import { errorBodySchema } from "../http/schemas.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import { ApiError } from "../plugins/error-handler.js";
 import type { ChainRegistry } from "../services/chains.js";
+import { memberInvitesOf } from "../services/member-invite-settings.js";
 import { closeMemberInvites } from "../services/member-invites.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
 import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionService } from "../services/sessions.js";
-import { memberInvitesOf } from "../services/tenants.js";
 
 /**
  * Identity ALWAYS comes from the session — no endpoint accepts a userId in the URL

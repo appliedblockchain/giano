@@ -8,7 +8,7 @@ import {
 	Histogram,
 	Registry,
 } from "prom-client";
-import { sha256hex } from "../services/tenants.js";
+import { sha256hex } from "../crypto.js";
 
 declare module "fastify" {
 	interface FastifyInstance {

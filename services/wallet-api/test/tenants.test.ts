@@ -4,14 +4,16 @@ import {
 	tenantFixturesSchema,
 } from "../src/services/tenant-fixtures.js";
 import {
-	checkTenantInvariants,
 	mergePolicy,
+	tenantPolicySchema,
+} from "../src/services/tenant-policy.js";
+import {
+	checkTenantInvariants,
 	type Tenant,
 	tenantCreateSchema,
 	tenantPatchSchema,
-	tenantPolicySchema,
 	validateTenantUpdate,
-} from "../src/services/tenants.js";
+} from "../src/services/tenant-schema.js";
 
 /** One fixture through the full parser, the way the fixture loader takes it. */
 const validateTenantFixture = (input: object) =>

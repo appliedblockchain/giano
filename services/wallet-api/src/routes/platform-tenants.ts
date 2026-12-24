@@ -6,6 +6,7 @@ import { platformRoute, requireIfMatch } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
 import type { ChainRegistry } from "../services/chains.js";
+import { memberInvitesOf } from "../services/member-invite-settings.js";
 import {
 	adminRevocationSchema,
 	type SessionService,
@@ -13,12 +14,11 @@ import {
 import { actorOf, createTenantAdminService } from "../services/tenant-admin.js";
 import {
 	IMMUTABLE_TENANT_FIELDS,
-	memberInvitesOf,
 	type Tenant,
-	TenantWriteError,
 	tenantCreateSchema,
 	tenantPatchSchema,
-} from "../services/tenants.js";
+} from "../services/tenant-schema.js";
+import { TenantWriteError } from "../services/tenant-writes.js";
 
 /** One head read per sponsoring chain before a delete; a chain that does not answer counts as stale. */
 const HEAD_TIMEOUT_MS = 3000;

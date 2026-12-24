@@ -11,7 +11,7 @@ import {
 	platformAdminInputSchema,
 	SESSION_HISTORY_DAYS,
 } from "../services/platform-admins.js";
-import { TenantWriteError } from "../services/tenants.js";
+import { TenantWriteError } from "../services/tenant-writes.js";
 
 const HISTORY_LIMIT = 100;
 

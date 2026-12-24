@@ -34,7 +34,7 @@ import type {
 	SignerResolution,
 	SignerSource,
 } from "./sponsorship-signer.js";
-import { mergePolicy } from "./tenants.js";
+import { mergePolicy } from "./tenant-policy.js";
 
 /**
  * The sponsorship decision, end to end.

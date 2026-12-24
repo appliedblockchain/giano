@@ -1,7 +1,6 @@
 import { and, eq, inArray, type SQL } from "drizzle-orm";
-import type { Db } from "../db/index.js";
+import type { Db, Tx } from "../db/index.js";
 import { pendingAdditions, walletManagementLog } from "../db/schema.js";
-import type { Tx } from "./tenants.js";
 
 /** Why open member invites were closed, as the audit trail records it. */
 export type InviteCloseReason = "credential-removed" | "sessions-revoked";

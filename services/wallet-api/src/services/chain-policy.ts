@@ -15,7 +15,7 @@ import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
  * `walletApi.policy` (GIANO_CHAINS) and the `USEROP_*` env vars override it field by field (D2). A
  * field nothing decides is *undecided*: outside production it falls back to the permissive
  * behaviour wallet-api had before, in production it refuses every operation on the chain under the
- * `chain-policy` rule (D4). A tenant's own policy applies on top, as before (tenants.ts).
+ * `chain-policy` rule (D4). A tenant's own policy applies on top, as before (tenant-policy.ts).
  */
 
 export const CHAIN_CAP_FIELDS = [

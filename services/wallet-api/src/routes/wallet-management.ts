@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { verifyRegistrationResponse } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
@@ -17,6 +17,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { sha256hex } from "../crypto.js";
 import type { Db } from "../db/index.js";
 import {
 	credentials,
@@ -29,10 +30,10 @@ import { ApiError } from "../plugins/error-handler.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
+import { memberInvitesOf } from "../services/member-invite-settings.js";
 import { isOwnerPublicKeyOnChain } from "../services/owner-check.js";
 import { passkeyProviderName } from "../services/passkey-providers.js";
 import type { SessionContext } from "../services/sessions.js";
-import { memberInvitesOf } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import {
 	coseToXY,
@@ -86,7 +87,7 @@ export function generateInviteToken(): string {
 
 /** What is stored for an invite token: its sha256. The token itself is returned once. */
 export function hashInviteToken(token: string): string {
-	return createHash("sha256").update(token).digest("hex");
+	return sha256hex(token);
 }
 
 /**

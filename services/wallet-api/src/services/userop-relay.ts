@@ -11,7 +11,8 @@ import type { ChainPolicyService } from "./chain-policy.js";
 import type { ChainServices } from "./chains.js";
 import { createFixedWindow } from "./fixed-window.js";
 import type { SessionContext } from "./sessions.js";
-import { mergePolicy, type Tenant, tenantRelayRateLimit } from "./tenants.js";
+import { mergePolicy, tenantRelayRateLimit } from "./tenant-policy.js";
+import type { Tenant } from "./tenant-schema.js";
 import { UpstreamLimitError } from "./upstream-fetch.js";
 import { evaluatePolicy, type PolicyRuleResult } from "./userop-policy.js";
 

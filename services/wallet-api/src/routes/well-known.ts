@@ -6,7 +6,7 @@ import type { Db } from "../db/index.js";
 import { rorOrigins } from "../db/schema.js";
 import { errorBodySchema } from "../http/schemas.js";
 import { requireTenantOf } from "../plugins/tenant.js";
-import type { Tenant } from "../services/tenants.js";
+import type { Tenant } from "../services/tenant-schema.js";
 
 /**
  * Related Origin Requests (ROR): served under the wallet origin so passkeys bound to
