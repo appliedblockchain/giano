@@ -18,11 +18,8 @@ import {
 import type { PaymasterPublicClient } from "./client";
 import { roleName } from "./roles";
 import { toTenantUuid } from "./tenant-id";
-import {
-	type DecodedTimelockCall,
-	TIMELOCK_ROLE_NAMES,
-	TIMELOCK_ROLES,
-} from "./timelock";
+import type { DecodedTimelockCall } from "./timelock";
+import { timelockRoleLabel } from "./timelock/roles";
 
 /**
  * Admin events (B1, openspec D12): every privileged change to the paymaster and its timelock, as
@@ -150,16 +147,6 @@ const PARAM_NAMES = new Map(
 		(name) => [keccak256(toBytes(name)), name] as const,
 	),
 );
-
-const TIMELOCK_ROLE_BY_HASH = new Map<string, string>([
-	...TIMELOCK_ROLE_NAMES.map(
-		(name) => [TIMELOCK_ROLES[name].toLowerCase(), name] as const,
-	),
-	[
-		"0x0000000000000000000000000000000000000000000000000000000000000000",
-		"DEFAULT_ADMIN_ROLE",
-	],
-]);
 
 const FUNCTION_BY_SELECTOR = new Map(
 	TIMELOCKED_FUNCTION_NAMES.map(
@@ -302,7 +289,7 @@ function decode(
 	const roleNameOf = (hash: Hex) =>
 		source === "paymaster"
 			? (roleName(hash) ?? hash)
-			: (TIMELOCK_ROLE_BY_HASH.get(hash.toLowerCase()) ?? hash);
+			: (timelockRoleLabel(hash) ?? hash);
 	for (const key of ["role", "previousAdminRole", "newAdminRole"])
 		if (typeof args[key] === "string") args[key] = roleNameOf(args[key] as Hex);
 	if (log.eventName === "ParamChanged" && typeof args.name === "string")

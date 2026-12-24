@@ -24,20 +24,12 @@
  * never a key, so the same calls work against a browser extension or a KMS without changing.
  */
 
+import { type Address, type Hex, parseEther } from "viem";
+import { parseArgs } from "../cli/args";
+import { ANVIL_KEY, connect, paymasterAt, signerFor } from "../cli/connect";
+import { bad, eth, ok, warn } from "../cli/output";
 import {
-	type Address,
-	type Chain,
-	createPublicClient,
-	createWalletClient,
-	defineChain,
-	formatEther,
-	type Hex,
-	http,
-	parseEther,
-} from "viem";
-import { privateKeyToAccount } from "viem/accounts";
-import {
-	GianoPaymasterClient,
+	type GianoPaymasterClient,
 	type PaymasterRoleName,
 	PaymasterSdkError,
 	ROLE_DESCRIPTIONS,
@@ -45,11 +37,8 @@ import {
 	toTenantUuid,
 } from "../src/index";
 
-/** Anvil's first account. Deterministic, funded, and never used anywhere real. */
-const ANVIL_KEY =
-	"0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-
 // --- tiny output helpers ---------------------------------------------------------------------
+// The ✓ / ⚠ / ✗ lines and the ETH formatting are the operator CLI's (`cli/output.ts`).
 
 const log = (message = ""): void => {
 	console.log(message);
@@ -62,9 +51,6 @@ const heading = (title: string): void => {
 };
 
 const note = (message: string): void => log(`  ${message}`);
-const ok = (message: string): void => log(`  \x1b[32m✓\x1b[0m ${message}`);
-const warn = (message: string): void => log(`  \x1b[33m⚠\x1b[0m ${message}`);
-const bad = (message: string): void => log(`  \x1b[31m✗\x1b[0m ${message}`);
 
 /** Prints the SDK call a step is about to make, so the output doubles as a code sample. */
 const code = (snippet: string): void => {
@@ -73,26 +59,6 @@ const code = (snippet: string): void => {
 		log(`    \x1b[36m${line}\x1b[0m`);
 	log();
 };
-
-const eth = (wei: bigint): string => `${formatEther(wei)} ETH`;
-
-// --- argument parsing ------------------------------------------------------------------------
-
-function parseArgs(argv: string[]): Record<string, string> {
-	const flags: Record<string, string> = {};
-	for (let i = 0; i < argv.length; i++) {
-		const token = argv[i];
-		if (!token.startsWith("--")) continue;
-		const next = argv[i + 1];
-		if (next && !next.startsWith("--")) {
-			flags[token.slice(2)] = next;
-			i++;
-		} else {
-			flags[token.slice(2)] = "true";
-		}
-	}
-	return flags;
-}
 
 type Context = {
 	paymaster: GianoPaymasterClient;
@@ -840,7 +806,8 @@ async function ensureRoles(
 // --- entry point -----------------------------------------------------------------------------
 
 async function main(): Promise<void> {
-	const flags = parseArgs(
+	// The operator CLI's parser; the walkthrough takes flags only, so positionals are dropped.
+	const { flags } = parseArgs(
 		process.argv.slice(2).filter((token) => token !== "--"),
 	);
 
@@ -850,17 +817,9 @@ async function main(): Promise<void> {
 		return;
 	}
 
-	const rpcUrl = flags.rpc ?? process.env.RPC_URL ?? "http://localhost:8545";
-	const transport = http(rpcUrl);
-
-	// A minimal public client first, only to learn the chain id; the real ones are built with it.
-	const chainId = await createPublicClient({ transport }).getChainId();
-	const chain: Chain = defineChain({
-		id: chainId,
-		name: `chain-${chainId}`,
-		nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-		rpcUrls: { default: { http: [rpcUrl] } },
-	});
+	// The same bootstrap as the operator CLI (`cli/connect.ts`): the endpoint and its chain id.
+	const connection = await connect(flags.rpc);
+	const { rpcUrl, chainId } = connection;
 
 	const key = (flags["private-key"] ??
 		process.env.DEPLOYER_PRIVATE_KEY ??
@@ -870,17 +829,14 @@ async function main(): Promise<void> {
 			"a private key is required outside a local devnet: pass --private-key or set DEPLOYER_PRIVATE_KEY",
 		);
 
-	const publicClient = createPublicClient({ chain, transport });
 	// The key is turned into a signer *here*, by the demo. The SDK receives the wallet client and
 	// never the key — swap this line for an EIP-1193 or KMS transport and nothing else changes.
-	const account = privateKeyToAccount(key);
-	const walletClient = createWalletClient({ account, chain, transport });
-
-	const address = (flags.paymaster ??
-		process.env.SPONSORSHIP_PAYMASTER_ADDRESS) as Address | undefined;
-	const paymaster = address
-		? new GianoPaymasterClient({ address, publicClient, walletClient })
-		: await GianoPaymasterClient.fromRegistry({ publicClient, walletClient });
+	const account = signerFor(connection, key);
+	const paymaster = await paymasterAt(
+		connection,
+		flags.paymaster,
+		account.walletClient,
+	);
 
 	// Local chains are disposable, so they write by default; anywhere else has to opt in.
 	const canWrite = flags["read-only"]
