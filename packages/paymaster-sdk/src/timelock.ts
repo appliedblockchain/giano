@@ -19,12 +19,9 @@ import {
 	type Address,
 	decodeFunctionData,
 	encodeFunctionData,
-	formatEther,
 	type Hash,
 	type Hex,
 	isAddressEqual,
-	keccak256,
-	toBytes,
 	toHex,
 	zeroAddress,
 	zeroHash,
@@ -38,7 +35,18 @@ import {
 	type PaymasterRoleName,
 	roleName as paymasterRoleName,
 } from "./roles";
-import { toTenantId, toTenantUuid } from "./tenant-id";
+import {
+	encodePaymasterCall,
+	encodeTimelockSelfCall,
+	summariseCall,
+	type TimelockCallSpec,
+	timelockCalls,
+} from "./timelock/calls";
+import {
+	TIMELOCK_ROLES,
+	type TimelockRoleName,
+	timelockRoleName,
+} from "./timelock/roles";
 import type { WriteResult } from "./types";
 
 /**
@@ -80,19 +88,19 @@ export {
 	type TimelockProposal,
 } from "@appliedblockchain/giano-contracts";
 
-/** The timelock's own roles, OpenZeppelin's names hashed as `TimelockController` hashes them. */
-export const TIMELOCK_ROLE_NAMES = [
-	"PROPOSER_ROLE",
-	"EXECUTOR_ROLE",
-	"CANCELLER_ROLE",
-] as const;
-
-export type TimelockRoleName = (typeof TIMELOCK_ROLE_NAMES)[number];
-
-/** Role name → its `bytes32` identifier on the timelock. Pinned in `test/timelock.test.ts`. */
-export const TIMELOCK_ROLES: Record<TimelockRoleName, Hex> = Object.fromEntries(
-	TIMELOCK_ROLE_NAMES.map((name) => [name, keccak256(toBytes(name))]),
-) as Record<TimelockRoleName, Hex>;
+export {
+	encodeTimelockCall,
+	type TimelockCallBuilders,
+	type TimelockCallSpec,
+	type TimelockCallTargets,
+	timelockCalls,
+} from "./timelock/calls";
+export {
+	TIMELOCK_ROLE_NAMES,
+	TIMELOCK_ROLES,
+	type TimelockRoleName,
+	timelockRoleName,
+} from "./timelock/roles";
 
 /**
  * Where an operation is.
@@ -489,7 +497,7 @@ export class GianoTimelockClient {
 				contract,
 				functionName,
 				args,
-				summary: summarise(contract, functionName, args, this.paymaster),
+				summary: summariseCall(contract, functionName, args, this.paymaster),
 			};
 		} catch {
 			return undefined;
@@ -574,14 +582,7 @@ export class GianoTimelockClient {
 
 	/** A paymaster call for {@link propose}. */
 	paymasterCall(functionName: string, args: readonly unknown[]): TimelockCall {
-		return {
-			target: this.paymaster,
-			data: encodeFunctionData({
-				abi: gianoPaymasterAbi,
-				functionName,
-				args,
-			} as never),
-		};
+		return encodePaymasterCall(this.paymaster, functionName, args);
 	}
 
 	/**
@@ -589,14 +590,22 @@ export class GianoTimelockClient {
 	 * and its own roles change only through an operation it executes, after its own delay.
 	 */
 	timelockCall(functionName: string, args: readonly unknown[]): TimelockCall {
-		return {
-			target: this.address,
-			data: encodeFunctionData({
-				abi: gianoTimelockAbi,
-				functionName,
-				args,
-			} as never),
-		};
+		return encodeTimelockSelfCall(this.address, functionName, args);
+	}
+
+	/** One catalogue call ({@link timelockCalls}), proposed on its own. */
+	private proposeCall(
+		call: TimelockCallSpec,
+		options?: ProposeOptions,
+	): Promise<TimelockProposalDraft> {
+		return this.propose(
+			[
+				call.contract === "paymaster"
+					? this.paymasterCall(call.functionName, call.args)
+					: this.timelockCall(call.functionName, call.args),
+			],
+			options,
+		);
 	}
 
 	/** `updateDelay` on the timelock: the floor every operation waits. (the timelock itself) */
@@ -604,7 +613,7 @@ export class GianoTimelockClient {
 		seconds: bigint,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose([this.timelockCall("updateDelay", [seconds])], options);
+		return this.proposeCall(timelockCalls.updateDelay(seconds), options);
 	}
 
 	/**
@@ -616,14 +625,12 @@ export class GianoTimelockClient {
 		seconds: bigint,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[
-				this.timelockCall("setFunctionDelay", [
-					this.paymaster,
-					paymasterSelector(functionName),
-					seconds,
-				]),
-			],
+		return this.proposeCall(
+			timelockCalls.setFunctionDelay(
+				this.paymaster,
+				paymasterSelector(functionName),
+				seconds,
+			),
 			options,
 		);
 	}
@@ -634,8 +641,8 @@ export class GianoTimelockClient {
 		account: Address,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.timelockCall("grantRole", [TIMELOCK_ROLES[role], account])],
+		return this.proposeCall(
+			timelockCalls.grantTimelockRole(role, account),
 			options,
 		);
 	}
@@ -646,8 +653,8 @@ export class GianoTimelockClient {
 		account: Address,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.timelockCall("revokeRole", [TIMELOCK_ROLES[role], account])],
+		return this.proposeCall(
+			timelockCalls.revokeTimelockRole(role, account),
 			options,
 		);
 	}
@@ -666,10 +673,7 @@ export class GianoTimelockClient {
 		feeWei: bigint,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.paymasterCall("setDefaultFee", [feeWei])],
-			options,
-		);
+		return this.proposeCall(timelockCalls.setDefaultFee(feeWei), options);
 	}
 
 	/** `setTenantFee`, through the timelock. `hasOverride: false` clears it. (FEE_ADMIN_ROLE) */
@@ -679,14 +683,13 @@ export class GianoTimelockClient {
 		feeWei: bigint,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[
-				this.paymasterCall("setTenantFee", [
-					toTenantId(tenantId),
-					hasOverride,
-					hasOverride ? feeWei : 0n,
-				]),
-			],
+		// A cleared override is proposed with a zero fee, whatever the caller passed.
+		return this.proposeCall(
+			timelockCalls.setTenantFee(
+				tenantId,
+				hasOverride,
+				hasOverride ? feeWei : 0n,
+			),
 			options,
 		);
 	}
@@ -697,13 +700,8 @@ export class GianoTimelockClient {
 		withdrawAddress: Address,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[
-				this.paymasterCall("setTenantWithdrawAddress", [
-					toTenantId(tenantId),
-					withdrawAddress,
-				]),
-			],
+		return this.proposeCall(
+			timelockCalls.setTenantWithdrawAddress(tenantId, withdrawAddress),
 			options,
 		);
 	}
@@ -714,10 +712,7 @@ export class GianoTimelockClient {
 		account: Address,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.paymasterCall("grantRole", [PAYMASTER_ROLES[role], account])],
-			options,
-		);
+		return this.proposeCall(timelockCalls.grantRole(role, account), options);
 	}
 
 	/** `revokeRole` on the paymaster, through the timelock. (ROLE_ADMIN) */
@@ -726,10 +721,7 @@ export class GianoTimelockClient {
 		account: Address,
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.paymasterCall("revokeRole", [PAYMASTER_ROLES[role], account])],
-			options,
-		);
+		return this.proposeCall(timelockCalls.revokeRole(role, account), options);
 	}
 
 	/** `upgradeToAndCall` on the paymaster proxy, through the timelock. (UPGRADER_ROLE) */
@@ -738,8 +730,8 @@ export class GianoTimelockClient {
 		data: Hex = "0x",
 		options?: ProposeOptions,
 	): Promise<TimelockProposalDraft> {
-		return this.propose(
-			[this.paymasterCall("upgradeToAndCall", [implementation, data])],
+		return this.proposeCall(
+			timelockCalls.upgradeToAndCall(implementation, data),
 			options,
 		);
 	}
@@ -905,13 +897,6 @@ const EXECUTION_ABI = [
 	),
 ];
 
-/** Resolves one of the timelock's own role hashes to its name. */
-export function timelockRoleName(role: Hex): TimelockRoleName | undefined {
-	return TIMELOCK_ROLE_NAMES.find(
-		(name) => TIMELOCK_ROLES[name].toLowerCase() === role.toLowerCase(),
-	);
-}
-
 function randomSalt(): Hex {
 	const bytes = new Uint8Array(32);
 	globalThis.crypto.getRandomValues(bytes);
@@ -1046,64 +1031,4 @@ function latestBlock(operation: TimelockOperation): bigint {
 		operation.scheduledBlock ??
 		0n
 	);
-}
-
-/** A sentence for a decoded call. Unknown functions fall back to their name and raw arguments. */
-function summarise(
-	contract: "paymaster" | "timelock",
-	functionName: string,
-	args: readonly unknown[],
-	paymaster: Address,
-): string {
-	const tenant = (id: unknown) => {
-		try {
-			return toTenantUuid(id as Hex);
-		} catch {
-			return String(id);
-		}
-	};
-	const role = (hash: unknown) =>
-		(contract === "paymaster"
-			? paymasterRoleName(hash as Hex)
-			: timelockRoleName(hash as Hex)) ?? String(hash);
-
-	if (contract === "paymaster") {
-		switch (functionName) {
-			case "setDefaultFee":
-				return `set the default fee to ${formatEther(args[0] as bigint)} ETH`;
-			case "setTenantFee":
-				return args[1]
-					? `set tenant ${tenant(args[0])}'s fee to ${formatEther(args[2] as bigint)} ETH`
-					: `clear tenant ${tenant(args[0])}'s fee override`;
-			case "setTenantWithdrawAddress":
-				return `point tenant ${tenant(args[0])}'s withdrawals at ${args[1]}`;
-			case "grantRole":
-				return `grant ${role(args[0])} on the paymaster to ${args[1]}`;
-			case "revokeRole":
-				return `revoke ${role(args[0])} on the paymaster from ${args[1]}`;
-			case "renounceRole":
-				return `renounce ${role(args[0])} on the paymaster (held by ${args[1]})`;
-			case "upgradeToAndCall":
-				return `upgrade the paymaster to ${args[0]}${args[1] && args[1] !== "0x" ? " and call it" : ""}`;
-		}
-	} else {
-		switch (functionName) {
-			case "setFunctionDelay": {
-				const [target, selector, delay] = args as [Address, Hex, bigint];
-				const name = isAddressEqual(target, paymaster)
-					? TIMELOCKED_FUNCTION_NAMES.find(
-							(candidate) => paymasterSelector(candidate) === selector,
-						)
-					: undefined;
-				return `set the delay of ${name ?? `${selector} on ${target}`} to ${formatDuration(delay)}`;
-			}
-			case "updateDelay":
-				return `set the timelock's minimum delay to ${formatDuration(args[0] as bigint)}`;
-			case "grantRole":
-				return `grant ${role(args[0])} on the timelock to ${args[1]}`;
-			case "revokeRole":
-				return `revoke ${role(args[0])} on the timelock from ${args[1]}`;
-		}
-	}
-	return `${functionName}(${args.map(String).join(", ")}) on the ${contract}`;
 }
