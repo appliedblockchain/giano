@@ -525,8 +525,8 @@ if (user?.walletAddress && address.toLowerCase() !== user.walletAddress.toLowerC
 - **Together.** With `prompt: 'create'`, `loginHint` is ignored: a new account is never the one you
   expect.
 
-A wallet UI of your own must enable this: see the `accountSelection` option in
-`packages/wallet-kit/README.md`. A wallet that did not enable it ignores both values.
+A wallet UI of your own must enable this: declare the `account-mismatch` screen, as described in
+`packages/wallet-kit/README.md`. A wallet that did not declare it ignores both values.
 
 ### Signing the user out (`signOut`)
 
@@ -847,7 +847,8 @@ existing complete and decline endpoints. `/v1/me` tells the admin's screen wheth
 fingerprint (`tenant.memberInvites.fingerprintCheck`), and the status endpoint tells the member's. wallet-kit packages them: the host answers
 `giano_inviteMember`, and the management controller has `createInvite`, `startApproveInvite`,
 `cancelInvite` and `joinFromInvite`, with the admin's waiting invites in `state.pendingInvites`. To
-answer `giano_reviewPendingMembers`, see `pendingMembers` in `packages/wallet-kit/README.md`.
+answer `giano_reviewPendingMembers`, declare the `pending-members` screen: see
+`packages/wallet-kit/README.md`.
 
 ### Transaction descriptions on the review screen
 
@@ -938,9 +939,9 @@ copy and the framework choice stay yours. The full API contract with usage examp
 
 | Surface | What it gives you |
 |---|---|
-| `loadWalletConfig()` / `resolveWalletConfig({ raw })` | Validated `WalletConfig` — fatal, field-named errors; the single-chain shorthand and the `chains` list both accepted; the permissive test paymaster refused in production builds unless opted in (WK-05, WK-06) |
+| `loadWalletConfig()` / `resolveWalletConfig({ raw })` | Validated `WalletConfig` — fatal, field-named errors; the chains come from the `chains` list only (the former single-chain shape is refused, with the shape to use); the permissive test paymaster refused in production builds unless opted in (WK-05, WK-06) |
 | `createWalletRuntimes(config)` | Per-chain runtimes (read client, bundler, fee estimation, paymaster hooks, provider, `checkSponsorship` pre-flight, `describeTransaction` human-readable summary), built lazily, memoised, over **one** shared wallet-api session (WK-01…WK-05) |
-| `createWalletHost({ runtimes, config, walletVersion })` | The popup transport wired with origin pinning, chain negotiation and the consent gate; the pending request is subscribable state with `approve()`/`reject()` — a rejection becomes EIP-1193 `4001`; only an origin the user connected can read or use the account, others get `[]` / `4100` (WK-08…WK-12, WK-34) |
+| `createWalletHost({ runtimes, config, walletVersion, screens })` | The popup transport wired with origin pinning, chain negotiation and the consent gate; `screens` is the list of request kinds your UI renders, and the host raises no other (a method whose screen is missing is refused with `4200`); the pending request is subscribable state, a union on `kind` with `approve()`/`reject()` on a request for consent and `close()` on a notice or a screen — a rejection becomes EIP-1193 `4001`; only an origin the user connected can read or use the account, others get `[]` / `4100` (WK-08…WK-12, WK-34) |
 | `createManagementController({ runtimes, config })` | The whole of wallet management as a headless state machine: the owner set read from the chain, rename, add (this device / second device / EOA), remove, claim — every ordering invariant held inside (WK-16…WK-21) |
 | `@appliedblockchain/giano-wallet-kit/react` | `WalletHostProvider`, `usePendingRequest()`, `useManagement()` — the same core as hooks; optional, the core is framework-free (WK-22, WK-23) |
 
@@ -952,38 +953,44 @@ import { loadWalletConfig, createWalletRuntimes, createWalletHost } from '@appli
 
 const config   = await loadWalletConfig();                 // or resolveWalletConfig({ raw: yourShape })
 const runtimes = createWalletRuntimes(config);
-const host     = createWalletHost({ runtimes, config, walletVersion: '1.0.0' });
+const host     = createWalletHost({
+  runtimes, config,
+  walletVersion: packageJson.version,                      // your wallet UI's own version
+  screens: ['connect', 'transaction', 'sign', 'manage', 'invite', 'refusal'],   // the cases below
+});
 
 host.requests.subscribe((pending) => {
   if (!pending) return renderIdle();
   switch (pending.kind) {
-    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.connect below
+    case 'connect':     return renderConnect(pending);      // → pending.approve() / .reject(); see pending.offer below
     case 'transaction': return renderReview(pending);       // gate approval on runtime.describeTransaction(tx) AND runtime.checkSponsorship(tx)
     case 'sign':        return renderSign(pending);
-    case 'manage':      return renderManagement(pending);   // mount createManagementController(...)
-    case 'invite':      return renderInvite(pending);       // params: { label }
-    case 'refusal':     return renderRefusal(pending);      // not consent: why the wallet refused; approve() or reject() closes it
-    default: {
-      const unhandled: never = pending.kind;                // a kind added in a later release fails to compile here
-      return unhandled;
-    }
+    case 'manage':      return renderManagement(pending);   // mount createManagementController(...); pending.close() when the user leaves
+    case 'invite':      return renderInvite(pending);       // pending.label
+    case 'refusal':     return renderRefusal(pending);      // not consent: pending.notice says why; close() closes it
+    default:            return renderIdle();                // a kind you did not declare is never raised
   }
 });
 
 host.start();
 ```
 
-Switch over `pending.kind` exhaustively, as above. A chain of `if`s compiles when a release adds a
-kind, and the new kind then falls through to whatever your last branch renders: a `refusal` shown
-as a signature request, say.
+Declare in `screens` exactly the kinds you render. The host raises no other kind, so a release that
+adds one cannot reach a branch that shows it as something else: a method that needs a screen you did
+not declare is refused with `4200`, and an optional step (the naming of a new passkey, the
+account-mismatch question, the refusal notice) is skipped. `createWalletHost` throws when `screens`
+is missing or names an unknown kind. Each kind is one member of the `PendingRequest` union, with its
+own payload and actions, so a view narrows on `kind` and needs no cast (`PendingRequestOf<'sign'>`
+is the member of one kind).
 
 - **`refusal`** is not a request for consent. The wallet refused a request the user already
-  approved, and tells the user why before the application hears of it. Its `params` are a
+  approved, and tells the user why before the application hears of it. Its `notice` is a
   `RefusalNotice`; today the one reason is `not-an-owner-on-chain`, a passkey that is not an owner
-  of the wallet on the session's chain. Show the reason with a single close button; `approve()` and
-  `reject()` both just close it, and the application then gets EIP-1193 `4100` with
-  `data.reason: "not-an-owner-on-chain"`.
-- **`pending.connect`** says what the connect's buttons do (`ConnectOffer`). Under a session,
+  of the wallet on the session's chain. Show the reason with a single close button that calls
+  `close()`; the application then gets EIP-1193 `4100` with
+  `data.reason: "not-an-owner-on-chain"`. If you do not declare the screen, the application gets
+  that answer at once.
+- **`pending.offer`** says what the connect's buttons do (`ConnectOffer`). Under a session,
   `primary: "session"` continues with the session's passkey, and the alternative,
   `"other-passkey"`, signs in with any passkey the device holds and **replaces the session**: word
   it so the user knows they leave the current wallet (stock wallet-web: "Use another passkey").
@@ -996,7 +1003,9 @@ wallet-api injection; in management, the chain is written before the registry bi
 index is re-read per chain immediately before use, the cross-device fingerprint is recomputed from
 the key as received, and the last owner cannot be removed. The kit ships **no user-facing copy**:
 refusals and flow errors carry machine-readable reasons (`SponsorshipRefusalReason`,
-`AddressInputError`, claim error codes) that your UI keys its own wording off.
+`AddressInputError`, the `code` of a flow's `error` step) that your UI keys its own wording off.
+Every step of every management flow has `dismiss()`, the one way out of it, and the flow is part of
+the controller's state (`state.flow`).
 
 The kit adds no privileged path: it is a thin layer over `giano-wallet-core`,
 `giano-wallet-transport` and the documented endpoints above, which remain directly drivable

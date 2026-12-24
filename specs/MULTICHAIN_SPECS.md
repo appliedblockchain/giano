@@ -774,32 +774,46 @@ continues to answer from `eth_chainId`, which is now the granted chain.
 
 ### 7.1 Parameters
 
-`createGianoProvider` already accepts `chains: readonly Chain[]` and
-`transports: Record<number, Transport>`. Two singular parameters become per-chain, which is the whole
-change:
+`createGianoProvider` takes one list with everything the provider needs for a chain. Until release 10
+it took three maps keyed by chain id (`transports`, `bundlers`, `factoryAddresses`) beside a `chains`
+list, and nothing checked that the four agreed until a chain was used.
 
 ```ts
+type GianoProviderChain = {
+  chain: Chain;
+  transport: Transport;             // the read transport of this chain's node
+  bundler: BundlerClient;           // every user operation of this chain is submitted through it
+  factoryAddress: Address;
+};
+
 type CreateGianoProviderParams = {
-  initialChainId: number;
-  chains: readonly Chain[];
-  transports: Record<number, Transport> | undefined;
-
-  // WAS: bundler: BundlerClient
-  bundlers: Record<number, BundlerClient>;                 // one per chain
-  // WAS: gianoSmartWalletFactoryAddress: Address
-  factoryAddresses: Record<number, Address>;               // one per chain
-
-  injection: GianoProviderInjection;                        // unchanged, chain-agnostic
+  initialChainId: number;           // must be one of `chains`
+  chains: readonly GianoProviderChain[];
+  injection: GianoProviderInjection;                        // chain-agnostic
   logger?: GianoLogger;
-  // WAS: () => Promise<FeeValues>
+  passkeyDevicePreference?: PasskeyDevicePreference;
   estimateFeesPerGas?: (chainId: number) => Promise<FeeValues>;
 };
+
+const provider = createGianoProvider(params);   // the provider itself, not { provider, … }
 ```
 
-`factoryAddresses` is a map even though §4 guarantees the values are identical. Passing one address
-would encode the invariant in the type where nothing checks it; passing a map keeps the provider
-honest about what it is doing, and means a deployment that is *not* address-identical — a
+The list is checked when the provider is created, not at the first use of a chain. An empty list, a
+chain listed twice, an entry that lacks a field, an `initialChainId` that is not listed, or a chain
+with no fee estimation (neither `estimateFeesPerGas` nor the bundler client's own
+`userOperation.estimateFeesPerGas`) throws there, with the chain id and the field in the message.
+
+`factoryAddress` is per chain even though §4 guarantees the values are identical. Passing one address
+would encode the invariant in the type where nothing checks it; an address per entry keeps the
+provider honest about what it is doing, and means a deployment that is *not* address-identical — a
 single-chain 381185 deployment beside a canonical one — is still expressible.
+
+**The injection** carries only the hooks the provider calls: `getNameForCredential`,
+`getCredentialInfo`, `onCredentialCreated` (it returns nothing: the address is always derived from the
+passkey's own key), `encodeUserId`, `onCredentialSignedIn`, `getPublicKeyByCredentialId` and the
+optional `snapshotSession`. `getNameForWallet`, `decodeUserId`, `onCredentialKey` and
+`submitUserOperation` were removed: the provider submits every operation through the chain's bundler
+client.
 
 ### 7.2 Chain-bound state
 
@@ -828,19 +842,18 @@ never switches after bootstrap (D1):
 ```
 wallet_switchEthereumChain([{ chainId }]):
   1. if chainId === current: return null
-  2. newChain = chains.find(id) or throw
-  3. newTransport = transports[id] or throw
-  4. newBundler  = bundlers[id]  or throw          ← NEW
-  5. newFactory  = factoryAddresses[id] or throw   ← NEW
-  6. smartAccount = null
+  2. entry = chains.find(id) or throw              (transport, bundler and factory come with it:
+                                                    an incomplete entry was refused at construction)
+  3. smartAccount = null
      staticSignature = null; staticSignatureSignedAt = 0; staticSignatureLifetime = 0n   ← NEW
-  7. swap chain, transport, client, bundler, factory
-  8. emit chainChanged
+  4. swap chain, transport, client, bundler, factory
+  5. emit chainChanged
 ```
 
-Steps 4 and 5 throwing rather than falling back is deliberate: a chain configured for reads but not
-for submission is a misconfiguration, and silently keeping the old bundler is exactly the failure
-this fixes.
+Refusing an entry without a bundler or a factory, rather than falling back, is deliberate: a chain
+configured for reads but not for submission is a misconfiguration, and silently keeping the old
+bundler is exactly the failure this fixes. Since release 10 that refusal happens when the provider is
+created.
 
 The cached authenticated-read signature must be cleared because it is produced against a specific
 account on a specific chain and has a bounded lifetime read from that account. Carrying it across a
@@ -887,6 +900,9 @@ later, since the handle is written into the authenticator at registration and ca
 ### 8.1 Configuration
 
 `loadWalletConfig` returns `chains: WalletChainDescriptor[]` plus the deployment-wide keys (§3.3).
+The wallet's config file has the `chains` list and nothing else for a chain: the single-chain shape,
+with a chain's fields at the top level, was removed in release 10 and is refused with a message that
+names the shape to use. A wallet that serves one chain lists one.
 Validation, all fatal (MC-42):
 
 - at least one descriptor;

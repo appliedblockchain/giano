@@ -30,6 +30,28 @@ The package is published to GitHub Packages under the `@appliedblockchain` scope
 > the published Giano packages. If you do need both in one project, override per-install with
 > `npm_config_@appliedblockchain:registry`.
 
+## Entry points
+
+The package has five entry points. Import the narrow one when you can: `addresses` and `chains`
+load no ABI.
+
+| Import | What it has |
+|---|---|
+| `@appliedblockchain/giano-contracts` | The curated list: the ABIs, addresses, chain schemas and helpers that Giano's own packages and the documented integrations use |
+| `@appliedblockchain/giano-contracts/abis` | Every generated ABI |
+| `@appliedblockchain/giano-contracts/addresses` | `gianoAddresses`, `getGianoDeployment`, `GianoDeployment`, `ENTRYPOINT_V09_ADDRESS` |
+| `@appliedblockchain/giano-contracts/chains` | The chain descriptor schemas and types, `validateChainList`, `defaultChainName` |
+| `@appliedblockchain/giano-contracts/timelock` | The paymaster's timelocked operations, roles and delay checks |
+
+```ts
+import { getGianoDeployment } from "@appliedblockchain/giano-contracts/addresses";
+import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts/abis";
+```
+
+The root entry point exports a fixed list of names, pinned by `deploy/exports.test.ts`. A name that
+is not in it is not part of the package's interface, even when a source file exports it: import it
+from its subpath, or ask for it to be added.
+
 ## Addresses
 
 Every Giano contract is deployed with **CREATE3 through [CreateX](https://github.com/pcaversaccio/createx)**

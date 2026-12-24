@@ -674,14 +674,14 @@ uses (`@appliedblockchain/giano-wallet-core` for the provider + wallet-api injec
   `'other-passkey'`, or `null` for no choice), as the wallet-kit host does;
 - the name of a new passkey, if you accept one from the application (the connector's
   `passkeyUserName`). The provider never reads a name from the connect params. With the wallet-kit
-  host, enable `appPasskeyNames` and show `connect.newPasskeyName` (see
+  host, enable `appPasskeyNames` and show `offer.newPasskeyName` (see
   `packages/wallet-kit/README.md`). A wallet that calls the provider directly must build the name with
   wallet-kit's `passkeyName(brand, name)`, which puts the brand first and checks the application's
   part, and show the result to the user **before** it passes it as the second argument:
   `provider.request({ method: 'eth_requestAccounts', params: [{ connectChoice: 'new' }] }, { passkeyName })`.
   Pass it only when the user chose to create a wallet. The provider uses it as it is, with no check;
 - the account the application expects (the connector's `loginHint` and `prompt`), if you support it. With
-  the wallet-kit host, enable `accountSelection` and render what it adds (see
+  the wallet-kit host, declare the `account-mismatch` screen and render what it adds (see
   `packages/wallet-kit/README.md`). Without the host, read both from the application's params yourself,
   with `loginHintOf` and `connectPromptOf` from wallet-transport, and compare the account before you
   answer the application. `connectChoice: 'new'` creates an account whoever is signed in, so send it
