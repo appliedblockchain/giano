@@ -1,4 +1,4 @@
-import { type Hex, keccak256, toBytes } from "viem";
+import { type Hex, keccak256, toBytes, zeroHash } from "viem";
 
 /** The timelock's own roles, OpenZeppelin's names hashed as `TimelockController` hashes them. */
 export const TIMELOCK_ROLE_NAMES = [
@@ -18,5 +18,19 @@ export const TIMELOCK_ROLES: Record<TimelockRoleName, Hex> = Object.fromEntries(
 export function timelockRoleName(role: Hex): TimelockRoleName | undefined {
 	return TIMELOCK_ROLE_NAMES.find(
 		(name) => TIMELOCK_ROLES[name].toLowerCase() === role.toLowerCase(),
+	);
+}
+
+/**
+ * A timelock role hash as an event shows it: one of the timelock's own roles, or
+ * `DEFAULT_ADMIN_ROLE` for the zero hash, which OpenZeppelin's `AccessControl` emits as the admin
+ * of each role. `undefined` for any other hash.
+ */
+export function timelockRoleLabel(
+	role: Hex,
+): TimelockRoleName | "DEFAULT_ADMIN_ROLE" | undefined {
+	return (
+		timelockRoleName(role) ??
+		(role.toLowerCase() === zeroHash ? "DEFAULT_ADMIN_ROLE" : undefined)
 	);
 }
