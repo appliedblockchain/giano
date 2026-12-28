@@ -1,9 +1,9 @@
 {
-	"name": "@appliedblockchain/giano-paymaster-admin",
+	"name": "@appliedblockchain/giano-admin-app",
 	"private": true,
 	"version": "0.1.0",
 	"type": "module",
-	"description": "Giano paymaster admin console: an operator view of tenants, treasury, roles and health, read straight from the chain",
+	"description": "Giano admin app: where platform admins manage tenants, the paymaster, relay policies and the sponsorship signer",
 	"license": "MIT",
 	"scripts": {
 		"dev": "vite --host --port 4402",
