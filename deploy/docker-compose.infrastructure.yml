@@ -50,7 +50,7 @@
 #   http://byo.giano.localhost             tenant `byo`'s dApp          → custom-example-byo
 #   http://wallet.byo.giano.localhost      its wallet origin, its RP ID → wallet-byo
 #   http://api.giano.localhost             wallet-api
-#   http://paymaster.giano.localhost       admin-app
+#   http://admin.giano.localhost       admin-app
 #   http://wallet.giano.localhost          the shared UI serving host — never a relying party
 #   http://rpc.giano.localhost  /  rpc-b   the two plain anvil chains (31337, 31338)
 #   http://rpc-sd.giano.localhost          Devnet SD (31339): Silent Data's gateway → anvil-sd
@@ -426,7 +426,7 @@ services:
       # `development` is what makes the local signing key legal below. `production`
       # refuses it outright, and that guard is the point: the key authorises spending.
       GIANO_DEPLOYMENT_CLASS: development
-      # The platform sign-in domain (paymaster.giano.localhost) and bootstrap platform admins:
+      # The platform sign-in domain (admin.giano.localhost) and bootstrap platform admins:
       # services/wallet-api/src/environments.ts.
       GIANO_ENVIRONMENT: local-infra
       # the init service ran them, as the AWS task's init container does

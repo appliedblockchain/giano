@@ -180,7 +180,7 @@ authenticator, so no credential is ever stored in the repository. There is no pa
 | http://app-byo.localhost | 4401 | same fixture, tenant `byo` |
 | http://wallet.localhost | 8081 | `wallet-web` container |
 | http://wallet-byo.localhost | 8082 | BYO wallet fixture |
-| http://paymaster.localhost | 8083 | admin-app |
+| http://admin.localhost | 8083 | admin-app |
 | http://api.localhost | 8080 | `wallet-api` |
 | http://rpc.localhost | 8545 | anvil |
 | http://bundler.localhost | 4337 | giano-bundler |

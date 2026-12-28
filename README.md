@@ -76,7 +76,7 @@ unnecessary.
 | devnet SD (`sd-gateway` in front of `anvil-sd`) | http://rpc-sd.localhost | chain 31339, "Devnet SD (Silent Data)", same contracts at the same addresses. Silent Data's RPC gateway (`services/silent-data-gateway`) sits in front of the node, because only the gateway keeps the private token's balances private: anvil answers every read. The gateway refuses `eth_getStorageAt` and every `anvil_*` method, so Devnet A and B stay plain anvil. The node itself is at http://rpc-sd-node.localhost, for checks only |
 | wallet-api | http://api.localhost | serves every chain; also reached via the wallet-web `/api` proxy |
 | wallet-web | http://wallet.localhost | the wallet origin, serving every chain (open it directly for the Settings view) |
-| admin-app | http://paymaster.localhost | the Platform Admins' console: Tenant Balances, Treasury, roles, Health; its Platform area manages tenants and platform admins (anvil 0 is bootstrapped as platform admin `admin-console`) |
+| admin-app | http://admin.localhost | the Platform Admins' console: Tenant Balances, Treasury, roles, Health; its Platform area manages tenants and platform admins (anvil 0 is bootstrapped as platform admin `admin-console`) |
 
 `*.localhost` hosts resolve to `127.0.0.1` automatically. Point a dApp at
 `http://wallet.localhost` as the wallet URL; the stack already allow-lists custom-example's

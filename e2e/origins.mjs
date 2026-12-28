@@ -96,7 +96,7 @@ export const ROUTES = [
 		what: "tenant stock's wallet-web",
 	},
 	{
-		name: "paymaster",
+		name: "admin",
 		port: 8083,
 		kind: "compose",
 		what: "admin-app (read-only without a wallet)",
@@ -184,7 +184,7 @@ export const ORIGINS = {
 	bundler: originOf("bundler"),
 	rpcB: originOf("rpc-b"),
 	rpcSd: originOf("rpc-sd"),
-	adminApp: originOf("paymaster"),
+	adminApp: originOf("admin"),
 };
 
 /**

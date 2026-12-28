@@ -346,7 +346,7 @@ module "svc-wallet-byo" {
   additional_tags = local.default_tags
 }
 
-# ── admin-app — rule 30, paymaster.* — §9.2, §14.6 ──────────────────────────────────────────
+# ── admin-app — rule 30, admin.* — §9.2, §14.6 ──────────────────────────────────────────────
 # The app is services/admin-app; its AWS resources keep the name from before G71, because a new
 # `service` value replaces the ECS service, its roles and its log group.
 module "svc-paymaster-admin" {
@@ -402,7 +402,7 @@ module "svc-paymaster-admin" {
   alb_enabled       = true
   alb_listener_arn  = aws_lb_listener.https.arn
   alb_rule_priority = 30
-  alb_host_headers  = [local.hosts.paymaster]
+  alb_host_headers  = [local.hosts.admin, local.former_admin_host]
   health_check_path = "/"
 
   vpc_id                 = aws_vpc.vpc.id

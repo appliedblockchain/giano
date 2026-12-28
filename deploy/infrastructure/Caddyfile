@@ -58,7 +58,7 @@ http://giano.localhost {
 		<h2>Shared infrastructure — never a relying party</h2>
 		<ul>
 		<li><a href="http://api.giano.localhost/healthz">api.giano.localhost</a> — wallet-api (<a href="http://api.giano.localhost/readyz">/readyz</a>)</li>
-		<li><a href="http://paymaster.giano.localhost">paymaster.giano.localhost</a> — admin-app</li>
+		<li><a href="http://admin.giano.localhost">admin.giano.localhost</a> — admin-app</li>
 		<li><a href="http://wallet.giano.localhost">wallet.giano.localhost</a> — the shared Stock Wallet host. No tenant is bound to it, so
 		<a href="http://wallet.giano.localhost/.well-known/webauthn">/.well-known/webauthn</a> must 404 here.</li>
 		<li>rpc.giano.localhost, rpc-b.giano.localhost — Devnet A and Devnet B, two anvil nodes (31337, 31338)</li>
@@ -74,7 +74,7 @@ http://api.giano.localhost {
 	reverse_proxy wallet-api:8080
 }
 
-http://paymaster.giano.localhost {
+http://admin.giano.localhost {
 	reverse_proxy admin-app:8080
 }
 

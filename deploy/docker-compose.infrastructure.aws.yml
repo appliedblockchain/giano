@@ -269,7 +269,7 @@ services:
       RUN_MIGRATIONS: "false"
 
       # [literal] the Terraform workspace: dev | stg | prd. services/wallet-api/src/environments.ts
-      # maps it to the platform sign-in domain, paymaster.<apex>; changing that is a release.
+      # maps it to the platform sign-in domain, admin.<apex>; changing that is a release.
       GIANO_ENVIRONMENT: ${GIANO_ENVIRONMENT:-dev}
 
       # [tfvar] vpc_cidr for the workspace (dev 10.40.0.0/16, stg 10.41, prd 10.42). The ALB and
@@ -694,7 +694,7 @@ services:
     restart: unless-stopped
     networks: [tasks]
     ports:
-      # → ALB target group, rule 30, host `paymaster.<apex>`.
+      # → ALB target group, rule 30, host `admin.<apex>`.
       - "${ADMIN_APP_PORT:-8083}:8080"
     environment:
       GIANO_CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID}

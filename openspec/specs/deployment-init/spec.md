@@ -15,7 +15,7 @@ wallet-api and the init step SHALL require `GIANO_ENVIRONMENT` to name an entry 
 
 #### Scenario: Sign-in domain
 - **WHEN** wallet-api runs with `GIANO_ENVIRONMENT=dev`
-- **THEN** every platform admin sign-in message names `paymaster.dev.giano.appliedblockchain.dev`
+- **THEN** every platform admin sign-in message names `admin.dev.giano.appliedblockchain.dev`
 
 ### Requirement: An init step prepares the database before the API starts
 Every deployment SHALL run `node dist/init.js` to completion before wallet-api starts, and wallet-api SHALL wait for it to succeed. The init step SHALL apply migrations and then bootstrap platform admins. It SHALL load `TENANT_FIXTURES` only for an environment marked as a local stack, and SHALL refuse with a non-zero exit, before connecting to the database, anywhere else. wallet-api SHALL NOT seed platform admins or tenants itself.

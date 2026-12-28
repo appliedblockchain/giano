@@ -20,7 +20,7 @@ Plus the service endpoints, useful when poking at the stack by hand:
 | http://rpc-b.localhost | anvil devnet JSON-RPC (chain B, 31338) |
 | http://rpc-sd.localhost | Silent Data's gateway (`sd-gateway`) in front of chain SD, 31339 |
 | http://rpc-sd-node.localhost | the node behind the gateway (`anvil-sd`), for checks that must bypass the gateway |
-| http://paymaster.localhost | admin app — tenants, platform admins, tenant balances, treasury, roles, health |
+| http://admin.localhost | admin app — tenants, platform admins, tenant balances, treasury, roles, health |
 
 ## Three chains, by default
 

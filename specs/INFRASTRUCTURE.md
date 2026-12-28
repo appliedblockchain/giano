@@ -86,7 +86,7 @@ The hostnames divide by **owner**, and that division is the architecture:
 wallet.dev.giano.appliedblockchain.dev          the shared Stock Wallet. The CNAME target. NOT an RP ID.
 api.dev.giano.appliedblockchain.dev             wallet-api (also proxied same-origin under each
                                    wallet host's /api)
-paymaster.dev.giano.appliedblockchain.dev       admin-app
+admin.dev.giano.appliedblockchain.dev       admin-app
 
 # Tenant "example" — the Stock Wallet, reached by CNAME
 example.dev.giano.appliedblockchain.dev         its dApp — services/custom-example
@@ -204,20 +204,20 @@ subgraph TENANTS["Tenant-owned — each tenant has ONE wallet hostname, and it i
 end
 
 GIANO["wallet.dev.giano.appliedblockchain.dev<br/>the Stock Wallet — the CNAME target<br/>NOT an RP ID · no end user ever visits it"]
-OTHER["CNAMEs to the same ALB, in DNSimple<br/>api.* · paymaster.* · example.* · byoui.*"]
+OTHER["CNAMEs to the same ALB, in DNSimple<br/>api.* · admin.* · example.* · byoui.*"]
 
 W1 -->|"CNAME — our DNSimple zone, Terraform-owned"| GIANO
 W2 -->|"CNAME — Acme's DNS, tenant-owned"| GIANO
 
 subgraph ALBX["ALB giano-dev-alb — HTTPS :443, SNI-selected cert · HTTP :80 → 301"]
   direction TB
-  CERTS["ACM certificates on this listener<br/>wildcard *.dev.giano.appliedblockchain.dev — covers wallet.* , api.* , paymaster.* , example.* , byoui.* — ONE label only<br/>own cert per tenant WALLET host, attached by SNI:<br/>wallet.example.dev.giano.appliedblockchain.dev and wallet.byoui.dev.giano.appliedblockchain.dev — two labels, our zone, Terraform validates<br/>wallet.acme.com — Acme's DNS, Acme adds the validation record and must leave it"]
+  CERTS["ACM certificates on this listener<br/>wildcard *.dev.giano.appliedblockchain.dev — covers wallet.* , api.* , admin.* , example.* , byoui.* — ONE label only<br/>own cert per tenant WALLET host, attached by SNI:<br/>wallet.example.dev.giano.appliedblockchain.dev and wallet.byoui.dev.giano.appliedblockchain.dev — two labels, our zone, Terraform validates<br/>wallet.acme.com — Acme's DNS, Acme adds the validation record and must leave it"]
   R40["rule 40 — hosts wallet.* AND wallet.example.* AND wallet.acme.com<br/>the STOCK-UI hosts, from var.tenant_wallet_hosts"]
   R35["rule 35 — wallet.byoui.*<br/>a tenant wallet host that is NOT wallet-web"]
   R10["rule 10 — api.*"]
   R20["rule 20 — example.*"]
   R25["rule 25 — byoui.*"]
-  R30["rule 30 — paymaster.*"]
+  R30["rule 30 — admin.*"]
   RDEF["default — fixed 404"]
 end
 
@@ -904,7 +904,7 @@ output "ENDPOINTS" {
     alb_dns_name = aws_lb.alb.dns_name
     wallet       = local.hosts.wallet
     api          = local.hosts.api
-    paymaster    = local.hosts.paymaster
+    admin        = local.hosts.admin
     tenants      = local.tenant_hosts
   }
 }
@@ -929,7 +929,7 @@ output "op_item"        { value = local.op_item }
 
 output "wallet_host"    { value = local.hosts.wallet }
 output "api_host"       { value = local.hosts.api }
-output "paymaster_host" { value = local.hosts.paymaster }
+output "admin_host" { value = local.hosts.admin }
 
 # { example = { dapp = "example.dev.giano…", wallet = "wallet.example.dev.giano…" }, byoui = {…} }
 output "tenant_hosts" {
@@ -1166,7 +1166,7 @@ Listener rules, in priority order:
 | 10 | `api.dev.giano.appliedblockchain.dev` | `wallet-api` :8080 | `GET /healthz` |
 | 20 | `example.dev.giano.appliedblockchain.dev` | `custom-example` :8080 | `GET /` |
 | 25 | `byoui.dev.giano.appliedblockchain.dev` | `custom-example-byoui` :8080 | `GET /` |
-| 30 | `paymaster.dev.giano.appliedblockchain.dev` | `paymaster-admin` :8080 | `GET /` |
+| 30 | `admin.dev.giano.appliedblockchain.dev` | `paymaster-admin` :8080 | `GET /` |
 | 35 | `wallet.byoui.dev.giano.appliedblockchain.dev` | `wallet-byo` :8080 | `GET /` |
 | 40 | `wallet.dev.giano.appliedblockchain.dev` **plus every stock-UI tenant host** from `var.tenant_wallet_hosts` | `wallet-web` :8080 | `GET /` |
 | — | default | fixed 404 | — |
@@ -1424,15 +1424,16 @@ Tenants' *dApp* hostnames need nothing special: `example.dev.giano.appliedblockc
 
 ### 6.4 Records
 
-Six `CNAME`s to the ALB's DNS name — Giano's `wallet.*`, `api.*` and `paymaster.*`, the two dApps
-`example.*` and `byoui.*`, and `wallet.byoui.*` — plus one `CNAME` from `wallet.example.*` to
+Seven `CNAME`s to the ALB's DNS name — Giano's `wallet.*`, `api.*` and `admin.*`, the two dApps
+`example.*` and `byoui.*`, `wallet.byoui.*`, and the admin app's former host `paymaster.*` — plus one `CNAME` from `wallet.example.*` to
 `wallet.dev.giano.appliedblockchain.dev`. The `dev.giano.appliedblockchain.dev` apex is left unset.
 
 | Record | Type | Value |
 |---|---|---|
 | `wallet.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
 | `api.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
-| `paymaster.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
+| `admin.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
+| `paymaster.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name. The admin app's former host, kept until wallet-api is rolled with the new sign-in domain |
 | `example.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
 | `byoui.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
 | `wallet.byoui.dev.giano.appliedblockchain.dev` | CNAME | ALB DNS name |
@@ -2070,7 +2071,7 @@ task's; the split across containers is in [§17.3.3](#1733-the-sidecars).
 | `custom-example` | `giano-example` | 0.25 / 1024 | 512 | 8080 | `example.*` | 1 |
 | `custom-example-byoui` | `giano-example` — **same image, different env** | 0.25 / 1024 | 512 | 8080 | `byoui.*` | 1 |
 | `wallet-byo` | `giano-wallet-byo` | 0.25 / 1024 | 512 | 8080 | `wallet.byoui.*` | 1 |
-| `paymaster-admin` | `giano-admin-app` | 0.25 / 1024 | 512 | 8080 | `paymaster.*` | 1 |
+| `paymaster-admin` | `giano-admin-app` | 0.25 / 1024 | 512 | 8080 | `admin.*` | 1 |
 | `bundler` | `giano-bundler` — **one task, every chain** (`POST /<chainId>`) | 0.5 / 2048 | 1024 | 4337 | **none** — no target group | 1 |
 
 Per-service environment variables are in [§14](#14-the-services), which is the section to read
@@ -3279,7 +3280,9 @@ confirms `/bundler` does not answer JSON-RPC.
 The app was named `paymaster-admin` before G71. The deployed resources keep that name: the ECS
 service, task definition, log group and Cloud Map name, the ECR repository
 (`giano-dev/paymaster-admin`, which receives the `giano-admin-app` image) and the Terraform module
-`svc-paymaster-admin`. Renaming them replaces each one.
+`svc-paymaster-admin`. Renaming them replaces each one. The host is `admin.*`; the former host,
+`paymaster.*`, still reaches the app until every environment runs a wallet-api that signs platform
+admins in at `admin.*`.
 
 Both chains, like every other service in this deployment. The console declares a *list* of
 deployments in `/config.json` and renders a picker between them when there is more than one
@@ -3358,7 +3361,7 @@ serve a `/config.json` the SPA refuses to parse — which presents as a blank co
 
 Proxying hid the tokens but not their quota: an nginx location cannot read a JSON-RPC body, so
 `/rpc/<chainId>` forwarded any method QuickNode sells to anyone who could reach
-`paymaster.<apex>` — which is public on the shared listener — and spent the quota `wallet-api`'s
+`admin.<apex>` — which is public on the shared listener — and spent the quota `wallet-api`'s
 production traffic depends on. It also made the tenant roster a one-click public view (G10).
 
 So where `GIANO_WALLET_API_UPSTREAM` is set, as here, the console reads the chain only through
@@ -4692,7 +4695,7 @@ done
 🌐 Confirm through admin-app that `example` and `byoui` each appear with a balance:
 
 ```bash
-open "https://$(terraform output -raw paymaster_host)"
+open "https://$(terraform output -raw admin_host)"
 ```
 
 #### Step 9 — End-to-end check, stock UI 🌐
@@ -4853,7 +4856,7 @@ third is the guarantee everything else in §12 rests on.
 | R29 | **`datadog_enabled` can be, and was, wired to only one of the four things it has to move together.** An earlier revision gated the execution role's `datadog-api-key` grant ([§10.2](#102-what-each-role-gets)) on the variable but never gated the sidecar containers, the log driver, or the CloudWatch group name — so flipping it dropped IAM access to a secret a still-present `datadog-agent` container still declared in its `secrets` block. | Every task fails at placement, silently — `apply` reports success, the plan showed only an IAM policy change, and nothing says why tasks stopped starting until the ECS events are read | Closed: all four now move together ([§17.3.7](#1737-turning-datadog-off)) — the sidecars are conditionally excluded from `container_definitions`, `logConfiguration` switches `awsfirelens`/`awslogs`, `dependsOn` on `log_router` is conditional with it, and the log group's name (and therefore its identity) changes with it. The signal that they have come apart again is the same one that caught this: a plan touching the IAM policy alone. |
 | R30 | **RDS's parameter group family ships `rds.force_ssl = 1` as a system default, and `database-url`'s DSN never requested SSL.** Nothing in this module set `rds.force_ssl` — it was never disabled, just never accounted for — so Postgres rejected `wallet-api`'s plaintext connection outright: `no pg_hba.conf entry ... no encryption`. Fixing that alone traded it for a second, independent failure: plain `sslmode=require` is an alias for `verify-full` on recent `pg-connection-string`, and RDS's certificate chains to Amazon's own RDS CA, not Node's trust store, so the driver then failed with `self-signed certificate in certificate chain` — encrypted, but chain-unverifiable. | `wallet-api` crash-loops on every boot with database errors that read like networking or credentials problems, not a missing query parameter — and `wallet-web`/`custom-example-byoui` cascade from it, since their nginx upstreams (`wallet-api.giano-dev.local`, `bundler.giano-dev.local`) never register in Cloud Map while the service they front never stabilises | Closed: the DSN carries `?sslmode=require&uselibpqcompat=true` ([§7.4](#74-the-derived-secrets)) — the second parameter restores classic libpq semantics, where `require` means encrypt-only, accepted here because the instance is already private-subnet and security-group isolated (§5.6). Required a second, separate fix to actually reach a running task: `secret_string_wo` is never read back, so `secret_string_wo_version` is the only change signal, and it was tied purely to `database-password`'s own 1Password version — a code-only DSN format change moved nothing. Now combined with `local.database_url_format_version`, bumped by hand on every format change (currently `3`), so either trigger rotates the secret. |
 | R31 | **`tasks-sg` only ever allowed 8080 from `alb-sg`, but the SPA origins reach `wallet-api` task-to-task.** `wallet-web`, `custom-example` and `admin-app` each serve `/api` from an nginx `proxy_pass` to `wallet-api` over service discovery (`admin-app` only when `GIANO_WALLET_API_UPSTREAM` is set, for its Platform area — [`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md) §11); `wallet-byo` does the same through its own minimal Node reverse proxy (`e2e/wallet-byo/serve.mjs`) rather than nginx. Either way it is a hop the ALB is never on the path for, since the ALB only ever targets the SPA's own container, not `wallet-api`'s. | Every `/api` call through any SPA origin hangs until the proxy's own connect timeout and the browser gives up — nginx logs a `499`, `wallet-api` never sees the request — which reads as an application timeout rather than a dropped SYN at the security group | Closed for connectivity: `tasks-from-tasks`, a self-referencing ingress rule on `tasks-sg` for 8080 ([§5.6](#56-security-groups)). The instinct to scope this to "SPA origins → wallet-api only" doesn't fit the security-group model — a self-reference is symmetric by construction — so the rule is task-to-task on 8080 in general, no narrower than the ALB's own grant already was. **Not closed for the `description` string**: `tasks-sg`'s `description` was updated to say so in words too, and that is accepted as-is rather than reverted, on the reasoning that an accurate description is worth more than a cosmetic mismatch. The cost: `aws_security_group.description` has no update API at all, so this edit forces `-/+` replacement of a group referenced by three other groups' rules and attached to every running task's ENI — AWS refuses `DeleteSecurityGroup` with a live ENI attached (`DependencyViolation`), so the replace half of that plan cannot complete while anything is running. Applying this needs a coordinated cutover (drain or replace every task before the destroy step runs), not a plain `terraform apply` — a plain apply will get partway through and fail on the delete. Any future edit to `alb-sg`'s, `bundler-sg`'s or `app-db-sg`'s `description` carries the identical trap. |
-| R32 | **`admin-app` published its QuickNode RPC tokens to every visitor.** A chain descriptor's `rpcUrl` is browser-facing — written into `/config.json` and dialled by the SPA — and both dev endpoints embed their key in the URL path, so the console served both tokens outright and named one of them in its own CSP `connect-src` header. | Anyone who opened `paymaster.dev.giano.appliedblockchain.dev` had two working, unrotated provider endpoints, usable until someone rotated them | Closed: every absolute `rpcUrl` is proxied through the console's own origin by default (`GIANO_RPC_PROXY=true`, opt-out for a node that must be dialled from the browser or an upstream nginx cannot reach) — nginx holds the keyed URL behind a per-chain `/rpc/<chainId>` location, the browser gets a relative path, and `connect-src` derives to `'self'` from the same array ([§14.6](#146-admin-app)). `wallet-web` was moved off direct RPC for the identical reason (R3); this closes the same gap for `admin-app`, which had been left behind. The two already-exposed tokens are **not** being rotated — accepted for `dev`, where the QuickNode endpoints carry no cost worth the coordination of rotating them across every consumer (`custom-example`, `custom-example-byoui`, `wallet-api` and the bundler via `chains`). Revisit this acceptance before treating any higher environment's tokens the same way. **Superseded where the console has `GIANO_WALLET_API_UPSTREAM` (G10):** the proxy hid the tokens but forwarded any method to anyone, so the console now reads through `wallet-api`'s platform read relay with a platform admin session and renders no `/rpc/*` location ([§14.6, Who may read](#who-may-read)). |
+| R32 | **`admin-app` published its QuickNode RPC tokens to every visitor.** A chain descriptor's `rpcUrl` is browser-facing — written into `/config.json` and dialled by the SPA — and both dev endpoints embed their key in the URL path, so the console served both tokens outright and named one of them in its own CSP `connect-src` header. | Anyone who opened `admin.dev.giano.appliedblockchain.dev` had two working, unrotated provider endpoints, usable until someone rotated them | Closed: every absolute `rpcUrl` is proxied through the console's own origin by default (`GIANO_RPC_PROXY=true`, opt-out for a node that must be dialled from the browser or an upstream nginx cannot reach) — nginx holds the keyed URL behind a per-chain `/rpc/<chainId>` location, the browser gets a relative path, and `connect-src` derives to `'self'` from the same array ([§14.6](#146-admin-app)). `wallet-web` was moved off direct RPC for the identical reason (R3); this closes the same gap for `admin-app`, which had been left behind. The two already-exposed tokens are **not** being rotated — accepted for `dev`, where the QuickNode endpoints carry no cost worth the coordination of rotating them across every consumer (`custom-example`, `custom-example-byoui`, `wallet-api` and the bundler via `chains`). Revisit this acceptance before treating any higher environment's tokens the same way. **Superseded where the console has `GIANO_WALLET_API_UPSTREAM` (G10):** the proxy hid the tokens but forwarded any method to anyone, so the console now reads through `wallet-api`'s platform read relay with a platform admin session and renders no `/rpc/*` location ([§14.6, Who may read](#who-may-read)). |
 
 ---
 

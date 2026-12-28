@@ -83,9 +83,9 @@ describe("challenge", () => {
 	it("issues a server-written EIP-4361 message for a listed admin and stores its exact text", async () => {
 		const message = await challenge(ADMIN);
 		expect(message).toMatch(
-			/^paymaster\.localhost wants you to sign in with your Ethereum account:\n0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\n/,
+			/^admin\.localhost wants you to sign in with your Ethereum account:\n0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\n/,
 		);
-		expect(message).toContain("URI: http://paymaster.localhost");
+		expect(message).toContain("URI: http://admin.localhost");
 		expect(message).toContain("Chain ID: 31337");
 		expect(message).toContain("for 30 minutes");
 		const [row] = await ctx.db
@@ -130,14 +130,11 @@ describe("verify", () => {
 	});
 
 	const alterations: [string, (message: string) => string][] = [
-		["domain", (m) => m.replace(/^paymaster\.localhost/, "evil.example")],
+		["domain", (m) => m.replace(/^admin\.localhost/, "evil.example")],
 		[
 			"uri",
 			(m) =>
-				m.replace(
-					"URI: http://paymaster.localhost",
-					"URI: http://evil.example",
-				),
+				m.replace("URI: http://admin.localhost", "URI: http://evil.example"),
 		],
 		["version", (m) => m.replace("Version: 1", "Version: 2")],
 		["chainId", (m) => m.replace("Chain ID: 31337", "Chain ID: 1")],
@@ -201,8 +198,8 @@ describe("verify", () => {
 		);
 
 		const forged = createSiweMessage({
-			domain: "paymaster.localhost",
-			uri: "http://paymaster.localhost",
+			domain: "admin.localhost",
+			uri: "http://admin.localhost",
 			address: ADMIN.address,
 			version: "1",
 			chainId: 31337,
@@ -398,11 +395,11 @@ describe("configuration", () => {
 
 	it("takes the sign-in domain from the environment map, defaulting the uri to https on it", () => {
 		expect(load({ GIANO_ENVIRONMENT: "dev" })().ENVIRONMENT).toMatchObject({
-			siweDomain: "paymaster.dev.giano.appliedblockchain.dev",
-			siweUri: "https://paymaster.dev.giano.appliedblockchain.dev",
+			siweDomain: "admin.dev.giano.appliedblockchain.dev",
+			siweUri: "https://admin.dev.giano.appliedblockchain.dev",
 		});
 		expect(load({ GIANO_ENVIRONMENT: "e2e" })().ENVIRONMENT.siweUri).toBe(
-			"http://paymaster.localhost",
+			"http://admin.localhost",
 		);
 	});
 
@@ -532,7 +529,7 @@ describe("configuration", () => {
 			OPERATOR_ADDRESSES: "[]",
 			OPERATOR_SIWE_DOMAIN: "evil.example",
 		})();
-		expect(config.ENVIRONMENT.siweDomain).toBe("paymaster.localhost");
+		expect(config.ENVIRONMENT.siweDomain).toBe("admin.localhost");
 	});
 
 	it("refuses a delete lag threshold the watcher can never meet", () => {

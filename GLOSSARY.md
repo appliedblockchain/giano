@@ -84,7 +84,7 @@ _Avoid_: Popup protocol, Bridge
 ### Services
 
 **admin-app**:
-The admin app, `services/admin-app`: where Platform Admins manage Tenants, the Paymaster, Relay Policies and the sponsorship signer. Connected to wallet-api, it needs sign-in. On its own, it works on chain only, through a connected wallet. Its deployed AWS names, its `paymaster.*` host and its `paymasterAdmin` section in the chain document still carry the old name.
+The admin app, `services/admin-app`: where Platform Admins manage Tenants, the Paymaster, Relay Policies and the sponsorship signer. Connected to wallet-api, it needs sign-in. On its own, it works on chain only, through a connected wallet. Its deployed AWS names and its `paymasterAdmin` section in the chain document still carry the old name.
 _Avoid_: paymaster-admin (its former name), Paymaster Console, Platform console, Operator console, Admin console, Admin API (wallet-api's routes for one Tenant)
 
 **bundler**:
