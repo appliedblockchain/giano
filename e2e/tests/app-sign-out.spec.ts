@@ -71,6 +71,9 @@ test("disconnect() keeps the wallet session, and a signOut() after it still ends
 		new RegExp(`${address.slice(0, 6)}…${address.slice(-4)}`, "i"),
 	);
 	await kept.getByTestId("connect-cancel").click();
+	// Until the cancelled connect has settled, the connector cannot tell which session the wallet has,
+	// and signOut() answers `ended: false`.
+	await expectOutContains(page, "connect:error: rpc:4001");
 
 	await page.click("#sign-out");
 	await expectOutContains(page, 'signed-out: {"ended":true}');
