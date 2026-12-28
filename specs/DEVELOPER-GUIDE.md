@@ -13,7 +13,7 @@ Giano's stock wallet-web UI **or a UI the tenant built itself** ("bring your own
 architecture, only the SPA's authorship differs; see
 [§5.5b](#55b-byo-wallet-per-tenant)). Whether you run a single-tenant stack for
 your own project or one instance for many clients, the deployment shape is identical — the
-tenants are just rows, written by Giano's platform admins at runtime in paymaster-admin's Platform
+tenants are just rows, written by Giano's platform admins at runtime in admin-app's Platform
 area ([`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md)). A dApp integrates only the thin
 `@appliedblockchain/giano-connector` SDK plus its tenant's wallet URL; all wallet trust
 (passkeys, signing, consent, bundler) lives on the wallet origin.
@@ -562,11 +562,11 @@ Full schema in `services/wallet-api/src/config.ts`. Required and notable vars:
 | `USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE` | — | the public receipt lookup (`GET /v1/userops/:hash/receipt`): requests per client IP per minute (default `1200`). Not overridable per tenant, because the route has no tenant |
 | `GIANO_ENVIRONMENT` | ✓ | which environment this is: `dev`, `stg`, `prd`, `reference`, `e2e`, `local-infra`, `local-dev`, `local-sepolia` or `test`. Selects, from `services/wallet-api/src/environments.ts`, the console host platform admins sign in for and the init step's bootstrap platform admins. An environment with no console host (`reference`, `local-dev`, `local-sepolia`) registers no platform route, and so has no way to create a tenant |
 | `PLATFORM_CHALLENGE_TTL_SECONDS`, `PLATFORM_SESSION_TTL_SECONDS`, `PLATFORM_RATE_LIMIT_PER_MINUTE` | — | platform admin sign-in tuning. The platform admins themselves are rows in the `platform_admins` table, managed by platform admins in the console's Admins tab |
-| `PLATFORM_RPC_RATE_LIMIT_PER_MINUTE`, `PLATFORM_RPC_MAX_LOG_BLOCKS` | — | the platform chain read relay that paymaster-admin reads through: forwarded reads per platform admin session per minute (default `1200`), and the widest `eth_getLogs` range forwarded (default `10000`, at least `9000`) |
+| `PLATFORM_RPC_RATE_LIMIT_PER_MINUTE`, `PLATFORM_RPC_MAX_LOG_BLOCKS` | — | the platform chain read relay that admin-app reads through: forwarded reads per platform admin session per minute (default `1200`), and the widest `eth_getLogs` range forwarded (default `10000`, at least `9000`) |
 
 **Onboarding a tenant** happens at runtime, with no redeploy. wallet-api boots with no tenants
 (and says so in its log); a Giano platform admin creates, edits, suspends and deletes them in
-paymaster-admin's Platform area, through `/v1/platform/tenants`. Per tenant: `walletOrigin` (its
+admin-app's Platform area, through `/v1/platform/tenants`. Per tenant: `walletOrigin` (its
 host is the **irreversible** RP ID), `rpName`, `expectedOrigins` (**every host must equal the rpId
 or be a subdomain**), `allowedDappOrigins`, `corsOrigins` (dApp origins that poll the public
 receipt endpoint cross-origin), `openRegistration` (`false` ⇒ registration gated by the tenant's
@@ -749,8 +749,8 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_ENABLED` | Master switch. Off means the sponsorship routes 404 and nothing is signed |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | The production paymaster; defaults from the registry for known chains |
 | `GIANO_DEPLOYMENT_CLASS` | `development` \| `testnet` \| `production`. **Required, no default** — it is what gates the signer below. Not `NODE_ENV`: a testnet deployment runs as a production build, and testnet is where a local key is allowed |
-| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept a local key. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there. With `tee`, the environment always chooses the sponsorship signer, and wallet-api refuses a switch in paymaster-admin. Set it in every install that runs in a TEE: without it, a platform admin can switch to a key outside the TEE. If a signer is already stored, first follow "Set `GIANO_KEY_CUSTODY=tee` after a switch" in [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md) |
-| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer. The format gives the kind, and wallet-api refuses to start with any other value. **KMS key:** the key ARN of an AWS KMS `ECC_SECG_P256K1` signing key, `arn:aws:kms:<region>:<account>:key/<key id>`. A key ARN, never an alias ARN. The region comes from the ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on this key), never from static keys. wallet-api checks the key's address against each paymaster's signer set, and refuses sponsorship on a chain until the address is confirmed there. **Local key:** a 32-byte hex private key. **Refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee`. **No key:** in a TEE, wallet-api refuses to start. Outside a TEE it starts, answers 503 on `/readyz` and refuses sponsorship until a platform admin sets a key, or you set it here and restart. Check plain `/readyz` after a rollout: the Helm readiness probe calls `/readyz?signer=skip`, which does not check the signer. Outside a TEE, a signer stored with paymaster-admin comes before this variable ("Rotate the signing key" below) |
+| `GIANO_KEY_CUSTODY` | Unset, or `tee`: wallet-api runs inside a measured trusted execution environment (a TDX confidential VM, for example), and the operator creates the sponsorship key inside it and passes it to wallet-api there. Only then does a `production` deployment accept a local key. `GIANO_ENVIRONMENT=reference` only. wallet-api does not create the key and cannot check the claim. On an ordinary host it gives the key no protection, so never set it there. With `tee`, the environment always chooses the sponsorship signer, and wallet-api refuses a switch in admin-app. Set it in every install that runs in a TEE: without it, a platform admin can switch to a key outside the TEE. If a signer is already stored, first follow "Set `GIANO_KEY_CUSTODY=tee` after a switch" in [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md) |
+| `SPONSORSHIP_SIGNER_KEY_REF` | The environment's signer. The format gives the kind, and wallet-api refuses to start with any other value. **KMS key:** the key ARN of an AWS KMS `ECC_SECG_P256K1` signing key, `arn:aws:kms:<region>:<account>:key/<key id>`. A key ARN, never an alias ARN. The region comes from the ARN, and the credentials from the runtime role (on ECS the task role, with `kms:Sign` and `kms:GetPublicKey` on this key), never from static keys. wallet-api checks the key's address against each paymaster's signer set, and refuses sponsorship on a chain until the address is confirmed there. **Local key:** a 32-byte hex private key. **Refused when `GIANO_DEPLOYMENT_CLASS=production`**, unless `GIANO_KEY_CUSTODY=tee`. **No key:** in a TEE, wallet-api refuses to start. Outside a TEE it starts, answers 503 on `/readyz` and refuses sponsorship until a platform admin sets a key, or you set it here and restart. Check plain `/readyz` after a rollout: the Helm readiness probe calls `/readyz?signer=skip`, which does not check the signer. Outside a TEE, a signer stored with admin-app comes before this variable ("Rotate the signing key" below) |
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
@@ -803,10 +803,10 @@ because it is relied upon.
 **Rotate the signing key** — no downtime. Both keys are signers in the middle. How you switch depends
 on the install.
 
-*With paymaster-admin, outside a TEE* (the `infra/iac` workspaces, and a Self-Hosted Deployment with
+*With admin-app, outside a TEE* (the `infra/iac` workspaces, and a Self-Hosted Deployment with
 `GIANO_CONSOLE_DOMAIN`): follow
 [`docs/SPONSORSHIP-SIGNER-RUNBOOK.md`](../docs/SPONSORSHIP-SIGNER-RUNBOOK.md). A signer admin adds the
-new address on each paymaster, a platform admin switches the key in paymaster-admin's *Sponsorship
+new address on each paymaster, a platform admin switches the key in admin-app's *Sponsorship
 signer* tab, and the signer admin removes the old address after the time the tab gives. No redeploy.
 The environment does not switch the key: `SPONSORSHIP_SIGNER_KEY_REF` chooses the signer before the
 first switch only. After it, a change to this variable does not switch the key, and wallet-api logs a
@@ -814,9 +814,9 @@ warning at boot. One exception: while the stored signer is the local key, wallet
 key from the environment. A change to the local key, or its removal, then stops every sponsorship
 until a platform admin switches the signer.
 
-*With the environment* (a Self-Hosted Deployment with no paymaster-admin and no stored signer, or any
+*With the environment* (a Self-Hosted Deployment with no admin-app and no stored signer, or any
 install in a TEE, `GIANO_KEY_CUSTODY=tee`): wallet-api signs with the environment's signer. In a TEE this
-is always so, and wallet-api refuses a switch in paymaster-admin:
+is always so, and wallet-api refuses a switch in admin-app:
 
 ```sh
 # 1. Add the new key on chain: addSigner(<new>), SIGNER_ADMIN_ROLE. An immediate role: the timelock
@@ -1107,7 +1107,7 @@ P-256 passkey).
       were all removed. For a user who holds an active passkey, wallet-api returns
       `409 already-registered`: that user adds a device through a pending addition
       ([`INTEGRATION.md` §6](./INTEGRATION.md#6-tenants)).
-- [ ] **Relay Policy** reviewed: each chain's Relay Policy in paymaster-admin (*Relay policy*) shows no
+- [ ] **Relay Policy** reviewed: each chain's Relay Policy in admin-app (*Relay policy*) shows no
       problems, fee caps set for every chain wallet-api has no default for, plus per-tenant `policy`
       overrides; paymasters pinned per tenant. In production a chain with a field nothing decides
       has its operations refused (wallet-api README, "Relay policy").

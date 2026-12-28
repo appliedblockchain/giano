@@ -18,7 +18,7 @@ const FIXTURES = join(HERE, "fixtures");
 
 export const IMAGES = {
 	"wallet-web": "services/wallet-web",
-	"paymaster-admin": "services/paymaster-admin",
+	"admin-app": "services/admin-app",
 	"custom-example": "services/custom-example",
 };
 
@@ -129,19 +129,19 @@ const edge = [
 			GIANO_NATIVE_CURRENCY_SYMBOL: "SDR",
 		},
 	},
-	{ image: "paymaster-admin", name: "err-nothing", env: {} },
+	{ image: "admin-app", name: "err-nothing", env: {} },
 	{
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "err-no-rpc",
 		env: { GIANO_CHAIN_ID: "1" },
 	},
 	{
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "err-malformed-json",
 		env: { GIANO_DEPLOYMENTS: '[{"name":' },
 	},
 	{
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "single-keyed-rpc",
 		env: {
 			GIANO_CHAIN_ID: "8453",
@@ -150,7 +150,7 @@ const edge = [
 		},
 	},
 	{
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "multi-proxy-off",
 		env: {
 			GIANO_RPC_PROXY: "false",
@@ -162,7 +162,7 @@ const edge = [
 	{
 		// The backend chain document wallet-api and the bundler read, passed straight through: the
 		// console's settings come from its own section, and the other sections never reach the browser.
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "shared-chain-document",
 		env: {
 			GIANO_DEPLOYMENTS:
@@ -173,7 +173,7 @@ const edge = [
 		},
 	},
 	{
-		image: "paymaster-admin",
+		image: "admin-app",
 		name: "multi-proxy-bare-host",
 		env: {
 			GIANO_DEPLOYMENTS:

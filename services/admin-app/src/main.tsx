@@ -30,7 +30,7 @@ loadAdminConfig()
 			<Provider>
 				<Box p="8">
 					<Heading size="md" mb="2">
-						Paymaster admin is misconfigured
+						The admin app is misconfigured
 					</Heading>
 					<Text color="fg.muted">{error.message}</Text>
 					<Text color="fg.muted" mt="2" fontSize="sm">

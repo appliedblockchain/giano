@@ -1,4 +1,4 @@
-# Giano paymaster admin
+# Giano admin app
 
 An operator's console for a Giano sponsorship paymaster: its tenants, treasury, stake, roles,
 timelock and settled sponsorships, read from the chain, and, where the deployment enables it,

@@ -139,7 +139,7 @@ marker.
 ## 6. Tenants
 
 Tenants are created, edited, suspended and deleted at runtime by Giano's platform admins (on a
-`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in paymaster-admin's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
+`reference` install, your own, from `GIANO_BOOTSTRAP_ADMINS`), in admin-app's Platform area (`/v1/platform/*`, signed in with EIP-4361) — no restart.
 The platform admins are rows too: the init step bootstraps an environment's first platform admins
 into an empty table, and from then on they add and remove each other in the console's Admins tab.
 wallet-api boots with no tenants. Each tenant carries its `walletOrigin` (host = RP ID),

@@ -181,7 +181,7 @@ Alto did. A resubmission of an operation it already has returns the same hash.
 ## Configuration
 
 **Chains: `GIANO_CHAINS`** is the backend chain document, defined in `packages/contracts/chains.ts`.
-It is the **same value wallet-api reads** (and paymaster-admin, as `GIANO_DEPLOYMENTS`), usually
+It is the **same value wallet-api reads** (and admin-app, as `GIANO_DEPLOYMENTS`), usually
 from the same secret, so the services cannot disagree about a chain. Fields more than one service
 reads sit at the top of each entry, and each service's own settings sit in its section. Each
 service validates its own section strictly and accepts the others' as-is. One exception:
@@ -197,7 +197,7 @@ service checks the chain through its own RPC (wallet-api through `rpcUrl`, the b
     "name": "Base Sepolia",
     "rpcUrl": "https://…",                 // shared
     "entryPoint": "0x…",                   // shared; optional, registry default
-    "sponsorshipPaymaster": "0x…",         // shared (wallet-api, paymaster-admin)
+    "sponsorshipPaymaster": "0x…",         // shared (wallet-api, admin-app)
     "walletApi": { "factory": "0x…", "policy": { … }, "bundlerUrl": "…" },
     "bundler": {
       "enabled": true,                     // false: this bundler skips the chain

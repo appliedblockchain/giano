@@ -146,7 +146,7 @@ export function ProposalDialog({
 				setDraft(built);
 				setRequired(built.requiredDelay);
 				console.info(
-					`[paymaster-admin] timelock proposal ${built.id}: ${built.summary} (delay ${formatDuration(built.delay)})`,
+					`[admin-app] timelock proposal ${built.id}: ${built.summary} (delay ${formatDuration(built.delay)})`,
 					built,
 				);
 			})

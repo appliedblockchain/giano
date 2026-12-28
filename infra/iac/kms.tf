@@ -35,7 +35,7 @@ resource "aws_kms_alias" "rds-kms-key-alias" {
 # private key never leaves KMS. DevOps reads a new key's address with `aws kms get-public-key`
 # and records it on an ABIP-8 Notion page, with the key ARN and no private key.
 #
-# A platform admin chooses the active key in paymaster-admin's Sponsorship signer tab, by key
+# A platform admin chooses the active key in admin-app's Sponsorship signer tab, by key
 # ARN. No service is configured with these aliases, and a switch never moves one: the aliases
 # are names for people. A switch between the pool's keys needs no Terraform change.
 #

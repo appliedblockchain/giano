@@ -201,7 +201,7 @@ Deferred, with reasoning in [§6](#6-accepted-limitations-and-roadmap):
   chain-independent path, and the design here must not preclude it, but no upgrade UI is built.
 - **Balances and transaction history (BR-34).**
 - **Operator-side reconciliation tooling.** MC-37 requires detecting an owner set that differs
-  between chains and a means of reconciling it; v1 owes the alert, not a reconciliation view in paymaster-admin
+  between chains and a means of reconciling it; v1 owes the alert, not a reconciliation view in admin-app
   (BR-35 covers that surface).
 
 ### 2.4 What this must not change

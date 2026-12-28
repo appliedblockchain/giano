@@ -1,5 +1,5 @@
-# giano-paymaster-admin — build from the REPO ROOT:
-#   docker build -f services/paymaster-admin/Dockerfile -t ghcr.io/appliedblockchain/giano-paymaster-admin .
+# giano-admin-app — build from the REPO ROOT:
+#   docker build -f services/admin-app/Dockerfile -t ghcr.io/appliedblockchain/giano-admin-app .
 # Static SPA + nginx; runtime config injected at start via /config.json (envsubst).
 #
 # ABIP-2: digest-pinned Docker Hardened Images. The runtime is DHI nginx on Alpine, which runs as nginx
@@ -14,14 +14,14 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/vendor/account-abstraction packages/contracts/vendor/account-abstraction
 COPY packages/paymaster-sdk/package.json packages/paymaster-sdk/package.json
-COPY services/paymaster-admin/package.json services/paymaster-admin/package.json
-RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-paymaster-admin...
+COPY services/admin-app/package.json services/admin-app/package.json
+RUN pnpm install --frozen-lockfile --filter @appliedblockchain/giano-admin-app...
 COPY packages/contracts packages/contracts
 COPY packages/paymaster-sdk packages/paymaster-sdk
-COPY services/paymaster-admin services/paymaster-admin
+COPY services/admin-app services/admin-app
 RUN pnpm --filter @appliedblockchain/giano-contracts build:ts \
  && pnpm --filter @appliedblockchain/giano-paymaster-sdk build \
- && pnpm --filter @appliedblockchain/giano-paymaster-admin build
+ && pnpm --filter @appliedblockchain/giano-admin-app build
 
 # The SPA start-up tools, envsubst and jq, staged at their real paths with exactly the shared
 # libraries they link beyond what the runtime already has (musl and its loader), plus the html root
@@ -34,10 +34,10 @@ RUN sh /usr/local/bin/stage-spa-tools.sh /staging
 
 FROM dhi.io/nginx:1.30-alpine3.23@sha256:37fb0e631c4bc021687aad0e2f8bab87463f65d42cc370a4462f303262297d02
 COPY --from=tools /staging/ /
-COPY --from=build --chown=65532:65532 /repo/services/paymaster-admin/dist /usr/share/nginx/html
-COPY services/paymaster-admin/docker/nginx.conf.template /etc/giano/nginx.conf.template
-COPY services/paymaster-admin/docker/config.json.template /etc/giano/config.json.template
-COPY --chmod=0755 services/paymaster-admin/docker/entrypoint.sh /entrypoint.sh
+COPY --from=build --chown=65532:65532 /repo/services/admin-app/dist /usr/share/nginx/html
+COPY services/admin-app/docker/nginx.conf.template /etc/giano/nginx.conf.template
+COPY services/admin-app/docker/config.json.template /etc/giano/config.json.template
+COPY --chmod=0755 services/admin-app/docker/entrypoint.sh /entrypoint.sh
 EXPOSE 8080
 # Liveness from shell built-ins (nginx is up, config is rendered), with busybox's sh from the base.
 # The HTTP check on / is the ALB's, Helm's httpGet probe, and e2e.yml's curl.

@@ -58,7 +58,7 @@ final stage SHALL NOT use shell-mode `child_process` APIs (`exec`, `execSync`, o
 - **THEN** the policy check fails CI
 
 ### Requirement: SPA images add only the minimal start-up tools
-The final stage of `giano-wallet-web`, `giano-paymaster-admin` and `giano-example` SHALL build on the DHI nginx Alpine
+The final stage of `giano-wallet-web`, `giano-admin-app` and `giano-example` SHALL build on the DHI nginx Alpine
 runtime. That runtime ships busybox, which provides `/bin/sh` and other utilities, network clients (`wget`, `nc`)
 included; these images MAY carry what their base ships, and this deviation from the requirement above SHALL be recorded
 in `docs/abip-compliance.md`. On top of the base, the final stage MAY add exactly `envsubst` and `jq`, together with the

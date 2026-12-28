@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rewrites a flat backend chain document — `chains` as wallet-api and paymaster-admin read it before
+// Rewrites a flat backend chain document — `chains` as wallet-api and admin-app read it before
 // per-service sections (packages/contracts/chains.ts) — into the sectioned shape. One-shot. Reads
 // stdin, writes stdout, explains to stderr.
 //

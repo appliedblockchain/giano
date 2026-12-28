@@ -19,7 +19,7 @@ const errorSchema = z
 	.passthrough();
 
 /**
- * The platform chain read relay: the only way a hosted paymaster-admin reads the chain
+ * The platform chain read relay: the only way a hosted admin-app reads the chain
  * (openspec platform-chain-reads). The console has no backend and used to proxy each chain's keyed
  * provider URL straight from its nginx, which handed that quota to anyone who could reach the page.
  * Here the same read core as the tenant relay sits behind a platform admin session instead of a
@@ -56,7 +56,7 @@ export default async function platformRpcRoutes(
 				security: [{ platformSession: [] }],
 				summary: "Chain RPC read relay for platform admins (JSON-RPC)",
 				description:
-					"What the paymaster console reads the chain through. Forwards the same read-only JSON-RPC methods as /v1/rpc, " +
+					"What the admin app reads the chain through. Forwards the same read-only JSON-RPC methods as /v1/rpc, " +
 					`for a platform admin session only. eth_getLogs must name a blockHash or a hex range of at most ${config.PLATFORM_RPC_MAX_LOG_BLOCKS} ` +
 					`blocks (-32602 otherwise); ${config.PLATFORM_RPC_RATE_LIMIT_PER_MINUTE} forwarded reads per session per minute (-32021 beyond); ` +
 					`bodies over ${BODY_LIMIT_BYTES} bytes are refused with 413.`,

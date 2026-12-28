@@ -27,7 +27,7 @@ services:
     build:
       cache_from:
         - type=gha,scope=giano-wallet-web-amd64
-  paymaster-admin:
+  admin-app:
     build:
       cache_from:
-        - type=gha,scope=giano-paymaster-admin-amd64
+        - type=gha,scope=giano-admin-app-amd64

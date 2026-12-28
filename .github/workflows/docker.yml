@@ -3,7 +3,7 @@ name: Docker images
 # Every image builds on every PR; only main and tags push. A PR build is the only thing that
 # exercises giano-bundler, giano-devnet, giano-contracts-deployer, giano-example and
 # giano-wallet-byo at all — the e2e compose stack builds just wallet-api, wallet-web and
-# paymaster-admin, uses upstream images for the rest, and runs the demo dApp and the BYO
+# admin-app, uses upstream images for the rest, and runs the demo dApp and the BYO
 # wallet host-side from source rather than as images — so without this a broken Dockerfile
 # first surfaces in the job that publishes it.
 #
@@ -82,6 +82,8 @@ jobs:
       - id: list
         # `ecr` is the repository under ${ECR_NAMESPACE}, or '' for an image this deployment
         # does not run. Six repositories, deliberately not eight — infra/iac/ecr.vars.tf.
+        # giano-admin-app goes to `paymaster-admin`, the repository's name from before G71:
+        # renaming a repository replaces it and loses the images the environments run.
         # Empty rather than absent: an unset key compares equal to '' only through GitHub's
         # null-to-number coercion, which is not a rule to rest a publish decision on.
         #
@@ -103,8 +105,8 @@ jobs:
             { "name": "giano-wallet-web",
               "dockerfile": "services/wallet-web/Dockerfile",
               "ecr": "wallet-web" },
-            { "name": "giano-paymaster-admin",
-              "dockerfile": "services/paymaster-admin/Dockerfile",
+            { "name": "giano-admin-app",
+              "dockerfile": "services/admin-app/Dockerfile",
               "ecr": "paymaster-admin" },
             { "name": "giano-example",
               "dockerfile": "services/custom-example/Dockerfile",

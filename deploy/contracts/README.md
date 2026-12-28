@@ -404,7 +404,7 @@ retiring the legacy path where needed. Do not duplicate the same chain ID as two
 After both records ship in giano-contracts' address registry, build/release the
 dependent services and clients from the same tested revision. For the actual deployment update:
 
-- The shared `chains` secret consumed as `GIANO_CHAINS` by wallet-api, bundler and paymaster-admin:
+- The shared `chains` secret consumed as `GIANO_CHAINS` by wallet-api, bundler and admin-app:
   each chain's `sponsorshipPaymaster`, and any explicit `factory` or other address overrides, must
   refer to the new addresses. The relay's paymaster allowlist is stored in wallet-api's database:
   update it in the console (Relay policy) if it names the old paymaster. Keep RPC credentials in
@@ -414,7 +414,7 @@ dependent services and clients from the same tested revision. For the actual dep
 - Infrastructure explicit inputs, including `infra/iac/ecs_services.tf`'s faucet `factory_address`
   and `ecs_tasks_oneshot.tf`'s `paymaster_address`; old values in
   `deploy/infrastructure.aws.env.example` are legacy examples, not evidence of the new deployment.
-- paymaster-admin, dApp/client package versions, sponsorship rules and stored account assumptions.
+- admin-app, dApp/client package versions, sponsorship rules and stored account assumptions.
   Registry fallback is only available after the new deployment records have shipped.
 
 Roll the backend/clients in the maintenance window. `GET /v1/version` must list both chains ready.

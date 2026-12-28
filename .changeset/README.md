@@ -9,7 +9,7 @@ We have a quick list of common questions to get you started engaging with this p
 
 ## Do not add changesets for ignored packages
 
-`config.json` lists the apps (`wallet-api`, `wallet-web`, `paymaster-admin`, `e2e`) under `ignore`.
+`config.json` lists the apps (`wallet-api`, `wallet-web`, `admin-app`, `e2e`) under `ignore`.
 `changeset version` never consumes a changeset that names only ignored packages, so one stays on
 `main` forever. `changesets/action` sees a pending changeset and opens a version PR instead of
 publishing, and with nothing to version it fails with "No commits between main and

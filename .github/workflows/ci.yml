@@ -78,15 +78,15 @@ jobs:
       - name: wallet-kit unit tests (the load-bearing invariants, WK-27/WK-28)
         run: pnpm --filter @appliedblockchain/giano-wallet-kit test
       - name: Build paymaster-sdk
-        # paymaster-admin's typecheck resolves this via its dist/ types — must precede it
+        # admin-app's typecheck resolves this via its dist/ types — must precede it
         run: pnpm --filter @appliedblockchain/giano-paymaster-sdk build
       - name: paymaster-sdk unit tests
         run: pnpm --filter @appliedblockchain/giano-paymaster-sdk test
-      - name: Build paymaster-admin
-        run: pnpm --filter @appliedblockchain/giano-paymaster-admin build
-      - name: paymaster-admin unit tests
+      - name: Build admin-app
+        run: pnpm --filter @appliedblockchain/giano-admin-app build
+      - name: admin-app unit tests
         # Some import @appliedblockchain/giano-contracts, so after its build:ts step above.
-        run: pnpm --filter @appliedblockchain/giano-paymaster-admin test
+        run: pnpm --filter @appliedblockchain/giano-admin-app test
       - name: Build evm-hsm
         # wallet-api's typecheck below resolves this via its dist/ types
         run: pnpm --filter @appliedblockchain/giano-evm-hsm build

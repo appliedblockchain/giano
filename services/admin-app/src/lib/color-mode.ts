@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
  */
 export type ColorMode = "light" | "dark";
 
-const STORAGE_KEY = "giano:paymaster-admin:color-mode";
+const STORAGE_KEY = "giano:admin-app:color-mode";
 
 function current(): ColorMode {
 	return document.documentElement.classList.contains("dark") ? "dark" : "light";

@@ -203,7 +203,7 @@ Hardened Images Usage and Migration". The repository-level contract is the `cont
 | `giano-bundler` | DHI Node (Alpine) | no shell; entrypoint is `entrypoint.mjs` |
 | `giano-contracts-deployer` | DHI Node (Alpine) | no shell; the deploy CLI bundled into one file, no `node_modules`; runs as `node` (1000) |
 | `giano-wallet-web` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below); runs as `nginx` (65532) |
-| `giano-paymaster-admin` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below) |
+| `giano-admin-app` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below) |
 | `giano-example` | DHI nginx (Alpine) | SPA start-up tools; base ships busybox (deviation below) |
 | `giano-devnet` | Foundry, **exception** | see below |
 

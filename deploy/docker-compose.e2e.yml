@@ -359,10 +359,10 @@ services:
   # (GIANO_WALLET_API_UPSTREAM), so it waits for wallet-api too. It also waits for the provisioner,
   # so that opening it during an e2e run shows a provisioned deployment rather than an empty roster
   # that looks like a bug.
-  paymaster-admin:
+  admin-app:
     build:
       context: ..
-      dockerfile: services/paymaster-admin/Dockerfile
+      dockerfile: services/admin-app/Dockerfile
     depends_on:
       wallet-api:
         condition: service_healthy

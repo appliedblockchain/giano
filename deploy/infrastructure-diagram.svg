@@ -40,7 +40,7 @@
 
   <!-- ============ Row 3: front-door services ============ -->
   <!-- columns: custom-example(60-260) wallet-web(300-500) custom-example-byo(540-740)
-       wallet-byo(780-980) sponsorship-provisioner(1020-1220) wallet-api(1260-1460) paymaster-admin(1500-1700) -->
+       wallet-byo(780-980) sponsorship-provisioner(1020-1220) wallet-api(1260-1460) admin-app(1500-1700) -->
   <g>
     <rect class="box" x="60" y="230" width="200" height="64" rx="6"/>
     <text x="160" y="253" class="title" text-anchor="middle">custom-example</text>
@@ -85,7 +85,7 @@
 
   <g>
     <rect class="box" x="1500" y="230" width="200" height="64" rx="6"/>
-    <text x="1600" y="253" class="title" text-anchor="middle">paymaster-admin</text>
+    <text x="1600" y="253" class="title" text-anchor="middle">admin-app</text>
     <text x="1600" y="268" class="sub" text-anchor="middle">reads chain, writes via injected key</text>
     <text x="1600" y="282" class="sub" text-anchor="middle">paymaster.giano.localhost</text>
   </g>

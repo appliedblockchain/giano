@@ -271,7 +271,7 @@ describe("config: the chain list", () => {
 			]);
 		});
 
-		it("reads the shared sponsorshipPaymaster, the one paymaster-admin administers", () => {
+		it("reads the shared sponsorshipPaymaster, the one admin-app administers", () => {
 			const paymaster = "0xf98b56de62ce88cEb70A9155582248cDBf2D0718";
 			const config = loadConfig({
 				...BASE_ENV,

@@ -87,15 +87,13 @@ export function Toaster() {
  */
 export function notifySuccess(title: string, description?: string): void {
 	toaster.create({ type: "success", title, description });
-	console.info(
-		`[paymaster-admin] ${title}${description ? `: ${description}` : ""}`,
-	);
+	console.info(`[admin-app] ${title}${description ? `: ${description}` : ""}`);
 }
 
 export function notifyError(title: string, error: unknown): string {
 	const description = describeError(error);
 	toaster.create({ type: "error", title, description, duration: 12_000 });
-	console.error(`[paymaster-admin] ${title}`, error);
+	console.error(`[admin-app] ${title}`, error);
 	return description;
 }
 

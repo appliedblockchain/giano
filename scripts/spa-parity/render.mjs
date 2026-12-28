@@ -69,14 +69,14 @@ export function dockerAvailable() {
 /** Browser config file each image renders, relative to the html root. */
 export const CONFIG_FILE = {
 	"wallet-web": "config.json",
-	"paymaster-admin": "config.json",
+	"admin-app": "config.json",
 	"custom-example": "config.js",
 };
 
 /**
  * @param {object} o
  * @param {'legacy'|'hardened'} o.layout
- * @param {string} o.image wallet-web | paymaster-admin | custom-example
+ * @param {string} o.image wallet-web | admin-app | custom-example
  * @param {Record<string,string>} o.env
  * @param {string} [o.dockerDir] directory holding entrypoint.sh and the templates
  */
