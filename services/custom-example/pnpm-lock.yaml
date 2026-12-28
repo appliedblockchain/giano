@@ -215,8 +215,8 @@ importers:
   .:
     dependencies:
       '@appliedblockchain/giano-connector':
-        specifier: 9.8.0
-        version: 9.8.0(@rainbow-me/rainbowkit@2.2.11(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)))(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))
+        specifier: 9.9.0
+        version: 9.9.0(@rainbow-me/rainbowkit@2.2.11(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)))(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))
       '@chakra-ui/react':
         specifier: 3.38.0
         version: 3.38.0(@emotion/react@11.14.0(@types/react@19.3.3)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -278,15 +278,15 @@ packages:
   '@adraffy/ens-normalize@1.11.0':
     resolution: {integrity: sha512-/3DDPKHqqIqxUULp8yP4zODUY1i+2xvVWsv8A79xGWdCAG+8sb0hRh0Rk2QyOJUnnbyPUAZYcpBuRe3nS2OIUg==}
 
-  '@appliedblockchain/giano-connector@9.8.0':
-    resolution: {integrity: sha512-CYEvFxMDsnCupa8zGmqTJFqAV4gNPFlUEXGgtigKYSAGYmREOWPU+S1wICYGiRvbYB3XQxzEuRiokEB8Lc1HwA==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-connector/9.8.0/6b3bb18569c6c3a04838211fb401dab5dc48dbab}
+  '@appliedblockchain/giano-connector@9.9.0':
+    resolution: {integrity: sha512-7OIwX4dCJjculh4IwGcwxchufoH2WHeZDYWBYEcM9eHe6Qqqg2c0G6ycHKUwbmXyVkRa+kMBgpzabBrWKktoSQ==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-connector/9.9.0/59f49ebf318f77e3f978475738f0465d67894b75}
     peerDependencies:
       '@rainbow-me/rainbowkit': ^2.2.0
       viem: ^2.57.10
       wagmi: ^2.15.0
 
-  '@appliedblockchain/giano-wallet-transport@9.8.0':
-    resolution: {integrity: sha512-smASoSacNfePPYSD55DO6Rd9MfmkCs6aFRLNma6gxNt3n714IUtOG5hwg/jLNLELCLnh33mnbnlk3csrOdLCnw==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-wallet-transport/9.8.0/a1573346041cb6bb11918e132eb49cf5cb03ba02}
+  '@appliedblockchain/giano-wallet-transport@9.9.0':
+    resolution: {integrity: sha512-H8BuS2OrUu6BNSqShHRD3IIuvKdrJCMbcuOJhojGjs4gB5upDJARfou09twzTXbK5RgDmgvmvzdIxmFhHMatGQ==, tarball: https://npm.pkg.github.com/download/@appliedblockchain/giano-wallet-transport/9.9.0/560690adefa1bdb062d5b1a3c7204be71d8aeb61}
 
   '@ark-ui/react@5.40.0':
     resolution: {integrity: sha512-ldJ2IoIyhtpUNDgYuRel3RNyEOW9Tl2xRqGwQjz0BwLF1oVejnTBVNBamlbjWPe6++YavDZL3+aG1NrM8MoTEA==}
@@ -3339,14 +3339,14 @@ snapshots:
 
   '@adraffy/ens-normalize@1.11.0': {}
 
-  ? '@appliedblockchain/giano-connector@9.8.0(@rainbow-me/rainbowkit@2.2.11(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)))(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))'
+  ? '@appliedblockchain/giano-connector@9.9.0(@rainbow-me/rainbowkit@2.2.11(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)))(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))'
   : dependencies:
-      '@appliedblockchain/giano-wallet-transport': 9.8.0
+      '@appliedblockchain/giano-wallet-transport': 9.9.0
       '@rainbow-me/rainbowkit': 2.2.11(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(wagmi@2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7))
       viem: 2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7)
       wagmi: 2.19.5(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(bufferutil@4.0.9)(debug@4.4.3)(react@19.3.1)(typescript@7.0.2)(utf-8-validate@5.0.10)(viem@2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7))(zod@4.6.7)
 
-  '@appliedblockchain/giano-wallet-transport@9.8.0':
+  '@appliedblockchain/giano-wallet-transport@9.9.0':
     dependencies:
       ulid: 3.0.2
       zod: 4.6.7
