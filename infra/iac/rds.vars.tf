@@ -32,13 +32,13 @@ variable "app-db-backup-retention" {
 }
 
 variable "app-db-deletion-protection" {
-  description = "false in dev, true in stg/prd — §20"
+  description = "false in dev, true in stg/prd — §20. To destroy a protected instance: set it false, apply, then destroy."
   type        = map(bool)
-  default     = { dev = false, stg = false, prd = true }
+  default     = { dev = false, stg = true, prd = true }
 }
 
 variable "app-db-skip-final-snapshot" {
-  description = "true in dev, false in stg/prd — §20"
+  description = "true in dev, false in stg/prd — §20. false leaves a final snapshot, <name_prefix>-app-db-final, on destroy."
   type        = map(bool)
-  default     = { dev = true, stg = true, prd = false }
+  default     = { dev = true, stg = false, prd = false }
 }

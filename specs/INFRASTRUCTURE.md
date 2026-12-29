@@ -1936,8 +1936,18 @@ security group — carries `merge(local.tags, { Name = "${var.name_prefix}-${var
 automated backup, so a snapshot found months later is still attributable to its environment.
 
 `deletion_protection` and `skip_final_snapshot` are the two inputs that make this a dev database.
-Both flip for `stg` and `prd`, and they are keyed by workspace precisely so that flipping them is a
-map edit rather than a code edit.
+Both flip for `stg` and `prd` — the maps in `rds.vars.tf` already say so: `deletion_protection` is
+`true` and `skip_final_snapshot` is `false` in both — and they are keyed by workspace precisely so
+that flipping them is a map edit rather than a code edit.
+
+The consequence is for teardown. A `terraform destroy` of a `stg` or `prd` workspace fails at the
+instance (`InvalidParameterCombination: Cannot delete protected DB Instance`) until protection is
+turned off **and applied**: set that workspace's `app-db-deletion-protection` to `false`,
+`terraform apply`, then destroy. The destroy then takes a final snapshot named
+`giano-<env>-app-db-final` before the instance goes, and that snapshot is not in Terraform's state:
+it stays, and is billed, until someone deletes it. The name is fixed, so a second teardown of the
+same environment fails on the snapshot (`DBSnapshotAlreadyExists`) until the first one is deleted
+or copied under another name.
 
 The parameter group sets `log_min_duration_statement = 1000`, so anything over a second lands in the
 logs. It also loads pgaudit for ISO 27001 audit logging: `shared_preload_libraries =
@@ -4905,7 +4915,10 @@ a dedicated HSM. The sponsorship signer's KMS keys are in scope ([§10.4](#104-t
 document is already a map keyed by `terraform.workspace` ([§4.1](#41-one-root-module-environments-as-workspaces)).
 What a production workspace changes, and nothing else:
 
-- `app-db-multi-az = true`, `app-db-deletion-protection = true`, `app-db-skip-final-snapshot = false`
+- `app-db-multi-az = true`. `app-db-deletion-protection = true` and
+  `app-db-skip-final-snapshot = false` are not production-only: `stg` has them too, so a staging
+  database is not one `terraform destroy` away from gone and leaves a final snapshot behind
+  ([§8.1](#81-the-module) for what that means at teardown)
 - `ecs_desired_count = 2` and `enable_schedule = false`
 - `ecs_enable_execute_command = false`
 - `enable_deletion_protection = true` on the ALB
