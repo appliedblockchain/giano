@@ -1,4 +1,5 @@
 import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts";
+import { WALLET_OPERATION_METHODS } from "@appliedblockchain/giano-wallet-transport";
 import { decodeFunctionData, type Hex } from "viem";
 import type { RequestCall } from "./requests";
 
@@ -6,13 +7,7 @@ import type { RequestCall } from "./requests";
  * The transport methods through which a dApp gets an operation of the user's account built,
  * signed or sent.
  */
-export const OPERATION_METHODS: ReadonlySet<string> = new Set([
-	"eth_sendTransaction",
-	"wallet_sendCalls",
-	"eth_prepareUserOperation",
-	"eth_signUserOperation",
-	"eth_sendSignedUserOperation",
-]);
+export const OPERATION_METHODS: ReadonlySet<string> = WALLET_OPERATION_METHODS;
 
 export type SelfCallCheck = "none" | "self-call" | "unreadable";
 

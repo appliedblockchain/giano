@@ -7,7 +7,7 @@ import {IEntryPoint} from '@account-abstraction/contracts/interfaces/IEntryPoint
 
 import {GianoPaymaster} from '../../src/paymaster/GianoPaymaster.sol';
 import {CreateXFixture} from '../utils/CreateXFixture.sol';
-import {Static} from '../GianoSmartWallet/Static.sol';
+import {EntryPointFixture} from '../utils/EntryPointFixture.sol';
 
 /// @dev Drives the paymaster through random sequences of everything that moves money.
 ///
@@ -127,9 +127,7 @@ contract PaymasterHandler is Test {
     receive() external payable {}
 }
 
-contract InvariantTest is CreateXFixture {
-    IEntryPoint internal constant ENTRY_POINT = IEntryPoint(0x433709009B8330FDa32311DF1C2AFA402eD8D009);
-
+contract InvariantTest is CreateXFixture, EntryPointFixture {
     GianoPaymaster internal paymaster;
     PaymasterHandler internal handler;
     bytes16[] internal tenantIds;
@@ -141,7 +139,7 @@ contract InvariantTest is CreateXFixture {
     address internal paramAdmin = makeAddr('paramAdmin');
 
     function setUp() public {
-        vm.etch(address(ENTRY_POINT), Static.ENTRY_POINT_BYTES);
+        _installEntryPoint();
 
         _installCreateX();
         GianoPaymaster impl = new GianoPaymaster();

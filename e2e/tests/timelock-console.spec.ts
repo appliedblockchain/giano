@@ -4,13 +4,9 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	type Address,
-	createPublicClient,
-	createWalletClient,
-	defineChain,
 	encodeAbiParameters,
 	getAddress,
 	type Hex,
-	http,
 	parseAbiParameters,
 	zeroAddress,
 } from "viem";
@@ -24,6 +20,11 @@ import {
 	signInToPaymaster,
 	tab,
 } from "./console-wallet";
+import {
+	DEVNET_ADDRESSES,
+	devnetOperator as operator,
+	devnetReader as reader,
+} from "./devnet";
 
 /**
  * The Timelock tab against a real GianoTimelock (openspec redesign-paymaster-console, task 8.7).
@@ -55,19 +56,6 @@ const release = JSON.parse(
 		"utf8",
 	),
 ) as { contracts: { GianoTimelock: { creationCode: Hex } } };
-
-const chain = defineChain({
-	id: CHAINS.a.chainId,
-	name: CHAINS.a.name,
-	nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-	rpcUrls: { default: { http: [CHAINS.a.rpc] } },
-});
-const reader = createPublicClient({ chain, transport: http(CHAINS.a.rpc) });
-const operator = createWalletClient({
-	account: OPERATOR,
-	chain,
-	transport: http(CHAINS.a.rpc),
-});
 
 const ROLE_ABI = [
 	{
@@ -154,14 +142,7 @@ const NEW_HOLDER =
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-	paymaster = (
-		JSON.parse(
-			fs.readFileSync(
-				path.join(here, "..", "devnet", "addresses.json"),
-				"utf8",
-			),
-		) as Record<string, Address>
-	).sponsorshipPaymaster;
+	paymaster = DEVNET_ADDRESSES.sponsorshipPaymaster;
 
 	const args = encodeAbiParameters(
 		parseAbiParameters(

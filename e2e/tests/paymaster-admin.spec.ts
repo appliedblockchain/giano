@@ -2,8 +2,6 @@ import { expect, type Request, test } from "@playwright/test";
 import {
 	type Address,
 	createPublicClient,
-	createWalletClient,
-	defineChain,
 	formatEther,
 	getAddress,
 	http,
@@ -24,26 +22,13 @@ import {
 	walletCalls,
 	walletChain,
 } from "./console-wallet";
+import { devnetOperator, devnetReader } from "./devnet";
 
 /**
  * Puts the shared stack back whatever a test did: the anvil account the console's wallet uses is
- * unlocked on the devnet, so these send as it directly, without the console.
+ * unlocked on the devnet, so these (`devnetOperator`, `devnetReader`) send as it directly, without
+ * the console.
  */
-const devnet = defineChain({
-	id: CHAINS.a.chainId,
-	name: CHAINS.a.name,
-	nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-	rpcUrls: { default: { http: [CHAINS.a.rpc] } },
-});
-const devnetReader = createPublicClient({
-	chain: devnet,
-	transport: http(CHAINS.a.rpc),
-});
-const devnetOperator = createWalletClient({
-	account: OPERATOR,
-	chain: devnet,
-	transport: http(CHAINS.a.rpc),
-});
 const RESTORE_ABI = parseAbi([
 	"function PAUSER_ROLE() view returns (bytes32)",
 	"function hasRole(bytes32 role, address account) view returns (bool)",

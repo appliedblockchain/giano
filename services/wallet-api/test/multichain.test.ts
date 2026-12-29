@@ -28,16 +28,13 @@ import {
 	type ChainServices,
 	chainTypeOnce,
 } from "../src/services/chains.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
 import {
 	startTestStack,
 	stopTestStack,
 	TENANT_A,
 	type TestContext,
 } from "./setup.js";
-import {
-	createAuthenticator,
-	makeRegistrationResponse,
-} from "./webauthn-fixtures.js";
 
 /** Any address will do: nothing compares a contract's address with a constant. */
 const FACTORY = "0x9c01925D07527A7920031196396A9c37421715A2" as const;
@@ -1205,33 +1202,7 @@ describe("two-chain relay", () => {
 			transport: (await import("viem")).http(ctx.rpc.url),
 		});
 
-		const auth = createAuthenticator();
-		const options = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/webauthn/options",
-			headers: { origin: TENANT_A.walletOrigin },
-			payload: { externalUserId: "multichain-user", kind: "registration" },
-		});
-		expect(options.statusCode).toBe(200);
-		const { challenge } = options.json() as { challenge: string };
-		const verify = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/webauthn/registration/verify",
-			headers: { origin: TENANT_A.walletOrigin },
-			payload: {
-				externalUserId: "multichain-user",
-				response: makeRegistrationResponse(auth, {
-					challenge,
-					origin: TENANT_A.walletOrigin,
-					rpId: TENANT_A.rpId,
-				}),
-			},
-		});
-		expect(verify.statusCode).toBe(200);
-		const body = verify.json() as {
-			walletAddress: string;
-			session: { token: string };
-		};
+		const body = await ceremonyHelpers(() => ctx).register("multichain-user");
 		sessionToken = body.session.token;
 		walletAddress = body.walletAddress;
 	}, 120_000);

@@ -1,18 +1,28 @@
 import {
 	type ConnectPrompt,
-	connectPromptOf,
-	displayNameOf,
 	invalidParamsReason,
 	isNotConnectedError,
-	loginHintOf,
 	PopupManager,
 	RPC_ERRORS,
 	TransportClient,
 	TransportError,
 	TransportRpcError,
+	WALLET_POPUP_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { Chain, EIP1193Parameters, Transport } from "viem";
 import { createPublicClient, http } from "viem";
+import { createConnectOptions } from "./connect-options";
+import { getCallsStatus, getCapabilities } from "./eip5792";
+import { toHexChainId } from "./encoding";
+import { waitForUserOpReceipt } from "./receipt";
+import { createSessionCache } from "./session-cache";
+import { createWalletViews } from "./wallet-views";
+
+export {
+	GIANO_CAPABILITIES,
+	type GianoCallsReceipt,
+	type GianoCallsStatus,
+} from "./eip5792";
 
 export type CreateGianoWalletProviderParams = {
 	/** URL of the wallet-web deployment (e.g. https://wallet.clientapp.com). */
@@ -141,115 +151,8 @@ export type GianoWalletProvider = {
 	readonly supportedChainIds: readonly number[];
 };
 
-/**
- * What Giano reports for its own chain (EIP-5792): a batch sent with `wallet_sendCalls` is one
- * user operation, so its calls all execute or none does. No other capability is reported.
- */
-export const GIANO_CAPABILITIES: {
-	readonly atomic: { readonly status: "supported" };
-} = { atomic: { status: "supported" } };
-
-/** EIP-5792 "unknown bundle id": the id is not one `wallet_sendCalls` returns. */
-const UNKNOWN_BUNDLE_ID = 5730;
-
-/** One receipt of `wallet_getCallsStatus` (EIP-5792). */
-export type GianoCallsReceipt = {
-	logs: { address: string; data: string; topics: string[] }[];
-	/** `0x1` when the user operation succeeded, `0x0` when it reverted. */
-	status: "0x1" | "0x0";
-	blockHash: string;
-	blockNumber: string;
-	gasUsed: string;
-	/** The bundle transaction that included the user operation. */
-	transactionHash: string;
-};
-
-/** What `wallet_getCallsStatus` answers (EIP-5792 2.0.0). */
-export type GianoCallsStatus = {
-	version: "2.0.0";
-	/** The batch id: the user operation's hash. */
-	id: string;
-	/** The provider's chain, as hex. */
-	chainId: string;
-	/** Always true: a batch is one user operation. */
-	atomic: true;
-	/** 100 while there is no receipt, 200 when the operation succeeded, 500 when it reverted. */
-	status: 100 | 200 | 500;
-	receipts: GianoCallsReceipt[];
-};
-
-/** A JSON-RPC quantity, whether the bundler wrote it as hex or as a number. */
-const quantity = (value: unknown): string =>
-	typeof value === "number" || typeof value === "bigint"
-		? `0x${value.toString(16)}`
-		: String(value);
-
-/**
- * The EIP-5792 status of a batch, from its user operation's receipt (ERC-4337
- * `eth_getUserOperationReceipt`), or from null when there is none yet.
- *
- * The operation's own `success` decides, not the bundle transaction's status: an operation that
- * reverts sits inside a bundle transaction that succeeded. The receipt carries the bundle
- * transaction's hash, block and gas used, and the operation's own logs, not the whole bundle's.
- */
-function toCallsStatus(
-	id: string,
-	chainId: string,
-	receipt: unknown,
-): GianoCallsStatus {
-	const base = { version: "2.0.0", id, chainId, atomic: true } as const;
-	if (typeof receipt !== "object" || receipt === null) {
-		return { ...base, status: 100, receipts: [] };
-	}
-	const operation = receipt as {
-		success?: unknown;
-		logs?: unknown;
-		receipt?: Record<string, unknown>;
-	};
-	const succeeded = operation.success === true;
-	const bundle = operation.receipt ?? {};
-	const logs = Array.isArray(operation.logs) ? operation.logs : [];
-	return {
-		...base,
-		status: succeeded ? 200 : 500,
-		receipts: [
-			{
-				logs: logs.map((log: Record<string, unknown>) => ({
-					address: String(log.address),
-					data: String(log.data),
-					topics: Array.isArray(log.topics) ? log.topics.map(String) : [],
-				})),
-				status: succeeded ? "0x1" : "0x0",
-				blockHash: String(bundle.blockHash),
-				blockNumber: quantity(bundle.blockNumber),
-				gasUsed: quantity(bundle.gasUsed),
-				transactionHash: String(bundle.transactionHash),
-			},
-		],
-	};
-}
-
 /** Methods that always go to the wallet popup (user action / signing / credentials). */
-const WALLET_METHODS = new Set([
-	"eth_requestAccounts",
-	"eth_sendTransaction",
-	// EIP-5792: a batch of calls, reviewed on one screen and sent as one user operation.
-	"wallet_sendCalls",
-	"personal_sign",
-	"eth_sign",
-	"eth_signTypedData_v4",
-	"eth_prepareUserOperation",
-	"eth_signUserOperation",
-	"eth_sendSignedUserOperation",
-	"signed_eth_call",
-	// Opens the management view on the wallet origin (WM-54). Follows the giano_ namespace
-	// convention (WM-55): no standard EIP-1193 method changes shape.
-	"giano_openWalletManagement",
-	// The same with only the member invites waiting for approval (openspec pending-members-screen).
-	"giano_reviewPendingMembers",
-	// The signed-in admin invites a member (openspec member-invites): a label in, the link out.
-	"giano_inviteMember",
-]);
+const WALLET_METHODS = WALLET_POPUP_METHODS;
 
 /** Requests during which the user can sign in, and so replace the wallet's session. */
 const SIGN_IN_METHODS = new Set([
@@ -257,11 +160,6 @@ const SIGN_IN_METHODS = new Set([
 	"giano_openWalletManagement",
 	"giano_reviewPendingMembers",
 ]);
-
-/** Pre-namespacing cache key — migrated to the per-wallet key on first read. */
-const LEGACY_STORAGE_KEY = "giano:sdk:session";
-
-type CachedSession = { accounts: string[]; chainId: string };
 
 /** How long a connect waits for the wallet's sign-out handle before it does without it. */
 const SIGN_OUT_HANDLE_TIMEOUT_MS = 5_000;
@@ -296,9 +194,6 @@ export function createGianoWalletProvider(
 		walletApiPath = "/api",
 	} = params;
 	const walletOrigin = new URL(walletUrl).origin;
-	// Namespaced per wallet origin + chain: one dApp origin may legitimately address two
-	// wallet origins (two tenants), and an unnamespaced key would cross-answer eth_accounts.
-	const storageKey = `giano:sdk:session:${walletOrigin}:${chain.id}`;
 	const storage =
 		params.storage ??
 		(typeof localStorage !== "undefined" ? localStorage : undefined);
@@ -314,28 +209,13 @@ export function createGianoWalletProvider(
 			listener(payload);
 		});
 
-	const readSession = (): CachedSession | null => {
-		try {
-			let raw = storage?.getItem(storageKey);
-			if (!raw) {
-				// one-time migration from the pre-namespacing key
-				const legacy = storage?.getItem(LEGACY_STORAGE_KEY);
-				if (legacy) {
-					storage?.setItem(storageKey, legacy);
-					storage?.removeItem(LEGACY_STORAGE_KEY);
-					raw = legacy;
-				}
-			}
-			return raw ? (JSON.parse(raw) as CachedSession) : null;
-		} catch {
-			return null;
-		}
-	};
-	const writeSession = (session: CachedSession | null) => {
-		if (!storage) return;
-		if (session) storage.setItem(storageKey, JSON.stringify(session));
-		else storage.removeItem(storageKey);
-	};
+	const session = createSessionCache({
+		storage,
+		walletOrigin,
+		chainId: chain.id,
+	});
+	const readSession = session.read;
+	const writeSession = session.write;
 
 	// The value that ends the wallet session on signOut(). One per wallet origin, not per chain: every
 	// chain's provider shares the wallet's session. Kept apart from the cached session, because it
@@ -514,246 +394,16 @@ export function createGianoWalletProvider(
 		}
 	};
 
-	const waitForUserOperationReceipt = async ([hash]: [
-		string,
-	]): Promise<unknown> => {
-		const url = `${walletOrigin}${walletApiPath}/v1/userops/${hash}/receipt`;
-		const deadline = Date.now() + 120_000;
-		while (Date.now() < deadline) {
-			const response = await fetch(url);
-			if (response.ok) {
-				const { receipt } = (await response.json()) as { receipt: unknown };
-				if (receipt) return receipt;
-			}
-			await new Promise((resolve) => setTimeout(resolve, 2_000));
-		}
-		throw new TransportError(
-			"REQUEST_TIMEOUT",
-			`no receipt for ${hash} within 120s`,
-		);
-	};
+	const receiptSource = { walletOrigin, walletApiPath };
 
-	type ConnectOptionName = "passkeyUserName" | "loginHint" | "prompt";
+	const withConnectOptions = createConnectOptions(params);
 
-	/**
-	 * A value the application gave for a connect, checked: undefined when it gave none or an invalid
-	 * one, because a bad value never fails a connect. The warning never prints the value, which may
-	 * contain personal data.
-	 */
-	const checkedValue = <T>(
-		name: ConnectOptionName,
-		given: unknown,
-		check: (value: unknown) => T | null,
-		rule: string,
-	): T | undefined => {
-		if (given === undefined) return undefined;
-		const value = check(given);
-		if (value !== null) return value;
-		// An async function's promise is not a value and is not awaited. Its rejection is dropped:
-		// unhandled, the browser would print the error.
-		Promise.resolve(given).catch(() => {});
-		console.warn(`[giano] ${name} is ignored: it must be ${rule}`);
-		return undefined;
-	};
-
-	/**
-	 * One of the provider's connect options, read and checked (see checkedValue). A function's error
-	 * is not printed either.
-	 */
-	const connectOption = <T>(
-		name: ConnectOptionName,
-		check: (value: unknown) => T | null,
-		rule: string,
-	): T | undefined => {
-		const option = params[name];
-		let given: unknown;
-		try {
-			given = typeof option === "function" ? option() : option;
-		} catch {
-			console.warn(
-				`[giano] ${name} threw an error; the connect continues without it`,
-			);
-			return undefined;
-		}
-		return checkedValue(name, given, check, rule);
-	};
-
-	/**
-	 * The connect's params with the provider's options. A `loginHint` or `prompt` given with the
-	 * request itself wins over the option, so one button can ask for an account of its own. One that
-	 * is undefined or invalid is left out, and the option applies.
-	 */
-	const withConnectOptions = (requestParams: unknown): unknown => {
-		const passkeyUserName = connectOption(
-			"passkeyUserName",
-			displayNameOf,
-			"a string of 1 to 120 characters with no control or formatting characters",
-		);
-		const [first, ...rest] = Array.isArray(requestParams) ? requestParams : [];
-		const ofRequest: Record<string, unknown> =
-			typeof first === "object" && first !== null ? first : {};
-		const choose = <T>(
-			name: "loginHint" | "prompt",
-			check: (value: unknown) => T | null,
-			rule: string,
-		): T | undefined =>
-			checkedValue(name, ofRequest[name], check, rule) ??
-			connectOption(name, check, rule);
-		const loginHint = choose("loginHint", loginHintOf, "a wallet address");
-		const prompt = choose(
-			"prompt",
-			connectPromptOf,
-			'"select_account" or "create"',
-		);
-		if (
-			passkeyUserName === undefined &&
-			loginHint === undefined &&
-			prompt === undefined &&
-			!("loginHint" in ofRequest) &&
-			!("prompt" in ofRequest)
-		)
-			return requestParams;
-		const { loginHint: _hint, prompt: _prompt, ...others } = ofRequest;
-		return [
-			{
-				...others,
-				...(loginHint !== undefined ? { loginHint } : {}),
-				...(prompt !== undefined ? { prompt } : {}),
-				...(passkeyUserName !== undefined ? { passkeyUserName } : {}),
-			},
-			...rest,
-		];
-	};
-
-	const hexChainId = `0x${chain.id.toString(16)}`;
-
-	/**
-	 * EIP-5792 `wallet_getCapabilities([address, chainIds?])`: a constant, keyed by this provider's
-	 * chain. With `chainIds`, only the chains asked about are answered, so a question about another
-	 * chain alone gets an empty answer. It needs no session and never opens the popup.
-	 */
-	const getCapabilities = (
-		requestParams: unknown,
-	): Record<string, typeof GIANO_CAPABILITIES> => {
-		const chainIds = Array.isArray(requestParams)
-			? requestParams[1]
-			: undefined;
-		if (
-			Array.isArray(chainIds) &&
-			!chainIds.some((id) => {
-				try {
-					return BigInt(id as string) === BigInt(chain.id);
-				} catch {
-					return false;
-				}
-			})
-		) {
-			return {};
-		}
-		return { [hexChainId]: GIANO_CAPABILITIES };
-	};
-
-	/**
-	 * EIP-5792 `wallet_getCallsStatus([id])`. The id is the user operation's hash, so the status is
-	 * read from the same public receipt route `waitForUserOperationReceipt` polls: one fetch per
-	 * call, no polling here (the application, or viem's `waitForCallsStatus`, decides how often).
-	 *
-	 * The route answers "no receipt" both for an operation that is not included yet and for a hash
-	 * this deployment never relayed, so an id that looks like a hash but is not ours reads as
-	 * pending. Only an id that cannot be a hash is refused as unknown (5730).
-	 *
-	 * The answer's `chainId` is the batch's own chain, as the route reports it, which may differ
-	 * from this provider's when the batch went through another chain's provider.
-	 */
-	const getCallsStatus = async (
-		requestParams: unknown,
-	): Promise<GianoCallsStatus> => {
-		const id = Array.isArray(requestParams) ? requestParams[0] : undefined;
-		if (typeof id !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(id)) {
-			throw new TransportRpcError(
-				UNKNOWN_BUNDLE_ID,
-				"wallet_getCallsStatus: unknown batch id; pass the id wallet_sendCalls returned",
-			);
-		}
-		const url = `${walletOrigin}${walletApiPath}/v1/userops/${id}/receipt`;
-		let response: Response;
-		try {
-			response = await fetch(url);
-		} catch (cause) {
-			throw new TransportRpcError(
-				RPC_ERRORS.INTERNAL,
-				`wallet_getCallsStatus: the wallet service could not be reached: ${cause instanceof Error ? cause.message : String(cause)}`,
-			);
-		}
-		// Not "pending": a failed read says nothing about the batch, and the caller may retry.
-		if (!response.ok) {
-			throw new TransportRpcError(
-				RPC_ERRORS.INTERNAL,
-				`wallet_getCallsStatus: the wallet service answered HTTP ${response.status}`,
-			);
-		}
-		const { receipt, chainId } = (await response.json()) as {
-			receipt: unknown;
-			chainId?: unknown;
-		};
-		// The batch's own chain, which the route reads from the operation's logged row: a batch
-		// sent through another chain's provider is reported on that chain, not relabelled as this
-		// one. A wallet-api older than this field sends none, and the provider's chain is assumed.
-		const batchChainId =
-			typeof chainId === "number" &&
-			Number.isSafeInteger(chainId) &&
-			chainId > 0
-				? `0x${chainId.toString(16)}`
-				: hexChainId;
-		return toCallsStatus(id, batchChainId, receipt);
-	};
-
-	/** The wallet's view that is open now, if one is. */
-	let openedView: { method: string; closed: Promise<void> } | null = null;
-
-	/**
-	 * Opens one of the wallet's own views. Result-discarding (WM-40), and parameterless (WM-39): the
-	 * wallet refuses any parameters a `request` came with. No timeout: the user may spend as long as
-	 * they need in the view (adding a device alone can take the whole lifetime of its pairing code),
-	 * and a timeout here reported a failure for changes that went through. Closing the popup still
-	 * ends the request, as the user's rejection (4001).
-	 *
-	 * Asked for again while it is open, as when its popup is hidden behind the application, the view
-	 * comes to the front and both calls settle with it. A second request would be refused.
-	 */
-	const openView = (method: string, requestParams?: unknown): Promise<void> => {
-		const plain =
-			requestParams === undefined ||
-			requestParams === null ||
-			(Array.isArray(requestParams) && requestParams.length === 0);
-		if (plain && openedView?.method === method) {
-			popupManager.current?.focus();
-			return openedView.closed;
-		}
-		const view = { method, closed: Promise.resolve() };
-		if (plain && openedView === null) openedView = view;
-		view.closed = (async () => {
-			try {
-				await requestViaWallet<void>(method, requestParams, {
-					timeoutMs: null,
-				});
-			} catch (error) {
-				if (error instanceof TransportError && error.code === "POPUP_CLOSED") {
-					throw new TransportRpcError(
-						RPC_ERRORS.USER_REJECTED,
-						"the user closed the wallet window",
-					);
-				}
-				throw error;
-			} finally {
-				if (openedView === view) openedView = null;
-				// The popup is shared: a view refused because the user is busy with another request
-				// must not close the popup they are working in.
-				if (unanswered === 0) transportClient.dismissPopup();
-			}
-		})();
-		return view.closed;
-	};
+	const openView = createWalletViews({
+		requestViaWallet,
+		focusPopup: () => popupManager.current?.focus(),
+		dismissPopup: () => transportClient.dismissPopup(),
+		unanswered: () => unanswered,
+	});
 
 	const provider: GianoWalletProvider = {
 		chainId: chain.id,
@@ -835,7 +485,7 @@ export function createGianoWalletProvider(
 				case "eth_chainId": {
 					// Always the granted chain (MC-07) — which the connect path asserted equals
 					// `chain.id`, so the read path and the write path cannot disagree.
-					return (readSession()?.chainId ?? `0x${chain.id.toString(16)}`) as T;
+					return (readSession()?.chainId ?? toHexChainId(chain.id)) as T;
 				}
 				case "wallet_switchEthereumChain":
 				case "wallet_addEthereumChain": {
@@ -857,7 +507,7 @@ export function createGianoWalletProvider(
 						const chainId = await requestViaWallet<string>(
 							"eth_chainId",
 							undefined,
-						).catch(() => `0x${chain.id.toString(16)}`);
+						).catch(() => toHexChainId(chain.id));
 						// The application signed out or disconnected after the user approved.
 						if (disconnects !== disconnectsBefore) {
 							throw new TransportError(
@@ -886,17 +536,20 @@ export function createGianoWalletProvider(
 					return null as T;
 				}
 				case "waitForUserOperationReceipt": {
-					return waitForUserOperationReceipt(
-						requestParams as [string],
-					) as Promise<T>;
+					const [hash] = requestParams as [string];
+					return waitForUserOpReceipt(receiptSource, hash) as Promise<T>;
 				}
 				// EIP-5792. Answered here: neither opens the popup, and neither may fall through to
 				// the read path, where the chain's RPC node would answer "method not found".
 				case "wallet_getCapabilities": {
-					return getCapabilities(requestParams) as T;
+					return getCapabilities(requestParams, chain.id) as T;
 				}
 				case "wallet_getCallsStatus": {
-					return getCallsStatus(requestParams) as Promise<T>;
+					return getCallsStatus(
+						requestParams,
+						receiptSource,
+						chain.id,
+					) as Promise<T>;
 				}
 				case "wallet_showCallsStatus": {
 					throw new TransportRpcError(

@@ -1,12 +1,16 @@
+import {
+	browserStorageOrNull,
+	CONNECTION_GRANT_KEY_PREFIX,
+	USER_ID_KEY,
+	type WalletStorage,
+} from "./storage";
+
 /**
  * Each grant has its own storage key. `grant` and `revoke` each make one write to their own
  * origin's key and read nothing first. A shared list would need a read, a change and a write, and
  * two popups doing that at once could save a stale list and restore a revoked grant.
  */
-const GRANT_KEY_PREFIX = "giano:connection-grant:";
-
-/** Where the wallet origin keeps the external user id of the wallet in use (see runtimes). */
-export const USER_ID_KEY = "giano:external-user-id";
+const GRANT_KEY_PREFIX = CONNECTION_GRANT_KEY_PREFIX;
 
 /**
  * What a saved grant holds: the user, and so the wallet, the origin was connected to. A grant is
@@ -60,22 +64,14 @@ export type ConnectionGrants = {
 	revoke: (dappOrigin: string) => void;
 };
 
-type GrantStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type GrantStorage = WalletStorage;
 
 /**
- * The wallet origin's `localStorage`, or `null` where the environment has none. The `in` check
- * does not run the property getter. The wrapper reads the property on every call, because the
- * getter throws when site data is blocked. Each method must see that error: a revoke must fail
- * instead of reporting success while a saved grant stays on disk.
+ * The wallet origin's `localStorage`, or `null` where the environment has none. It reads the
+ * global on every call, because its getter throws when site data is blocked. Each method must see
+ * that error: a revoke must fail instead of reporting success while a saved grant stays on disk.
  */
-function defaultStorage(): GrantStorage | null {
-	if (!("localStorage" in globalThis)) return null;
-	return {
-		getItem: (key) => globalThis.localStorage.getItem(key),
-		setItem: (key, value) => globalThis.localStorage.setItem(key, value),
-		removeItem: (key) => globalThis.localStorage.removeItem(key),
-	};
-}
+const defaultStorage = browserStorageOrNull;
 
 function readUser(storage: GrantStorage | null): string | null {
 	if (!storage) return null;

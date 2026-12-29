@@ -1,16 +1,15 @@
 import {
 	type GianoTimelockClient,
-	PAYMASTER_ROLES,
 	type PaymasterRoleName,
 	type ProposeOptions,
 	type SafeTransactionBatch,
-	TIMELOCK_ROLES,
 	type TimelockCall,
+	type TimelockCallSpec,
 	type TimelockedFunctionName,
 	type TimelockOperationCall,
 	type TimelockProposalDraft,
 	type TimelockRoleName,
-	toTenantId,
+	timelockCalls,
 } from "@appliedblockchain/giano-paymaster-sdk";
 import type { Address, Hex } from "viem";
 
@@ -98,70 +97,74 @@ export function requestFunction(
 	}
 }
 
+/**
+ * The calls a request makes, from the SDK's catalogue of timelockable calls (`timelockCalls`): the
+ * same builders its `propose*` methods use, so the console and the CLI encode a change the same way.
+ */
+function requestSpecs(
+	timelock: GianoTimelockClient,
+	request: ProposalRequest,
+): TimelockCallSpec[] {
+	switch (request.kind) {
+		case "setDefaultFee":
+			return [timelockCalls.setDefaultFee(request.feeWei)];
+		case "setTenantFee":
+			// The fee goes as the form gave it, also when the override is cleared.
+			return [
+				timelockCalls.setTenantFee(
+					request.tenantId,
+					request.hasOverride,
+					request.feeWei,
+				),
+			];
+		case "setTenantWithdrawAddress":
+			return [
+				timelockCalls.setTenantWithdrawAddress(
+					request.tenantId,
+					request.withdrawAddress,
+				),
+			];
+		case "upgradeToAndCall":
+			return [
+				timelockCalls.upgradeToAndCall(request.implementation, request.data),
+			];
+		case "grantRole":
+		case "revokeRole":
+			return [timelockCalls[request.kind](request.role, request.account)];
+		case "rotateRole":
+			// Grant first: executed together, the role is never held by nobody.
+			return [
+				timelockCalls.grantRole(request.role, request.to),
+				timelockCalls.revokeRole(request.role, request.from),
+			];
+		case "updateDelay":
+			return [timelockCalls.updateDelay(request.seconds)];
+		case "setFunctionDelay":
+			// The selector is the one the timelock's config reported, not one derived from the name.
+			return [
+				timelockCalls.setFunctionDelay(
+					timelock.paymaster,
+					request.selector,
+					request.seconds,
+				),
+			];
+		case "grantTimelockRole":
+			return [timelockCalls.grantTimelockRole(request.role, request.account)];
+		case "revokeTimelockRole":
+			return [timelockCalls.revokeTimelockRole(request.role, request.account)];
+	}
+}
+
 /** The calls a request makes, on the paymaster or on the timelock itself. */
 export function requestCalls(
 	timelock: GianoTimelockClient,
 	request: ProposalRequest,
 ): TimelockCall[] {
-	const paymaster = (name: string, args: readonly unknown[]) =>
-		timelock.paymasterCall(name, args);
-	const self = (name: string, args: readonly unknown[]) =>
-		timelock.timelockCall(name, args);
-	switch (request.kind) {
-		case "setDefaultFee":
-			return [paymaster("setDefaultFee", [request.feeWei])];
-		case "setTenantFee":
-			return [
-				paymaster("setTenantFee", [
-					toTenantId(request.tenantId),
-					request.hasOverride,
-					request.feeWei,
-				]),
-			];
-		case "setTenantWithdrawAddress":
-			return [
-				paymaster("setTenantWithdrawAddress", [
-					toTenantId(request.tenantId),
-					request.withdrawAddress,
-				]),
-			];
-		case "upgradeToAndCall":
-			return [
-				paymaster("upgradeToAndCall", [request.implementation, request.data]),
-			];
-		case "grantRole":
-		case "revokeRole":
-			return [
-				paymaster(request.kind, [
-					PAYMASTER_ROLES[request.role],
-					request.account,
-				]),
-			];
-		case "rotateRole":
-			// Grant first: executed together, the role is never held by nobody.
-			return [
-				paymaster("grantRole", [PAYMASTER_ROLES[request.role], request.to]),
-				paymaster("revokeRole", [PAYMASTER_ROLES[request.role], request.from]),
-			];
-		case "updateDelay":
-			return [self("updateDelay", [request.seconds])];
-		case "setFunctionDelay":
-			return [
-				self("setFunctionDelay", [
-					timelock.paymaster,
-					request.selector,
-					request.seconds,
-				]),
-			];
-		case "grantTimelockRole":
-			return [
-				self("grantRole", [TIMELOCK_ROLES[request.role], request.account]),
-			];
-		case "revokeTimelockRole":
-			return [
-				self("revokeRole", [TIMELOCK_ROLES[request.role], request.account]),
-			];
-	}
+	return requestSpecs(timelock, request).map((call) =>
+		call.contract === "paymaster"
+			? timelock.paymasterCall(call.functionName, call.args)
+			: timelock.timelockCall(call.functionName, call.args),
+	);
 }
 
 /** One proposal from one or more requests, in order: a batch executes all of them or none. */

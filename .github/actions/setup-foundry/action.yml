@@ -1,0 +1,14 @@
+# Foundry (forge, cast, anvil) at the release the repository pins everywhere else: the anvil image
+# of the compose stacks and of e2e/devnet/with-pinned-anvil.mjs. "stable" drifting past it once moved
+# test_gas_validation past its gas budget, and e2e/devnet/state.json must match anvil's state format.
+# Bump deliberately, in step with the anvil pin (scripts/check-stale-pins.mjs reports both).
+#
+# The job must check the repository out before it uses this action.
+name: Set up Foundry
+description: Installs the pinned Foundry release (forge, cast, anvil).
+runs:
+  using: composite
+  steps:
+    - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+      with:
+        version: v1.7.1

@@ -33,7 +33,6 @@ import {
 	createPublicClient,
 	createTestClient,
 	createWalletClient,
-	defineChain,
 	getAddress,
 	type Hex,
 	http,
@@ -50,6 +49,7 @@ import {
 import { paymasterUpgradeProposal } from "../deploy/deploy";
 import { loadProfile, REPO_ROOT } from "../deploy/profiles";
 import { REHEARSAL_DIR, readRecord } from "../deploy/records";
+import { rpcChain } from "../deploy/session";
 import { IMPLEMENTATION_SLOT, implementationFromSlot } from "../erc1967";
 
 /**
@@ -123,12 +123,7 @@ const profileCopy = join(REHEARSAL_DIR, `${values.chain}.json`);
 const operatorEnv = join(REHEARSAL_DIR, "operator.env");
 const rel = (file: string) => relative(REPO_ROOT, file);
 
-const chain = defineChain({
-	id: profile.chainId,
-	name: `${profile.name} (fork)`,
-	nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-	rpcUrls: { default: { http: [forkRpc] } },
-});
+const chain = rpcChain(profile.chainId, `${profile.name} (fork)`, forkRpc);
 const publicClient = createPublicClient({ chain, transport: http(forkRpc) });
 const testClient = createTestClient({
 	chain,

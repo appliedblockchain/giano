@@ -12,6 +12,7 @@ import {
 	useContext,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 	useSyncExternalStore,
 } from "react";
@@ -25,6 +26,13 @@ import {
 } from "./management/controller";
 import type { PendingRequest } from "./requests";
 import { createWalletRuntimes, type WalletRuntimes } from "./runtimes";
+import {
+	createTransactionReview,
+	reviewAtStart,
+	type TransactionReview,
+	type TransactionReviewOptions,
+	type TransactionReviewState,
+} from "./transaction-review";
 
 export type WalletKitContextValue = {
 	config: WalletConfig;
@@ -142,4 +150,62 @@ export function useManagement(): UseManagementResult {
 	}, [controller]);
 
 	return { state, flow: controller.flow, actions: controller };
+}
+
+/** The state of a request's review, and what starts it over. */
+export type UseTransactionReviewResult = TransactionReviewState & {
+	/** Drops both answers and asks again, as after an outage of the sponsorship check. */
+	retry: () => void;
+};
+
+/**
+ * The review gate of a pending request that makes calls (see `createTransactionReview`), for the
+ * time the request is on screen: re-rendered at each change, stopped when the request's runtime,
+ * calls or params change or the component unmounts.
+ *
+ * Render an approve control for the status `approvable` only. Pass null for a request with nothing
+ * to review (a signature that makes no calls): the result is then null, and nothing is asked.
+ *
+ * The options are read when a review starts: a callback passed later is used from the next one.
+ */
+export function useTransactionReview(
+	request: PendingRequest,
+	options?: TransactionReviewOptions,
+): UseTransactionReviewResult;
+export function useTransactionReview(
+	request: PendingRequest | null,
+	options?: TransactionReviewOptions,
+): UseTransactionReviewResult | null;
+export function useTransactionReview(
+	request: PendingRequest | null,
+	options?: TransactionReviewOptions,
+): UseTransactionReviewResult | null {
+	const [state, setState] = useState<TransactionReviewState | null>(() =>
+		request ? reviewAtStart(request) : null,
+	);
+	const review = useRef<TransactionReview | null>(null);
+	const retry = useRef(() => review.current?.retry()).current;
+	const none = request === null;
+	const runtime = request?.runtime;
+	const calls = request?.calls;
+	const params = request?.params;
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `request` is a new object on every render; its runtime, calls and params are not, and the options are read when a review starts
+	useEffect(() => {
+		if (!request) {
+			setState(null);
+			return;
+		}
+		const started = createTransactionReview(request, options);
+		review.current = started;
+		setState(started.state);
+		const unsubscribe = started.subscribe(setState);
+		return () => {
+			unsubscribe();
+			started.stop();
+			if (review.current === started) review.current = null;
+		};
+	}, [none, runtime, calls, params]);
+
+	return useMemo(() => (state ? { ...state, retry } : null), [state, retry]);
 }

@@ -154,7 +154,7 @@ a request.
 | --- | --- | --- | --- |
 | **Postgres 17** | `postgres:17-alpine` or managed | 5432 | **yes** — wallet-api state (users, credentials, sessions, challenges, User Operation log, Related Origins) |
 | **wallet-api** | `ghcr.io/appliedblockchain/giano-wallet-api` (Fastify) | 8080 | **yes** — multi-tenant: WebAuthn ceremonies, sessions, the Relay for every tenant |
-| **wallet-web** | `ghcr.io/appliedblockchain/giano-wallet-web` (nginx + React) | 8080 | the passkey popup origin. Every tenant needs its own TLS host (= that tenant's irreversible RP ID), but **not** its own container: one per tenant, or one shared instance every tenant `CNAME`s to — see [§5.5a](#55a-two-topologies-per-tenant-container-or-shared-ui). Tenants bringing their own UI deploy their own SPA instead (reference: `e2e/wallet-byo/`) |
+| **wallet-web** | `ghcr.io/appliedblockchain/giano-wallet-web` (nginx + React) | 8080 | the passkey popup origin. Every tenant needs its own TLS host (= that tenant's irreversible RP ID), but **not** its own container: one per tenant, or one shared instance every tenant `CNAME`s to — see [§5.5a](#55a-two-topologies-per-tenant-container-or-shared-ui). Tenants bringing their own UI deploy their own SPA instead (reference: `services/wallet-byo/`) |
 | **ERC-4337 bundler** | `ghcr.io/appliedblockchain/giano-bundler` (in-house, `services/bundler`) | 4337 | **yes** — needs a funded executor EOA; any ERC-4337 bundler works |
 | **EVM RPC** | public or your own node | — | **yes** — must support `eth_call` state overrides (the bundler never calls `debug_traceCall`), unless the chain sets `bundler.stateOverride: false` |
 | **Deployed contracts** | factory + implementation (+ paymaster/test-ERC20 for demos) | — | **yes** — deployed per chain by the class's canonical deployer; no public chain carries a deployment of the current release yet |
@@ -220,7 +220,7 @@ pnpm --filter @appliedblockchain/giano-e2e dapp        # http://app.localhost
 Open **http://app.localhost**, create a passkey wallet, connect, and send a sponsored
 transaction.
 
-To exercise the second tenant — the **BYO Wallet** (`e2e/wallet-byo/`, a framework-free SPA
+To exercise the second tenant — the **BYO Wallet** (`services/wallet-byo/`, a framework-free SPA
 built on `giano-wallet-kit`, and the reference implementation
 for tenants bringing their own UI):
 
@@ -670,7 +670,7 @@ uses (`@appliedblockchain/giano-wallet-core` for the provider + wallet-api injec
   **forwards `Origin` untouched and preserves the browser's `Host`** (tenant resolution depends on
   both), `frame-ancestors 'none'`, popup-only, TLS.
 
-The complete working reference is **`e2e/wallet-byo/`** (~400 lines, framework-free, exercised in
+The complete working reference is **`services/wallet-byo/`** (~400 lines, framework-free, exercised in
 CI end-to-end), with the serving contract in its `serve.mjs`.
 
 ### 5.6 Gas sponsorship (paymaster)

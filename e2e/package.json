@@ -18,7 +18,7 @@
 		"portless:down": "node portless-down.mjs",
 		"portless:list": "portless list",
 		"dapp": "node dapp/serve.mjs",
-		"wallet-byo": "node wallet-byo/serve.mjs",
+		"wallet-byo": "node ../services/wallet-byo/serve.mjs",
 		"devnet:generate": "node devnet/with-pinned-anvil.mjs node devnet/generate-state.mjs",
 		"devnet:generate:raw": "node devnet/generate-state.mjs",
 		"devnet:provision": "node devnet/provision-sponsorship.mjs",

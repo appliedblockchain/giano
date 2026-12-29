@@ -1,20 +1,19 @@
 import { inArray } from "drizzle-orm";
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import { hexToBigInt } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { paymasterState } from "../db/schema.js";
+import { platformRoute } from "../http/platform.js";
+import { ADDRESS_RE, errorBodyPassthroughSchema } from "../http/schemas.js";
 import { BundlerRpcError } from "../services/bundler.js";
 import type { ChainRegistry, ChainServices } from "../services/chains.js";
 
 /** Each part of a chain's status gets this long; a chain that takes longer is reported unreachable. */
 export const CHAIN_STATUS_TIMEOUT_MS = 3_000;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 
 const chainSchema = z.object({
 	chainId: z.number().int(),
@@ -114,7 +113,7 @@ const lanesSchema = z.object({
 	laneStuckAfterSeconds: quantity.optional(),
 	executors: z.array(
 		z.object({
-			address: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+			address: z.string().regex(ADDRESS_RE),
 			balanceWei: quantity,
 			busy: z.boolean(),
 			busySince: quantity.nullable().optional(),
@@ -197,8 +196,7 @@ export default async function platformChainRoutes(
 		timeoutMs?: number;
 	},
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
-	app.addHook("onRequest", app.requirePlatformAdmin);
+	const { app, route, docs } = platformRoute(instance, opts.config);
 	const timeout = opts.timeoutMs ?? CHAIN_STATUS_TIMEOUT_MS;
 
 	async function statusOf(
@@ -314,17 +312,9 @@ export default async function platformChainRoutes(
 	app.get(
 		"/v1/platform/chains",
 		{
-			config: {
-				rateLimit: {
-					max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-					timeWindow: "1 minute",
-					keyGenerator: (request: FastifyRequest) =>
-						`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-				},
-			},
+			...route,
 			schema: {
-				tags: ["platform"],
-				security: [{ platformSession: [] }],
+				...docs,
 				summary:
 					"The status of every served chain, probed in parallel with a 3-second timeout each; never a node or bundler URL",
 				response: {

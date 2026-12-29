@@ -7,4 +7,5 @@ export * from "./generated";
 export * from "./paymaster";
 export * from "./receipt";
 export * from "./release-code";
+export * from "./tenant-id";
 export * from "./timelock";

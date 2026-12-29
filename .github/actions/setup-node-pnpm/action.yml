@@ -1,0 +1,16 @@
+# pnpm at the version of package.json's `packageManager`, then Node at the version of .nvmrc with
+# the pnpm store cached by the root lockfile. It installs nothing from the lockfile: each job runs
+# its own `pnpm install`.
+#
+# The job must check the repository out before it uses this action. A job that needs Node without
+# pnpm, no cache, or another lockfile for the cache key keeps its own steps.
+name: Set up pnpm and Node
+description: Installs the pinned pnpm and Node, with the pnpm store cache.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm

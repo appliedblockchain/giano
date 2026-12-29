@@ -15,7 +15,7 @@ import {
 import type { ReactNode } from "react";
 import { LuArrowRight, LuClock } from "react-icons/lu";
 import { InlineError, StatusText } from "../components/status";
-import { SectionCard } from "../components/ui";
+import { Fact, SectionCard } from "../components/ui";
 import { UsageCard, useUsage } from "../components/usage";
 import { AddressLabel, Amount } from "../components/values";
 import { getAdminConfig } from "../config";
@@ -326,17 +326,6 @@ function Tile({
 				</Link>
 			)}
 		</Box>
-	);
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<DataList.Item>
-			<DataList.ItemLabel minW="36">{label}</DataList.ItemLabel>
-			<DataList.ItemValue>
-				<Box minW="0">{children}</Box>
-			</DataList.ItemValue>
-		</DataList.Item>
 	);
 }
 

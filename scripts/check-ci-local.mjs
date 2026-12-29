@@ -9,11 +9,11 @@
 // malformed (no `ci`, a leftover tier, no steps, a duplicate id).
 
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
+import { ROOT } from "./lib/repo.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const WORKFLOWS_DIR = ".github/workflows";
 export const MANIFEST = "scripts/ci-local.jobs.mjs";
 

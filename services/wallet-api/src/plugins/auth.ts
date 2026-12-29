@@ -1,13 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
+import { sha256hex } from "../crypto.js";
 import type {
 	PlatformAdminContext,
 	PlatformSessionService,
 } from "../services/platform-sessions.js";
 import type { SessionContext, SessionService } from "../services/sessions.js";
-import type { Tenant, TenantService } from "../services/tenants.js";
-import { sha256hex } from "../services/tenants.js";
+import type { TenantService } from "../services/tenant-resolver.js";
+import type { Tenant } from "../services/tenant-schema.js";
 
 declare module "fastify" {
 	interface FastifyRequest {
@@ -98,6 +99,15 @@ export function bearerToken(request: FastifyRequest): string | null {
 	const header = request.headers.authorization;
 	if (!header?.startsWith("Bearer ")) return null;
 	return header.slice("Bearer ".length).trim() || null;
+}
+
+/**
+ * The hash of the admin key a request presented, for attribution in audit rows. Null when the
+ * request carries no bearer token, which requireAdmin has already refused.
+ */
+export function adminKeyHashOf(request: FastifyRequest): string | null {
+	const token = bearerToken(request);
+	return token === null ? null : sha256hex(token);
 }
 
 export default fp(

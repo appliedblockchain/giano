@@ -9,11 +9,8 @@ import {
 	sponsorshipReservations,
 	tenants,
 } from "../src/db/schema.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
 import { ADMIN_KEY, type SponsorshipTestContext, TENANT_A } from "./setup.js";
-import {
-	createAuthenticator,
-	makeRegistrationResponse,
-} from "./webauthn-fixtures.js";
 
 /**
  * Sponsorship requests through the HTTP surface, for the tests of the sponsorship signer: tenant A with a
@@ -87,42 +84,13 @@ export function stackHelpers(
 	}
 
 	let externalUser = 0;
+	const ceremony = ceremonyHelpers(get);
 	async function newSession() {
-		const ctx = get();
-		const externalUserId = `${userPrefix}-${++externalUser}`;
-		const auth = createAuthenticator();
-		const options = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/webauthn/options",
-			headers: { origin: TENANT_A.walletOrigin },
-			payload: { externalUserId, kind: "registration" },
-		});
-		if (options.statusCode !== 200)
-			throw new Error(
-				`passkey options failed: ${options.statusCode} ${options.body}`,
-			);
-		const verified = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/webauthn/registration/verify",
-			headers: { origin: TENANT_A.walletOrigin },
-			payload: {
-				externalUserId,
-				response: makeRegistrationResponse(auth, {
-					challenge: (options.json() as { challenge: string }).challenge,
-					origin: TENANT_A.walletOrigin,
-					rpId: TENANT_A.rpId,
-				}),
-			},
-		});
-		if (verified.statusCode !== 200)
-			throw new Error(
-				`passkey registration failed: ${verified.statusCode} ${verified.body}`,
-			);
-		const body = verified.json() as {
-			walletAddress: Address;
-			session: { token: string };
+		const body = await ceremony.register(`${userPrefix}-${++externalUser}`);
+		return {
+			token: body.session.token,
+			walletAddress: body.walletAddress as Address,
 		};
-		return { token: body.session.token, walletAddress: body.walletAddress };
 	}
 
 	async function sponsor(

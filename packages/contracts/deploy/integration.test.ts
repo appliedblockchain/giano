@@ -18,6 +18,7 @@ import {
 	http,
 	type PublicClient,
 } from "viem";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { gianoPaymasterAbi, gianoTimelockAbi } from "../generated";
 import { releaseOf } from "../release-code";
 import {
@@ -26,7 +27,7 @@ import {
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
-import { DEPLOYERS, ENTRY_POINT_V09 } from "./config";
+import { DEPLOYERS } from "./config";
 
 const CANONICAL_DEPLOYER = DEPLOYERS.local;
 /** The paymaster's ROLE_ADMIN before the hand-off: never a deployer (D8). */
@@ -126,7 +127,7 @@ test("real CREATE3 release deploy, interrupted checkpoint recovery, verification
 			},
 		};
 		const params = {
-			entryPoint: ENTRY_POINT_V09,
+			entryPoint: ENTRY_POINT_ADDRESS,
 			roleAdmin: ROLE_ADMIN,
 			...paymasterParams(profile),
 		};

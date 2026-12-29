@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tenants } from "../src/db/schema.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
 import {
 	startTestStack,
 	stopTestStack,
@@ -8,10 +9,6 @@ import {
 	TENANT_B,
 	type TestContext,
 } from "./setup.js";
-import {
-	createAuthenticator,
-	makeRegistrationResponse,
-} from "./webauthn-fixtures.js";
 
 /**
  * Only an active tenant resolves (specs/PLATFORM-ADMIN-SPECS.md §8): a suspended tenant must be
@@ -26,28 +23,8 @@ const setStatus = (slug: string, status: "active" | "suspended") =>
 
 beforeAll(async () => {
 	ctx = await startTestStack();
-	const auth = createAuthenticator();
-	const options = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/options",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: { externalUserId: "lifecycle-user", kind: "registration" },
-	});
-	const verify = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/registration/verify",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: {
-			externalUserId: "lifecycle-user",
-			response: makeRegistrationResponse(auth, {
-				challenge: options.json().challenge,
-				origin: TENANT_A.walletOrigin,
-				rpId: TENANT_A.rpId,
-			}),
-		},
-	});
-	expect(verify.statusCode).toBe(200);
-	sessionToken = verify.json().session.token;
+	sessionToken = (await ceremonyHelpers(() => ctx).register("lifecycle-user"))
+		.session.token;
 }, 120_000);
 
 afterAll(async () => {

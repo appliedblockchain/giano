@@ -26,6 +26,7 @@ import {
 	computeOverheadBound,
 	decodeInnerCalls,
 	evaluateSponsorship,
+	type SponsorshipDecision,
 	type SponsorshipRefusalReason,
 	type SponsorshipRuleResult,
 } from "./sponsorship-rules.js";
@@ -34,7 +35,7 @@ import type {
 	SignerResolution,
 	SignerSource,
 } from "./sponsorship-signer.js";
-import { mergePolicy } from "./tenants.js";
+import { mergePolicy } from "./tenant-policy.js";
 
 /**
  * The sponsorship decision, end to end.
@@ -297,184 +298,221 @@ export function createSponsorshipService(
 		};
 	}
 
-	return {
-		getConfig,
+	/** What an allowed request carries from the gates to its answer. */
+	type AllowedStep = {
+		decision: Extract<SponsorshipDecision, { allowed: true }>;
+		feeWei: bigint;
+		onChain: { postOpGasAllowance: bigint; penaltyBps: bigint };
+		tenantId: ReturnType<typeof tenantIdToBytes16>;
+		validUntil: number;
+		validAfter: number;
+		active: ActiveSigner;
+	};
 
-		health: async () => {
-			const active = await signer();
-			return active.ok ? active.signer.health() : "unavailable";
-		},
+	// ── The decision's steps, in the order `decide` runs them ─────────────────────────────────
+	//
+	// Each gate returns its refusal, or nothing to let the request on. The order is part of the
+	// design: a later gate must never run for a request an earlier one refuses.
 
-		async decide(request) {
-			const { session, candidate, method } = request;
-			const tenantId = tenantIdToBytes16(session.tenantId);
+	/** Gate 1: the deployment-wide stop. */
+	async function emergencyStopGate(
+		request: SponsorshipRequest,
+	): Promise<SponsorshipRefusal | undefined> {
+		const { session, candidate, method } = request;
+		// The deployment-wide stop comes first: when it is on, nothing about a particular tenant or
+		// operation should be able to produce a signature.
+		if (options.isEmergencyStopped()) {
+			return refuse({
+				session,
+				method,
+				sender: candidate.sender,
+				reason: "temporarily-unavailable",
+				message: "sponsorship is temporarily unavailable",
+				ruleResults: [
+					{
+						rule: "emergency-stop",
+						passed: false,
+						detail: "issuance is stopped deployment-wide",
+					},
+				],
+			});
+		}
+		return undefined;
+	}
 
-			// The deployment-wide stop comes first: when it is on, nothing about a particular tenant or
-			// operation should be able to produce a signature.
-			if (options.isEmergencyStopped()) {
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason: "temporarily-unavailable",
-					message: "sponsorship is temporarily unavailable",
-					ruleResults: [
-						{
-							rule: "emergency-stop",
-							passed: false,
-							detail: "issuance is stopped deployment-wide",
-						},
-					],
-				});
-			}
-
-			// The chain's relay policy next: when it is broken, or undecided in production, the relay
-			// refuses every sponsored operation on the chain under `chain-policy`. Signing one would hold
-			// a reservation against the tenant's balance until its TTL ran out, for an operation that can
-			// never be relayed. Every sponsored operation carries a paymaster, so the problems that
-			// refuse only those count too. The platform fixes this, not the tenant: an outage to it.
-			// The problems name env vars, GIANO_CHAINS paths and validation errors, so they go to the
-			// server log, at error level at most once per interval, and the refusal carries a fixed
-			// detail, as the relay's does.
-			if (options.chainPolicy) {
-				const { problems, paymasterProblems, policy } =
-					await options.chainPolicy();
-				const chainProblems = [...problems, ...paymasterProblems];
-				if (chainProblems.length > 0) {
-					const at = Date.now();
-					if (
-						chainPolicyLoggedAt === undefined ||
-						at - chainPolicyLoggedAt >= CHAIN_POLICY_LOG_INTERVAL_MS
-					) {
-						chainPolicyLoggedAt = at;
-						options.log?.error(
-							{ chainId, problems: chainProblems.join("; ") },
-							"sponsorship refused: the chain's relay policy has a problem",
-						);
-					}
-					return refuse({
-						session,
-						method,
-						sender: candidate.sender,
-						reason: "temporarily-unavailable",
-						message:
-							"sponsorship is temporarily unavailable: this chain's relay policy is not usable",
-						ruleResults: [
-							{
-								rule: "chain-policy",
-								passed: false,
-								detail:
-									"this chain's relay policy is not usable, so its sponsored operations are refused. The operator has been told",
-							},
-						],
-					});
+	/** Gate 2: the chain's relay policy is usable, and the operation is within the relay's caps. */
+	async function chainPolicyGate(
+		request: SponsorshipRequest,
+	): Promise<SponsorshipRefusal | undefined> {
+		const { session, candidate, method } = request;
+		// The chain's relay policy next: when it is broken, or undecided in production, the relay
+		// refuses every sponsored operation on the chain under `chain-policy`. Signing one would hold
+		// a reservation against the tenant's balance until its TTL ran out, for an operation that can
+		// never be relayed. Every sponsored operation carries a paymaster, so the problems that
+		// refuse only those count too. The platform fixes this, not the tenant: an outage to it.
+		// The problems name env vars, GIANO_CHAINS paths and validation errors, so they go to the
+		// server log, at error level at most once per interval, and the refusal carries a fixed
+		// detail, as the relay's does.
+		if (options.chainPolicy) {
+			const { problems, paymasterProblems, policy } =
+				await options.chainPolicy();
+			const chainProblems = [...problems, ...paymasterProblems];
+			if (chainProblems.length > 0) {
+				const at = Date.now();
+				if (
+					chainPolicyLoggedAt === undefined ||
+					at - chainPolicyLoggedAt >= CHAIN_POLICY_LOG_INTERVAL_MS
+				) {
+					chainPolicyLoggedAt = at;
+					options.log?.error(
+						{ chainId, problems: chainProblems.join("; ") },
+						"sponsorship refused: the chain's relay policy has a problem",
+					);
 				}
-				// The relay's gas and fee caps next. A sponsored operation need not pass through the relay:
-				// anyone may hand it to the EntryPoint and name themselves beneficiary, and the EntryPoint
-				// pays the beneficiary preVerificationGas and the unused-gas penalty at the signed fee. With
-				// only the cost cap as a bound, a session holder could sign those up to the whole cap and
-				// collect it, so the authorisation signs nothing the relay would refuse. The caps are the
-				// ones the relay applies to this tenant: the chain's, with the tenant's own over them. A
-				// stored tenant policy that does not parse leaves the chain's caps (the relay refuses that
-				// tenant's operations under `tenant-policy` anyway).
-				const caps = mergePolicy(policy, request.tenantPolicy, chainId);
-				const overCaps = relayCapFailures(
-					request,
-					caps,
-					method === "stub" ? request.estimatedFields : undefined,
-				);
-				if (overCaps.length > 0) {
-					return refuse({
-						session,
-						method,
-						sender: candidate.sender,
-						reason: "cost-exceeds-cap",
-						message: `the operation exceeds this chain's relay caps: ${overCaps.join("; ")}`,
-						ruleResults: [
-							{
-								rule: "relay-gas-caps",
-								passed: false,
-								detail: overCaps.join("; "),
-							},
-						],
-					});
-				}
-			}
-
-			// The signer next, resolved once: this request names and signs with this key only (design D3).
-			// With no usable signer (none stored, no local key, an address that does not match, or the key
-			// service down), the store logged the cause; the refusal carries a fixed detail.
-			// `validUntil` counts from now, before the signer is read: a request that read the old signer
-			// just before a switch then gives an authorisation that ends by the switch time plus the
-			// validity, however long its later reads take, so within the previous signer's `removableAfter`
-			// (design D5).
-			const resolvedAt = now();
-			const active = await signer();
-			if (!active.ok) {
 				return refuse({
 					session,
 					method,
 					sender: candidate.sender,
 					reason: "temporarily-unavailable",
-					message: "the sponsorship signer is unavailable",
+					message:
+						"sponsorship is temporarily unavailable: this chain's relay policy is not usable",
 					ruleResults: [
 						{
-							rule: "signer",
-							passed: false,
-							detail: SIGNER_UNAVAILABLE_DETAIL[active.reason],
-						},
-					],
-				});
-			}
-
-			// A key the paymaster does not have in its signer set would buy only an on-chain rejection, and a
-			// reservation held until its TTL. The signer-set check logged the cause; the refusal carries a
-			// fixed detail, and counts as a signer outage. A local key is only warned about (design D4).
-			if (
-				active.kind === "hsm" &&
-				options.signerRegistered &&
-				(await options.signerRegistered(active)) !== true
-			) {
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason: "temporarily-unavailable",
-					message: "sponsorship is temporarily unavailable on this chain",
-					ruleResults: [
-						{
-							rule: "signer-registered",
+							rule: "chain-policy",
 							passed: false,
 							detail:
-								"the sponsorship signer is not confirmed in this chain's paymaster signer set",
+								"this chain's relay policy is not usable, so its sponsored operations are refused. The operator has been told",
 						},
 					],
 				});
 			}
-
-			// Anything read from the chain can fail, and a chain read failing is an outage — never a
-			// rule refusal. Conflating the two would have the wallet tell a user their app does not
-			// support this contract when in fact the RPC is down.
-			// The tenant's record carries its fee, and whether the paymaster will sponsor it at all
-			// (openspec tenant-chain-readiness D1): read live, because a disable must hold on the next
-			// decision, not after the watcher catches up.
-			let onChain: { postOpGasAllowance: bigint; penaltyBps: bigint };
-			let feeWei: bigint;
-			let tenantOnChain: { registered: boolean; enabled: boolean };
-			try {
-				const [params, record] = await Promise.all([
-					paymaster.params(),
-					paymaster.tenant(tenantId),
-				]);
-				onChain = params;
-				feeWei = record.feeWei;
-				tenantOnChain = record;
-			} catch (error) {
-				options.log?.error(
-					{ err: error, tenantId: session.tenantId, chainId },
-					"sponsorship refused: the paymaster could not be read",
-				);
+			// The relay's gas and fee caps next. A sponsored operation need not pass through the relay:
+			// anyone may hand it to the EntryPoint and name themselves beneficiary, and the EntryPoint
+			// pays the beneficiary preVerificationGas and the unused-gas penalty at the signed fee. With
+			// only the cost cap as a bound, a session holder could sign those up to the whole cap and
+			// collect it, so the authorisation signs nothing the relay would refuse. The caps are the
+			// ones the relay applies to this tenant: the chain's, with the tenant's own over them. A
+			// stored tenant policy that does not parse leaves the chain's caps (the relay refuses that
+			// tenant's operations under `tenant-policy` anyway).
+			const caps = mergePolicy(policy, request.tenantPolicy, chainId);
+			const overCaps = relayCapFailures(
+				request,
+				caps,
+				method === "stub" ? request.estimatedFields : undefined,
+			);
+			if (overCaps.length > 0) {
 				return refuse({
+					session,
+					method,
+					sender: candidate.sender,
+					reason: "cost-exceeds-cap",
+					message: `the operation exceeds this chain's relay caps: ${overCaps.join("; ")}`,
+					ruleResults: [
+						{
+							rule: "relay-gas-caps",
+							passed: false,
+							detail: overCaps.join("; "),
+						},
+					],
+				});
+			}
+		}
+		return undefined;
+	}
+
+	/** Gate 3: a signer can sign. Refuses with the fixed detail for why none can. */
+	function signerGate(
+		request: SponsorshipRequest,
+		active: Extract<SignerResolution, { ok: false }>,
+	): Promise<SponsorshipRefusal> {
+		const { session, candidate, method } = request;
+		return refuse({
+			session,
+			method,
+			sender: candidate.sender,
+			reason: "temporarily-unavailable",
+			message: "the sponsorship signer is unavailable",
+			ruleResults: [
+				{
+					rule: "signer",
+					passed: false,
+					detail: SIGNER_UNAVAILABLE_DETAIL[active.reason],
+				},
+			],
+		});
+	}
+
+	/** Gate 4: an HSM signer is confirmed in this chain's paymaster signer set. */
+	async function signerRegisteredGate(
+		request: SponsorshipRequest,
+		active: ActiveSigner,
+	): Promise<SponsorshipRefusal | undefined> {
+		const { session, candidate, method } = request;
+		// A key the paymaster does not have in its signer set would buy only an on-chain rejection, and a
+		// reservation held until its TTL. The signer-set check logged the cause; the refusal carries a
+		// fixed detail, and counts as a signer outage. A local key is only warned about (design D4).
+		if (
+			active.kind === "hsm" &&
+			options.signerRegistered &&
+			(await options.signerRegistered(active)) !== true
+		) {
+			return refuse({
+				session,
+				method,
+				sender: candidate.sender,
+				reason: "temporarily-unavailable",
+				message: "sponsorship is temporarily unavailable on this chain",
+				ruleResults: [
+					{
+						rule: "signer-registered",
+						passed: false,
+						detail:
+							"the sponsorship signer is not confirmed in this chain's paymaster signer set",
+					},
+				],
+			});
+		}
+		return undefined;
+	}
+
+	/** Gate 5: the paymaster's parameters and the tenant's record, read live. A failed read is an outage. */
+	async function readPaymasterGate(
+		request: SponsorshipRequest,
+		tenantId: ReturnType<typeof tenantIdToBytes16>,
+	): Promise<
+		| { refusal: SponsorshipRefusal }
+		| {
+				refusal?: undefined;
+				onChain: { postOpGasAllowance: bigint; penaltyBps: bigint };
+				feeWei: bigint;
+				tenantOnChain: { registered: boolean; enabled: boolean };
+		  }
+	> {
+		const { session, candidate, method } = request;
+		// Anything read from the chain can fail, and a chain read failing is an outage — never a
+		// rule refusal. Conflating the two would have the wallet tell a user their app does not
+		// support this contract when in fact the RPC is down.
+		// The tenant's record carries its fee, and whether the paymaster will sponsor it at all
+		// (openspec tenant-chain-readiness D1): read live, because a disable must hold on the next
+		// decision, not after the watcher catches up.
+		let onChain: { postOpGasAllowance: bigint; penaltyBps: bigint };
+		let feeWei: bigint;
+		let tenantOnChain: { registered: boolean; enabled: boolean };
+		try {
+			const [params, record] = await Promise.all([
+				paymaster.params(),
+				paymaster.tenant(tenantId),
+			]);
+			onChain = params;
+			feeWei = record.feeWei;
+			tenantOnChain = record;
+		} catch (error) {
+			options.log?.error(
+				{ err: error, tenantId: session.tenantId, chainId },
+				"sponsorship refused: the paymaster could not be read",
+			);
+			return {
+				refusal: await refuse({
 					session,
 					method,
 					sender: candidate.sender,
@@ -487,66 +525,339 @@ export function createSponsorshipService(
 							detail: "paymaster read failed",
 						},
 					],
-				});
-			}
+				}),
+			};
+		}
+		return { onChain, feeWei, tenantOnChain };
+	}
 
-			// Only the rules for the operation's own targets: evaluation must not depend on how many
-			// rules a tenant has. An undecodable operation has no targets, and the engine refuses it.
-			const targets = (decodeInnerCalls(candidate.callData) ?? []).map(
-				(call) => call.target,
-			);
-			const [{ config, unparseable }, balance, { rules, hasActiveRules }] =
-				await Promise.all([
-					getConfig(session.tenantId),
-					ledger.getBalanceView(session.tenantId, chainId),
-					readActiveRules(db, {
-						tenantId: session.tenantId,
-						chainId,
-						contracts: targets,
-						now: new Date(now()),
-					}),
-				]);
+	/** The tenant's rules, settings and balance, evaluated for the operation. Refuses nothing itself. */
+	async function evaluateRules(
+		request: SponsorshipRequest,
+		feeWei: bigint,
+		onChain: { postOpGasAllowance: bigint; penaltyBps: bigint },
+	): Promise<SponsorshipDecision> {
+		const { session, candidate } = request;
+		// Only the rules for the operation's own targets: evaluation must not depend on how many
+		// rules a tenant has. An undecodable operation has no targets, and the engine refuses it.
+		const targets = (decodeInnerCalls(candidate.callData) ?? []).map(
+			(call) => call.target,
+		);
+		const [{ config, unparseable }, balance, { rules, hasActiveRules }] =
+			await Promise.all([
+				getConfig(session.tenantId),
+				ledger.getBalanceView(session.tenantId, chainId),
+				readActiveRules(db, {
+					tenantId: session.tenantId,
+					chainId,
+					contracts: targets,
+					now: new Date(now()),
+				}),
+			]);
 
-			const decision = evaluateSponsorship({
-				candidate,
-				config,
-				rules,
-				hasActiveRules,
-				balance,
+		return evaluateSponsorship({
+			candidate,
+			config,
+			rules,
+			hasActiveRules,
+			balance,
+			feeWei,
+			overhead: onChain,
+			walletManagementCapWei: options.walletManagementCapWei,
+			sessionWalletAddress: session.walletAddress as Address,
+			configUnparseable: unparseable,
+		});
+	}
+
+	/** Gate 6: the paymaster would sponsor this tenant. Gives way to a tenant-wide rule refusal. */
+	async function paymasterTenantGate(
+		request: SponsorshipRequest,
+		decision: SponsorshipDecision,
+		tenantOnChain: { registered: boolean; enabled: boolean },
+		feeWei: bigint,
+	): Promise<SponsorshipRefusal | undefined> {
+		const { session, candidate, method } = request;
+		// A tenant the paymaster would refuse is told so here (D2, D3). Signing would only buy an
+		// on-chain revert (UnknownTenant or TenantDisabled) and hold a reservation until it expired.
+		// The rules ran first: a refusal they give for a tenant-wide reason (the tenant's switch, its
+		// config, its allowlist, the platform rules) holds on every chain, so it is the reason the
+		// wallet and an owner change are told, not "not set up on this network". Only a balance
+		// refusal gives way: this chain's balance of an unregistered tenant says nothing useful, and
+		// "out of credit" would send its team to fund a tenant the paymaster cannot sponsor.
+		if (
+			!(tenantOnChain.registered && tenantOnChain.enabled) &&
+			(decision.allowed || CHAIN_SCOPED_REASONS.has(decision.reason))
+		) {
+			const detail = tenantOnChain.registered
+				? "disabled on the paymaster"
+				: "not registered on the paymaster";
+			return refuse({
+				session,
+				method,
+				sender: candidate.sender,
+				reason: "sponsorship-disabled",
+				message: `sponsorship is unavailable: this tenant is ${detail}`,
+				ruleResults: [
+					{ rule: "paymaster-tenant", passed: false, detail },
+					...decision.results,
+				],
 				feeWei,
-				overhead: onChain,
-				walletManagementCapWei: options.walletManagementCapWei,
-				sessionWalletAddress: session.walletAddress as Address,
-				configUnparseable: unparseable,
 			});
+		}
+		return undefined;
+	}
 
-			// A tenant the paymaster would refuse is told so here (D2, D3). Signing would only buy an
-			// on-chain revert (UnknownTenant or TenantDisabled) and hold a reservation until it expired.
-			// The rules ran first: a refusal they give for a tenant-wide reason (the tenant's switch, its
-			// config, its allowlist, the platform rules) holds on every chain, so it is the reason the
-			// wallet and an owner change are told, not "not set up on this network". Only a balance
-			// refusal gives way: this chain's balance of an unregistered tenant says nothing useful, and
-			// "out of credit" would send its team to fund a tenant the paymaster cannot sponsor.
-			if (
-				!(tenantOnChain.registered && tenantOnChain.enabled) &&
-				(decision.allowed || CHAIN_SCOPED_REASONS.has(decision.reason))
-			) {
-				const detail = tenantOnChain.registered
-					? "disabled on the paymaster"
-					: "not registered on the paymaster";
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason: "sponsorship-disabled",
-					message: `sponsorship is unavailable: this tenant is ${detail}`,
-					ruleResults: [
-						{ rule: "paymaster-tenant", passed: false, detail },
-						...decision.results,
-					],
-					feeWei,
-				});
-			}
+	/** The stub answer: reserves nothing and signs nothing. */
+	async function answerStub(
+		request: SponsorshipRequest,
+		step: AllowedStep,
+	): Promise<SponsorshipSuccess> {
+		const { session, candidate, method } = request;
+		const { decision, feeWei, tenantId, validUntil, validAfter, active } = step;
+		const decisionId = await recordDecision({
+			session,
+			method,
+			sender: candidate.sender,
+			outcome: "allowed",
+			ruleResults: decision.results,
+			feeWei,
+			ruleIds: decision.ruleIds,
+		});
+		return {
+			outcome: "allowed",
+			paymaster: paymaster.address,
+			paymasterData: encodeStubPaymasterData({
+				tenantId,
+				validUntil,
+				validAfter,
+				feeWei,
+				// A plausible-looking dummy: the real signer's address is not a secret, but the stub
+				// must not be mistaken for an authorisation, and a zero signature never verifies.
+				signer: active.address,
+			}),
+			paymasterVerificationGasLimit: candidate.paymasterVerificationGasLimit,
+			paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
+			feeWei,
+			decisionId,
+		};
+	}
+
+	/** The authorisation: reserve, then sign, then record. Real money is at stake from here on. */
+	async function authorise(
+		request: SponsorshipRequest,
+		step: AllowedStep,
+	): Promise<SponsorshipOutcome> {
+		const { session, candidate, method } = request;
+		const {
+			decision,
+			feeWei,
+			onChain,
+			tenantId,
+			validUntil,
+			validAfter,
+			active,
+		} = step;
+		// From here on real money is at stake, so the order is: reserve, then sign. Signing first
+		// would leave an authorisation in the wild that no reservation covers.
+		const reservation = await ledger.reserve({
+			tenantId: session.tenantId,
+			chainId,
+			sender: candidate.sender,
+			nonce: request.nonce,
+			maxCostWei: computeMaxCost(candidate),
+			feeWei,
+			overheadWei: computeOverheadBound(candidate, onChain),
+			ttlSeconds: options.reservationTtlSeconds,
+		});
+
+		if (!reservation.reserved) {
+			// The rules engine said the balance was sufficient a moment ago and the ledger disagrees,
+			// which means a concurrent request took the room in between. That is exactly the case the
+			// reservation ledger exists to catch, and refusing here is what stops the collective
+			// overdraw the chain could not undo.
+			const cause =
+				reservation.cause === "duplicate-in-flight"
+					? "an authorisation for this operation is already in flight"
+					: reservation.cause === "sender-limit"
+						? "this wallet has too many authorisations in flight"
+						: "another operation reserved the remaining balance first";
+			return refuse({
+				session,
+				method,
+				sender: candidate.sender,
+				reason:
+					reservation.cause === "sender-limit"
+						? "sender-limit"
+						: "insufficient-balance",
+				message: cause,
+				ruleResults: [
+					...decision.results,
+					{ rule: "reserve", passed: false, detail: cause },
+				],
+				feeWei,
+				ruleIds: decision.ruleIds,
+			});
+		}
+
+		const initCode: Hex = candidate.factory
+			? `${candidate.factory}${(candidate.factoryData ?? "0x").slice(2)}`
+			: "0x";
+
+		let signature: Hex;
+		try {
+			signature = await active.signer.signAuthorisation({
+				chainId,
+				paymaster: paymaster.address,
+				sender: candidate.sender,
+				nonce: request.nonce,
+				initCode,
+				callData: candidate.callData,
+				accountGasLimits: request.accountGasLimits,
+				preVerificationGas: candidate.preVerificationGas,
+				gasFees: request.gasFees,
+				paymasterVerificationGasLimit: candidate.paymasterVerificationGasLimit,
+				paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
+				tenantId,
+				validUntil,
+				validAfter,
+				feeWei,
+			});
+		} catch (error) {
+			// Release immediately rather than letting the TTL run: a signing failure that held the
+			// tenant's funds for minutes would be indistinguishable from having spent them.
+			await ledger.release(reservation.id);
+			options.log?.error(
+				{ err: error, tenantId: session.tenantId, chainId },
+				"sponsorship refused: the sponsorship signer is unavailable",
+			);
+			return refuse({
+				session,
+				method,
+				sender: candidate.sender,
+				reason: "temporarily-unavailable",
+				message: "the sponsorship signer is unavailable",
+				ruleResults: [
+					...decision.results,
+					{ rule: "sign", passed: false, detail: "signer unavailable" },
+				],
+				feeWei,
+				ruleIds: decision.ruleIds,
+			});
+		}
+
+		const paymasterData = encodePaymasterData({
+			tenantId,
+			validUntil,
+			validAfter,
+			feeWei,
+			signer: active.address,
+			signature,
+		});
+
+		/*
+		 * The operation's hash, recorded against the reservation.
+		 *
+		 * It is computable here — the hash covers `paymasterAndData` but not the account signature,
+		 * so it is fixed the moment the authorisation is signed. Recording it is what lets the
+		 * watcher settle this reservation when it sees the matching `Sponsored` event: that event
+		 * carries the hash and not the nonce, so without this every reservation would sit untouched
+		 * until its TTL expired, with the tenant's balance looking spent the whole time.
+		 */
+		const useropHash = computeUserOpHash({
+			sender: candidate.sender,
+			nonce: request.nonce,
+			initCode,
+			callData: candidate.callData,
+			accountGasLimits: request.accountGasLimits,
+			preVerificationGas: candidate.preVerificationGas,
+			gasFees: request.gasFees,
+			paymasterAndData: encodePaymasterAndData({
+				paymaster: paymaster.address,
+				paymasterVerificationGasLimit: candidate.paymasterVerificationGasLimit,
+				paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
+				paymasterData,
+			}),
+			entryPoint: options.entryPoint,
+			chainId,
+		});
+		await ledger.attachUseropHash(reservation.id, useropHash);
+
+		const decisionId = await recordDecision({
+			session,
+			method,
+			sender: candidate.sender,
+			outcome: "allowed",
+			ruleResults: decision.results,
+			feeWei,
+			reservationId: reservation.id,
+			useropHash,
+			ruleIds: decision.ruleIds,
+		});
+
+		options.onDecision?.({
+			tenantId: session.tenantId,
+			method,
+			outcome: "allowed",
+			keyId: active.signer.keyId,
+		});
+
+		return {
+			outcome: "allowed",
+			paymaster: paymaster.address,
+			paymasterData,
+			paymasterVerificationGasLimit: candidate.paymasterVerificationGasLimit,
+			paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
+			feeWei,
+			useropHash,
+			decisionId,
+		};
+	}
+
+	return {
+		getConfig,
+
+		health: async () => {
+			const active = await signer();
+			return active.ok ? active.signer.health() : "unavailable";
+		},
+
+		async decide(request) {
+			const { session, candidate, method } = request;
+			const tenantId = tenantIdToBytes16(session.tenantId);
+
+			const stopped = await emergencyStopGate(request);
+			if (stopped) return stopped;
+
+			const policyRefusal = await chainPolicyGate(request);
+			if (policyRefusal) return policyRefusal;
+
+			// The signer next, resolved once: this request names and signs with this key only (design D3).
+			// With no usable signer (none stored, no local key, an address that does not match, or the key
+			// service down), the store logged the cause; the refusal carries a fixed detail.
+			// `validUntil` counts from now, before the signer is read: a request that read the old signer
+			// just before a switch then gives an authorisation that ends by the switch time plus the
+			// validity, however long its later reads take, so within the previous signer's `removableAfter`
+			// (design D5).
+			const resolvedAt = now();
+			const active = await signer();
+			if (!active.ok) return signerGate(request, active);
+
+			const unregistered = await signerRegisteredGate(request, active);
+			if (unregistered) return unregistered;
+
+			const chain = await readPaymasterGate(request, tenantId);
+			if (chain.refusal) return chain.refusal;
+			const { onChain, feeWei, tenantOnChain } = chain;
+
+			const decision = await evaluateRules(request, feeWei, onChain);
+
+			const tenantRefusal = await paymasterTenantGate(
+				request,
+				decision,
+				tenantOnChain,
+				feeWei,
+			);
+			if (tenantRefusal) return tenantRefusal;
 
 			if (!decision.allowed) {
 				return refuse({
@@ -565,195 +876,20 @@ export function createSponsorshipService(
 			const validUntil =
 				Math.floor(resolvedAt / 1000) + options.validitySeconds;
 
-			// The stub call reserves nothing and signs nothing. It runs during estimation, possibly
-			// several times per transaction, and reserving there would fill the ledger with claims for
-			// operations the user never approved.
-			if (method === "stub") {
-				const decisionId = await recordDecision({
-					session,
-					method,
-					sender: candidate.sender,
-					outcome: "allowed",
-					ruleResults: decision.results,
-					feeWei,
-					ruleIds: decision.ruleIds,
-				});
-				return {
-					outcome: "allowed",
-					paymaster: paymaster.address,
-					paymasterData: encodeStubPaymasterData({
-						tenantId,
-						validUntil,
-						validAfter,
-						feeWei,
-						// A plausible-looking dummy: the real signer's address is not a secret, but the stub
-						// must not be mistaken for an authorisation, and a zero signature never verifies.
-						signer: active.address,
-					}),
-					paymasterVerificationGasLimit:
-						candidate.paymasterVerificationGasLimit,
-					paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
-					feeWei,
-					decisionId,
-				};
-			}
-
-			// From here on real money is at stake, so the order is: reserve, then sign. Signing first
-			// would leave an authorisation in the wild that no reservation covers.
-			const reservation = await ledger.reserve({
-				tenantId: session.tenantId,
-				chainId,
-				sender: candidate.sender,
-				nonce: request.nonce,
-				maxCostWei: computeMaxCost(candidate),
+			const step: AllowedStep = {
+				decision,
 				feeWei,
-				overheadWei: computeOverheadBound(candidate, onChain),
-				ttlSeconds: options.reservationTtlSeconds,
-			});
-
-			if (!reservation.reserved) {
-				// The rules engine said the balance was sufficient a moment ago and the ledger disagrees,
-				// which means a concurrent request took the room in between. That is exactly the case the
-				// reservation ledger exists to catch, and refusing here is what stops the collective
-				// overdraw the chain could not undo.
-				const cause =
-					reservation.cause === "duplicate-in-flight"
-						? "an authorisation for this operation is already in flight"
-						: reservation.cause === "sender-limit"
-							? "this wallet has too many authorisations in flight"
-							: "another operation reserved the remaining balance first";
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason:
-						reservation.cause === "sender-limit"
-							? "sender-limit"
-							: "insufficient-balance",
-					message: cause,
-					ruleResults: [
-						...decision.results,
-						{ rule: "reserve", passed: false, detail: cause },
-					],
-					feeWei,
-					ruleIds: decision.ruleIds,
-				});
-			}
-
-			const initCode: Hex = candidate.factory
-				? `${candidate.factory}${(candidate.factoryData ?? "0x").slice(2)}`
-				: "0x";
-
-			let signature: Hex;
-			try {
-				signature = await active.signer.signAuthorisation({
-					chainId,
-					paymaster: paymaster.address,
-					sender: candidate.sender,
-					nonce: request.nonce,
-					initCode,
-					callData: candidate.callData,
-					accountGasLimits: request.accountGasLimits,
-					preVerificationGas: candidate.preVerificationGas,
-					gasFees: request.gasFees,
-					paymasterVerificationGasLimit:
-						candidate.paymasterVerificationGasLimit,
-					paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
-					tenantId,
-					validUntil,
-					validAfter,
-					feeWei,
-				});
-			} catch (error) {
-				// Release immediately rather than letting the TTL run: a signing failure that held the
-				// tenant's funds for minutes would be indistinguishable from having spent them.
-				await ledger.release(reservation.id);
-				options.log?.error(
-					{ err: error, tenantId: session.tenantId, chainId },
-					"sponsorship refused: the sponsorship signer is unavailable",
-				);
-				return refuse({
-					session,
-					method,
-					sender: candidate.sender,
-					reason: "temporarily-unavailable",
-					message: "the sponsorship signer is unavailable",
-					ruleResults: [
-						...decision.results,
-						{ rule: "sign", passed: false, detail: "signer unavailable" },
-					],
-					feeWei,
-					ruleIds: decision.ruleIds,
-				});
-			}
-
-			const paymasterData = encodePaymasterData({
+				onChain,
 				tenantId,
 				validUntil,
 				validAfter,
-				feeWei,
-				signer: active.address,
-				signature,
-			});
-
-			/*
-			 * The operation's hash, recorded against the reservation.
-			 *
-			 * It is computable here — the hash covers `paymasterAndData` but not the account signature,
-			 * so it is fixed the moment the authorisation is signed. Recording it is what lets the
-			 * watcher settle this reservation when it sees the matching `Sponsored` event: that event
-			 * carries the hash and not the nonce, so without this every reservation would sit untouched
-			 * until its TTL expired, with the tenant's balance looking spent the whole time.
-			 */
-			const useropHash = computeUserOpHash({
-				sender: candidate.sender,
-				nonce: request.nonce,
-				initCode,
-				callData: candidate.callData,
-				accountGasLimits: request.accountGasLimits,
-				preVerificationGas: candidate.preVerificationGas,
-				gasFees: request.gasFees,
-				paymasterAndData: encodePaymasterAndData({
-					paymaster: paymaster.address,
-					paymasterVerificationGasLimit:
-						candidate.paymasterVerificationGasLimit,
-					paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
-					paymasterData,
-				}),
-				entryPoint: options.entryPoint,
-				chainId,
-			});
-			await ledger.attachUseropHash(reservation.id, useropHash);
-
-			const decisionId = await recordDecision({
-				session,
-				method,
-				sender: candidate.sender,
-				outcome: "allowed",
-				ruleResults: decision.results,
-				feeWei,
-				reservationId: reservation.id,
-				useropHash,
-				ruleIds: decision.ruleIds,
-			});
-
-			options.onDecision?.({
-				tenantId: session.tenantId,
-				method,
-				outcome: "allowed",
-				keyId: active.signer.keyId,
-			});
-
-			return {
-				outcome: "allowed",
-				paymaster: paymaster.address,
-				paymasterData,
-				paymasterVerificationGasLimit: candidate.paymasterVerificationGasLimit,
-				paymasterPostOpGasLimit: candidate.paymasterPostOpGasLimit,
-				feeWei,
-				useropHash,
-				decisionId,
+				active,
 			};
+			// The stub call reserves nothing and signs nothing. It runs during estimation, possibly
+			// several times per transaction, and reserving there would fill the ledger with claims for
+			// operations the user never approved.
+			if (method === "stub") return answerStub(request, step);
+			return authorise(request, step);
 		},
 	};
 }

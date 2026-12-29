@@ -15,7 +15,9 @@ import { parseP256PublicKey } from "./p256-public-key";
  * Thrown when wallet-api reports a different key for the deposited passkey than the one this
  * device created. Nothing is returned, so no add-owner call can be built from that key.
  */
-export class PendingAdditionKeyMismatchError extends GianoError {}
+export class PendingAdditionKeyMismatchError extends GianoError {
+	override readonly name: string = "PendingAdditionKeyMismatchError";
+}
 
 export type DepositPasskeyParameters = {
 	api: WalletManagementApi;

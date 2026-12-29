@@ -10,7 +10,9 @@ import {
 } from "./toGianoSmartAccount";
 
 /** The credential cannot sign for the smart account it was asked to connect to. */
-export class GianoAccountOwnerError extends GianoError {}
+export class GianoAccountOwnerError extends GianoError {
+	override readonly name: string = "GianoAccountOwnerError";
+}
 
 export type ConnectGianoSmartAccountParameters = {
 	client: ToGianoSmartAccountParameters["client"];

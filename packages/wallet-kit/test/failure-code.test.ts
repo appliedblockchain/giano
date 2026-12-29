@@ -3,7 +3,7 @@ import {
 	WalletManagementApiError,
 } from "@appliedblockchain/giano-wallet-core";
 import { describe, expect, it } from "vitest";
-import { failureCode } from "../src/failure-code";
+import { errorInfo, failureCode } from "../src/failure-code";
 
 describe("failureCode", () => {
 	it("keeps too-many-pending, which wallet-api answers with a 429", () => {
@@ -39,5 +39,21 @@ describe("failureCode", () => {
 				}),
 			),
 		).toBe("insufficient-balance");
+	});
+});
+
+describe("errorInfo", () => {
+	it("reads the message, code and status wallet-api's errors carry", () => {
+		expect(
+			errorInfo(new WalletManagementApiError("pending-expired", "gone", 410)),
+		).toEqual({ message: "gone", code: "pending-expired", status: 410 });
+	});
+
+	it("leaves the code and status undefined on a plain error", () => {
+		expect(errorInfo(new TypeError("Failed to fetch"))).toEqual({
+			message: "Failed to fetch",
+			code: undefined,
+			status: undefined,
+		});
 	});
 });

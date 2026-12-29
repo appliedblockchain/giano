@@ -1,4 +1,7 @@
-import { gianoPaymasterAbi } from "@appliedblockchain/giano-contracts";
+import {
+	gianoPaymasterAbi,
+	toTenantId,
+} from "@appliedblockchain/giano-contracts";
 import type { Address, Hex, PublicClient } from "viem";
 import { concat, numberToHex, pad } from "viem";
 import {
@@ -256,11 +259,15 @@ export function createPaymasterReader(
  * Giano's `tenants.id` is a UUID, which is already immutable, already unique and never reused —
  * so it is used directly rather than introducing a second identifier that would then have to be
  * kept in step with it.
+ *
+ * The conversion is the contracts package's `toTenantId`. The check stays here because this
+ * function is stricter: it refuses a `0x…` string and surrounding whitespace, which `toTenantId`
+ * accepts, and it has its own error message.
  */
 export function tenantIdToBytes16(tenantUuid: string): Hex {
 	const hex = tenantUuid.replace(/-/g, "").toLowerCase();
 	if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error(`not a UUID: ${tenantUuid}`);
-	return `0x${hex}`;
+	return toTenantId(hex);
 }
 
 export type PaymasterDataFields = {

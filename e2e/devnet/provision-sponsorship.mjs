@@ -21,14 +21,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { apiUrl, CHAIN_IDS, TENANT_ADMIN_KEYS } from "./lib.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-// Compose sets WALLET_API_URL to the container address; the default is for host-side runs,
-// where the wallet-api answers to the name portless publishes (see e2e/origins.mjs).
-const apiUrl = (process.env.WALLET_API_URL ?? "http://api.localhost").replace(
-	/\/$/,
-	"",
-);
 
 /**
  * Stacks other than the e2e devnet supply their tenants and demo ERC-20 through the environment
@@ -78,22 +73,6 @@ if (allowlisted.length === 0) {
 			"not even wallet management, for a tenant with an empty allowlist.",
 	);
 }
-
-/**
- * Every chain the stack sponsors on, provisioned identically (MC-117) so a sponsored
- * transaction can be exercised on any of them without per-test setup. Sponsorship rules are per
- * (tenant, chain) and never inherited (MC-67), so each chain gets its own explicit PUT —
- * which is also exactly what enabling a chain looks like for a real tenant.
- */
-const CHAIN_IDS = (process.env.SPONSOR_CHAIN_IDS ?? "31337,31338,31339")
-	.split(",")
-	.map((id) => Number(id.trim()));
-
-/** Admin keys as the init service creates them (TENANT_FIXTURES in deploy/docker-compose.e2e.yml). */
-const TENANT_ADMIN_KEYS = {
-	stock: process.env.STOCK_ADMIN_KEY ?? "e2e-admin-key-stock",
-	byo: process.env.BYO_ADMIN_KEY ?? "e2e-admin-key-byo00",
-};
 
 /**
  * What the demo sponsors. The allow-listed contracts in full. Wallet management needs no entry of its

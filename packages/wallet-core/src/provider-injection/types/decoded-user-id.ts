@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import { type ChainType, isChainType } from "../../provider";
+import { type ChainType, isChainType } from "../../provider/chain-type";
 import { assertHexAddress } from "./hex";
 
 /**

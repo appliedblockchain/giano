@@ -97,12 +97,12 @@ export {
 } from "./management/repair";
 // ── the link a second device opens to join a wallet (PS-2) ──
 export { claimCodeFromUrl, pairingUrl } from "./pairing";
+export { passkeyName } from "./passkey-name";
 export {
 	forgetPasskeyOnDevice,
 	hasPasskeyOnDevice,
 	markJoiningPasskeyOnDevice,
 	markPasskeyOnDevice,
-	passkeyName,
 } from "./passkey-on-device";
 // ── how a consent screen shows a personal_sign / eth_sign message ──
 export {
@@ -144,5 +144,16 @@ export {
 	type SignInMessageDisplay,
 	type SignInMessageRequest,
 } from "./sign-in-message";
+// ── the review gate of a request that makes calls: nothing approvable before every call is
+// described and the sponsorship pre-flight has answered (WK-13…WK-15) ──
+export {
+	createTransactionReview,
+	type TransactionReview,
+	type TransactionReviewOptions,
+	type TransactionReviewState,
+	type TransactionReviewStatus,
+} from "./transaction-review";
 // ── how a consent screen shows an eth_signTypedData_v4 payload ──
 export { describeTypedData, type TypedDataDisplay } from "./typed-data";
+// ── which link of the wallet origin a URL is, an invite or a pairing link ──
+export { type WalletLinkKind, walletLinkFromUrl } from "./wallet-link";

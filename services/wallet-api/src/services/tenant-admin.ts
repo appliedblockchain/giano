@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, count, desc, eq, gt, inArray, max, ne, sql } from "drizzle-orm";
-import type { Db } from "../db/index.js";
+import { sha256hex } from "../crypto.js";
+import type { Db, Tx } from "../db/index.js";
 import {
 	challenges,
 	credentials,
@@ -17,18 +18,18 @@ import {
 } from "../db/schema.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
 import {
-	appendTenantHistory,
-	checkOriginClaims,
 	originClaims,
-	sha256hex,
 	type Tenant,
 	type TenantCreate,
 	type TenantPatch,
-	TenantWriteError,
-	type Tx,
-	tenantUniqueViolation,
 	validateTenantUpdate,
-} from "./tenants.js";
+} from "./tenant-schema.js";
+import {
+	appendTenantHistory,
+	checkOriginClaims,
+	TenantWriteError,
+	tenantUniqueViolation,
+} from "./tenant-writes.js";
 
 /**
  * What a platform admin can do to tenants (specs/PLATFORM-ADMIN-SPECS.md §5, §7). Every write runs in

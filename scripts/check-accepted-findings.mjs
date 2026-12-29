@@ -20,8 +20,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { ROOT } from "./lib/repo.mjs";
 
 export const REGISTER_PATH = "security/accepted-findings.json";
 export const MAX_ACCEPTANCE_DAYS = 180;

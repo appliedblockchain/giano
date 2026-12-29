@@ -1418,7 +1418,7 @@ specific-reason copy already delivers.
 
 A BYO tenant needs no new plumbing: `/api` already proxies to `wallet-api`, so
 `/api/v1/paymaster` is reachable through the same route, and `Origin` forwarding — already
-load-bearing for the relay — is what makes tenant resolution work here too. `e2e/wallet-byo/`
+load-bearing for the relay — is what makes tenant resolution work here too. `services/wallet-byo/`
 gains the same gate as the reference implementation. The dApp-facing SDK (`packages/connector`) does
 not change: sponsorship is decided and consumed entirely inside the wallet origin, which is the
 property the two-origin architecture exists to preserve.

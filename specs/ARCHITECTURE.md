@@ -73,7 +73,7 @@ flowchart TB
     subgraph T2["TENANT 'byo' · BRING YOUR OWN UI"]
         direction TB
         T2_APP["dApp — app.b.example<br/><i>giano-connector</i>"]
-        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-kit<br/>reference implementation: e2e/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
+        T2_WEB["<b>Tenant-authored wallet SPA</b><br/>wallet.b.example · RP ID = wallet.b.example<br/>giano-wallet-kit<br/>reference implementation: services/wallet-byo<br/>its dApp allowlist ships with it, not with us"]
         T2_APP -->|"popup postMessage · handshake carries chainId"| T2_WEB
     end
   end
@@ -130,7 +130,7 @@ and Chain Adoption costs a redeploy, but not a second deployment.
 **The bundler is ours and is not a market.** No third party ever sees these operations; the
 Relay in `wallet-api` is the only thing standing between a signed UserOperation and submission.
 Removing the bundler in favour of direct `EntryPoint` submission has been analysed
-([`BUNDLERLESS-SUBMISSION-REPORT.md`](../BUNDLERLESS-SUBMISSION-REPORT.md)) and not done.
+([`BUNDLERLESS-SUBMISSION-REPORT.md`](../docs/reports/BUNDLERLESS-SUBMISSION-REPORT.md)) and not done.
 
 ---
 

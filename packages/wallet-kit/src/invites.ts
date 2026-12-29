@@ -8,7 +8,7 @@
  * wallet's admin approves it on-chain.
  */
 
-const INVITE_PARAM = "invite";
+export const INVITE_PARAM = "invite";
 
 /** An invite token as a link carries it: base64url, 32 bytes or so. */
 const INVITE_TOKEN = /^[A-Za-z0-9_-]{20,100}$/;

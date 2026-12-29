@@ -1,8 +1,9 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { platformRoute } from "../http/platform.js";
+import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import type { ChainRegistry } from "../services/chains.js";
 import {
 	readUsage,
@@ -12,9 +13,7 @@ import {
 
 const DAY_MS = 86_400_000;
 
-const errorSchema = z
-	.object({ error: z.string(), message: z.string() })
-	.passthrough();
+const errorSchema = errorBodyPassthroughSchema;
 
 const figuresSchema = z.object({
 	decisions: z.object({
@@ -45,23 +44,14 @@ export default async function platformUsageRoutes(
 	instance: FastifyInstance,
 	opts: { db: Db; config: AppConfig; registry: ChainRegistry },
 ) {
-	const app = instance.withTypeProvider<ZodTypeProvider>();
-	app.addHook("onRequest", app.requirePlatformAdmin);
+	const { app, route, docs } = platformRoute(instance, opts.config);
 
 	app.get(
 		"/v1/platform/usage",
 		{
-			config: {
-				rateLimit: {
-					max: opts.config.PLATFORM_RATE_LIMIT_PER_MINUTE,
-					timeWindow: "1 minute",
-					keyGenerator: (request: FastifyRequest) =>
-						`platform-session:${request.platformAdmin?.sessionId ?? "none"}`,
-				},
-			},
+			...route,
 			schema: {
-				tags: ["platform"],
-				security: [{ platformSession: [] }],
+				...docs,
 				summary: `Sponsorship decisions and settlements on one chain, in total and per tenant; the last ${USAGE_DEFAULT_DAYS} days unless given, at most ${USAGE_MAX_DAYS}`,
 				querystring: z.object({
 					chainId: z.coerce.number().int().positive(),

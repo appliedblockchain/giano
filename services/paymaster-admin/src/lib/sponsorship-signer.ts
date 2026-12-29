@@ -8,6 +8,7 @@ import type {
 	SponsorshipSignerSwitched,
 	SponsorshipSignerView,
 } from "./platform-api";
+import { ReadTickets } from "./platform-read";
 
 /**
  * The logic of the *Sponsorship signer* tab (openspec hsm-signing-keys, design D6), kept out of the
@@ -314,22 +315,9 @@ function unconfirmedNote(
  * them in decides, not the view's `version`: that is 0 (or absent) when no signer is stored, and a read
  * that failed has none.
  */
-export class SignerReads {
-	#latest = 0;
-
-	/** A read starts: its ticket. */
-	start(): number {
-		this.#latest += 1;
-		return this.#latest;
-	}
-
+export class SignerReads extends ReadTickets {
 	/** A switch's answer is shown: every read in flight started before it, so each is stale. */
 	switched(): void {
-		this.#latest += 1;
-	}
-
-	/** Whether the read with this ticket may still replace the view shown (or show its error). */
-	current(ticket: number): boolean {
-		return ticket === this.#latest;
+		this.invalidate();
 	}
 }

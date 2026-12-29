@@ -10,7 +10,7 @@
 FROM dhi.io/node:26-alpine3.23-dev@sha256:01923da62465b82d1b6beec0a3265cf88b1e221b7b7bed6b59459a2619a502ba AS build
 RUN corepack enable
 WORKDIR /repo
-COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json tsdown.base.mts ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/vendor/account-abstraction packages/contracts/vendor/account-abstraction
 COPY packages/wallet-core/package.json packages/wallet-core/package.json

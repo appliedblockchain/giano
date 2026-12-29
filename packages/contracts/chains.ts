@@ -227,11 +227,22 @@ export type BundlerChainSection = z.infer<typeof bundlerChainSectionSchema>;
 
 /**
  * paymaster-admin's section of a backend chain entry, read by its container entrypoint (which
- * has jq, not this schema): where a wallet should dial to add the network, and how often the
- * console refreshes.
+ * has jq, not this schema): where a wallet should dial to add the network, the paymaster's
+ * timelock and the delays it publishes, a block explorer, a fixed gas limit for writes, the
+ * addresses the console names, and how often it refreshes.
+ *
+ * These are the seven fields the entrypoint's projection keeps
+ * (`services/paymaster-admin/docker/entrypoint.sh`), and no other. The schema fixes their names and
+ * JSON types; what a value may be (an address, whole seconds, every delay name) is checked where
+ * the console reads it, in `services/paymaster-admin/src/config.ts`.
  */
 type PaymasterAdminChainSectionShape = {
 	walletRpcUrl: z.ZodOptional<z.ZodString>;
+	timelockAddress: z.ZodOptional<z.ZodString>;
+	timelockDelays: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+	explorerUrl: z.ZodOptional<z.ZodString>;
+	writeGasLimit: z.ZodOptional<z.ZodUnion<readonly [z.ZodNumber, z.ZodString]>>;
+	addresses: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
 	refreshSeconds: z.ZodOptional<z.ZodNumber>;
 };
 
@@ -241,6 +252,11 @@ export const paymasterAdminChainSectionSchema: z.ZodObject<
 > = z
 	.object({
 		walletRpcUrl: z.string().optional(),
+		timelockAddress: z.string().optional(),
+		timelockDelays: z.record(z.string(), z.unknown()).optional(),
+		explorerUrl: z.string().optional(),
+		writeGasLimit: z.union([z.number(), z.string()]).optional(),
+		addresses: z.record(z.string(), z.unknown()).optional(),
 		refreshSeconds: z.number().int().positive().optional(),
 	})
 	.strict();

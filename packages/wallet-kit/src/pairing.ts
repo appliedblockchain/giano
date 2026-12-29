@@ -9,7 +9,7 @@
  * signature after the user compares fingerprints (WM-19, WM-20).
  */
 
-const CLAIM_PARAM = "claim";
+export const CLAIM_PARAM = "claim";
 
 /** A claim code as a link may carry it: letters, digits and the display hyphen. */
 const CLAIM_CODE = /^[0-9A-Za-z-]{4,32}$/;

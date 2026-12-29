@@ -674,6 +674,18 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
+  services/wallet-byo:
+    dependencies:
+      '@appliedblockchain/giano-wallet-kit':
+        specifier: workspace:^
+        version: link:../../packages/wallet-kit
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(bufferutil@4.0.9)(typescript@7.0.2)(utf-8-validate@5.0.10)(zod@4.6.7)
+
   services/wallet-web:
     dependencies:
       '@appliedblockchain/giano-wallet-kit':

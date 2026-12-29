@@ -62,7 +62,7 @@
 #                                          settings from a container-rendered /config.js,
 #                                          with VITE_* kept as `pnpm dev` fallbacks — so one
 #                                          image serves both demo tenants.
-#   wallet-byo                             §16.5 done. e2e/wallet-byo/Dockerfile; serve.mjs
+#   wallet-byo                             §16.5 done. services/wallet-byo/Dockerfile; serve.mjs
 #                                          no longer requires e2e/devnet/addresses.json or
 #                                          ../origins.mjs, the second chain falls away unless
 #                                          asked for, and there is no /bundler proxy at all:
@@ -583,7 +583,7 @@ services:
   # ════════════════════════════════════════════════════════════════════════════════════════
   # wallet-byo  →  module "svc-wallet-byo"   ALB rule 35   0.25 vCPU / 1024 MB   (§14.5)
   #
-  # Tenant `byoui`'s wallet origin: the framework-free SPA in `e2e/wallet-byo/`, which is the
+  # Tenant `byoui`'s wallet origin: the framework-free SPA in `services/wallet-byo/`, which is the
   # reference a real BYO tenant copies. A Node server that bundles its own SPA with esbuild
   # at CONTAINER START and reverse-proxies the same paths wallet-web's nginx does, forwarding
   # `Host` and `Origin` untouched. That is the whole serving contract a BYO tenant must
@@ -623,7 +623,7 @@ services:
       context: ..
       # Node, the SPA sources and esbuild; no build step, because the bundle is produced at
       # container start. Built and pushed to GHCR by .github/workflows/docker.yml.
-      dockerfile: e2e/wallet-byo/Dockerfile
+      dockerfile: services/wallet-byo/Dockerfile
     restart: unless-stopped
     # Deliberately NOT on the `bundler` network: this origin has nothing to say to a bundler.
     # Its bundler traffic is wallet-api traffic, over /api.

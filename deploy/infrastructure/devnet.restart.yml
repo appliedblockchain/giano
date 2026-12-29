@@ -1,0 +1,12 @@
+# Laid over ../docker-compose.devnet.yml by docker-compose.infrastructure.yml's `include:`: the
+# local infrastructure stack restarts its chains, as it does every other service. Not a compose
+# file to start on its own.
+services:
+  anvil:
+    restart: unless-stopped
+  anvil-b:
+    restart: unless-stopped
+  anvil-sd:
+    restart: unless-stopped
+  sd-gateway:
+    restart: unless-stopped

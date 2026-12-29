@@ -3,6 +3,8 @@ import {
 	delayPolicyProblems,
 	delayShortfalls,
 	formatDuration,
+	PAYMASTER_LOW_DEPOSIT_WEI,
+	PAYMASTER_MIN_STAKE_WEI,
 	RELEASE_FINGERPRINTS,
 	releaseOf,
 	TIMELOCKED_FUNCTION_NAMES,
@@ -67,11 +69,16 @@ export type HealthContext = {
 	};
 };
 
+// The two thresholds live in `@appliedblockchain/giano-contracts` (`paymaster.ts`), where the
+// deployment doctor shares them; they keep their SDK names here.
+
 /** Below this, sponsored operations start failing in ways that look like client bugs. */
-export const LOW_DEPOSIT_WEI = 20_000_000_000_000_000n; // 0.02 ETH
+export const LOW_DEPOSIT_WEI: typeof PAYMASTER_LOW_DEPOSIT_WEI =
+	PAYMASTER_LOW_DEPOSIT_WEI; // 0.02 ETH
 
 /** A validating paymaster needs a stake before bundlers will accept its operations at all. */
-export const MIN_STAKE_WEI = 100_000_000_000_000_000n; // 0.1 ETH
+export const MIN_STAKE_WEI: typeof PAYMASTER_MIN_STAKE_WEI =
+	PAYMASTER_MIN_STAKE_WEI; // 0.1 ETH
 
 const worst = (levels: readonly HealthLevel[]): HealthLevel =>
 	levels.includes("fail") ? "fail" : levels.includes("warn") ? "warn" : "ok";

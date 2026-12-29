@@ -1,6 +1,6 @@
 import type { Hex } from "viem";
 import { serializeRegistrationCredential } from "../provider-injection/wallet-api/serialization";
-import { SessionEndedError } from "../provider-injection/wallet-api/session-ended-error";
+import { createWalletApiHttp } from "../wallet-api/http";
 
 /**
  * Client for the wallet-api's wallet-management surface: the pending-addition lifecycle
@@ -240,60 +240,35 @@ export type WalletManagementApi = {
 export function createWalletManagementApi(
 	options: CreateWalletManagementApiOptions,
 ): WalletManagementApi {
-	const base = options.apiUrl.replace(/\/$/, "");
-	const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-
-	async function api<T>(
-		path: string,
-		init: RequestInit & { auth?: boolean } = {},
-	): Promise<T> {
-		// Only set the JSON content-type when there IS a body: Fastify rejects an empty body
-		// that declares application/json, and several of these endpoints are bodyless POSTs.
-		const headers: Record<string, string> = {
-			...(init.body !== undefined
-				? { "content-type": "application/json" }
-				: {}),
-			...(init.headers as Record<string, string> | undefined),
-		};
-		const token = init.auth ? options.getSessionToken?.() : undefined;
-		if (init.auth) {
-			if (!token)
-				throw new WalletManagementApiError(
+	const { request: api } = createWalletApiHttp({
+		baseUrl: options.apiUrl,
+		fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+		session: {
+			getSessionToken: () => options.getSessionToken?.(),
+			onUnauthorized: (token) => options.onUnauthorized?.(token),
+		},
+		toError: (failure) => {
+			const { path } = failure;
+			if (failure.kind === "no-session")
+				return new WalletManagementApiError(
 					"no-session",
 					`${path} requires a session — sign in first`,
 					401,
 				);
-			headers.authorization = `Bearer ${token}`;
-		}
-		const response = await fetchImpl(`${base}${path}`, { ...init, headers });
-		if (response.status === 401 && token) {
 			// A sign-in replaced the session while this was in flight: not the end of the new one.
-			if (options.getSessionToken?.() !== token)
-				throw new WalletManagementApiError(
+			if (failure.kind === "session-replaced")
+				return new WalletManagementApiError(
 					"session-replaced",
 					`${path} was sent with a session that has since been replaced; try again`,
 					401,
 				);
-			options.onUnauthorized?.(token);
-			throw new SessionEndedError();
-		}
-		if (!response.ok) {
-			let code = String(response.status);
-			let message = `${path} failed with ${response.status}`;
-			try {
-				const body = (await response.json()) as {
-					error?: string;
-					message?: string;
-				};
-				code = body.error ?? code;
-				message = body.message ?? message;
-			} catch {
-				// non-JSON error body
-			}
-			throw new WalletManagementApiError(code, message, response.status);
-		}
-		return (await response.json()) as T;
-	}
+			return new WalletManagementApiError(
+				failure.error ?? String(failure.status),
+				failure.message ?? `${path} failed with ${failure.status}`,
+				failure.status,
+			);
+		},
+	});
 
 	const readInvite = async (inviteToken: string) => {
 		const { status, fingerprintCheck } = await api<{

@@ -1,7 +1,7 @@
 /**
  * A Tenant's own Relay Policy as form fields (openspec K11), and back.
  *
- * The shape is wallet-api's `tenantPolicySchema` (services/wallet-api/src/services/tenants.ts):
+ * The shape is wallet-api's `tenantPolicySchema` (services/wallet-api/src/services/tenant-policy.ts):
  * gas and fee caps as decimal strings and a relay rate limit, once for every chain, and per chain
  * the same caps plus address allowlists. wallet-api validates on save; this only converts.
  *

@@ -10,7 +10,9 @@ import {
 	tenantSponsorship,
 	tenantSponsorshipHistory,
 } from "../db/schema.js";
-import { requireAdminTenantOf } from "../plugins/auth.js";
+import { ifMatchVersion } from "../http/if-match.js";
+import { errorBodySchema, optionalChainQuerySchema } from "../http/schemas.js";
+import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import { probeFailureCategory } from "../services/chain-verify.js";
 import type { ChainRegistry } from "../services/chains.js";
@@ -32,8 +34,6 @@ import {
 	reconcileLegacyRules,
 	replaceLegacyRules,
 } from "../services/sponsorship-rule-store.js";
-import { sha256hex } from "../services/tenants.js";
-import { ifMatchVersion } from "./if-match.js";
 
 /** A settings write whose `If-Match` names a version other than the stored one. */
 class VersionMismatch extends Error {
@@ -85,17 +85,8 @@ export default async function adminSponsorshipRoutes(
 	const walletManagementCapWei = config.SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI;
 
 	const wei = z.string();
-	const errorBody = z.object({ error: z.string(), message: z.string() });
-	/** Selects the chain when several are served; supplied automatically when one is (MC-53). */
-	const chainQuery = z.object({
-		chainId: z.coerce.number().int().positive().optional(),
-	});
-
-	const keyHashOf = (request: { headers: { authorization?: string } }) => {
-		const header = request.headers.authorization;
-		if (!header?.startsWith("Bearer ")) return null;
-		return sha256hex(header.slice("Bearer ".length).trim());
-	};
+	const errorBody = errorBodySchema;
+	const chainQuery = optionalChainQuerySchema;
 
 	/**
 	 * What a settings write asks for, built from the stored settings under the tenant's rule lock: the
@@ -427,7 +418,7 @@ export default async function adminSponsorshipRoutes(
 					config: parsed.data,
 					allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
 				}),
-				keyHashOf(request),
+				adminKeyHashOf(request),
 				expectedVersion,
 			);
 			if (!written.ok) return sendWriteRefusal(reply, written);
@@ -532,7 +523,7 @@ export default async function adminSponsorshipRoutes(
 						allowlist: namesAllowlist ? parsed.data.allowlist : undefined,
 					};
 				},
-				keyHashOf(request),
+				adminKeyHashOf(request),
 				expectedVersion,
 			);
 			if (!written.ok) return sendWriteRefusal(reply, written);

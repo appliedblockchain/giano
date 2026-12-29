@@ -61,6 +61,7 @@ import {
 } from "../deploy/provision-rules";
 import { signatureHeaders } from "../deploy/signed-rpc";
 import { gianoPaymasterAbi, iEntryPointAbi } from "../generated";
+import { toTenantId } from "../tenant-id";
 
 /**
  * Anvil's first account. Deterministic, funded on every local chain (LOCAL_CHAIN_IDS), and never
@@ -184,10 +185,14 @@ function log(message: string): void {
  * second identifier that would then have to be kept in step.
  */
 function tenantIdToBytes16(id: string): `0x${string}` {
-	const hex = id.replace(/-/g, "").toLowerCase();
-	if (/^[0-9a-f]{32}$/.test(hex)) return `0x${hex}`;
-	if (/^0x[0-9a-f]{32}$/.test(id.toLowerCase()))
-		return id.toLowerCase() as `0x${string}`;
+	// The shared codec also takes a padded id; this script never did, and keeps its own message.
+	if (id === id.trim()) {
+		try {
+			return toTenantId(id);
+		} catch {
+			// refused below, in this script's words
+		}
+	}
 	throw new Error(
 		`tenant id must be a UUID or a 16-byte hex string, got: ${id}`,
 	);

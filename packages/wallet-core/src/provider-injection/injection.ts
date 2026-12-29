@@ -4,7 +4,7 @@ import type {
 	UserOperation,
 } from "viem/account-abstraction";
 import type { GianoEntryPointVersion } from "../giano-entry-point";
-import type { ChainType } from "../provider";
+import type { ChainType } from "../provider/chain-type";
 import type { CredentialInfo, DecodedUserId, XYVector } from "./types";
 
 /**

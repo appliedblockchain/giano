@@ -30,6 +30,8 @@ export type SendCallsErrorCode =
 
 /** A `wallet_sendCalls` request the wallet refuses before it shows or signs anything. */
 export class SendCallsRequestError extends GianoError {
+	override readonly name: string = "SendCallsRequestError";
+
 	constructor(
 		public readonly code: SendCallsErrorCode,
 		message: string,

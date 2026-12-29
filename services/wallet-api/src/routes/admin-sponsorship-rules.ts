@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
-import { requireAdminTenantOf } from "../plugins/auth.js";
+import { optionalChainQuerySchema } from "../http/schemas.js";
+import { adminKeyHashOf, requireAdminTenantOf } from "../plugins/auth.js";
 import { requireChainOf } from "../plugins/chain.js";
 import {
 	formatConfigIssues,
@@ -11,7 +12,6 @@ import {
 	rulePatchSchema,
 } from "../services/sponsorship-config.js";
 import {
-	BadCursorError,
 	createRule,
 	deleteRule,
 	getRule,
@@ -21,7 +21,6 @@ import {
 	RuleWriteError,
 	ruleView,
 } from "../services/sponsorship-rule-store.js";
-import { sha256hex } from "../services/tenants.js";
 
 /**
  * A tenant's sponsorship rules, one record each (openspec sponsorship-rules-api).
@@ -42,15 +41,7 @@ export default async function adminSponsorshipRulesRoutes(
 	const { db, config } = opts;
 	const maxRules = config.SPONSORSHIP_MAX_RULES_PER_CHAIN;
 
-	const keyHashOf = (request: { headers: { authorization?: string } }) => {
-		const header = request.headers.authorization;
-		if (!header?.startsWith("Bearer ")) return null;
-		return sha256hex(header.slice("Bearer ".length).trim());
-	};
-
-	const chainQuery = z.object({
-		chainId: z.coerce.number().int().positive().optional(),
-	});
+	const chainQuery = optionalChainQuerySchema;
 	const idParams = z.object({ id: z.string().uuid() });
 	const ruleSchema = z.object({
 		id: z.string(),
@@ -137,7 +128,7 @@ export default async function adminSponsorshipRulesRoutes(
 					tenantId: tenant.id,
 					chainId,
 					input: parsed.data,
-					keyHash: keyHashOf(request),
+					keyHash: adminKeyHashOf(request),
 					now,
 					maxRules,
 				});
@@ -186,31 +177,23 @@ export default async function adminSponsorshipRulesRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
-			try {
-				const page = await listRules(db, {
-					tenantId: tenant.id,
-					chainId,
-					now: new Date(),
-					contract: request.query.contract,
-					clientReference: request.query.clientReference,
-					includeExpired: request.query.includeExpired,
-					limit: request.query.limit,
-					cursor: request.query.cursor,
-				});
-				return {
-					rules: page.rules.map(ruleView),
-					nextCursor: page.nextCursor,
-				};
-			} catch (error) {
-				if (!(error instanceof BadCursorError)) throw error;
-				return reply.code(400).send({
-					error: "validation",
-					message: "cursor is not one this API returned",
-				});
-			}
+			const page = await listRules(db, {
+				tenantId: tenant.id,
+				chainId,
+				now: new Date(),
+				contract: request.query.contract,
+				clientReference: request.query.clientReference,
+				includeExpired: request.query.includeExpired,
+				limit: request.query.limit,
+				cursor: request.query.cursor,
+			});
+			return {
+				rules: page.rules.map(ruleView),
+				nextCursor: page.nextCursor,
+			};
 		},
 	);
 
@@ -245,34 +228,26 @@ export default async function adminSponsorshipRulesRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireAdminTenantOf(request);
 			const chainId = requireChainOf(request).chainId;
-			try {
-				const page = await listRuleEvents(db, {
-					tenantId: tenant.id,
-					chainId,
-					limit: request.query.limit,
-					cursor: request.query.cursor,
-				});
-				return {
-					events: page.events.map((event) => ({
-						id: event.id,
-						ruleId: event.ruleId,
-						action: event.action,
-						rule: event.rule,
-						createdAt: event.createdAt.toISOString(),
-						createdByKeyHash: event.createdByKeyHash,
-					})),
-					nextCursor: page.nextCursor,
-				};
-			} catch (error) {
-				if (!(error instanceof BadCursorError)) throw error;
-				return reply.code(400).send({
-					error: "validation",
-					message: "cursor is not one this API returned",
-				});
-			}
+			const page = await listRuleEvents(db, {
+				tenantId: tenant.id,
+				chainId,
+				limit: request.query.limit,
+				cursor: request.query.cursor,
+			});
+			return {
+				events: page.events.map((event) => ({
+					id: event.id,
+					ruleId: event.ruleId,
+					action: event.action,
+					rule: event.rule,
+					createdAt: event.createdAt.toISOString(),
+					createdByKeyHash: event.createdByKeyHash,
+				})),
+				nextCursor: page.nextCursor,
+			};
 		},
 	);
 
@@ -351,7 +326,7 @@ export default async function adminSponsorshipRulesRoutes(
 					chainId,
 					id: request.params.id,
 					patch: parsed.data,
-					keyHash: keyHashOf(request),
+					keyHash: adminKeyHashOf(request),
 					now,
 					maxRules,
 				});
@@ -380,7 +355,7 @@ export default async function adminSponsorshipRulesRoutes(
 				tenantId: tenant.id,
 				chainId,
 				id: request.params.id,
-				keyHash: keyHashOf(request),
+				keyHash: adminKeyHashOf(request),
 			});
 			return removed ? reply.code(204).send(null) : notFound(reply);
 		},

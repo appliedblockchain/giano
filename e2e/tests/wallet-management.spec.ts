@@ -3,12 +3,12 @@ import {
 	type Address,
 	createPublicClient,
 	createWalletClient,
-	defineChain,
 	http,
 	parseAbi,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { CHAINS } from "../origins.mjs";
+import { devnetChain } from "./devnet";
 import {
 	approveConnect,
 	connectWallet,
@@ -286,12 +286,7 @@ test("an added external address can then sign for the wallet on its own, and a s
 	});
 
 	// WM-26 says it plainly: the account acts directly, without the EntryPoint and the relay.
-	const chain = defineChain({
-		id: CHAINS.a.chainId,
-		name: CHAINS.a.name,
-		nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-		rpcUrls: { default: { http: [CHAINS.a.rpc] } },
-	});
+	const chain = devnetChain;
 	const publicClient = createPublicClient({ chain, transport: http() });
 	const call = {
 		address: address as Address,

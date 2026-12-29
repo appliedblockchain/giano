@@ -4,6 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { SPONSORSHIP_VALIDITY_SECONDS_MAX } from "../config.js";
 import type { Db } from "../db/index.js";
 import { sponsorshipSigner, sponsorshipSignerHistory } from "../db/schema.js";
+import { ApiError } from "../errors.js";
 import type { EnvironmentSigner } from "./signer-key-ref.js";
 import {
 	createHsmSponsorshipSigner,
@@ -50,15 +51,22 @@ export type SignerMissing = "not-configured" | "environment-key-unavailable";
 export const REMOVAL_MARGIN_SECONDS = 60;
 
 /** A refused write, with the HTTP status and code the platform API answers with. */
-export class SignerWriteError extends Error {
+export class SignerWriteError extends ApiError {
+	declare readonly statusCode: 412 | 503;
+	declare readonly code: "version-mismatch" | "environment-signer-unavailable";
+
 	constructor(
-		readonly status: 412 | 503,
-		readonly code: "version-mismatch" | "environment-signer-unavailable",
+		status: 412 | 503,
+		code: "version-mismatch" | "environment-signer-unavailable",
 		message: string,
-		readonly detail: Record<string, unknown> = {},
+		detail: Record<string, unknown> = {},
 	) {
-		super(message);
+		super(status, code, message, detail);
 		this.name = "SignerWriteError";
+	}
+
+	override get status(): 412 | 503 {
+		return this.statusCode;
 	}
 }
 

@@ -1,12 +1,12 @@
 import assert from "node:assert";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sha256hex } from "../src/crypto.js";
 import {
 	tenants,
 	tenantTxMappings,
 	tenantTxMappingsHistory,
 } from "../src/db/schema.js";
-import { sha256hex } from "../src/services/tenants.js";
 import {
 	startTestStack,
 	stopTestStack,

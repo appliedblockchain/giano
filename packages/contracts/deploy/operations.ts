@@ -4,31 +4,32 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type Address, createPublicClient, getAddress, http } from "viem";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import {
 	delayPolicyProblems,
 	formatDuration,
 	TIMELOCKED_FUNCTION_NAMES,
 	type TimelockDelays,
 } from "../timelock";
-import { activateRehearsal, ENTRY_POINT_V09 } from "./config";
 import {
 	canonicalDeployerProblem,
 	operatorInputProblems,
 	SIGNED_RPC_COMMANDS,
 	timelockCommand,
 } from "./operator-commands";
+import {
+	activateOperatorRehearsal,
+	chainProfilePrompt,
+	loadOperatorEnv,
+	makeConfirm,
+	OperatorError,
+	resolveRpc,
+	selectProfile,
+} from "./operator-session";
 import { type Plan, planCore } from "./plan";
 import { inspectDeployment } from "./preflight";
-import {
-	listProfiles,
-	loadProfile,
-	type ProfileFile,
-	REPO_ROOT,
-	saveTimelockAddress,
-} from "./profiles";
+import { type ProfileFile, REPO_ROOT, saveTimelockAddress } from "./profiles";
 import { activateRecordedSelfHosted, readRecord } from "./records";
-
-class OperatorError extends Error {}
 
 async function main() {
 	const { values, positionals } = parseArgs({
@@ -78,35 +79,17 @@ async function main() {
 			? createInterface({ input: process.stdin, output: process.stdout })
 			: undefined;
 	try {
-		const selected = loadProfile(
-			values.chain || values.config
-				? { chain: values.chain, config: values.config }
-				: {
-						chain: await rl?.question(
-							`Chain profile (${listProfiles().join(", ")}): `,
-						),
-					},
+		const selected = await selectProfile(values, async () =>
+			rl?.question(`${chainProfilePrompt()}: `),
 		);
 		const { profile } = selected;
-		if (values["env-file"]) {
-			try {
-				process.loadEnvFile(resolve(REPO_ROOT, values["env-file"]));
-			} catch {
-				throw new OperatorError(
-					"Cannot load --env-file; supply a dotenv file (shell commands are not evaluated).",
-				);
-			}
-		}
-		for (const field of ["CHAIN_ID", "DEPLOY_CHAIN_ID"]) {
-			if (process.env[field] && Number(process.env[field]) !== profile.chainId)
-				throw new OperatorError(
-					`${field} differs from the selected chain profile. Correct the environment before continuing.`,
-				);
-		}
-		const rpc =
-			process.env[profile.rpcUrlEnv] ??
-			process.env.DEPLOY_RPC_URL ??
-			profile.rpcUrl;
+		loadOperatorEnv(profile, values["env-file"], {
+			unreadable:
+				"Cannot load --env-file; supply a dotenv file (shell commands are not evaluated).",
+			mismatch: (field) =>
+				`${field} differs from the selected chain profile. Correct the environment before continuing.`,
+		});
+		const rpc = await resolveRpc(profile, { fallback: () => profile.rpcUrl });
 		try {
 			if (
 				(await createPublicClient({
@@ -121,33 +104,25 @@ async function main() {
 		}
 		console.log(`${profile.name} (${profile.chainId}): ${command}`);
 		// A rehearsal's stand-in deployer is accepted only once the RPC has shown it is an anvil fork.
-		let rehearsal: Awaited<ReturnType<typeof activateRehearsal>>;
-		try {
-			rehearsal = await activateRehearsal(
-				createPublicClient({ transport: http(rpc) }),
-			);
-		} catch (error) {
-			throw new OperatorError(
-				error instanceof Error ? error.message : String(error),
-			);
-		}
+		const rehearsal = await activateOperatorRehearsal(
+			createPublicClient({ transport: http(rpc) }),
+		);
 		if (rehearsal)
 			console.log(
 				`REHEARSAL on an anvil fork: stand-in deployer ${rehearsal}; confirmations are answered automatically.`,
 			);
-		const confirm = async (phrase: string): Promise<boolean> => {
-			if (rehearsal) {
-				console.log(`Type '${phrase}' to continue: ${phrase} (rehearsal)`);
-				return true;
-			}
-			if (!rl)
-				throw new OperatorError(
-					"Writes require an interactive terminal. Use --plan to inspect the target first.",
-				);
-			return (
-				(await rl.question(`Type '${phrase}' to continue: `)).trim() === phrase
-			);
-		};
+		const typed = makeConfirm({
+			rehearsal,
+			ask: async (label) => {
+				if (!rl)
+					throw new OperatorError(
+						"Writes require an interactive terminal. Use --plan to inspect the target first.",
+					);
+				return (await rl.question(`${label}: `)).trim();
+			},
+		});
+		const confirm = (phrase: string): Promise<boolean> =>
+			typed(`Type '${phrase}' to continue`, phrase);
 		// provision and sponsorship plan by running the checks a real run makes before it sends anything,
 		// then their workflow in plan mode, which sends nothing (G48 R3). The other commands stop here.
 		const writes = command === "provision" || command === "sponsorship";
@@ -273,7 +248,7 @@ async function main() {
 			GIANO_PROFILE_LOADED: "1",
 			// The scripts refuse development shortcuts (grant-all, a signer key) on a mainnet.
 			GIANO_NETWORK: profile.network,
-			ENTRYPOINT_ADDRESS: ENTRY_POINT_V09,
+			ENTRYPOINT_ADDRESS: ENTRY_POINT_ADDRESS,
 			CHAIN_ID: String(profile.chainId),
 			CHAIN_NAME: profile.name,
 			RPC_URL: rpc,

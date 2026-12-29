@@ -1,19 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import fp from "fastify-plugin";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
+import { ApiError } from "../errors.js";
 import { BundlerRpcError } from "../services/bundler.js";
 import { UpstreamLimitError } from "../services/upstream-fetch.js";
-
-export class ApiError extends Error {
-	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = "ApiError";
-	}
-}
 
 export default fp(
 	async (app: FastifyInstance) => {
@@ -31,7 +21,7 @@ export default fp(
 			if (error instanceof ApiError) {
 				return reply
 					.code(error.statusCode)
-					.send({ error: error.code, message: error.message });
+					.send({ error: error.code, message: error.message, ...error.detail });
 			}
 			if (error instanceof BundlerRpcError) {
 				return reply

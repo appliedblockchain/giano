@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createConnectionGrants, USER_ID_KEY } from "../src/grants";
+import { createConnectionGrants } from "../src/grants";
+import { USER_ID_KEY } from "../src/storage";
 
 const KEY = "giano:connection-grant:https://app.test";
 

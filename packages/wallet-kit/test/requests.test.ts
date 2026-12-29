@@ -1,4 +1,7 @@
 import {
+	GianoAddressMismatchError,
+	GianoChainMismatchError,
+	GianoNotConnectedError,
 	SEND_CALLS_ERRORS,
 	SendCallsRequestError,
 	SessionEndedError,
@@ -224,6 +227,36 @@ describe("toRpcError", () => {
 		expect(toRpcError(new Error("Giano not connected")).code).toBe(
 			RPC_ERRORS.DISCONNECTED,
 		);
+	});
+
+	it("maps the provider's typed not-connected error to 4900, whatever its message", () => {
+		const typed = toRpcError(new GianoNotConnectedError());
+		expect(typed.code).toBe(RPC_ERRORS.DISCONNECTED);
+		expect(typed.message).toBe("Wallet session expired — reconnect");
+		expect(toRpcError(new GianoNotConnectedError("no account")).code).toBe(
+			RPC_ERRORS.DISCONNECTED,
+		);
+		// The same error from another copy of wallet-core: recognised by its name.
+		const foreign = Object.assign(new Error("no account"), {
+			name: "GianoNotConnectedError",
+		});
+		expect(toRpcError(foreign).code).toBe(RPC_ERRORS.DISCONNECTED);
+	});
+
+	it("keeps an address or chain mismatch an internal error with its message", () => {
+		const address = toRpcError(new GianoAddressMismatchError());
+		expect(address.code).toBe(RPC_ERRORS.INTERNAL);
+		expect(address.message).toBe("Address mismatch");
+		const chain = toRpcError(new GianoChainMismatchError());
+		expect(chain.code).toBe(RPC_ERRORS.INTERNAL);
+		expect(chain.message).toBe("Chain mismatch");
+	});
+
+	it("does not read another error's 4900 code as a lost session", () => {
+		const other = Object.assign(new Error("the node went away"), {
+			code: 4900,
+		});
+		expect(toRpcError(other).code).toBe(RPC_ERRORS.INTERNAL);
 	});
 
 	it("maps everything else to an internal error", () => {

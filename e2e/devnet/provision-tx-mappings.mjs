@@ -25,28 +25,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { apiUrl, CHAIN_IDS, TENANT_ADMIN_KEYS } from "./lib.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-// Compose sets WALLET_API_URL to the container address; the default is for host-side runs,
-// where the wallet-api answers to the name portless publishes (see e2e/origins.mjs).
-const apiUrl = (process.env.WALLET_API_URL ?? "http://api.localhost").replace(
-	/\/$/,
-	"",
-);
 const addresses = JSON.parse(
 	fs.readFileSync(path.join(dir, "addresses.json"), "utf8"),
 );
-
-/** The chains the stack runs, kept in step with provision-sponsorship.mjs. */
-const CHAIN_IDS = (process.env.SPONSOR_CHAIN_IDS ?? "31337,31338,31339")
-	.split(",")
-	.map((id) => Number(id.trim()));
-
-/** Admin keys as the init service creates them (TENANT_FIXTURES in deploy/docker-compose.e2e.yml). */
-const TENANT_ADMIN_KEYS = {
-	stock: process.env.STOCK_ADMIN_KEY ?? "e2e-admin-key-stock",
-	byo: process.env.BYO_ADMIN_KEY ?? "e2e-admin-key-byo00",
-};
 
 /**
  * The demo ERC-20's descriptor.

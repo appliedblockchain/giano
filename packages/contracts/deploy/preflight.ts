@@ -8,7 +8,7 @@ import {
 	parseEther,
 	zeroAddress,
 } from "viem";
-import { isCanonicalEntryPointCode } from "../entrypoint";
+import { ENTRY_POINT_ADDRESS, isCanonicalEntryPointCode } from "../entrypoint";
 import { proxyImplementationWithSource } from "../erc1967";
 import { chargesNoGas } from "../gasless";
 import { gianoPaymasterAbi, gianoTimelockAbi } from "../generated";
@@ -23,7 +23,6 @@ import {
 } from "../timelock";
 import {
 	DEPLOYERS,
-	ENTRY_POINT_V09,
 	forbidsPermissivePaymaster,
 	isClassDeployer,
 	isMainnetChain,
@@ -89,7 +88,7 @@ export function profileCoreConfig(profile: ChainProfile): CoreConfig {
 	const { defaultFeeWei, postOpGasAllowance, penaltyBps } =
 		paymasterParams(profile);
 	return {
-		entryPoint: ENTRY_POINT_V09,
+		entryPoint: ENTRY_POINT_ADDRESS,
 		defaultFeeWei,
 		postOpGasAllowance,
 		penaltyBps,
@@ -280,10 +279,10 @@ export async function chainPrerequisites(
 				? "upstream runtime"
 				: `unrecognised runtime ${keccak256(createX)}, not the upstream ${CREATEX_CODEHASH}`,
 	});
-	const entryPoint = await client.getCode({ address: ENTRY_POINT_V09 });
+	const entryPoint = await client.getCode({ address: ENTRY_POINT_ADDRESS });
 	const canonical = isCanonicalEntryPointCode(entryPoint, chainId);
 	results.push({
-		name: `EntryPoint v0.9 at ${ENTRY_POINT_V09}`,
+		name: `EntryPoint v0.9 at ${ENTRY_POINT_ADDRESS}`,
 		ok: canonical,
 		detail: canonical
 			? "canonical runtime"

@@ -8,7 +8,15 @@ import type { Address, Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { requireSessionOf } from "../plugins/auth.js";
+import {
+	addressSchema as address,
+	estimateUserOpSchema,
+	hexDataSchema as hexData,
+	hexQuantitySchema as hexQuantity,
+} from "../schemas/userop.js";
 import type { ChainRegistry } from "../services/chains.js";
+import { createFixedWindow } from "../services/fixed-window.js";
+import { jsonRpcIdSchema } from "../services/json-rpc.js";
 import type { SponsorshipRuleResult } from "../services/sponsorship-rules.js";
 import {
 	packUints,
@@ -26,40 +34,14 @@ import {
  * Giano-specific integration work.
  */
 
-const hexData = z.string().regex(/^0x[0-9a-fA-F]*$/) as z.ZodType<Hex>;
-const hexQuantity = z.string().regex(/^0x[0-9a-fA-F]+$/) as z.ZodType<Hex>;
-const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/) as z.ZodType<Address>;
-
-/**
- * The operation as a wallet hands it to a paymaster service. Gas fields are optional because
- * `pm_getPaymasterStubData` is called *during* estimation, before some of them are known.
- */
-const candidateOpSchema = z
-	.object({
-		sender: address,
-		nonce: hexQuantity,
-		callData: hexData,
-		callGasLimit: hexQuantity.optional(),
-		verificationGasLimit: hexQuantity.optional(),
-		preVerificationGas: hexQuantity.optional(),
-		maxFeePerGas: hexQuantity.optional(),
-		maxPriorityFeePerGas: hexQuantity.optional(),
-		factory: address.optional(),
-		factoryData: hexData.optional(),
-		paymaster: address.optional(),
-		paymasterVerificationGasLimit: hexQuantity.optional(),
-		paymasterPostOpGasLimit: hexQuantity.optional(),
-		paymasterData: hexData.optional(),
-		signature: hexData.optional(),
-	})
-	.strip();
-
 const jsonRpcRequestSchema = z.object({
 	jsonrpc: z.literal("2.0"),
-	id: z.union([z.string(), z.number(), z.null()]),
+	id: jsonRpcIdSchema,
 	method: z.enum(["pm_getPaymasterStubData", "pm_getPaymasterData"]),
 	/** `[userOp, entryPoint, chainId, context]` — the ERC-7677 parameter shape. */
-	params: z.tuple([candidateOpSchema, address, hexQuantity]).rest(z.unknown()),
+	params: z
+		.tuple([estimateUserOpSchema, address, hexQuantity])
+		.rest(z.unknown()),
 });
 
 /**
@@ -130,20 +112,12 @@ export default async function paymasterRoutes(
 	 * Per-tenant limit with its own budget, separate from the relay's: pre-flight traffic is
 	 * legitimate and frequent, and it must not be usable to hammer the signer.
 	 */
-	const windows = new Map<string, { windowStart: number; count: number }>();
+	const windows = createFixedWindow();
 	const rateLimit = async (request: FastifyRequest, reply: FastifyReply) => {
 		const session = request.session;
 		if (!session) return;
 		const limit = config.SPONSORSHIP_RATE_LIMIT_PER_MINUTE;
-		const key = session.tenantId;
-		const nowMs = Date.now();
-		const entry = windows.get(key);
-		if (!entry || nowMs - entry.windowStart >= 60_000) {
-			windows.set(key, { windowStart: nowMs, count: 1 });
-			return;
-		}
-		entry.count += 1;
-		if (entry.count > limit) {
+		if (!windows.take(session.tenantId, limit)) {
 			return reply.code(429).send({
 				error: "rate-limited",
 				message: `sponsorship rate limit of ${limit}/minute exceeded`,
@@ -204,7 +178,7 @@ export default async function paymasterRoutes(
 			const session = requireSessionOf(request);
 			const { id, method, params } = request.body;
 			const [op, entryPoint, chainIdHex, rawContext] = params as [
-				z.infer<typeof candidateOpSchema>,
+				z.infer<typeof estimateUserOpSchema>,
 				Address,
 				Hex,
 				unknown,

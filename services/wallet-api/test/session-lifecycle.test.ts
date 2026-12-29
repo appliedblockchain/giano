@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createSessionService } from "../src/services/sessions.js";
+import { ceremonyHelpers } from "./helpers/ceremony.js";
 import {
 	ADMIN,
 	ADMIN_KEY,
@@ -19,10 +20,6 @@ import {
 	TENANT_B,
 	type TestContext,
 } from "./setup.js";
-import {
-	createAuthenticator,
-	makeRegistrationResponse,
-} from "./webauthn-fixtures.js";
 
 let ctx: TestContext;
 let service: ReturnType<typeof createSessionService>;
@@ -57,34 +54,11 @@ type Registered = {
 	credentialDbId: string;
 };
 
+const ceremony = ceremonyHelpers(() => ctx);
+
 /** Registers a passkey on tenant A through the real ceremony and returns its session and ids. */
 async function register(externalUserId: string): Promise<Registered> {
-	const auth = createAuthenticator();
-	const options = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/options",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: { externalUserId, kind: "registration" },
-	});
-	expect(options.statusCode).toBe(200);
-	const res = await ctx.app.inject({
-		method: "POST",
-		url: "/v1/webauthn/registration/verify",
-		headers: { origin: TENANT_A.walletOrigin },
-		payload: {
-			externalUserId,
-			response: makeRegistrationResponse(auth, {
-				challenge: (options.json() as { challenge: string }).challenge,
-				origin: TENANT_A.walletOrigin,
-				rpId: TENANT_A.rpId,
-			}),
-		},
-	});
-	expect(res.statusCode).toBe(200);
-	const body = res.json() as {
-		walletAddress: string;
-		session: { token: string };
-	};
+	const body = await ceremony.register(externalUserId);
 	const { rows } = await ctx.db.execute<{
 		user_id: string;
 		credential_id: string;

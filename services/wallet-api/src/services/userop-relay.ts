@@ -1,61 +1,21 @@
+import { toTenantId } from "@appliedblockchain/giano-contracts";
 import { and, eq } from "drizzle-orm";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import type { Address, Hex } from "viem";
+import type { Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
-import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { sponsorshipDecisions, useropLog } from "../db/schema.js";
+import type { RpcUserOp } from "../schemas/userop.js";
 import { BundlerRpcError } from "./bundler.js";
 import type { ChainPolicyService } from "./chain-policy.js";
 import type { ChainServices } from "./chains.js";
+import { createFixedWindow } from "./fixed-window.js";
 import type { SessionContext } from "./sessions.js";
-import { mergePolicy, type Tenant, tenantRelayRateLimit } from "./tenants.js";
+import { mergePolicy, tenantRelayRateLimit } from "./tenant-policy.js";
+import type { Tenant } from "./tenant-schema.js";
 import { UpstreamLimitError } from "./upstream-fetch.js";
 import { evaluatePolicy, type PolicyRuleResult } from "./userop-policy.js";
-
-const hexData = z.string().regex(/^0x[0-9a-fA-F]*$/) as z.ZodType<Hex>;
-const hexQuantity = z.string().regex(/^0x[0-9a-fA-F]+$/) as z.ZodType<Hex>;
-const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/) as z.ZodType<Address>;
-/**
- * EntryPoint v0.9 treats initCode whose first two bytes are 0x7702 as an EIP-7702 authorization
- * rather than a factory call. Giano accounts are factory-deployed, so such a factory is refused.
- */
-const factoryAddress = address.refine(
-	(value) => !value.toLowerCase().startsWith("0x7702"),
-	"EIP-7702 operations are not supported (factory starts with 0x7702)",
-) as z.ZodType<Address>;
-
-/**
- * EntryPoint v0.9 user operation in JSON-RPC (hex) encoding. The EntryPoint address
- * is NEVER taken from the request — the server submits against its configured one.
- * (The old demo trusted `signedUserOp.account.entryPoint.address` — that hole is closed.)
- */
-export const rpcUserOpSchema = z
-	.object({
-		sender: address,
-		// Giano uses factory-deployed passkey accounts and its existing sponsorship envelope.
-		authorization: z.never().optional(),
-		eip7702Auth: z.never().optional(),
-		paymasterSignature: z.never().optional(),
-		nonce: hexQuantity,
-		callData: hexData,
-		callGasLimit: hexQuantity,
-		verificationGasLimit: hexQuantity,
-		preVerificationGas: hexQuantity,
-		maxFeePerGas: hexQuantity,
-		maxPriorityFeePerGas: hexQuantity,
-		signature: hexData,
-		factory: factoryAddress.optional(),
-		factoryData: hexData.optional(),
-		paymaster: address.optional(),
-		paymasterVerificationGasLimit: hexQuantity.optional(),
-		paymasterPostOpGasLimit: hexQuantity.optional(),
-		paymasterData: hexData.optional(),
-	})
-	.strip();
-
-export type RpcUserOp = z.infer<typeof rpcUserOpSchema>;
 
 function toBigIntUserOp(op: RpcUserOp) {
 	return {
@@ -179,8 +139,9 @@ export function createUseropRelay({
 				: {}),
 			// The 16-byte id the paymaster bills, so `sponsored-tenant-match` can cross-check a sponsored
 			// operation against the session that submitted it.
-			sponsorshipTenantId:
-				`0x${caller.session.tenantId.replace(/-/g, "")}` as Hex,
+			// A session's tenant id is read from the `users.tenant_id` uuid column (sessions.ts), so
+			// it is always a canonical lowercase UUID here and `toTenantId` cannot refuse it.
+			sponsorshipTenantId: toTenantId(caller.session.tenantId),
 			// The only factory `factory-binding` lets a deploying operation name on this chain.
 			walletFactory: chain.factory,
 		};
@@ -198,24 +159,14 @@ export function createUseropRelay({
 	 * One window per tenant, SHARED across chains (MC-63) and across both doors into the
 	 * relay: adding a chain or a second endpoint must not raise a tenant's effective ceiling.
 	 */
-	const relayWindows = new Map<
-		string,
-		{ windowStart: number; count: number }
-	>();
+	const relayWindows = createFixedWindow();
 	const takeRelaySlot = (
 		caller: Pick<RelayCaller, "session" | "tenant" | "chain">,
 	): { ok: true } | { ok: false; max: number } => {
 		const max =
 			tenantRelayRateLimit(caller.tenant?.policy) ??
 			config.USEROP_RATE_LIMIT_PER_MINUTE;
-		const now = Date.now();
-		const window = relayWindows.get(caller.session.tenantId);
-		if (!window || now - window.windowStart >= 60_000) {
-			relayWindows.set(caller.session.tenantId, { windowStart: now, count: 1 });
-			return { ok: true };
-		}
-		window.count += 1;
-		if (window.count > max) {
+		if (!relayWindows.take(caller.session.tenantId, max)) {
 			metrics.useropRelayed.inc({
 				status: "rate-limited",
 				tenant: caller.tenant?.slug ?? "unknown",

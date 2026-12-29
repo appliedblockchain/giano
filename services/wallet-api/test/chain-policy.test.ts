@@ -19,7 +19,7 @@ import {
 /**
  * Each chain's relay policy in the database (openspec chain-relay-policy-console): the seed, the
  * field-by-field resolution, the platform API and its history. The relay applying the stored policy
- * is in api.test.ts ("userop relay").
+ * is in api-userop-relay.test.ts ("userop relay").
  */
 
 const PAYMASTER = "0xb2C7081be89D88f1da020530Ebd5c14b8871615a";

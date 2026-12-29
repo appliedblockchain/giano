@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
-import type { Tenant, TenantService } from "../services/tenants.js";
+import type { TenantService } from "../services/tenant-resolver.js";
+import type { Tenant } from "../services/tenant-schema.js";
 
 declare module "fastify" {
 	interface FastifyRequest {

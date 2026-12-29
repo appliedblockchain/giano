@@ -4,8 +4,9 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { rorOrigins } from "../db/schema.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireTenantOf } from "../plugins/tenant.js";
-import type { Tenant } from "../services/tenants.js";
+import type { Tenant } from "../services/tenant-schema.js";
 
 /**
  * Related Origin Requests (ROR): served under the wallet origin so passkeys bound to
@@ -29,7 +30,7 @@ export default async function wellKnownRoutes(
 				tags: ["well-known"],
 				response: {
 					200: z.object({ origins: z.array(z.string()) }),
-					404: z.object({ error: z.string(), message: z.string() }),
+					404: errorBodySchema,
 				},
 			},
 		},
@@ -62,7 +63,7 @@ export default async function wellKnownRoutes(
 							logoUrl: z.string().optional(),
 						}),
 					}),
-					404: z.object({ error: z.string(), message: z.string() }),
+					404: errorBodySchema,
 				},
 			},
 		},

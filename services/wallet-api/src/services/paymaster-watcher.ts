@@ -1,7 +1,7 @@
+import { toTenantId } from "@appliedblockchain/giano-contracts";
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type pg from "pg";
-import type { Address, Log, PublicClient } from "viem";
-import { parseAbiItem } from "viem";
+import type { Address, PublicClient } from "viem";
 import type { Db } from "../db/index.js";
 import {
 	paymasterState,
@@ -10,6 +10,12 @@ import {
 } from "../db/schema.js";
 import { type ChainDrift, computeDrift } from "./drift.js";
 import type { PaymasterReader } from "./paymaster-contract.js";
+import {
+	eventArgs,
+	inChainOrder,
+	PAYMASTER_EVENTS,
+	type PaymasterEventLog,
+} from "./paymaster-events.js";
 import type { LedgerService } from "./sponsorship-ledger.js";
 
 /**
@@ -135,27 +141,6 @@ export function pollRange(args: {
 	return { from, to };
 }
 
-const EVENTS = {
-	sponsored: parseAbiItem(
-		"event Sponsored(bytes16 indexed tenantId, address indexed sender, bytes32 indexed userOpHash, uint256 gasCostWei, uint256 feeWei, uint256 overheadWei, uint256 newBalance, bool success)",
-	),
-	deficit: parseAbiItem(
-		"event SponsorshipDeficit(bytes16 indexed tenantId, bytes32 indexed userOpHash, uint256 shortfallWei, uint256 totalDeficitWei)",
-	),
-	funded: parseAbiItem(
-		"event TenantFunded(bytes16 indexed tenantId, address indexed from, uint256 amount, uint256 deficitCleared, uint256 newBalance)",
-	),
-	withdrawn: parseAbiItem(
-		"event TenantWithdrawn(bytes16 indexed tenantId, address indexed to, uint256 amount, uint256 newBalance)",
-	),
-	registered: parseAbiItem(
-		"event TenantRegistered(bytes16 indexed tenantId, address indexed withdrawAddress, string slug)",
-	),
-	withdrawAddressChanged: parseAbiItem(
-		"event TenantWithdrawAddressChanged(bytes16 indexed tenantId, address oldAddress, address newAddress)",
-	),
-} as const;
-
 export type PaymasterWatcher = {
 	start: () => Promise<void>;
 	stop: () => Promise<void>;
@@ -170,11 +155,6 @@ export type PaymasterWatcher = {
 		divergenceWei: bigint;
 	}>;
 };
-
-/** UUID → the 16-byte id the contract keys on. */
-function uuidToBytes16(tenantUuid: string): `0x${string}` {
-	return `0x${tenantUuid.replace(/-/g, "").toLowerCase()}`;
-}
 
 /** bytes16 tenant id → the UUID form the database keys on. */
 function bytes16ToUuid(id: string): string {
@@ -260,9 +240,7 @@ export function createPaymasterWatcher(
     `);
 	}
 
-	async function ingestSponsored(
-		entry: Log<bigint, number, false, typeof EVENTS.sponsored>,
-	): Promise<void> {
+	async function ingestSponsored(entry: PaymasterEventLog): Promise<void> {
 		const {
 			tenantId,
 			sender,
@@ -272,16 +250,7 @@ export function createPaymasterWatcher(
 			overheadWei,
 			newBalance,
 			success,
-		} = entry.args as {
-			tenantId: `0x${string}`;
-			sender: Address;
-			userOpHash: `0x${string}`;
-			gasCostWei: bigint;
-			feeWei: bigint;
-			overheadWei: bigint;
-			newBalance: bigint;
-			success: boolean;
-		};
+		} = eventArgs("sponsored", entry);
 		const tenantUuid = bytes16ToUuid(tenantId);
 
 		// Keyed on (chain, userop hash), so re-processing a log after a reorg or a restart is a no-op
@@ -322,6 +291,106 @@ export function createPaymasterWatcher(
 		});
 		await ledger.settle({ chainId, sender, useropHash: userOpHash });
 	}
+	/** Tenants registered on the paymaster: a ledger row for each, with its withdrawal address. */
+	async function applyRegistered(
+		registered: readonly PaymasterEventLog[],
+	): Promise<void> {
+		for (const entry of registered) {
+			const args = eventArgs("registered", entry);
+			await applyBalance({
+				tenantUuid: bytes16ToUuid(args.tenantId),
+				balanceWei: 0n,
+				blockNumber: entry.blockNumber,
+				withdrawAddress: args.withdrawAddress,
+			});
+		}
+	}
+
+	/** Withdrawal-address changes, in the order the chain made them. */
+	async function applyWithdrawAddressChanges(
+		addressChanges: readonly PaymasterEventLog[],
+	): Promise<void> {
+		// In block order, so the ledger's withdrawal address is the chain's as of every block the
+		// watcher has reached, not only as of the last reconcile: drift compares them there.
+		for (const entry of inChainOrder(addressChanges)) {
+			const args = eventArgs("withdrawAddressChanged", entry);
+			// As applyBalance: a change replayed from an older block must not overwrite what a
+			// reconcile wrote at a newer one (a catch-up after an outage).
+			await db
+				.update(paymasterTenants)
+				.set({ withdrawAddress: args.newAddress.toLowerCase() })
+				.where(
+					and(
+						eq(paymasterTenants.tenantId, bytes16ToUuid(args.tenantId)),
+						eq(paymasterTenants.chainId, chainId),
+						or(
+							isNull(paymasterTenants.lastSyncedBlock),
+							lte(paymasterTenants.lastSyncedBlock, entry.blockNumber),
+						),
+					),
+				);
+		}
+	}
+
+	/** Funding: the tenant's new balance, and its deficit cleared. */
+	async function applyFunded(
+		funded: readonly PaymasterEventLog[],
+	): Promise<void> {
+		for (const entry of funded) {
+			const args = eventArgs("funded", entry);
+			await applyBalance({
+				tenantUuid: bytes16ToUuid(args.tenantId),
+				balanceWei: args.newBalance,
+				// Funding clears a deficit on chain, so the cached deficit clears with it — which is
+				// what un-blocks that tenant's authorisations again.
+				deficitWei: 0n,
+				blockNumber: entry.blockNumber,
+			});
+		}
+	}
+
+	/** Withdrawals: the tenant's new balance. */
+	async function applyWithdrawn(
+		withdrawn: readonly PaymasterEventLog[],
+	): Promise<void> {
+		for (const entry of withdrawn) {
+			const args = eventArgs("withdrawn", entry);
+			await applyBalance({
+				tenantUuid: bytes16ToUuid(args.tenantId),
+				balanceWei: args.newBalance,
+				blockNumber: entry.blockNumber,
+			});
+		}
+	}
+
+	/** Deficits: recorded against the tenant and alerted. */
+	async function applyDeficits(
+		deficits: readonly PaymasterEventLog[],
+	): Promise<void> {
+		for (const entry of deficits) {
+			const args = eventArgs("deficit", entry);
+			const tenantUuid = bytes16ToUuid(args.tenantId);
+			// A deficit means the pooled deposit — other tenants' money — absorbed a shortfall. It is
+			// recorded, alerted and blocks this tenant from authorising again until it funds.
+			await db
+				.update(paymasterTenants)
+				.set({ deficitWei: args.totalDeficitWei.toString() })
+				.where(
+					and(
+						eq(paymasterTenants.tenantId, tenantUuid),
+						eq(paymasterTenants.chainId, chainId),
+					),
+				);
+			log.error(
+				{
+					alert: "sponsorship-deficit",
+					tenantId: tenantUuid,
+					shortfallWei: args.shortfallWei.toString(),
+				},
+				"a sponsored operation settled for more than the tenant held",
+			);
+		}
+	}
 
 	const watcher: PaymasterWatcher = {
 		async pollOnce() {
@@ -358,37 +427,37 @@ export function createPaymasterWatcher(
 			] = await Promise.all([
 				client.getLogs({
 					address,
-					event: EVENTS.sponsored,
+					event: PAYMASTER_EVENTS.sponsored,
 					fromBlock: from,
 					toBlock: to,
 				}),
 				client.getLogs({
 					address,
-					event: EVENTS.deficit,
+					event: PAYMASTER_EVENTS.deficit,
 					fromBlock: from,
 					toBlock: to,
 				}),
 				client.getLogs({
 					address,
-					event: EVENTS.funded,
+					event: PAYMASTER_EVENTS.funded,
 					fromBlock: from,
 					toBlock: to,
 				}),
 				client.getLogs({
 					address,
-					event: EVENTS.withdrawn,
+					event: PAYMASTER_EVENTS.withdrawn,
 					fromBlock: from,
 					toBlock: to,
 				}),
 				client.getLogs({
 					address,
-					event: EVENTS.registered,
+					event: PAYMASTER_EVENTS.registered,
 					fromBlock: from,
 					toBlock: to,
 				}),
 				client.getLogs({
 					address,
-					event: EVENTS.withdrawAddressChanged,
+					event: PAYMASTER_EVENTS.withdrawAddressChanged,
 					fromBlock: from,
 					toBlock: to,
 				}),
@@ -396,108 +465,14 @@ export function createPaymasterWatcher(
 
 			// Registrations first, then funding, then spending: a settlement for a tenant whose row does
 			// not exist yet would otherwise be dropped by the insert.
-			for (const entry of registered) {
-				const args = entry.args as {
-					tenantId: `0x${string}`;
-					withdrawAddress: Address;
-					slug: string;
-				};
-				await applyBalance({
-					tenantUuid: bytes16ToUuid(args.tenantId),
-					balanceWei: 0n,
-					blockNumber: entry.blockNumber,
-					withdrawAddress: args.withdrawAddress,
-				});
-			}
-
-			// In block order, so the ledger's withdrawal address is the chain's as of every block the
-			// watcher has reached, not only as of the last reconcile: drift compares them there.
-			for (const entry of [...addressChanges].sort((a, b) =>
-				a.blockNumber === b.blockNumber
-					? a.logIndex - b.logIndex
-					: a.blockNumber < b.blockNumber
-						? -1
-						: 1,
-			)) {
-				const args = entry.args as {
-					tenantId: `0x${string}`;
-					newAddress: Address;
-				};
-				// As applyBalance: a change replayed from an older block must not overwrite what a
-				// reconcile wrote at a newer one (a catch-up after an outage).
-				await db
-					.update(paymasterTenants)
-					.set({ withdrawAddress: args.newAddress.toLowerCase() })
-					.where(
-						and(
-							eq(paymasterTenants.tenantId, bytes16ToUuid(args.tenantId)),
-							eq(paymasterTenants.chainId, chainId),
-							or(
-								isNull(paymasterTenants.lastSyncedBlock),
-								lte(paymasterTenants.lastSyncedBlock, entry.blockNumber),
-							),
-						),
-					);
-			}
-
-			for (const entry of funded) {
-				const args = entry.args as {
-					tenantId: `0x${string}`;
-					newBalance: bigint;
-				};
-				await applyBalance({
-					tenantUuid: bytes16ToUuid(args.tenantId),
-					balanceWei: args.newBalance,
-					// Funding clears a deficit on chain, so the cached deficit clears with it — which is
-					// what un-blocks that tenant's authorisations again.
-					deficitWei: 0n,
-					blockNumber: entry.blockNumber,
-				});
-			}
-
-			for (const entry of withdrawn) {
-				const args = entry.args as {
-					tenantId: `0x${string}`;
-					newBalance: bigint;
-				};
-				await applyBalance({
-					tenantUuid: bytes16ToUuid(args.tenantId),
-					balanceWei: args.newBalance,
-					blockNumber: entry.blockNumber,
-				});
-			}
-
+			await applyRegistered(registered);
+			await applyWithdrawAddressChanges(addressChanges);
+			await applyFunded(funded);
+			await applyWithdrawn(withdrawn);
 			for (const entry of sponsored) {
-				await ingestSponsored(entry as never);
+				await ingestSponsored(entry);
 			}
-
-			for (const entry of deficits) {
-				const args = entry.args as {
-					tenantId: `0x${string}`;
-					totalDeficitWei: bigint;
-					shortfallWei: bigint;
-				};
-				const tenantUuid = bytes16ToUuid(args.tenantId);
-				// A deficit means the pooled deposit — other tenants' money — absorbed a shortfall. It is
-				// recorded, alerted and blocks this tenant from authorising again until it funds.
-				await db
-					.update(paymasterTenants)
-					.set({ deficitWei: args.totalDeficitWei.toString() })
-					.where(
-						and(
-							eq(paymasterTenants.tenantId, tenantUuid),
-							eq(paymasterTenants.chainId, chainId),
-						),
-					);
-				log.error(
-					{
-						alert: "sponsorship-deficit",
-						tenantId: tenantUuid,
-						shortfallWei: args.shortfallWei.toString(),
-					},
-					"a sponsored operation settled for more than the tenant held",
-				);
-			}
+			await applyDeficits(deficits);
 
 			await setCursor(to);
 			await ledger.expireStale();
@@ -565,7 +540,9 @@ export function createPaymasterWatcher(
 			for (const row of known.rows as Array<{ tenant_id: string }>) {
 				let onChain: Awaited<ReturnType<PaymasterReader["tenant"]>>;
 				try {
-					onChain = await paymaster.tenant(uuidToBytes16(row.tenant_id));
+					// `tenant_id` is a Postgres uuid column in both tables, so it is always a canonical
+					// UUID here and `toTenantId` cannot refuse it.
+					onChain = await paymaster.tenant(toTenantId(row.tenant_id));
 				} catch (error) {
 					log.warn(
 						{ err: error, tenantId: row.tenant_id },
@@ -885,4 +862,4 @@ export function createSerialRunner() {
 	};
 }
 
-export { bytes16ToUuid, uuidToBytes16 };
+export { bytes16ToUuid };

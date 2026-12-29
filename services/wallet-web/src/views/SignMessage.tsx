@@ -8,12 +8,11 @@ import {
 	type SignInMessageDisplay,
 	type TransactionDescription,
 } from "@appliedblockchain/giano-wallet-kit";
-import { useEffect, useState } from "react";
+import { useTransactionReview } from "@appliedblockchain/giano-wallet-kit/react";
 import {
 	Described,
 	type NativeCurrency,
 	UnknownFacts,
-	undescribed,
 	unknownCopy,
 } from "./ReviewTransaction";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
@@ -180,20 +179,13 @@ function useCallDescriptions(
 		request.method === "eth_signUserOperation" && !isSelfCallBlocked(request)
 			? request.calls
 			: undefined;
-	const [descriptions, setDescriptions] = useState<
-		TransactionDescription[] | null
-	>(null);
-	useEffect(() => {
-		let cancelled = false;
-		setDescriptions(null);
-		if (!calls || calls.length === 0) return;
-		// The runtime never rejects here, but the screen must not wait forever if it did.
-		void request.runtime
-			.describeCalls(calls)
-			.catch((error: unknown) => calls.map((call) => undescribed(call, error)))
-			.then((results) => {
-				if (cancelled) return;
-				setDescriptions(results);
+	// The kit's review gate, with no sponsorship question: a user operation to sign is not submitted
+	// by the wallet. Nothing is asked for a request with no calls.
+	const review = useTransactionReview(
+		calls && calls.length > 0 ? request : null,
+		{
+			sponsorship: false,
+			onDescribed: (results) => {
 				results.forEach((result, index) => {
 					if (result.kind === "unknown")
 						console.warn("[giano] user operation call could not be described", {
@@ -204,12 +196,10 @@ function useCallDescriptions(
 							to: result.contract,
 						});
 				});
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [request.runtime, calls]);
-	return descriptions;
+			},
+		},
+	);
+	return review?.descriptions ?? null;
 }
 
 export function SignMessage({ request }: { request: PendingRequest }) {

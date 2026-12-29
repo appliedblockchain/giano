@@ -25,24 +25,26 @@ import {
 } from "viem/account-abstraction";
 import type { WalletChainConfig, WalletConfig } from "./config";
 import { createDescriber } from "./describe";
-import { USER_ID_KEY } from "./grants";
+import { passkeyName } from "./passkey-name";
 import {
 	forgetPasskeyOnDevice,
 	markPasskeyOnDevice,
-	passkeyName,
 } from "./passkey-on-device";
-
-const SESSION_KEY = "giano:session-token";
+import {
+	browserStorage,
+	SESSION_TOKEN_KEY as SESSION_KEY,
+	USER_ID_KEY,
+} from "./storage";
 
 /**
  * On the dedicated wallet origin the passkey itself is the identity; the wallet-api
  * external user id is a per-browser stable random id (it only namespaces credentials).
  */
 function getOrCreateExternalUserId(): string {
-	let id = localStorage.getItem(USER_ID_KEY);
+	let id = browserStorage.getItem(USER_ID_KEY);
 	if (!id) {
 		id = crypto.randomUUID().replace(/-/g, "");
-		localStorage.setItem(USER_ID_KEY, id);
+		browserStorage.setItem(USER_ID_KEY, id);
 	}
 	return id;
 }
@@ -280,21 +282,21 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 		onCredentialRegistered: (registered) => {
 			lastRegistration = registered;
 		},
-		sessionToken: localStorage.getItem(SESSION_KEY),
+		sessionToken: browserStorage.getItem(SESSION_KEY),
 		// A passkey wallet-api does not know (a joining passkey that was declined or expired) is
 		// not this device's passkey after all: stop offering it as the way to connect.
 		onUnknownCredential: forgetPasskeyOnDevice,
 		onSessionChanged: (token) => {
 			if (token) {
-				localStorage.setItem(SESSION_KEY, token);
+				browserStorage.setItem(SESSION_KEY, token);
 				// A session comes from a sign-in or a registration: this device holds a passkey.
 				markPasskeyOnDevice();
-			} else localStorage.removeItem(SESSION_KEY);
+			} else browserStorage.removeItem(SESSION_KEY);
 		},
 		// A discoverable sign-in can reveal the credential's canonical external user id (its
 		// passkey was added through a cross-device handoff) — persist it so later ceremonies
 		// and silent restores on this device list the credential.
-		onExternalUserIdChanged: (id) => localStorage.setItem(USER_ID_KEY, id),
+		onExternalUserIdChanged: (id) => browserStorage.setItem(USER_ID_KEY, id),
 	});
 
 	const byId = new Map(config.chains.map((chain) => [chain.chainId, chain]));

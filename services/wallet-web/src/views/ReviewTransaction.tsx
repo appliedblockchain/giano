@@ -6,45 +6,13 @@ import type {
 	UnknownReason,
 	WalletRuntime,
 } from "@appliedblockchain/giano-wallet-kit";
-import { useEffect, useMemo, useState } from "react";
+import { useTransactionReview } from "@appliedblockchain/giano-wallet-kit/react";
+import { useState } from "react";
 import { formatUnits } from "viem";
 import { isSelfCallBlocked, SelfCallBlocked } from "./SelfCallBlocked";
 import { refusalCopy } from "./sponsorship-copy";
 
 export type NativeCurrency = { symbol: string; decimals: number };
-
-/**
- * The calls of a transaction request. The host puts them on the request (one for
- * eth_sendTransaction, every call of a wallet_sendCalls batch). A host from before that field
- * existed sends a single transaction in `params`.
- */
-function callsOf(request: PendingRequest): readonly RequestCall[] {
-	if (request.calls) return request.calls;
-	const [tx] = (request.params as
-		| [{ to?: `0x${string}`; value?: `0x${string}`; data?: `0x${string}` }]
-		| undefined) ?? [{}];
-	return [{ to: tx?.to, value: tx?.value ?? "0x0", data: tx?.data ?? "0x" }];
-}
-
-/** What the screen shows for a call whose description failed: unknown, with the raw request. */
-export function undescribed(
-	call: RequestCall,
-	error: unknown,
-): TransactionDescription {
-	return {
-		kind: "unknown",
-		reason: "decode-failed",
-		selector: call.data.length >= 10 ? call.data.slice(0, 10) : null,
-		contract: call.to ?? null,
-		warnings: [
-			{
-				code: "engine",
-				message: error instanceof Error ? error.message : "description failed",
-			},
-		],
-		raw: { to: call.to ?? null, value: call.value, data: call.data },
-	};
-}
 
 /** The native value the calls carry together; 0 when a value cannot be read. */
 function totalValue(calls: readonly RequestCall[]): bigint {
@@ -94,115 +62,76 @@ export function ReviewTransaction({
 	request: PendingRequest;
 	runtime: WalletRuntime;
 }) {
-	// Stable for one request: the host builds `calls` once, and `params` never changes.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `request` is a new object on every render; its calls and params are not
-	const calls = useMemo(
-		() => callsOf(request),
-		[request.calls, request.params],
-	);
+	// The gate is the kit's: it asks the runtime for the descriptions and the pre-flight, and says
+	// when the request is approvable. This screen renders its answers, and logs them.
+	const review = useTransactionReview(request, {
+		onDescribed: (results) => {
+			results.forEach((result, index) => {
+				if (result.kind === "unknown") {
+					console.warn("[giano] transaction could not be described", {
+						call: index + 1,
+						of: results.length,
+						reason: result.reason,
+						selector: result.selector,
+						to: result.contract,
+					});
+				} else if (result.warnings.length > 0) {
+					console.info("[giano] transaction described with warnings", {
+						call: index + 1,
+						of: results.length,
+						source: result.source,
+						warnings: result.warnings,
+					});
+				}
+			});
+		},
+		onPreflight: (result, asked) => {
+			const targets = asked.map((call) => call.to);
+			const batch = asked.length > 1;
+			// Shown *and* logged. A transient banner is not enough: by the time a developer or a
+			// support engineer is looking, the banner is long gone, and the reason is the only thing
+			// that distinguishes "this app is misconfigured" from "this app is out of credit".
+			if (result.state === "refused") {
+				console.error("[giano] sponsorship refused", {
+					reason: result.reason,
+					message: result.message,
+					ruleResults: result.ruleResults,
+					to: batch ? targets : targets[0],
+				});
+			} else if (result.state === "unavailable") {
+				console.error("[giano] sponsorship unavailable", {
+					message: result.message,
+					to: batch ? targets : targets[0],
+				});
+			} else if (result.state === "invalid") {
+				console.error("[giano] the transaction request is malformed", {
+					message: result.message,
+					to: batch ? targets : targets[0],
+				});
+			} else if (result.state === "session-ended") {
+				console.warn("[giano] the wallet session ended during review");
+			} else if (result.state === "sponsored") {
+				console.info(
+					batch
+						? "[giano] sponsorship available — the fees for these calls are covered by the application"
+						: "[giano] sponsorship available — this transaction’s fees are covered by the application",
+				);
+			}
+		},
+		onPreflightFailed: (message) => {
+			console.error("[giano] sponsorship check failed", { message });
+		},
+	});
+	const { calls, descriptions, preflight } = review;
 	const batch = calls.length > 1;
 	const nativeCurrency: NativeCurrency = runtime.nativeCurrency ?? {
 		symbol: "ETH",
 		decimals: 18,
 	};
 
-	/** One description per call, in order; null until every one has settled. */
-	const [descriptions, setDescriptions] = useState<
-		TransactionDescription[] | null
-	>(null);
-	const [preflight, setPreflight] = useState<SponsorshipPreflight | null>(null);
-	const [attempt, setAttempt] = useState(0);
-
 	const blocked = isSelfCallBlocked(request);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the calls never change for one request; `attempt` is what a retry increments
-	useEffect(() => {
-		let cancelled = false;
-		setDescriptions(null);
-		setPreflight(null);
-		if (blocked) return;
-
-		// The runtime never rejects here, but a screen that could hang on a promise that did would
-		// leave the user with no button at all — so the fallback is spelled out anyway.
-		void runtime
-			.describeCalls(calls)
-			.catch((error: unknown) => calls.map((call) => undescribed(call, error)))
-			.then((results) => {
-				if (cancelled) return;
-				setDescriptions(results);
-				results.forEach((result, index) => {
-					if (result.kind === "unknown") {
-						console.warn("[giano] transaction could not be described", {
-							call: index + 1,
-							of: results.length,
-							reason: result.reason,
-							selector: result.selector,
-							to: result.contract,
-						});
-					} else if (result.warnings.length > 0) {
-						console.info("[giano] transaction described with warnings", {
-							call: index + 1,
-							of: results.length,
-							source: result.source,
-							warnings: result.warnings,
-						});
-					}
-				});
-			});
-
-		// One question for the whole request: the calls are encoded as they will be submitted.
-		const targets = calls.map((call) => call.to);
-		void runtime
-			.checkSponsorship(calls)
-			.then((result) => {
-				if (cancelled) return;
-				setPreflight(result);
-
-				// Shown *and* logged. A transient banner is not enough: by the time a developer or a
-				// support engineer is looking, the banner is long gone, and the reason is the only thing
-				// that distinguishes "this app is misconfigured" from "this app is out of credit".
-				if (result.state === "refused") {
-					console.error("[giano] sponsorship refused", {
-						reason: result.reason,
-						message: result.message,
-						ruleResults: result.ruleResults,
-						to: batch ? targets : targets[0],
-					});
-				} else if (result.state === "unavailable") {
-					console.error("[giano] sponsorship unavailable", {
-						message: result.message,
-						to: batch ? targets : targets[0],
-					});
-				} else if (result.state === "invalid") {
-					console.error("[giano] the transaction request is malformed", {
-						message: result.message,
-						to: batch ? targets : targets[0],
-					});
-				} else if (result.state === "session-ended") {
-					console.warn("[giano] the wallet session ended during review");
-				} else if (result.state === "sponsored") {
-					console.info(
-						batch
-							? "[giano] sponsorship available — the fees for these calls are covered by the application"
-							: "[giano] sponsorship available — this transaction’s fees are covered by the application",
-					);
-				}
-			})
-			.catch((error: unknown) => {
-				if (cancelled) return;
-				const message =
-					error instanceof Error ? error.message : "sponsorship check failed";
-				console.error("[giano] sponsorship check failed", { message });
-				setPreflight({ state: "unavailable", message });
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [runtime, calls, attempt]);
-
-	const payable =
-		preflight?.state === "sponsored" || preflight?.state === "not-applicable";
+	const approvable = review.status === "approvable";
 	const refused =
 		preflight?.state === "refused" || preflight?.state === "unavailable";
 	// G5: wallet-api refused the session. Nothing here can succeed, and closing answers the
@@ -282,7 +211,7 @@ export function ReviewTransaction({
 					</p>
 				) : null}
 
-				{payable && descriptions !== null ? (
+				{approvable ? (
 					<p>
 						{preflight?.state === "sponsored" ? (
 							<span data-testid="sponsorship-covered">
@@ -354,7 +283,7 @@ export function ReviewTransaction({
 				<SponsorshipRefusal
 					preflight={preflight}
 					batch={batch}
-					onRetry={() => setAttempt((n) => n + 1)}
+					onRetry={review.retry}
 				/>
 			) : null}
 
@@ -394,7 +323,7 @@ export function ReviewTransaction({
           ceremony for something the user has not seen, or that could never succeed. One button
           for a batch: its calls are approved together or not at all.
         */}
-				{payable && descriptions !== null ? (
+				{approvable ? (
 					<button type="button" className="primary" onClick={request.approve}>
 						Approve
 					</button>

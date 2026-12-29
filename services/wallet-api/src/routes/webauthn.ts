@@ -1,49 +1,30 @@
-import type {
-	AuthenticationResponseJSON,
-	RegistrationResponseJSON,
-} from "@simplewebauthn/server";
-import {
-	verifyAuthenticationResponse,
-	verifyRegistrationResponse,
-} from "@simplewebauthn/server";
-import {
-	cose,
-	decodeClientDataJSON,
-	decodeCredentialPublicKey,
-} from "@simplewebauthn/server/helpers";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
+import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { Hex } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/index.js";
-import { credentials, pendingAdditions, users } from "../db/schema.js";
-import { ApiError } from "../plugins/error-handler.js";
+import { credentials, users } from "../db/schema.js";
+import { ApiError } from "../errors.js";
+import { ceremonyRateLimit } from "../http/rate-limit.js";
+import { errorBodySchema } from "../http/schemas.js";
 import { requireTenantOf } from "../plugins/tenant.js";
 import type { ChainRegistry } from "../services/chains.js";
 import type { ChallengeService } from "../services/challenges.js";
+import {
+	coseToXY,
+	extractChallenge,
+	lockTenantKey,
+	registrationResponseSchema,
+	tenantDepositedKey,
+	tenantRegisteredKey,
+	verifyRegistration,
+} from "../services/passkey-keys.js";
 import type { SessionService } from "../services/sessions.js";
-import type { Tx } from "../services/tenants.js";
 import { addedFromColumns } from "../services/user-agent.js";
 import { computeWalletAddress } from "../services/wallet-address.js";
-
-const registrationResponseSchema = z
-	.object({
-		id: z.string(),
-		rawId: z.string(),
-		type: z.literal("public-key"),
-		response: z
-			.object({
-				clientDataJSON: z.string(),
-				attestationObject: z.string(),
-				transports: z.array(z.string()).optional(),
-			})
-			.passthrough(),
-		clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
-		authenticatorAttachment: z.string().optional(),
-	})
-	.passthrough();
 
 const authenticationResponseSchema = z
 	.object({
@@ -68,105 +49,7 @@ const sessionResponseSchema = z.object({
 	expiresAt: z.string(),
 });
 
-const errorResponseSchema = z.object({
-	error: z.string(),
-	message: z.string(),
-});
-
-function extractChallenge(clientDataJSONb64: string): string {
-	try {
-		return decodeClientDataJSON(clientDataJSONb64).challenge;
-	} catch {
-		throw new ApiError(
-			400,
-			"bad-client-data",
-			"clientDataJSON could not be decoded",
-		);
-	}
-}
-
-export function coseToXY(cosePublicKey: Uint8Array<ArrayBuffer>): {
-	x: Hex;
-	y: Hex;
-} {
-	const decoded = decodeCredentialPublicKey(cosePublicKey);
-	if (!cose.isCOSEPublicKeyEC2(decoded)) {
-		throw new ApiError(
-			400,
-			"unsupported-key",
-			"only EC2 (P-256) credentials are supported",
-		);
-	}
-	const x = decoded.get(cose.COSEKEYS.x);
-	const y = decoded.get(cose.COSEKEYS.y);
-	if (!x || !y || x.length !== 32 || y.length !== 32) {
-		throw new ApiError(
-			400,
-			"unsupported-key",
-			"credential public key is missing P-256 coordinates",
-		);
-	}
-	const hex = (bytes: Uint8Array): Hex =>
-		`0x${Buffer.from(bytes).toString("hex")}` as Hex;
-	return { x: hex(x), y: hex(y) };
-}
-
-/**
- * Serialises, per tenant and public key, every write that gives a passkey key a row: a registration, a
- * pending-addition deposit and the bind of that deposit. Each one checks, under this lock and in the same
- * transaction as its write, that the tenant does not already hold the key, so two of them cannot both pass.
- */
-export async function lockTenantKey(
-	tx: Tx,
-	tenantId: string,
-	x: string,
-	y: string,
-): Promise<void> {
-	await tx.execute(
-		sql`SELECT pg_advisory_xact_lock(hashtext(${`passkey-key:${tenantId}:${x.toLowerCase()}:${y.toLowerCase()}`}))`,
-	);
-}
-
-/** Whether a credential of the tenant, active or removed, has this public key. */
-export async function tenantRegisteredKey(
-	executor: Db | Tx,
-	tenantId: string,
-	x: string,
-	y: string,
-): Promise<boolean> {
-	const rows = await executor
-		.select({ id: credentials.id })
-		.from(credentials)
-		.where(
-			and(
-				eq(credentials.tenantId, tenantId),
-				sql`lower(${credentials.publicKeyX}) = ${x.toLowerCase()} AND lower(${credentials.publicKeyY}) = ${y.toLowerCase()}`,
-			),
-		)
-		.limit(1);
-	return rows.length > 0;
-}
-
-/** Whether a pending addition of the tenant holds this public key as a deposited passkey. */
-export async function tenantDepositedKey(
-	executor: Db | Tx,
-	tenantId: string,
-	x: string,
-	y: string,
-): Promise<boolean> {
-	const rows = await executor
-		.select({ id: pendingAdditions.id })
-		.from(pendingAdditions)
-		.where(
-			and(
-				eq(pendingAdditions.tenantId, tenantId),
-				isNotNull(pendingAdditions.credentialId),
-				sql`lower(${pendingAdditions.publicKeyX}) = ${x.toLowerCase()} AND lower(${pendingAdditions.publicKeyY}) = ${y.toLowerCase()}`,
-			),
-		)
-		.limit(1);
-	return rows.length > 0;
-}
+const errorResponseSchema = errorBodySchema;
 
 /**
  * Why a registration for a user who already exists is refused, or null when it may go ahead.
@@ -215,17 +98,7 @@ export default async function webauthnRoutes(
 	// Every ceremony route resolves its tenant from the Origin header (fail closed) —
 	// WebAuthn corroborates it: clientDataJSON.origin must match the resolved tenant's
 	// expected_origins or verification fails.
-	const rateLimit = {
-		config: {
-			rateLimit: {
-				max: config.CEREMONY_RATE_LIMIT_PER_MINUTE,
-				timeWindow: "1 minute",
-				// per tenant + IP, so one tenant's traffic cannot starve another's ceremonies
-				keyGenerator: (request: FastifyRequest) =>
-					`${request.tenant?.id ?? "none"}:${request.ip}`,
-			},
-		},
-	};
+	const rateLimit = ceremonyRateLimit(config);
 
 	/**
 	 * Issues a ceremony challenge plus the user's known credential ids. Guarded: when the
@@ -441,37 +314,16 @@ export default async function webauthnRoutes(
 				}
 			}
 
-			let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
-			try {
-				verification = await verifyRegistrationResponse({
-					response: response as unknown as RegistrationResponseJSON,
-					expectedChallenge: challenge,
-					expectedOrigin: tenant.expectedOrigins,
-					expectedRPID: tenant.rpId,
-					// G4: the client always asks for 'required', so a response without the UV flag came
-					// from something other than a genuine Giano client. See docs/G4-WEBAUTHN-USER-VERIFICATION.md.
-					requireUserVerification: true,
-				});
-			} catch (error) {
-				throw new ApiError(
-					400,
-					"verification-failed",
-					(error as Error).message,
-				);
-			}
-			if (!verification.verified || !verification.registrationInfo) {
-				app.metrics.ceremonyFailures.inc({
-					kind: "registration",
-					tenant: tenant.slug,
-				});
-				throw new ApiError(
-					400,
-					"verification-failed",
-					"registration response could not be verified",
-				);
-			}
-
-			const info = verification.registrationInfo;
+			const info = await verifyRegistration({
+				response,
+				expectedChallenge: challenge,
+				tenant,
+				onUnverified: () =>
+					app.metrics.ceremonyFailures.inc({
+						kind: "registration",
+						tenant: tenant.slug,
+					}),
+			});
 			const { x, y } = coseToXY(info.credential.publicKey);
 			// The wallet address is obtained from a served chain's own factory (MC-22). ANY ready
 			// chain answers identically: the derivation has no chain-dependent term (MC-18), the

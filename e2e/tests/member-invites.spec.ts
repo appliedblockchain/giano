@@ -5,7 +5,8 @@ import {
 	type Page,
 	test,
 } from "@playwright/test";
-import { CHAINS, ORIGINS } from "../origins.mjs";
+import { CHAINS } from "../origins.mjs";
+import { WALLET_API } from "./devnet";
 import {
 	addVirtualAuthenticator,
 	approveConnect,
@@ -30,7 +31,6 @@ import { platformCall, platformSignIn } from "./platform-api";
  */
 
 const tenant = TENANTS.stock;
-const WALLET_API = process.env.WALLET_API_URL ?? ORIGINS.api;
 const LABEL = "Maria (maria@example.com)";
 
 let platformToken: string;

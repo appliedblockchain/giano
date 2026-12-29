@@ -6,12 +6,12 @@ import {
 	generateSiweNonce,
 	parseSiweMessage,
 } from "viem/siwe";
+import { sha256hex } from "../crypto.js";
 import type { Db } from "../db/index.js";
 import {
 	platformAdminChallenges,
 	platformAdminSessions,
 } from "../db/schema.js";
-import { sha256hex } from "./tenants.js";
 
 /**
  * Platform admin sign-in with an Ethereum wallet (EIP-4361; specs/PLATFORM-ADMIN-SPECS.md §4).

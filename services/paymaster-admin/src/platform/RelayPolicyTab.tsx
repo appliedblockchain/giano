@@ -12,9 +12,11 @@ import {
 	Text,
 	Textarea,
 } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { LuHistory, LuPencil, LuRefreshCw } from "react-icons/lu";
 import { notifySuccess, SectionCard } from "../components/ui";
+import { usePlatformHistory } from "../hooks/usePlatformHistory";
+import { usePlatformRead } from "../hooks/usePlatformRead";
 import {
 	CAP_FIELDS,
 	CAP_LABELS,
@@ -30,12 +32,12 @@ import {
 	type ListForm,
 	overriddenFields,
 } from "../lib/chain-policy";
+import { describeError } from "../lib/format";
 import type {
 	ApiResult,
 	ChainPolicyHistoryEntry,
 	ChainPolicyView,
 } from "../lib/platform-api";
-import { usePlatform } from "../lib/platform-session";
 import { ActionDialog, usePlatformAction } from "./LifecycleDialogs";
 import { actorLabel, issuesByField } from "./shared";
 
@@ -54,39 +56,22 @@ const log = (message: string, data?: unknown) =>
  * problem says how to fix it.
  */
 export function RelayPolicyTab() {
-	const { run } = usePlatform();
-	const [chains, setChains] = useState<ChainPolicyView[]>();
-	const [loading, setLoading] = useState(false);
-	const [loadError, setLoadError] = useState<string>();
+	const {
+		value,
+		setValue,
+		loading,
+		error: loadError,
+		load,
+	} = usePlatformRead((run) => run((api) => api.chainPolicies()), {
+		onRead: (read) => log("read", read.chains),
+		onRefused: (error) =>
+			console.error("[paymaster-admin] relay policy: could not read", error),
+		onFailed: (cause) =>
+			console.error("[paymaster-admin] relay policy: could not read", cause),
+	});
+	const chains = value?.chains;
 	const [editing, setEditing] = useState<ChainPolicyView>();
 	const [saved, setSaved] = useState<Record<number, string>>({});
-
-	const load = useCallback(async () => {
-		setLoading(true);
-		try {
-			const result = await run((api) => api.chainPolicies());
-			if (!result) return; // the session ended; the area is back on sign-in
-			if (!result.ok) {
-				console.error(
-					"[paymaster-admin] relay policy: could not read",
-					result.error,
-				);
-				return setLoadError(result.error.message);
-			}
-			setLoadError(undefined);
-			setChains(result.value.chains);
-			log("read", result.value.chains);
-		} catch (cause) {
-			console.error("[paymaster-admin] relay policy: could not read", cause);
-			setLoadError(cause instanceof Error ? cause.message : String(cause));
-		} finally {
-			setLoading(false);
-		}
-	}, [run]);
-
-	useEffect(() => {
-		void load();
-	}, [load]);
 
 	return (
 		<Stack gap="4">
@@ -134,10 +119,14 @@ export function RelayPolicyTab() {
 					chain={editing}
 					onClose={() => setEditing(undefined)}
 					onSaved={(view) => {
-						setChains((current) =>
-							current?.map((chain) =>
-								chain.chainId === view.chainId ? view : chain,
-							),
+						setValue(
+							(current) =>
+								current && {
+									...current,
+									chains: current.chains.map((chain) =>
+										chain.chainId === view.chainId ? view : chain,
+									),
+								},
 						);
 						setSaved((current) => ({
 							...current,
@@ -297,65 +286,22 @@ function ChainHistory({
 	chainId: number;
 	version: number;
 }) {
-	const { run } = usePlatform();
-	const [entries, setEntries] = useState<ChainPolicyHistoryEntry[]>();
-	const [next, setNext] = useState<string | null>(null);
-	const [loadingMore, setLoadingMore] = useState(false);
-	const [error, setError] = useState<string>();
-
-	const read = useCallback(
-		async (before?: string) => {
-			let result:
-				| ApiResult<{ entries: ChainPolicyHistoryEntry[]; next: string | null }>
-				| undefined;
-			try {
-				result = await run((api) => api.chainPolicyHistory(chainId, before));
-			} catch (cause) {
-				// run() rethrows a network or decoding failure: show it, never leave "Reading…"
-				console.error(
-					"[paymaster-admin] relay policy: could not read the history",
-					cause,
-				);
-				return setError(cause instanceof Error ? cause.message : String(cause));
-			}
-			if (!result) return;
-			if (!result.ok) {
-				console.error(
-					"[paymaster-admin] relay policy: could not read the history",
-					result.error,
-				);
-				return setError(result.error.message);
-			}
-			setError(undefined);
-			setEntries((current) =>
-				before
-					? [...(current ?? []), ...result.value.entries]
-					: result.value.entries,
-			);
-			setNext(result.value.next);
-			log("history read", {
-				chainId,
-				before,
-				count: result.value.entries.length,
-			});
-		},
-		[run, chainId],
-	);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: version is the reload trigger
-	useEffect(() => {
-		void read();
-	}, [read, version]);
-
-	const loadMore = async () => {
-		if (!next) return;
-		setLoadingMore(true);
-		try {
-			await read(next);
-		} finally {
-			setLoadingMore(false);
-		}
-	};
+	const { entries, next, loadingMore, error, loadMore } =
+		usePlatformHistory<ChainPolicyHistoryEntry>(
+			(api, before) => api.chainPolicyHistory(chainId, before),
+			{
+				key: chainId,
+				// version is the reload trigger
+				trigger: version,
+				onRead: ({ before, count }) =>
+					log("history read", { chainId, before, count }),
+				onFailed: (detail) =>
+					console.error(
+						"[paymaster-admin] relay policy: could not read the history",
+						detail,
+					),
+			},
+		);
 	const failure = error && (
 		<Text fontSize="sm" color="red.fg">
 			Could not read the history: {error}
@@ -423,9 +369,7 @@ function EditChainPolicyDialog({
 		} catch (cause) {
 			// act() rethrows a network or decoding failure; the write may still have committed
 			console.error("[paymaster-admin] relay policy: save failed", cause);
-			return setSaveFailure(
-				cause instanceof Error ? cause.message : String(cause),
-			);
+			return setSaveFailure(describeError(cause));
 		}
 		if (!result) return; // the session ended
 		if (!result.ok) {

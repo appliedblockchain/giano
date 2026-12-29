@@ -28,10 +28,14 @@ import {
 	vi,
 } from "vitest";
 import { GianoAccountOwnerError, signInWithWebAuthn } from "../src/account";
+import { GianoError } from "../src/giano-error";
 import {
 	ChainType,
 	type CreateGianoProviderParams,
 	createGianoProvider,
+	GianoAddressMismatchError,
+	GianoChainMismatchError,
+	GianoNotConnectedError,
 	type GianoProvider,
 	isChainType,
 	resolveUserOpFees,
@@ -1527,6 +1531,12 @@ describe("transactions & user operations", () => {
 		await expect(
 			provider.request({
 				method: "eth_signUserOperation",
+				params: [{ ...operation, chainId: TEST_CHAIN_ID + 1 }] as never,
+			}),
+		).rejects.toBeInstanceOf(GianoChainMismatchError);
+		await expect(
+			provider.request({
+				method: "eth_signUserOperation",
 				params: [
 					{
 						...operation,
@@ -1777,6 +1787,38 @@ describe("message signing", () => {
 				params: ["hi", "0x00000000000000000000000000000000deadbeef"] as never,
 			}),
 		).rejects.toThrow(/Address mismatch/);
+	});
+
+	it("throws typed errors for a missing connection and for another account's address", async () => {
+		const { provider } = buildProvider(mock.authenticator);
+		const disconnected = await provider
+			.request({
+				method: "personal_sign",
+				params: ["hi", WALLET_ADDRESS] as never,
+			})
+			.catch((error: unknown) => error);
+		expect(disconnected).toBeInstanceOf(GianoNotConnectedError);
+		expect(disconnected).toBeInstanceOf(GianoError);
+		expect(disconnected).toMatchObject({
+			name: "GianoNotConnectedError",
+			code: 4900,
+			message: "Giano not connected",
+		});
+
+		await connect(provider);
+		const mismatch = await provider
+			.request({
+				method: "personal_sign",
+				params: ["hi", "0x00000000000000000000000000000000deadbeef"] as never,
+			})
+			.catch((error: unknown) => error);
+		expect(mismatch).toBeInstanceOf(GianoAddressMismatchError);
+		expect(mismatch).toBeInstanceOf(GianoError);
+		expect(mismatch).toMatchObject({
+			name: "GianoAddressMismatchError",
+			code: -32603,
+			message: "Address mismatch",
+		});
 	});
 
 	it("eth_sign signs with reversed [address, message] argument order", async () => {

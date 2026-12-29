@@ -10,7 +10,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 
-/** Keep in step with deploy/docker-compose.e2e.yml and services/devnet/Dockerfile. */
+/** Keep in step with deploy/docker-compose.devnet.yml and services/devnet/Dockerfile. */
 const IMAGE =
 	"ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd"; // v1.7.1
 const NAME = "giano-devnet-generator";

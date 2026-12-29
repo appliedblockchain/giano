@@ -7,6 +7,7 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { tenantTxMappings, tenantTxMappingsHistory } from "../db/schema.js";
+import { ADDRESS_RE } from "../http/schemas.js";
 
 /**
  * Transaction display mappings: the ERC-7730 descriptors a tenant publishes so the wallet can
@@ -22,8 +23,6 @@ import { tenantTxMappings, tenantTxMappingsHistory } from "../db/schema.js";
 
 /** Descriptors are small; a registry entry is a few KiB. Anything larger is not a mapping. */
 export const MAX_MAPPING_BYTES = 64 * 1024;
-
-const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
 export function normaliseContract(input: string): string | null {
 	return ADDRESS_RE.test(input) ? input.toLowerCase() : null;

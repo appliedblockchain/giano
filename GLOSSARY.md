@@ -490,5 +490,5 @@ A PR that a revert fully undoes, such as UI, docs or tests. AI reviews are enoug
 _Avoid_: Safe PR, Low-risk change
 
 **wallet-byo**:
-The reference BYO Wallet, `e2e/wallet-byo`. The BYO Demo Tenant uses it.
+The reference BYO Wallet, `services/wallet-byo`. The BYO Demo Tenant uses it.
 _Avoid_: BYO fixture, byoui (that is a Demo Tenant)

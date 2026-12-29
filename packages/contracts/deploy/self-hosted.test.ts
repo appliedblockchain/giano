@@ -402,7 +402,7 @@ describe("the doctor on a self-hosted mainnet", () => {
 		const inUse = Object.fromEntries(
 			CORE_KEYS.map((key) => [key, create3Address(OWN_KEY, LABELS[key])]),
 		);
-		// What scripts/doctor.ts reportPlacement does for a mainnet profile.
+		// What scripts/doctor/placement.ts reportPlacement does for a mainnet profile.
 		const inUsePlacements = placements(
 			inUse,
 			classDeployer("mainnet"),

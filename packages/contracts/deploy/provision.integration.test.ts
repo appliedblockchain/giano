@@ -25,8 +25,9 @@ import {
 	toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import { gianoPaymasterAbi } from "../generated";
-import { DEPLOYERS, ENTRY_POINT_V09 } from "./config";
+import { DEPLOYERS } from "./config";
 import { type DeployContext, deployCore } from "./deploy";
 import { impersonate, installCreateX, installEntryPoint } from "./local";
 import { loadProfile, paymasterParams } from "./profiles";
@@ -101,7 +102,7 @@ test("one holder per immediate role: the bootstrap key keeps none of them, even 
 			log,
 		};
 		await deployCore(ctx, loadRelease("v3"), {
-			entryPoint: ENTRY_POINT_V09,
+			entryPoint: ENTRY_POINT_ADDRESS,
 			roleAdmin: operator,
 			...paymasterParams(loadProfile({ chain: "base-sepolia" }).profile),
 		});

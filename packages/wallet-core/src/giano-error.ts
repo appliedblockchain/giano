@@ -46,7 +46,10 @@ export class GianoError extends Error {
 	 */
 	constructor(message: string, options?: GianoErrorOptions) {
 		super(message);
-		this.name = this.constructor.name;
+		// A literal for the base class: a minifier may rename the constructor. A subclass that does
+		// not declare its own `name` is still named after its constructor.
+		this.name =
+			new.target === GianoError ? "GianoError" : this.constructor.name;
 		this.cause = options?.cause;
 
 		// Ensure proper prototype chain for instanceof checks

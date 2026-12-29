@@ -36,7 +36,7 @@ Verified with `cast wallet address --private-key <key>`.
 | | `deploy/docker-compose.dev.yml` (default for `BUNDLER_EXECUTOR_PRIVATE_KEYS`) |
 | | `e2e/devnet/generate-state.mjs:58` (`deployer`) |
 | | `packages/contracts/scripts/provision-paymaster.ts:32` (`ANVIL_KEY`) |
-| | `packages/paymaster-sdk/cli/index.ts:41`, `packages/paymaster-sdk/demo/cli.ts:30` |
+| | `packages/paymaster-sdk/cli/connect.ts:24`, `packages/paymaster-sdk/demo/cli.ts:30` |
 | | `services/bundler/src/config.ts` (`ANVIL_KEY`, refused outside `GIANO_DEV_MODE`), `services/wallet-api/test/paymaster-chain.test.ts:76` |
 | anvil 1 | `deploy/docker-compose.e2e.yml` (`SPONSORSHIP_SIGNER_KEY_REF`) |
 | | `e2e/devnet/generate-state.mjs:60`, `e2e/devnet/addresses.json:9` (`sponsorshipSignerKey`) |

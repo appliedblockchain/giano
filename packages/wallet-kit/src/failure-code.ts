@@ -40,3 +40,20 @@ export function failureCode(err: unknown): string {
 	if (typeof code === "string" && !/^\d+$/.test(code)) return code;
 	return "network";
 }
+
+/**
+ * The message of a caught failure, with the `code` and `status` wallet-api's errors carry: what the
+ * kit reads off an error it did not throw itself.
+ */
+export function errorInfo(err: unknown): {
+	message: string;
+	code: unknown;
+	status: unknown;
+} {
+	const { message, code, status } = err as {
+		message: string;
+		code?: unknown;
+		status?: unknown;
+	};
+	return { message, code, status };
+}

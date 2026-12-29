@@ -37,6 +37,30 @@ if (
 	throw new Error(
 		"Pinned source no longer reproduces the verified canonical EntryPoint creation code",
 	);
+// The canonical runtime is committed three times: this artifact, the library's constant
+// (entrypoint.ts) and the Foundry tests' copy (test/GianoSmartWallet/Static.sol). Nothing derives
+// one from another, so they are compared here: read only, with or without --check.
+const packageRoot = new URL("../", import.meta.url);
+const committedRuntime = (file, pattern) => {
+	const match = readFileSync(new URL(file, packageRoot), "utf8").match(pattern);
+	if (!match) throw new Error(`${file}: the EntryPoint runtime was not found`);
+	return `0x${match[1].toLowerCase()}`;
+};
+for (const [file, pattern] of [
+	["entrypoint.ts", /MAINNET_RUNTIME: Hex =\s*"0x([0-9a-fA-F]+)"/],
+	[
+		"test/GianoSmartWallet/Static.sol",
+		/ENTRY_POINT_BYTES\s*=\s*hex\s*['"]([0-9a-fA-F]+)['"]/,
+	],
+]) {
+	if (
+		committedRuntime(file, pattern) !==
+		entryPoint.deployedBytecode.toLowerCase()
+	)
+		throw new Error(
+			`${file}: the EntryPoint runtime differs from vendor/account-abstraction/artifacts/EntryPoint.json`,
+		);
+}
 for (const [name, directory] of [
 	["EntryPointSimulations", "core"],
 	["SenderCreator", "core"],

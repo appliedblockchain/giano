@@ -5,7 +5,6 @@
  * profile can still override single contracts (deploy/profiles.ts).
  */
 import { type Address, getAddress } from "viem";
-import { ENTRY_POINT_ADDRESS } from "../entrypoint";
 import type { ReleaseContractName } from "../release-fingerprints";
 import type { FixtureContractName } from "./fixtures";
 
@@ -319,8 +318,14 @@ export function isClassDeployer(address: Address): boolean {
 	].some((d) => d !== null && getAddress(d) === getAddress(address));
 }
 
-/** ERC-4337 EntryPoint v0.9; the wallet implementation hardcodes it. */
-export const ENTRY_POINT_V09: Address = ENTRY_POINT_ADDRESS;
+/** The paymaster parameters a deployment gets when neither a flag nor the chain profile sets them. */
+export const PAYMASTER_DEFAULTS = {
+	defaultFeeWei: 100_000_000_000_000n, // 0.0001 ETH per sponsored op
+	// Gas units charged for settlement's own gas: ~9.7k warm, ~49k cold (test/GianoPaymaster/Gas.t.sol).
+	postOpGasAllowance: 40_000,
+	// Basis points of the execution gas limits charged against the EntryPoint's unused-gas penalty.
+	penaltyBps: 1000,
+} as const;
 
 /**
  * The contract deployed under each label, for matching on-chain code: a release contract (releaseOf),

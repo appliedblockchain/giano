@@ -72,7 +72,7 @@
 # ── The two tenants, and why they are the two shapes ──────────────────────────────────────
 #
 # `stock` takes the Stock Wallet and points a hostname at it. `byo` serves a wallet SPA it
-# wrote itself (e2e/wallet-byo — the reference a real BYO tenant copies). They are
+# wrote itself (services/wallet-byo — the reference a real BYO tenant copies). They are
 # INDISTINGUISHABLE to wallet-api, which has no notion of who wrote the SPA behind a wallet
 # origin, and a stack with only one of them cannot show that.
 #
@@ -82,6 +82,13 @@
 # hostnames, by contrast, are only in this file and in the Caddyfile.
 # ==========================================================================================
 name: giano-infrastructure
+
+# The devnet: chains A (anvil), B (anvil-b) and SD (anvil-sd behind sd-gateway), shared with the
+# e2e stack. The second file adds this stack's restart policy to them.
+include:
+  - path:
+      - docker-compose.devnet.yml
+      - infrastructure/devnet.restart.yml
 
 # The backend chain document (packages/contracts/chains.ts) — wallet-api and the bundler read the
 # same one, as the AWS stack's `chains` secret serves both. Identical canonical contracts on both
@@ -173,110 +180,12 @@ services:
       retries: 5
 
   # ════════════════════════════════════════════════════════════════════════════════════════
-  # anvil / anvil-b — two of the three chains, one baked state file each.
+  # anvil / anvil-b / anvil-sd / sd-gateway — the three chains, one baked state file each.
   #
-  # Instant boot: state.json carries EntryPoint v0.9, the Giano factory and implementation,
-  # the GianoPaymaster with both tenants registered and funded, and the demo ERC-20 — all
-  # pre-deployed by e2e/devnet/generate-state.mjs. Nothing is deployed at `up` time.
-  #
-  # Two separately generated states: EntryPoint v0.9 caches its chain ID in runtime code.
-  # The generator verifies identical Giano contract addresses on every chain, preserving
-  # "one passkey, one address, every chain" for the demo's cross-chain panel.
-  #
-  # ⚠ The image is pinned by digest and the pin matters: state.json's format is tied to the
-  # anvil version that wrote it. A version mismatch takes the whole stack down in a way that
-  # looks like anything but a version mismatch. Regenerate with
-  # `pnpm --filter @appliedblockchain/giano-e2e devnet:generate` if you change it — that wrapper
-  # runs the generator against this same pinned image, which is the point of it.
+  # Defined in docker-compose.devnet.yml, included above and shared with the e2e stack. Browsers
+  # reach the chains at rpc.giano.localhost, rpc-b.giano.localhost and rpc-sd.giano.localhost
+  # (the gateway); the published ports 8545-8548 are for `cast`, not for a browser or a service.
   # ════════════════════════════════════════════════════════════════════════════════════════
-  anvil:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31337",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    restart: unless-stopped
-    volumes:
-      - ../e2e/devnet/state.json:/devnet/state.json:ro
-    ports:
-      # For `cast`, not for a browser: the browser reaches this chain at rpc.giano.localhost.
-      - "8545:8545"
-
-  anvil-b:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31338",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    restart: unless-stopped
-    volumes:
-      - ../e2e/devnet/state-31338.json:/devnet/state.json:ro
-    ports:
-      - "8546:8545"
-
-  # ════════════════════════════════════════════════════════════════════════════════════════
-  # anvil-sd / sd-gateway — chain 31339, "Devnet SD (Silent Data)".
-  #
-  # Silent Data's private token needs an RPC that enforces privacy, and anvil answers every
-  # read. So this chain is an anvil node behind Silent Data's own gateway: the published
-  # @appliedblockchain/silentdatarollup-custom-rpc package, pinned in services/silent-data-gateway
-  # and built into a local-only image. The gateway allows a fixed list of methods, checks the
-  # signer of private reads, and refuses everything else, including eth_getStorageAt and every
-  # anvil_* method. Devnet A and B stay plain anvil, because the tests and the demo's "fund from
-  # devnet" control use those methods there.
-  #
-  # Every service reaches 31339 through the gateway: wallet-api, the bundler and the console at
-  # sd-gateway:8545, the dApps at rpc-sd.giano.localhost. Inside the network the gateway listens
-  # on 8545, like every other RPC here.
-  #
-  # The node publishes 8547 for `cast` and for checks that must bypass the gateway. The gateway
-  # publishes 8548. The state comes from the same generator and the same pinned anvil as the
-  # other two chains (`devnet:generate:sd`), so the contracts are at the same addresses.
-  # ════════════════════════════════════════════════════════════════════════════════════════
-  anvil-sd:
-    image: ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd # v1.7.1 — state.json format must match
-    entrypoint:
-      [
-        "anvil",
-        "--host",
-        "0.0.0.0",
-        "--chain-id",
-        "31339",
-        "--load-state",
-        "/devnet/state.json",
-      ]
-    restart: unless-stopped
-    volumes:
-      - ../e2e/devnet/state-31339.json:/devnet/state.json:ro
-    ports:
-      # The node itself, without the gateway: for `cast`, not for a browser or a service.
-      - "8547:8545"
-
-  sd-gateway:
-    build:
-      context: ..
-      dockerfile: services/silent-data-gateway/Dockerfile
-    restart: unless-stopped
-    depends_on:
-      - anvil-sd
-    environment:
-      CUSTOM_RPC_PROXY_URL: http://anvil-sd:8545
-    # The image's healthcheck sends eth_chainId through the gateway, so it passes only when the
-    # gateway and the node both answer.
-    ports:
-      - "8548:8545"
 
   # ════════════════════════════════════════════════════════════════════════════════════════
   # bundler — one giano-bundler serving every chain (POST /31337, /31338, /31339).
@@ -539,7 +448,7 @@ services:
   # ════════════════════════════════════════════════════════════════════════════════════════
   # wallet-byo — tenant `byo`'s wallet origin: a wallet SPA the tenant wrote itself.
   #
-  # The framework-free SPA in e2e/wallet-byo, which is the reference a real BYO tenant copies.
+  # The framework-free SPA in services/wallet-byo, which is the reference a real BYO tenant copies.
   # A Node server that bundles its own SPA with esbuild at CONTAINER START and reverse-proxies
   # /api and /.well-known/webauthn to wallet-api, forwarding Host and Origin untouched. That is
   # the whole serving contract a BYO tenant has to reproduce: chain reads and the bundler both
@@ -553,7 +462,7 @@ services:
   wallet-byo:
     build:
       context: ..
-      dockerfile: e2e/wallet-byo/Dockerfile
+      dockerfile: services/wallet-byo/Dockerfile
     restart: unless-stopped
     depends_on:
       wallet-api:
@@ -564,7 +473,7 @@ services:
       BYO_WALLET_PORT: "8080"
       # wallet-api base URL /api is proxied to; Host and Origin forwarded untouched
       WALLET_API_UPSTREAM: http://wallet-api:8080
-      # Every chain of this stack, by id and name (e2e/wallet-byo/chains.mjs). The wallet reaches
+      # Every chain of this stack, by id and name (services/wallet-byo/chains.mjs). The wallet reaches
       # each one through wallet-api, so the list holds no URL.
       CHAINS: >-
         [{"chainId":31337,"name":"Devnet A"},
