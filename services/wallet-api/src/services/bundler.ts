@@ -8,6 +8,10 @@ import { postJsonRpc, type UpstreamLimits } from "./upstream-fetch.js";
  * Every call is bounded in time and response size (`limits`, G37). A call that hits a limit
  * throws `UpstreamLimitError`. `eth_sendUserOperation` has its own, longer deadline
  * (`sendTimeoutMs`): giano-bundler holds a send until an executor lane is free.
+ *
+ * `authToken` (BUNDLER_AUTH_TOKEN) goes with every call as a bearer token: the sends, the estimates,
+ * the lookups and the status probes all pass through `rpc` below, so none is left without it. A
+ * bundler that refuses it answers 401, which surfaces as `Bundler HTTP 401`, never with the token.
  */
 export function createBundlerService(
 	bundlerUrl: string,
@@ -16,10 +20,12 @@ export function createBundlerService(
 		limits,
 		sendTimeoutMs,
 		fetchImpl = fetch,
+		authToken,
 	}: {
 		limits: UpstreamLimits;
 		sendTimeoutMs: number;
 		fetchImpl?: typeof fetch;
+		authToken?: string;
 	},
 ) {
 	let rpcId = 0;
@@ -37,7 +43,13 @@ export function createBundlerService(
 		const body = (await postJsonRpc(
 			bundlerUrl,
 			{ jsonrpc: "2.0", id: ++rpcId, method, params },
-			{ upstream: "bundler", limits: callLimits, fetchImpl, signal },
+			{
+				upstream: "bundler",
+				limits: callLimits,
+				fetchImpl,
+				signal,
+				bearerToken: authToken,
+			},
 		)) as {
 			result?: T;
 			error?: { code: number; message: string };

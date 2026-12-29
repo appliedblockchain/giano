@@ -70,6 +70,13 @@ the session's). It is not there to restrict what a wallet does with its own fund
 wants that sets allowlists. It is also not the sponsorship check (`src/services/sponsorship-rules.ts`),
 which decides whether a tenant pays.
 
+The policy protects the bundler only from callers that come through wallet-api. giano-bundler does
+not trace validation and asks its callers for nothing by default, so anything else that can reach
+its port skips every rule below. Keep the bundler reachable from wallet-api alone, and set
+`BUNDLER_AUTH_TOKEN` on both services where other workloads share the network
+([bundler README, Access control](../bundler/README.md#access-control)). The bundler keeps one rule
+of its own, `factory-binding`, from the same chain document.
+
 | Rule | Threat it addresses |
 | --- | --- |
 | `chain-policy` | A chain whose stored policy no longer parses, or (production) has a field nothing decides, would otherwise be relayed under fallbacks nobody chose. Fails closed: every operation on that chain is refused, and the relay logs an error, until a platform admin fixes it in the console (*Relay policy*). Other chains are unaffected |
@@ -317,6 +324,7 @@ example). Highlights:
 | `RUN_MIGRATIONS` | `true` = apply `migrations/*.sql` before listening. `false` in every compose file and on AWS, where the init step runs them (also: `node dist/migrate.js` one-shot) |
 | `TENANT_FIXTURES` | **read only by the init step (`node dist/init.js`), only on a local-stack environment, never by the API**; init refuses to start if it is set anywhere else (which no longer reads the retired `TENANTS_SEED` either). JSON array of tenants, each created if its slug is missing and otherwise left untouched. Per tenant: `slug`, `id?` (pinned, for a tenant pre-registered on a devnet paymaster), `walletOrigin`, `rpId?` (defaults to and must equal the walletOrigin host — **irreversible per tenant**), `rpName`, `expectedOrigins?`, `allowedDappOrigins?`, `corsOrigins?`, `openRegistration?`, `adminKeys?` (plaintext in, stored sha256-hashed), `policy?` (partial `USEROP_*` overrides, bigints as decimal strings, plus `relayRateLimitPerMinute`), `branding?` |
 | `GIANO_CHAINS` + `BUNDLER_BASE_URL` | the chains served: the backend chain document (`packages/contracts/chains.ts`) giano-bundler reads too; each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another bundler |
+| `BUNDLER_AUTH_TOKEN` | optional: the shared secret giano-bundler asks for when its own `BUNDLER_AUTH_TOKEN` is set (the same value, at least 32 characters, printable ASCII, no spaces). Sent as `Authorization: Bearer <token>` with every call to every chain's bundler: sends, estimates, receipt lookups and the chain-status probes. One token for all chains, so a chain whose `walletApi.bundlerUrl` names another bundler receives it too: leave it unset if that bundler is not yours. Never logged and never in an error a client sees: a bundler that refuses it surfaces as `Bundler HTTP 401`. Unset or empty: no `Authorization` header is sent |
 | `CHAIN_ID` / `RPC_URL` / `BUNDLER_URL` | single-chain shorthand, mutually exclusive with `GIANO_CHAINS`; `BUNDLER_URL` is the exact endpoint. The shorthand has no `chainType`: wallet-api checks the GasPriceOracle code through `RPC_URL` to decide OP Stack. If giano-bundler sets `bundler.chainType` for this chain, use `GIANO_CHAINS` instead, so both services take the same type |
 | `ENTRYPOINT_ADDRESS` / `FACTORY_ADDRESS` | default from the `@appliedblockchain/giano-contracts` registry for `CHAIN_ID` |
 | `IMPLEMENTATION_ADDRESS` | the wallet implementation `FACTORY_ADDRESS` must clone; default from the registry only when the factory also comes from the registry. Without either, the comparison is skipped with a warning (`walletApi.implementation` in `GIANO_CHAINS`) |

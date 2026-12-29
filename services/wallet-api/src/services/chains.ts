@@ -193,7 +193,13 @@ export function buildChainRegistry(
 		const bundler = createBundlerService(
 			descriptor.bundlerUrl,
 			descriptor.entryPoint,
-			{ limits, sendTimeoutMs: config.UPSTREAM_SEND_TIMEOUT_MS, fetchImpl },
+			{
+				limits,
+				sendTimeoutMs: config.UPSTREAM_SEND_TIMEOUT_MS,
+				fetchImpl,
+				// One token for every chain's bundler: the URLs differ per chain, the secret does not.
+				authToken: config.BUNDLER_AUTH_TOKEN,
+			},
 		);
 		// Not `fetchImpl`: that override stands in for the bundler in tests; the node is a real endpoint there.
 		const nodeRpc = createNodeRpcService(descriptor.rpcUrl, { limits });
