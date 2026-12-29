@@ -12,9 +12,11 @@ on:
 # half-released fixed group, the one state npm's immutability makes unrecoverable.
 concurrency: release-${{ github.ref }}-${{ github.sha }}
 
+# The floor for every job, and the ceiling of the two called workflows: ci.yml reads GitHub
+# Packages for the demo dApp's install. Only the release job below holds a write scope.
 permissions:
   contents: read
-  packages: write
+  packages: read
 
 jobs:
   # The publish sits behind this. Nothing reaches the registry that CI and Determinism have not
@@ -27,17 +29,21 @@ jobs:
     name: Determinism
     uses: ./.github/workflows/determinism.yml
 
-  release:
-    name: Version PR or publish
+  # The packages are built here, in a job whose token can only read: the build runs third-party
+  # tooling (tsdown, oxc), and the release job's token can push to the repository, publish
+  # packages and dispatch workflows. The release job publishes this job's `dist` and builds
+  # nothing itself.
+  build:
+    name: Build publishable packages
     needs: [ci, determinism]
     runs-on: ubuntu-26.04
     permissions:
-      contents: write # push the version PR branch, and the v* tag after a publish
-      packages: write
-      pull-requests: write # open and update the version PR
-      actions: write # dispatch docker.yml for the tag it just pushed
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token is not left in .git/config for the build to read.
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -56,18 +62,59 @@ jobs:
           pnpm --filter @appliedblockchain/giano-tx-describe build
           pnpm --filter @appliedblockchain/giano-wallet-kit build
           pnpm --filter @appliedblockchain/giano-paymaster-sdk build
+      - name: Check every publishable package was built
+        run: |
+          for p in contracts wallet-transport wallet-core connector tx-describe wallet-kit paymaster-sdk; do
+            test -f "packages/$p/dist/index.js" || { echo "packages/$p/dist/index.js is missing"; exit 1; }
+          done
+      # upload-artifact here and download-artifact in the release job change major version
+      # together, in one PR. This workflow runs only on main, so PR CI would not catch a mismatch.
+      # The paths share `packages/` as their root, so the artifact holds `<package>/dist/...`.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-dist
+          path: packages/*/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Version PR or publish
+    needs: [build]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write # push the version PR branch, and the v* tag after a publish
+      packages: write
+      pull-requests: write # open and update the version PR
+      actions: write # dispatch docker.yml for the tag it just pushed
+    steps:
+      # This job holds the write token, so it runs no build: pnpm, the changesets CLI and the
+      # steps below are all that execute here. The checkout keeps its credential, which the
+      # version PR push and the tag push use.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # For the changesets CLI. No dependency runs a lifecycle script (allowBuilds, ABIP-6).
+      - run: pnpm install --frozen-lockfile
+      # Changes major version together with upload-artifact in the build job (see there).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-dist
+          path: packages
+      - name: Check every publishable package was built
+        # The publish below runs with lifecycle scripts off, so it ships whatever `dist` is on disk:
+        # the one the build job made.
+        run: |
+          for p in contracts wallet-transport wallet-core connector tx-describe wallet-kit paymaster-sdk; do
+            test -f "packages/$p/dist/index.js" || { echo "packages/$p/dist/index.js is missing"; exit 1; }
+          done
       - name: Configure GitHub Packages auth
         # auth only — the publish registry comes from each package's own publishConfig
         run: echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> "$HOME/.npmrc"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check every publishable package was built
-        # The publish below runs with lifecycle scripts off, so it ships whatever `dist` is on disk.
-        run: |
-          for p in contracts wallet-transport wallet-core connector tx-describe wallet-kit paymaster-sdk; do
-            test -f "packages/$p/dist/index.js" || { echo "packages/$p/dist/index.js is missing"; exit 1; }
-          done
 
       - name: Create the version PR, or publish what it merged
         id: changesets
@@ -90,8 +137,8 @@ jobs:
           # Under tsup, a package's rebuild wiped its `dist` while a dependent's dts build resolved
           # types through it, the likely cause of wallet-kit failing on 3.0.0 (TS2307 on
           # giano-wallet-transport); tsdown's declarations no longer depend on that, but publishing
-          # what was built and tested is the point either way. The build step above has already
-          # built everything, so the publish must not rebuild. pnpm reads the pnpm_config_ name (pnpm 12
+          # what was built and tested is the point either way. The build job has already built
+          # everything, and this job must run no build tooling, so the publish must not rebuild. pnpm reads the pnpm_config_ name (pnpm 12
           # also accepts PNPM_CONFIG_); the npm_config_ and NPM_CONFIG_ forms are ignored and
           # `prepublishOnly` still runs.
           pnpm_config_ignore_scripts: "true"
