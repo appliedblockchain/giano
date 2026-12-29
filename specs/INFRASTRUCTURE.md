@@ -278,7 +278,7 @@ subgraph VPCX["VPC giano-dev · 10.40.0.0/16 · eu-west-2 · two AZs"]
     SEX2["custom-example-byoui · nginx :8080<br/>0.25 / 512 — tenant byoui's dApp<br/>same image, GIANO_WALLET_URL differs"]
     SPM["paymaster-admin · nginx :8080<br/>0.25 / 512 — Platform Admins' console"]
     SAPI["wallet-api · Fastify :8080<br/>0.5 vCPU / 2048 MB<br/>init container (dist/init.js) migrates and<br/>bootstraps platform admins before the API starts<br/>multi-tenant · testnet class · both chains"]
-    SBD["bundler · giano-bundler :4337<br/>0.5 / 1024 · NO ALB target<br/>SG: 4337 from the tasks SG only<br/>both chains: POST /84532, POST /11155111 · one executor key"]
+    SBD["bundler · giano-bundler :4337<br/>0.5 / 1024 · NO ALB target<br/>SG: 4337 from wallet-api's SG only<br/>both chains: POST /84532, POST /11155111 · one executor key"]
     ONESHOT["one-shot task definition, no service<br/>provision-sponsorship"]
     RDSX["RDS Postgres 17 · db.t4g.micro<br/>publicly_accessible = false<br/>SG: 5432 from the tasks SG only<br/>KMS CMK giano-dev-rds-kms at rest"]
   end
@@ -392,7 +392,8 @@ wallet-web's nginx forwards both untouched (`proxy_set_header Host $host`). One 
 answering on N tenant hostnames therefore resolves N distinct tenants with no shared state — the
 browser's own origin isolation keeps sessions and storage separate for free.
 
-**The bundler has no public listener.** It is reachable only from the tasks security group. The
+**The bundler has no public listener.** It is reachable only from `wallet-api`'s security group
+([§5.6](#56-security-groups)). The
 wallet origin never talks to it directly; `wallet-api` relays user operations to the bundler's
 path for that chain (`/<chainId>`) after the policy
 check.
@@ -1070,14 +1071,15 @@ per-GB charge.
 
 ### 5.6 Security groups
 
-Four, all in `security_groups.tf`, all referencing each other by id rather than by CIDR. There is no
-`0.0.0.0/0` ingress anywhere except on the ALB.
+Five, four in `security_groups.tf` and the RDS one in its module, all referencing each other by id
+rather than by CIDR. There is no `0.0.0.0/0` ingress anywhere except on the ALB.
 
 | SG | Name | Ingress | Egress |
 |---|---|---|---|
 | ALB | `giano-dev-alb-sg` | 443 and 80 from `0.0.0.0/0` | to `tasks-sg` on 8080 |
 | Tasks | `giano-dev-tasks-sg` | 8080 from `alb-sg` **and from `tasks-sg` itself** | `0.0.0.0/0` — ECR, Secrets Manager, CloudWatch, both chains' RPC |
-| Bundler | `giano-dev-bundler-sg` | 4337 from `tasks-sg` | `0.0.0.0/0` — both chains' RPC. One group for the one bundler service, which serves both chains — the boundary is "reachable on 4337 from a task", not one per chain |
+| Bundler | `giano-dev-bundler-sg` | 4337 from `wallet-api-sg` | `0.0.0.0/0` — both chains' RPC. One group for the one bundler service, which serves both chains — the boundary is "reachable on 4337 from `wallet-api`", not one per chain |
+| wallet-api | `giano-dev-wallet-api-sg` | none | none — a marker with no rules: `wallet-api`'s tasks carry it next to `tasks-sg`, and the bundler's ingress names it |
 | RDS | `giano-dev-app-db-sg` | 5432 from `tasks-sg` | none |
 
 The tasks group is self-referencing on 8080, not just fed from the ALB: the SPA origins each serve
@@ -1087,6 +1089,47 @@ The tasks group is self-referencing on 8080, not just fed from the ALB: the SPA 
 rule the SYN is silently dropped and every `/api` request hangs until the proxy's own connect
 timeout, which reads as a `wallet-api` problem (nginx logs a 499; `wallet-api` never sees the
 request) when the actual cause is the security group ([R31](#19-risks-and-open-items)).
+
+The bundler admits 4337 **from `wallet-api-sg`, not from `tasks-sg`**. Every service is in
+`tasks-sg`, the public SPA origins included, and the bundler's JSON-RPC has no authentication: a
+rule naming `tasks-sg` lets any task, a compromised nginx among them, submit user operations and
+call the bundler's debug methods without passing `wallet-api`'s policy. `wallet-api` is the
+bundler's only client, so its service alone carries the extra group
+(`security_group_ids = [tasks-sg, wallet-api-sg]` in `ecs_services.tf`), and the ingress rule is
+`bundler-from-wallet-api`. `bundler-sg`'s own `description` still says "from the tasks security
+group": it is wrong and stays, because editing a description replaces the group
+([R31](#19-risks-and-open-items)).
+
+**Moving an existing environment** (one built when the rule was `bundler-from-tasks`, which is
+`dev`) takes two applies. Terraform deletes the old rule at the start of an apply, while
+`wallet-api`'s running tasks are still in `tasks-sg` alone; the module does not wait for the
+service to roll, so a single plain apply cuts `wallet-api` off from the bundler, and every
+user-operation submission fails, until the new tasks are up. `bundler_keep_tasks_ingress` keeps the
+old rule for the first apply:
+
+```sh
+# 1. Adds wallet-api-sg and bundler-from-wallet-api, and updates the wallet-api service's network
+#    configuration, which starts a rolling deployment. The old rule stays. In the plan, the two
+#    new resources are created, module.svc-wallet-api's aws_ecs_service is updated in place,
+#    bundler-from-tasks is reported as moved to bundler-from-tasks[0], and nothing is destroyed.
+terraform plan -var bundler_keep_tasks_ingress=true -out cutover.tfplan
+terraform apply cutover.tfplan
+
+# 2. Wait until every wallet-api task is a new one (both groups on its ENI).
+aws ecs wait services-stable --cluster giano-dev-ecs --services giano-dev-wallet-api
+
+# 3. A plain apply: the only change is the destroy of bundler-from-tasks[0].
+terraform plan -out dev.tfplan
+terraform apply dev.tfplan
+```
+
+Check it afterwards from a task that is not `wallet-api` (ECS Exec is on in `dev`): a connection to
+`bundler.giano-dev.local:4337` must time out, and `wallet-api`'s `/readyz` must still answer 200.
+Skipping step 1 is safe for the bundler's keys and unsafe only for availability: submissions fail
+for the few minutes the roll takes. `deploy.yml` needs nothing: it changes a service's task
+definition and leaves its network configuration alone. A new environment needs none of this, since
+the old rule is never created there. Until step 3 has run, the environment is exactly as exposed
+as before.
 
 The RDS group takes ingress **from the tasks security group**, not from the VPC CIDR. A VPC-CIDR
 rule means anything that ever lands in the VPC can reach the database on 5432; a security-group rule
@@ -2139,7 +2182,7 @@ module "svc-wallet-api" {
   desired_count      = var.ecs_desired_count[terraform.workspace]
 
   subnet_ids         = [aws_subnet.subnet-a-priv.id, aws_subnet.subnet-b-priv.id]
-  security_group_ids = [aws_security_group.tasks-sg.id]
+  security_group_ids = [aws_security_group.tasks-sg.id, aws_security_group.wallet-api-sg.id] # §5.6
 
   environment = { GIANO_DEPLOYMENT_CLASS = "testnet", GIANO_ENVIRONMENT = terraform.workspace, RUN_MIGRATIONS = "false", /* §14.2 */ }
   secret_arns = {
