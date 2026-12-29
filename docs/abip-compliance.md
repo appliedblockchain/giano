@@ -230,6 +230,19 @@ DHI signs the multi-arch index and attaches the signature as an OCI 1.1 referrer
 is needed. Its signatures are not in the public Rekor log, which is why the transparency-log check is skipped and the
 signature is verified by key.
 
+To verify a published Giano image, name the ref in the certificate identity. `docker.yml` publishes and signs from
+`main` and from a `v*` release tag only, and a signature made by a run on any other ref carries that ref in its
+identity. An identity pattern that stops at `docker.yml@` accepts such a signature; this one does not:
+
+```
+cosign verify ghcr.io/appliedblockchain/<image>@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/appliedblockchain/giano/\.github/workflows/docker\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+A release image (`:vX.Y.Z`) is signed at `refs/tags/vX.Y.Z`; `latest`, `sha-<short>` and the ECR copy are signed at
+`refs/heads/main`. To accept one release only, replace the pattern with `--certificate-identity` and the exact ref.
+
 **Vulnerability scan (G25).** Each `build` job in `docker.yml` first builds its image to a tar and scans it with Trivy,
 before anything is pushed. The job fails on a HIGH or CRITICAL vulnerability that has a fixed version and no entry in
 [`security/accepted-findings.json`](../security/accepted-findings.json). It also fails when Trivy detects no OS in the
