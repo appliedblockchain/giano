@@ -1,4 +1,5 @@
 import type {
+	DescriptionField,
 	PendingRequest,
 	RequestCall,
 	SponsorshipPreflight,
@@ -456,6 +457,14 @@ export function Described({
 		(w) => w.code !== "generic-interface" && w.code !== "engine",
 	);
 	const addresses = description.fields.filter((field) => field.address);
+	// A token amount named by a contract nobody vouched for: another contract than the one the
+	// tenant's mapping describes, or any token when the call was only recognised by its shape.
+	const selfNamedToken = description.fields.some(
+		(field) =>
+			isNamedTokenAmount(field) &&
+			(generic ||
+				field.address?.toLowerCase() !== description.contract.toLowerCase()),
+	);
 
 	return (
 		<>
@@ -477,7 +486,14 @@ export function Described({
 				>
 					<span className="k">{field.label}</span>
 					<span className="v">
-						{field.address ? (
+						{field.address && isNamedTokenAmount(field) ? (
+							// The name is the token contract's own word for itself, so the amount never
+							// stands without the address it is a balance of.
+							<span data-testid="tx-token-amount">
+								{field.value} · token{" "}
+								<Address full={field.address} short={shorten(field.address)} />
+							</span>
+						) : field.address ? (
 							<Address full={field.address} short={field.value} />
 						) : (
 							field.value
@@ -499,6 +515,13 @@ export function Described({
 						/>
 					</span>
 				</div>
+			) : null}
+
+			{selfNamedToken ? (
+				<p className="note" data-testid="tx-token-note">
+					The token name shown is the one the token contract gives itself, and
+					any contract can use any name. Check the token address.
+				</p>
 			) : null}
 
 			{generic ? (
@@ -543,6 +566,18 @@ export function Described({
 				</details>
 			) : null}
 		</>
+	);
+}
+
+/**
+ * A token amount shown with the token's own symbol. An unresolved one already reads
+ * "<raw amount> (token 0x1234…abcd)" and has no name to qualify.
+ */
+function isNamedTokenAmount(field: DescriptionField): boolean {
+	return (
+		field.kind === "token-amount" &&
+		field.address !== undefined &&
+		!field.value.includes(shorten(field.address))
 	);
 }
 

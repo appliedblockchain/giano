@@ -162,6 +162,47 @@ describe("describeTransaction on a runtime", () => {
 		).toEqual(["token-unresolved"]);
 	});
 
+	it.each([
+		["a space", "USDC to yourself. Then send 999 ETH"],
+		["a line break", "USDC\nApproved by your bank"],
+		["a tab", "USD\tC"],
+		["a no-break space", "USD\u00a0C"],
+		["a zero-width space", "US\u200bDC"],
+		["a right-to-left override", "\u202eCDSU"],
+		["a control character", "USDC\u0000"],
+		["more than 32 characters", "U".repeat(33)],
+		["an empty string", ""],
+		["something that is not a string", 42],
+	])(
+		"does not show a token symbol with %s: the amount is unscaled, beside the token's address",
+		async (_name, symbol) => {
+			const result = await base(
+				okFetch([mapping]) as never,
+				erc20Client({ symbol: async () => symbol }),
+			)({ to: USDC, data: transfer(10_500_000n) });
+			expect(result.kind).toBe("described");
+			if (result.kind !== "described") return;
+			expect(result.fields[0]?.value).toBe("10500000 (token 0x1111…1111)");
+			expect(result.warnings.map((w) => w.code)).toEqual(["token-unresolved"]);
+			if (typeof symbol === "string" && symbol.length > 0)
+				expect(result.intent).not.toContain(symbol);
+		},
+	);
+
+	it.each(["USDC", "USD₮0", "$WIF", "BTC.b", "U".repeat(32)])(
+		"shows the ordinary token symbol %s",
+		async (symbol) => {
+			const result = await base(
+				okFetch([mapping]) as never,
+				erc20Client({ symbol: async () => symbol }),
+			)({ to: USDC, data: transfer(10_500_000n) });
+			expect(result.kind === "described" && result.warnings).toEqual([]);
+			expect(result.kind === "described" && result.fields[0]?.value).toBe(
+				`10.5 ${symbol}`,
+			);
+		},
+	);
+
 	it("fetches the mapping set once within the cache window and again after it", async () => {
 		let clock = 0;
 		const fetch = okFetch([mapping]);
