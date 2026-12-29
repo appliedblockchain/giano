@@ -151,7 +151,7 @@ export default fp(
 			}),
 			crossTenantRejections: new Counter({
 				name: "giano_cross_tenant_rejections_total",
-				help: "Requests rejected for crossing a tenant boundary (kind: credential|challenge|session) — alert on any increase",
+				help: "Requests rejected for crossing a tenant boundary (kind: credential|challenge|session|registration) — alert on any increase",
 				labelNames: ["kind", "tenant"] as const,
 				registers: [registry],
 			}),

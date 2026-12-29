@@ -47,6 +47,13 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
   project's backend requests ceremony options server-to-server with one of the TENANT'S OWN
   `adminKeys` bearers (stored sha256-hashed), binding wallet registration to its own
   authentication. Admin keys resolve to their tenant — no key can touch another tenant's data.
+- **Registration proves no possession of the key.** Attestation is `none`, so the client chooses
+  the public key it registers. A key or wallet already registered on the tenant is refused
+  (`409 key-already-registered`). On an open-registration tenant, where nobody vouches for the
+  request, a key or wallet bound on **another** tenant is refused too, with the generic
+  `400 verification-failed` and a count in `giano_cross_tenant_rejections_total{kind="registration"}`:
+  otherwise anyone could get a session there whose wallet is someone else's. A closed-registration
+  tenant may register such a key, because its backend vouched for the request with its admin key.
 
 ## Relay policy
 
@@ -206,7 +213,7 @@ Swagger UI at `/docs` outside production).
 | Endpoint | Auth / tenant resolution | Purpose |
 | --- | --- | --- |
 | `POST /v1/webauthn/options` | `Origin` → tenant; tenant admin key when registration closed | challenge + known credential ids for a user; `409 already-registered` for a registration the verify step would refuse |
-| `POST /v1/webauthn/registration/verify` | `Origin` → tenant (consumes tenant-bound challenge) | verify attestation, derive P-256 key, compute counterfactual wallet, issue session; `409 already-registered` for an existing user who holds an active passkey, and on an open-registration tenant for any existing user |
+| `POST /v1/webauthn/registration/verify` | `Origin` → tenant (consumes tenant-bound challenge) | verify attestation, derive P-256 key, compute counterfactual wallet, issue session; `409 already-registered` for an existing user who holds an active passkey, and on an open-registration tenant for any existing user. On an open-registration tenant a key, or a wallet, that is bound on another tenant is refused with the generic `400 verification-failed` |
 | `POST /v1/webauthn/authentication/verify` | `Origin` → tenant (consumes tenant-bound challenge) | verify assertion, issue session |
 | `GET /v1/me`, `/v1/me/credentials`, `/v1/me/credentials/:id/public-key` | session (tenant-scoped) | current identity/credentials |
 | `POST /v1/wallet/pending-additions`, `GET …/:id`, `…/:id/decline`, `…/:id/complete` | session (the authorising wallet) | open a pending addition bound to the session's wallet (WM-19): a real-time device slot with a 5-minute claim code, or, with `{ kind: "invite", label }` on a tenant whose platform admin turned `memberInvites` on, a member invite reached by a 32-byte token returned once and stored as its hash (openspec `member-invites`); read, decline or cancel it; bind its passkey after the chain confirms the owner |

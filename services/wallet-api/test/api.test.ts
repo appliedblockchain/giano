@@ -865,6 +865,90 @@ describe("registration ceremony", () => {
 		});
 	});
 
+	// Registration proves no possession of the key: with "none" attestation the client chooses it.
+	// On an open tenant nobody vouches for the request either, so a forged registration carrying
+	// another tenant's wallet key would get a session whose walletAddress is that wallet.
+	it("refuses, on an open tenant, a key bound on another tenant: generic failure, no user, credential or session", async () => {
+		const victim = createAuthenticator();
+		const onB = await register(
+			"forged-victim",
+			victim,
+			TENANT_B,
+			TENANT_B.adminKey,
+		);
+		const countRows = async () => {
+			const [row] = (
+				await ctx.db.execute(sql`
+					SELECT (SELECT count(*) FROM credentials)::int AS credentials,
+					       (SELECT count(*) FROM sessions)::int AS sessions,
+					       (SELECT count(*) FROM users)::int AS users`)
+			).rows as { credentials: number; sessions: number; users: number }[];
+			return row;
+		};
+		const rejections = async () => {
+			const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+				.body;
+			const line = metrics
+				.split("\n")
+				.find(
+					(entry) =>
+						entry.startsWith("giano_cross_tenant_rejections_total{") &&
+						entry.includes('kind="registration"') &&
+						entry.includes(`tenant="${TENANT_A.slug}"`),
+				);
+			return line ? Number(line.split(" ").pop()) : 0;
+		};
+		const before = await countRows();
+		const rejectedBefore = await rejections();
+
+		// The attacker knows the victim's public key (it is on chain as the wallet's owner) and
+		// forges a registration around it, with a credential id of their own, on open tenant A.
+		const options = await getOptions("forged-attacker", "registration");
+		const res = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: {
+				externalUserId: "forged-attacker",
+				response: makeRegistrationResponse(
+					{ ...victim, credentialId: Buffer.alloc(32, 0x3b) },
+					{
+						challenge: options.challenge,
+						origin: TENANT_A.walletOrigin,
+						rpId: TENANT_A.rpId,
+					},
+				),
+			},
+		});
+		// The same answer as an attestation that does not verify: nothing about tenant B.
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual({
+			error: "verification-failed",
+			message: "registration response could not be verified",
+		});
+		expect(res.body).not.toContain(onB.walletAddress);
+		expect(await countRows()).toEqual(before);
+		expect((await getOptions("forged-attacker")).userExists).toBe(false);
+		expect(await rejections()).toBe(rejectedBefore + 1);
+
+		// A new key, as a genuine WebAuthn create() always gives, registers as before.
+		const honest = await register("forged-attacker", createAuthenticator());
+		expect(honest.walletAddress).not.toBe(onB.walletAddress);
+	});
+
+	it("still lets a closed tenant, whose backend vouches with its admin key, register a key bound on another tenant", async () => {
+		const auth = createAuthenticator();
+		const onA = await register("vouched-both-tenants", auth);
+		const onB = await register(
+			"vouched-both-tenants",
+			auth,
+			TENANT_B,
+			TENANT_B.adminKey,
+		);
+		expect(onB.walletAddress).toBe(onA.walletAddress);
+		expect(onB.session.token).toBeTruthy();
+	});
+
 	it("requires the tenant's own admin key for options when open_registration is false", async () => {
 		// tenant B runs with closed registration on the shared stack — no second app needed
 		const anonymous = await ctx.app.inject({

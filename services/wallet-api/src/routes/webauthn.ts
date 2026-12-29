@@ -11,7 +11,7 @@ import {
 	decodeClientDataJSON,
 	decodeCredentialPublicKey,
 } from "@simplewebauthn/server/helpers";
-import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Hex } from "viem";
@@ -579,25 +579,54 @@ export default async function webauthnRoutes(
 						"this passkey's key is already registered — sign in with it, or add a device through a pending addition",
 					);
 				}
-				const removedElsewhere = await tx
-					.select({ id: credentials.id })
+				// The same key on other tenants: one read, whatever this tenant's registration mode, so
+				// the two refusals below and a registration that goes ahead take the same queries.
+				const elsewhere = await tx
+					.select({ removedAt: credentials.removedAt })
 					.from(credentials)
 					.where(
 						and(
-							eq(credentials.publicKeyX, x),
-							eq(credentials.publicKeyY, y),
 							ne(credentials.tenantId, tenant.id),
-							isNotNull(credentials.removedAt),
+							or(
+								and(
+									eq(credentials.publicKeyX, x),
+									eq(credentials.publicKeyY, y),
+								),
+								eq(credentials.walletAddress, walletAddress),
+							),
 						),
-					)
-					.limit(1);
-				if (removedElsewhere.length > 0) {
+					);
+				// A removed owner key on another tenant is refused on every tenant (WM-31).
+				const removedElsewhere = elsewhere.some(
+					(row) => row.removedAt !== null,
+				);
+				// With open registration nobody vouches for the request, and registration proves no
+				// possession of the key ("none" attestation: the client chooses the public key). So
+				// anyone could register another tenant's wallet key here and get a session whose
+				// walletAddress is that wallet: it cannot sign, but it passes every check that compares
+				// the session's wallet, on a tenant its owner never used. A genuine WebAuthn create()
+				// mints a new key each time, so no honest client presents a key that is bound elsewhere.
+				// With closed registration the tenant's backend vouched for the request with its admin
+				// key when it asked for the options, and the same key on two tenants stays legitimate (V9).
+				const boundElsewhere = tenant.openRegistration && elsewhere.length > 0;
+				if (removedElsewhere || boundElsewhere) {
 					// Another tenant's state: refused with the generic verification failure, so the
 					// response says nothing about that tenant (no oracle, as for challenges above).
-					request.log.warn(
-						{ alert: "cross-tenant-removed-key" },
-						"registration refused: the key is a removed owner on another tenant",
-					);
+					if (removedElsewhere) {
+						request.log.warn(
+							{ alert: "cross-tenant-removed-key" },
+							"registration refused: the key is a removed owner on another tenant",
+						);
+					} else {
+						request.log.warn(
+							{ alert: "cross-tenant-registration" },
+							"open registration refused: the key or its wallet is bound on another tenant",
+						);
+						app.metrics.crossTenantRejections.inc({
+							tenant: tenant.slug,
+							kind: "registration",
+						});
+					}
 					throw new ApiError(
 						400,
 						"verification-failed",
