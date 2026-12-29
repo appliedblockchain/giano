@@ -3,6 +3,7 @@ import { z } from "zod";
 import { methodLabel } from "../plugins/metrics.js";
 import type { ChainServices } from "./chains.js";
 import { NodeRpcError } from "./node-rpc.js";
+import { createRateWindows } from "./rate-window.js";
 import { UpstreamLimitError } from "./upstream-fetch.js";
 
 /**
@@ -102,6 +103,14 @@ export type ReadRelayOptions<Extra> = {
 	/** What a caller over its limit is told. The door knows whose limit it is. */
 	limitMessage: string;
 	/**
+	 * A narrower window inside the key's, for a door whose key is shared by callers it cannot tell
+	 * apart otherwise (the tenant relay: no session, the tenant comes from the Origin header).
+	 * Counted per (key, client key), taken before the key's window. Absent: the key's window alone.
+	 */
+	client?: { limitPerMinute: number; limitMessage: string };
+	/** The most client windows held at once. For tests; the default is `MAX_KEYS`. */
+	maxClientKeys?: number;
+	/**
 	 * A door's own refusal for a request the allowlist admits — its params, not its method.
 	 * Returns the reason to refuse with (`-32602`), or undefined to forward. Runs before the rate
 	 * window, so a refused request costs no slot.
@@ -110,27 +119,44 @@ export type ReadRelayOptions<Extra> = {
 	count: (labels: RelayLabels<Extra>) => void;
 };
 
-/** Windows untouched for longer than this are dropped when the map grows; a key is a tenant or a session. */
-const WINDOW_MS = 60_000;
-const SWEEP_AT = 1024;
+/**
+ * The most windows each of the relay's two maps holds. The door's own keys (a tenant, a platform
+ * session) are an operator's records and never come near it. Client keys are addresses the caller
+ * can multiply (an IPv6 /48 holds 65,536 /64s), so this is what bounds the memory they can take:
+ * about 10 MB at the cap.
+ */
+const MAX_KEYS = 50_000;
 
 export function createReadRelay<Extra extends object = object>(
 	opts: ReadRelayOptions<Extra>,
 ) {
-	const windows = new Map<string, { windowStart: number; count: number }>();
-	const takeSlot = (key: string): boolean => {
-		const now = Date.now();
-		const window = windows.get(key);
-		if (!window || now - window.windowStart >= WINDOW_MS) {
-			if (!window && windows.size >= SWEEP_AT) {
-				for (const [stale, entry] of windows)
-					if (now - entry.windowStart >= WINDOW_MS) windows.delete(stale);
-			}
-			windows.set(key, { windowStart: now, count: 1 });
-			return true;
-		}
-		window.count += 1;
-		return window.count <= opts.limitPerMinute;
+	const keyWindows = createRateWindows({ maxKeys: MAX_KEYS });
+	const clientWindows = createRateWindows({
+		maxKeys: opts.maxClientKeys ?? MAX_KEYS,
+	});
+	const clientLimit = opts.client;
+
+	/**
+	 * The client's window first: a client over its own limit is refused without spending a slot of
+	 * the key's window, which is the point of having one. A client the map has no room to count
+	 * ("untracked", see rate-window.ts) is held by the key's window alone, as every client was
+	 * before the client window existed.
+	 */
+	const takeSlot = (
+		key: string,
+		clientKey: string | undefined,
+	): "ok" | "client-limit" | "key-limit" => {
+		if (
+			clientLimit &&
+			clientKey !== undefined &&
+			clientWindows.take(`${key}:${clientKey}`, clientLimit.limitPerMinute) ===
+				"refused"
+		)
+			return "client-limit";
+		// The backstop fails closed: a key that cannot be counted is not served.
+		return keyWindows.take(key, opts.limitPerMinute) === "ok"
+			? "ok"
+			: "key-limit";
 	};
 
 	return {
@@ -138,6 +164,7 @@ export function createReadRelay<Extra extends object = object>(
 			body,
 			chain,
 			key,
+			clientKey,
 			log,
 			labels: extra,
 		}: {
@@ -145,6 +172,8 @@ export function createReadRelay<Extra extends object = object>(
 			chain: ChainServices;
 			/** Whose rate window this call counts against. */
 			key: string;
+			/** Which caller under that key this is, when the door has a client window (`opts.client`). */
+			clientKey?: string;
 			log: FastifyBaseLogger;
 			labels: Extra;
 		}): Promise<JsonRpcResponse> {
@@ -180,7 +209,14 @@ export function createReadRelay<Extra extends object = object>(
 			}
 			const refusal = opts.guard?.(method, params);
 			if (refusal) return fail("invalid-params", refusal);
-			if (!takeSlot(key)) return fail("rate-limited", opts.limitMessage);
+			const slot = takeSlot(key, clientKey);
+			if (slot !== "ok")
+				return fail(
+					"rate-limited",
+					slot === "client-limit" && clientLimit
+						? clientLimit.limitMessage
+						: opts.limitMessage,
+				);
 			try {
 				return ok(await chain.nodeRpc.call(method, params));
 			} catch (error) {
