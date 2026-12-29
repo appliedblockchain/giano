@@ -2595,9 +2595,9 @@ since it signs paymaster data rather than holding funds itself. An environment t
 
 ### 10.5 The GitHub Actions OIDC role
 
-`github_oidc.tf` creates the OIDC provider for `token.actions.githubusercontent.com` and one role,
-`giano-dev-gha-deploy`, trusted by it with a subject condition pinned to the repository *and* the
-ref:
+`github_oidc.tf` reads the OIDC provider for `token.actions.githubusercontent.com` and creates one
+role per workspace, `giano-<env>-gha-deploy`. The role's trust policy has three conditions, and a
+token must meet all of them:
 
 ```hcl
 condition {
@@ -2609,14 +2609,51 @@ condition {
 condition {
   test     = "StringLike"
   variable = "token.actions.githubusercontent.com:sub"
-  values   = [for r in var.gha_allowed_refs[terraform.workspace] :
-              "repo:appliedblockchain/giano:ref:refs/heads/${r}"]
+  values   = concat(
+    ["repo:appliedblockchain/giano:environment:${terraform.workspace}"],
+    [for r in var.gha_allowed_refs[terraform.workspace] :
+      "repo:appliedblockchain/giano:ref:refs/heads/${r}"],
+  )
+}
+
+condition {
+  test     = "StringEquals"
+  variable = "token.actions.githubusercontent.com:job_workflow_ref"
+  values   = var.gha_allowed_workflows[terraform.workspace]
 }
 ```
 
-An unpinned `repo:appliedblockchain/giano:*` subject would let a workflow on any branch — including
-one opened by a fork's pull request — assume the role. The allowed refs are a workspace-keyed
-variable so `dev` can trust a feature branch and `prd` only `main`.
+| Workspace | Subject | Workflow file, read from `main` |
+|---|---|---|
+| `dev` | `environment:dev`, or `ref:refs/heads/main` for a job without an environment | `deploy.yml`, `docker.yml` |
+| `stg` | `environment:stg` | `deploy.yml` |
+| `prd` | `environment:prd` | `deploy.yml` |
+
+The subject alone does not bound the role. `ref:refs/heads/main` is true of every job of every
+workflow on `main`, so any job there that holds `id-token: write` could assume the role; and an
+`environment:<env>` subject names no branch. The workflow condition names the file and the branch
+it is read from, so only `deploy.yml` on `main` rolls an environment, and only `docker.yml` on
+`main` pushes to the dev ECR, which is the one job that has no environment.
+
+`deploy.yml`'s deploy job declares `environment: <target>`. The three GitHub Environments (`dev`,
+`stg`, `prd`) are repository settings that a repository admin creates by hand, each with `main` as
+its only deployment branch, and `prd` with required reviewers. GitHub creates a missing environment
+empty, with no protection, the first time a job names it, so they are created before the workflow
+change is merged.
+
+**Order of the rollout.** The trust policy and the workflow change must not land in the wrong
+order: a job with an environment presents `environment:<env>`, which the earlier trust policy
+(`ref:refs/heads/main` only) refuses.
+
+1. Check the claim. Print one token's claims from a throwaway job on `main` and confirm that
+   `job_workflow_ref` reads `appliedblockchain/giano/.github/workflows/<file>@refs/heads/main`.
+2. `terraform apply` in each deployed workspace. The dev policy accepts both subjects, so the
+   pipeline keeps working before and after the workflow change.
+3. Create the GitHub Environments and their protection rules.
+4. Merge the change that adds `environment:` to `deploy.yml`.
+
+Renaming `deploy.yml` or `docker.yml`, or deploying from another branch, needs
+`gha_allowed_workflows` changed and applied first.
 
 No static credentials anywhere in CI, and no `iam:PassRole` beyond the task and execution roles.
 
@@ -4941,7 +4978,8 @@ What a production workspace changes, and nothing else:
   place still points at the local key. wallet-api refuses a local key in the `production` class. After
   this, "Local key" is no longer a way back in the *Sponsorship signer* tab
 - `openRegistration: false` and server-to-server registration through tenant admin keys
-- `gha_allowed_refs = ["main"]`
+- its own GitHub Environment, and `gha_allowed_refs = []`: the role is reached only through that environment
+  ([§10.5](#105-the-github-actions-oidc-role))
 - its own DNS prefix, its own tenant hostnames, its own passkeys, its own 1Password note
 - each stock-UI tenant's dApp allowlist and brand name set on its tenant row, because the stock
   wallet reads them only from there ([§16.4](#164-a-host-resolved-tenant-config-endpoint))

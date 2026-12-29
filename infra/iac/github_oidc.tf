@@ -1,7 +1,19 @@
-# §10.5 — the OIDC provider for token.actions.githubusercontent.com, and one role,
-# giano-dev-gha-deploy, trusted by it with a subject condition pinned to the repository AND
-# the ref. An unpinned repo:appliedblockchain/giano:* subject would let a workflow on any
-# branch — including one opened by a fork's pull request — assume the role.
+# §10.5 — the OIDC provider for token.actions.githubusercontent.com, and one role per workspace,
+# giano-<env>-gha-deploy, trusted by it under three conditions that must all hold:
+#
+#   - the audience is AWS STS;
+#   - the subject is a job in this workspace's GitHub Environment (`environment:<env>`), or, in
+#     dev only, a job without an environment on main (docker.yml's ECR push);
+#   - the job comes from a named workflow file read from main (job_workflow_ref).
+#
+# The subject alone is not enough. `ref:refs/heads/main` is true of every job of every workflow on
+# main, so any of them holding `id-token: write` could assume the production role; and an
+# `environment:<env>` subject carries no branch at all. The workflow condition closes both: it
+# names the file and the branch it is read from. The GitHub Environment adds what AWS cannot
+# check, the protection rules (required reviewers for prd, the deployment branch).
+#
+# An unpinned repo:appliedblockchain/giano:* subject would let a workflow on any branch —
+# including one opened by a fork's pull request — assume the role.
 #
 # The OIDC provider itself is a DATA SOURCE, not a resource: AWS allows exactly one
 # identity provider per issuer URL per ACCOUNT, so it is account-level shared infrastructure,
@@ -32,10 +44,19 @@ data "aws_iam_policy_document" "gha_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        for r in var.gha_allowed_refs[terraform.workspace] :
-        "repo:appliedblockchain/giano:ref:refs/heads/${r}"
-      ]
+      values = concat(
+        ["repo:appliedblockchain/giano:environment:${terraform.workspace}"],
+        [
+          for r in var.gha_allowed_refs[terraform.workspace] :
+          "repo:appliedblockchain/giano:ref:refs/heads/${r}"
+        ],
+      )
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:job_workflow_ref"
+      values   = var.gha_allowed_workflows[terraform.workspace]
     }
   }
 }
