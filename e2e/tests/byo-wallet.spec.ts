@@ -195,3 +195,25 @@ test("an authenticated read shows the contract and the data it asks for", async 
 	await popup.getByRole("button", { name: tenant.ui.rejectTx }).click();
 	await expectOutContains(page, "signed_eth_call:error: rpc:4001");
 });
+
+// The reference proxy BYO tenants copy must reproduce the stock wallet's frame headers
+// (specs/INTEGRATION.md), on the page, a client route, the script and the styles.
+test("security headers are on every BYO wallet response", async ({
+	request,
+}) => {
+	for (const path of ["/", "/some/route", "/main.js", "/styles.css"]) {
+		const response = await request.get(
+			`${tenant.walletUrl.replace(/\/$/, "")}${path}`,
+		);
+		expect(response.ok(), path).toBeTruthy();
+		const headers = response.headers();
+		expect(headers["x-frame-options"], path).toBe("DENY");
+		expect(headers["content-security-policy"], path).toContain(
+			"frame-ancestors 'none'",
+		);
+		expect(headers["x-content-type-options"], path).toBe("nosniff");
+		expect(headers["referrer-policy"], path).toBe("no-referrer");
+		// The popup needs window.opener.
+		expect(headers["cross-origin-opener-policy"], path).toBeUndefined();
+	}
+});

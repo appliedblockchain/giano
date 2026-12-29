@@ -44,9 +44,9 @@ jobs:
         # Read-only: fails on any formatting difference, lint error or lint warning. `pnpm format` fixes formatting
         # locally. services/custom-example has its own config and is checked by its own build.
         run: pnpm exec biome ci --error-on-warnings .
-      - name: BYO wallet fixture chain list (CHAINS and the CHAIN_ID / CHAIN_B_ID pair)
+      - name: BYO wallet fixture chain list (CHAINS and the CHAIN_ID / CHAIN_B_ID pair) and response headers
         # Needs no build, so it runs before the builds and fails early.
-        run: node --test e2e/wallet-byo/chains.test.mjs
+        run: node --test e2e/wallet-byo/chains.test.mjs e2e/wallet-byo/headers.test.mjs
       - name: E2E tenant allowlists (DAPP_ORIGINS and TENANT_FIXTURES)
         # Needs no build either.
         run: node --test e2e/tenant-fixtures.test.mjs

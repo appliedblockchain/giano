@@ -32,6 +32,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { ChainsConfigError, resolveChains } from "./chains.mjs";
+import { setSecurityHeaders } from "./headers.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -211,6 +212,9 @@ const server = http
 		if (url === "/.well-known/webauthn") {
 			return proxy(req, res, walletApiUpstream, url);
 		}
+		// Every response of the wallet's own (the page, its script, its styles) carries the frame
+		// and content headers. COOP is deliberately unset: the popup needs window.opener.
+		setSecurityHeaders(res);
 		if (url === "/main.js") {
 			res.setHeader("content-type", "text/javascript");
 			return res.end(js);
@@ -219,7 +223,6 @@ const server = http
 			res.setHeader("content-type", "text/css");
 			return res.end(css);
 		}
-		// COOP deliberately unset: the popup needs window.opener
 		res.setHeader("content-type", "text/html");
 		res.end(html);
 	})

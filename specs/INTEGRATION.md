@@ -52,7 +52,17 @@ tenants, and wallet-api tenant-scopes everything beneath that.
 **Bring-your-own-UI tenants must reproduce this serving contract** in their own edge/proxy.
 Two headers are load-bearing for tenant resolution: forward `Origin` untouched (ceremony
 requests resolve their tenant by it) and preserve the browser's `Host` on
-`/.well-known/webauthn` (resolved by Host). Reference proxy: `e2e/wallet-byo/serve.mjs`.
+`/.well-known/webauthn` (resolved by Host). The frame headers are part of the contract too:
+`X-Frame-Options: DENY`, a `Content-Security-Policy` with `frame-ancestors 'none'`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on the page and every file
+it loads, and no `Cross-Origin-Opener-Policy` (the popup needs `window.opener`). Reference proxy:
+`e2e/wallet-byo/serve.mjs`, with the headers in `e2e/wallet-byo/headers.mjs`.
+
+**A wallet's own consent screens must cover every request the kit raises, and fail closed.** The
+reference view (`e2e/wallet-byo/src/views.ts`) has one screen per `kind` and, for `sign`, per
+method (a message, typed data, a user operation with its calls and its fee, an authenticated
+read), and gives any request it does not know a screen with no approve control. A view that
+falls back to one generic "signature" screen shows raw JSON, or nothing, above a live button.
 
 ### COOP caveat (dApp side)
 
