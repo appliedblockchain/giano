@@ -194,8 +194,11 @@ jobs:
         # Its own pnpm workspace: it installs the published connector from GitHub Packages, which
         # refuses anonymous reads.
         working-directory: services/custom-example
+        # The token is on disk for the install only: the steps after it run the dApp's own code
+        # and its dependencies, and none of them needs it.
         run: |
-          echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> "$HOME/.npmrc"
+          trap 'rm -f "$HOME/.npmrc"' EXIT
+          echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" > "$HOME/.npmrc"
           pnpm install --frozen-lockfile
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
