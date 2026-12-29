@@ -20,6 +20,13 @@ import { isIPv4, isIPv6 } from "node:net";
  */
 export const RATE_WINDOW_MS = 60_000;
 
+/**
+ * The most per-user windows one map holds (`<tenant>:<user>` keys; about 10 MB at the cap). A user
+ * is a registered account behind a session, so reaching this takes that many accounts active in
+ * one minute; past it a new user is held by the tenant's window alone.
+ */
+export const MAX_USER_WINDOWS = 50_000;
+
 export type SlotResult = "ok" | "refused" | "untracked";
 
 export type RateWindows = {

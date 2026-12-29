@@ -555,6 +555,7 @@ Full schema in `services/wallet-api/src/config.ts`. Required and notable vars:
 | `IMPLEMENTATION_ADDRESS` | optional | the wallet implementation the factory must clone; default from the registry. Unset outside the registry: the comparison is skipped with a warning |
 | `USEROP_MAX_*`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | — | relay policy **overrides**: each chain's policy lives in the database and is edited in the console (*Relay policy*); a variable set here overrides that field (gas as integers, fees in wei). Each tenant's `policy` jsonb applies on top |
 | `USEROP_RATE_LIMIT_PER_MINUTE` | — | relay submissions per tenant per minute; a tenant's `policy` overrides it |
+| `USEROP_RATE_LIMIT_PER_USER_PER_MINUTE` | — | relay submissions per user of a tenant per minute (default `20`, `0` turns it off), counted before the tenant's window so one user cannot spend it for the others |
 | `CHALLENGE_TTL_SECONDS`, `SESSION_TTL_SECONDS`, `CEREMONY_RATE_LIMIT_PER_MINUTE` | — | TTLs / rate limit |
 | `METRICS_BEARER_TOKEN` | conditional | bearer token for `GET /metrics`, at least 16 characters; **required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production`** |
 | `SESSION_IDLE_TIMEOUT_SECONDS`, `SESSION_MAX_PER_USER` | — | wallet session idle timeout (default 3600, 300 to `SESSION_TTL_SECONDS`) and live sessions per user (default 10) |
@@ -756,6 +757,7 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
 | `SPONSORSHIP_RATE_LIMIT_PER_MINUTE` | Per tenant; its own budget so pre-flight traffic cannot hammer the signer |
+| `SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE` | Per user of a tenant (default 40, `0` turns it off), counted before the tenant's window so one user cannot spend it for the others. The stock wallet makes 3 calls per transaction |
 | `SPONSORSHIP_EMERGENCY_STOP` | Stops issuance immediately, without a restart |
 | `PAYMASTER_WATCHER_ENABLED`, `..._POLL_MS`, `..._CONFIRMATIONS` | Event ingestion and settlement |
 | `PAYMASTER_WATCHER_LOCK_RETRY_MS` | How often a standby replica retries the watcher lock (default 10 s). One replica per chain holds it; after a rolling deploy the new replica takes over within this interval of the old one draining |

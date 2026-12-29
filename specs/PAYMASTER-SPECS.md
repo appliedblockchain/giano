@@ -1554,6 +1554,7 @@ New `wallet-api` environment, following the existing zod-validated conventions:
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window; minutes, not hours (R-07) |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Slightly above the validity window (§7.4) |
 | `SPONSORSHIP_RATE_LIMIT_PER_MINUTE` | Per tenant, overridable like the relay's |
+| `SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE` | Per user of a tenant, counted before the tenant's window: one session cannot spend the tenant's window for every other user |
 | `PAYMASTER_WATCHER_ENABLED`, `..._POLL_MS`, `..._CONFIRMATIONS` | Watcher behaviour |
 | `PAYMASTER_WATCHER_LOCK_RETRY_MS` | How often a standby replica retries the per-chain watcher lock |
 | `PAYMASTER_RECONCILE_INTERVAL_MS` | Invariant and drawdown checks |

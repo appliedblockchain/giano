@@ -2511,3 +2511,138 @@ describe("tenant isolation", () => {
 		expect(row).toEqual({ rp_id: TENANT_A.rpId, rp_name: TENANT_A.rpName });
 	});
 });
+
+/**
+ * The submission window is per tenant, so every user of a tenant shares it. Without a window per
+ * user inside it, one session could spend it and every other user of the tenant would get 429.
+ */
+describe("the per-user submission window", () => {
+	const PER_USER = 2;
+	const PER_TENANT = 5;
+	const ENTRY_POINT = "0x433709009B8330FDa32311DF1C2AFA402eD8D009";
+	let limited: TestContext;
+
+	beforeAll(async () => {
+		limited = await startTestStack({
+			USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: String(PER_USER),
+			USEROP_RATE_LIMIT_PER_MINUTE: String(PER_TENANT),
+		});
+	}, 120_000);
+	afterAll(async () => {
+		if (limited) await stopTestStack(limited);
+	});
+
+	type User = { token: string; walletAddress: string; nonce: number };
+	const user = async (externalUserId: string): Promise<User> => {
+		const options = await limited.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: { externalUserId, kind: "registration" },
+		});
+		const verified = await limited.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: {
+				externalUserId,
+				response: makeRegistrationResponse(createAuthenticator(), {
+					challenge: (options.json() as { challenge: string }).challenge,
+					origin: TENANT_A.walletOrigin,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(verified.statusCode).toBe(200);
+		const body = verified.json() as {
+			walletAddress: string;
+			session: { token: string };
+		};
+		return {
+			token: body.session.token,
+			walletAddress: body.walletAddress,
+			nonce: 0,
+		};
+	};
+	const nextOp = (from: User) => ({
+		sender: from.walletAddress,
+		nonce: `0x${(++from.nonce).toString(16)}`,
+		callData: encodeFunctionData({
+			abi: gianoSmartWalletAbi,
+			functionName: "execute",
+			args: ["0x3333333333333333333333333333333333333333", 0n, "0x"],
+		}),
+		callGasLimit: "0x30000",
+		verificationGasLimit: "0x30000",
+		preVerificationGas: "0x10000",
+		maxFeePerGas: "0x3b9aca00",
+		maxPriorityFeePerGas: "0x3b9aca00",
+		signature: "0x1234",
+	});
+	/** POST /v1/userops: "sent", or the 429 body's message. */
+	const submit = async (from: User) => {
+		const res = await limited.app.inject({
+			method: "POST",
+			url: "/v1/userops",
+			headers: { authorization: `Bearer ${from.token}` },
+			payload: { userOperation: nextOp(from) },
+		});
+		if (res.statusCode === 200) return "sent";
+		expect(res.statusCode).toBe(429);
+		const body = res.json() as { error: string; message: string };
+		expect(body.error).toBe("rate-limited");
+		return body.message;
+	};
+	/** eth_sendUserOperation on the bundler relay: "sent", or the -32021 error's message. */
+	const send = async (from: User) => {
+		const res = await limited.app.inject({
+			method: "POST",
+			url: "/v1/bundler/31337",
+			headers: { authorization: `Bearer ${from.token}` },
+			payload: {
+				jsonrpc: "2.0",
+				id: 7,
+				method: "eth_sendUserOperation",
+				params: [nextOp(from), ENTRY_POINT],
+			},
+		});
+		const body = res.json() as {
+			result?: string;
+			error?: { code: number; message: string };
+		};
+		if (body.result) return "sent";
+		expect(body.error?.code).toBe(-32021);
+		return body.error?.message;
+	};
+
+	it("refuses a user past their own window on both doors, without touching another user's, under the tenant's ceiling", async () => {
+		const perUser = `relay limit of ${PER_USER}/minute per user exceeded`;
+		const perTenant = `tenant relay limit of ${PER_TENANT}/minute exceeded`;
+		const flooder = await user("relay-limit-flooder");
+		const second = await user("relay-limit-second");
+		const third = await user("relay-limit-third");
+
+		// One window whichever door the operation arrives through.
+		expect([
+			await submit(flooder),
+			await send(flooder),
+			await submit(flooder),
+			await send(flooder),
+			await submit(flooder),
+		]).toEqual(["sent", "sent", perUser, perUser, perUser]);
+
+		// Another user of the same tenant has a whole window of their own.
+		expect([
+			await submit(second),
+			await send(second),
+			await submit(second),
+		]).toEqual(["sent", "sent", perUser]);
+
+		// The four refused submissions took nothing from the tenant's window: 4 of its 5 slots are
+		// spent, so the third user gets one. Then the tenant's ceiling refuses, as it always did.
+		expect([await submit(third), await send(third)]).toEqual([
+			"sent",
+			perTenant,
+		]);
+	});
+});

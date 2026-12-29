@@ -156,8 +156,8 @@ sequenceDiagram
         Note over API: giano_cross_tenant_rejections_total{kind="session"}++<br/>(ALERTABLE) — no oracle in the response body
         API-->>GP: 401 unauthorized ("invalid or expired session")
     else same tenant
-        Note over API: relayLimit: fixed window keyed by session.tenantId<br/>max = tenant policy.relayRateLimitPerMinute<br/>?? USEROP_RATE_LIMIT_PER_MINUTE
-        opt tenant over its own relay quota
+        Note over API: relayLimit: fixed window keyed by tenant + user first<br/>(USEROP_RATE_LIMIT_PER_USER_PER_MINUTE), then by session.tenantId<br/>max = tenant policy.relayRateLimitPerMinute<br/>?? USEROP_RATE_LIMIT_PER_MINUTE
+        opt user or tenant over its relay quota
             API-->>GP: 429 rate-limited<br/>(giano_userop_relayed_total{status="rate-limited"})
         end
         Note over API: hash = getUserOperationHash(config.CHAIN_ID,<br/>bundler.entryPoint) — SERVER values only.<br/>schema .strip() drops any client-sent entryPoint

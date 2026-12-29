@@ -11,6 +11,7 @@ import type { ChainServices } from "../services/chains.js";
 import { jsonRpcMethodSchema } from "../services/rpc-read-relay.js";
 import { UpstreamLimitError } from "../services/upstream-fetch.js";
 import {
+	relayLimitMessage,
 	rpcUserOpSchema,
 	SEND_OUTCOME_UNKNOWN,
 	type UseropRelay,
@@ -308,11 +309,7 @@ export default async function bundlerRelayRoutes(
 				log: request.log,
 			};
 			const slot = relay.takeRelaySlot(caller);
-			if (!slot.ok)
-				return fail(
-					"rate-limited",
-					`tenant relay limit of ${slot.max}/minute exceeded`,
-				);
+			if (!slot.ok) return fail("rate-limited", relayLimitMessage(slot));
 
 			let outcome: Awaited<ReturnType<typeof relay.relay>>;
 			try {

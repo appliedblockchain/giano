@@ -11,6 +11,7 @@ import type { ChainRegistry } from "../services/chains.js";
 import type { PolicyRuleResult } from "../services/userop-policy.js";
 import {
 	forCaller,
+	relayLimitMessage,
 	rpcUserOpSchema,
 	SEND_OUTCOME_UNKNOWN,
 	type UseropRelay,
@@ -41,7 +42,7 @@ export default async function useropRoutes(
 		if (!slot.ok) {
 			return reply.code(429).send({
 				error: "rate-limited",
-				message: `tenant relay limit of ${slot.max}/minute exceeded`,
+				message: relayLimitMessage(slot),
 			});
 		}
 	};
