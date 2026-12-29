@@ -28,7 +28,15 @@ spec:
           env:
             # The chain document wallet-api reads; with the single-chain scalars, its one-entry form.
             - name: GIANO_CHAINS
-              {{- if .Values.config.chains }}
+              {{- if .Values.bundler.chainsSecretKey }}
+              {{- /* A document with keyed RPC URLs: read from the bundler's own Secret, never rendered. */}}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "giano.bundlerSecret" . }}
+                  key: {{ .Values.bundler.chainsSecretKey | quote }}
+              {{- else if .Values.config.chainsFromSecret }}
+              {{- fail "config.chainsFromSecret with bundler.enabled needs bundler.chainsSecretKey: the bundler reads the same chain document, from a key of bundler.existingSecret (it must not load walletApi.existingSecret)" }}
+              {{- else if .Values.config.chains }}
               value: {{ toJson .Values.config.chains | quote }}
               {{- else }}
               {{- $chain := dict "chainId" .Values.config.chainId "name" (printf "chain %v" .Values.config.chainId) "rpcUrl" .Values.config.rpcUrl }}

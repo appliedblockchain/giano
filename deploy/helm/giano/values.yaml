@@ -28,10 +28,33 @@ config:
   # With bundler.enabled, each chain submits to the in-chart bundler at /<chainId>; otherwise
   # give each entry a walletApi.bundlerUrl.
   chains: []
+  # KEYED RPC URLS DO NOT GO IN THIS FILE. `rpcUrl` and the rpcUrl fields of `chains` are rendered
+  # as plain env values into the Deployment and Job manifests, where anyone who can read the
+  # release, the manifests or the pod spec can read them. Put only public endpoints here. A URL
+  # that carries a provider API key comes from a k8s Secret instead:
+  #   - single chain: leave `rpcUrl` empty and put RPC_URL in walletApi.existingSecret. The chart
+  #     then renders no RPC_URL, so the Secret's value is the one wallet-api reads. (A literal env
+  #     value overrides the Secret's: with `rpcUrl` set, an RPC_URL in the Secret is ignored.)
+  #   - multi-chain: set `chainsFromSecret: true`, leave `chains` empty, and put the whole chain
+  #     document in walletApi.existingSecret as GIANO_CHAINS (one JSON array, the shape above).
+  #   - the in-chart bundler reads the same document: bundler.chainsSecretKey (a one-entry
+  #     document for a single chain).
+  #   - the contracts deployer Job: deployer.rpcUrlSecret.
+  #
+  # chainsFromSecret: wallet-api's chain configuration is GIANO_CHAINS in walletApi.existingSecret.
+  # The chart then renders none of CHAIN_ID, RPC_URL, BUNDLER_URL, GIANO_CHAINS, ENTRYPOINT_ADDRESS
+  # and FACTORY_ADDRESS for wallet-api (wallet-api refuses to boot with GIANO_CHAINS next to any of
+  # them), so `chainId`, `rpcUrl`, `bundlerUrl`, `entryPointAddress` and `factoryAddress` below are
+  # not read by wallet-api, and the Secret must not hold the scalar names either. With
+  # bundler.enabled the chart still sets BUNDLER_BASE_URL to the in-chart bundler, and
+  # bundler.chainsSecretKey is required; otherwise give each chain a walletApi.bundlerUrl in the
+  # document. wallet-web's list holds no URL and stays in values: `walletWeb.chains`, or `chainId`
+  # for one chain.
+  chainsFromSecret: false
   chainId: 8453
   # node RPC and bundler for wallet-api; the Wallet Origin app reaches both through wallet-api's relays
   # (/api/v1/rpc/<chainId>, /api/v1/bundler/<chainId>), so neither URL is published to a browser.
-  rpcUrl: "" # e.g. https://mainnet.base.org (a keyed provider URL is fine here)
+  rpcUrl: "" # a PUBLIC endpoint, e.g. https://mainnet.base.org; keyed URL: leave empty, see above
   bundlerUrl: "" # leave empty to use the in-chart bundler service
   rpId: "" # e.g. wallet.clientapp.com — IRREVERSIBLE per deployment
   rpName: Giano Wallet
@@ -52,7 +75,8 @@ config:
 # --- secrets ---
 # Each workload reads only its own existing k8s Secret (walletApi.existingSecret,
 # bundler.existingSecret), so a compromised pod exposes only its own keys. The contracts deployer
-# Job gets no Secret. Never inline production keys in values.
+# Job loads no Secret; it reads at most its RPC URL from one key (deployer.rpcUrlSecret). Never
+# inline production keys, or keyed RPC URLs, in values.
 
 postgres:
   # external by default — set the DSN in walletApi.existingSecret's DATABASE_URL
@@ -118,16 +142,29 @@ bundler:
   # GIANO_DEV_MODE is deliberately not exposed: the chart targets real chains, so the bundler's
   # Anvil-key guard stays armed. Local devnets use docker compose, which sets it.
   existingSecret: ""
+  # The key of existingSecret that holds the bundler's GIANO_CHAINS, the chain document wallet-api
+  # reads (a one-entry JSON array for a single chain). Set it when an rpcUrl carries a provider
+  # key: the document is then read from the Secret and never rendered. Empty: the chart renders
+  # the document from config.chains, or from config.chainId and config.rpcUrl. Required with
+  # config.chainsFromSecret.
+  chainsSecretKey: ""
 
 deployer:
   # one-shot pre-install hook Job: verifies that the Giano contracts are on config.chainId's chain,
   # with a release's code (by release fingerprint), and writes the chain's address registry entry.
-  # It needs no key, loads no Secret and sends nothing. NEVER give it DEPLOYER_PRIVATE_KEY: the
+  # It needs no key, loads no Secret whole and sends nothing. NEVER give it DEPLOYER_PRIVATE_KEY: the
   # canonical deployer keys (one per network class) are Applied Blockchain development-team keys kept
   # in 1Password (docs/key-ceremony.md) and never leave the deploying shell. If a contract is missing,
   # the Job fails: adopting a chain is Applied Blockchain's operation, not part of a client install.
   enabled: false
   image: giano-contracts-deployer
+  # The Job's RPC URL is config.rpcUrl, rendered into the Job. For a URL that carries a provider
+  # key, name a k8s Secret and the key in it that holds the URL: the Job then reads only that key
+  # (secretKeyRef) and config.rpcUrl is not used by the Job. The Secret must exist before the
+  # install (this is a pre-install hook) and should hold nothing else the Job could misuse.
+  rpcUrlSecret:
+    name: ""
+    key: ""
   # the sponsorship paymaster's sole ROLE_ADMIN (a TimelockController in production); required
   roleAdmin: ""
   # the chain's network class, mainnet or testnet: which canonical deployer's deterministic addresses
