@@ -124,6 +124,13 @@ services:
       # counted first, so one user cannot spend a tenant's window for the others. 0 turns one off.
       USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: ${USEROP_RATE_LIMIT_PER_USER_PER_MINUTE:-20}
       SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE: ${SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE:-40}
+      # live bounds on what sponsorship signs, next to the chain's current fees: the margin over
+      # them in percent, the priority fee (wei) that passes whatever the node suggests, and the
+      # margin over the preVerificationGas an operation needs on a chain that is not OP Stack
+      # (0 turns that one off). services/wallet-api/README.md, "Sponsorship fee bounds".
+      SPONSORSHIP_FEE_MARGIN_PERCENT: ${SPONSORSHIP_FEE_MARGIN_PERCENT:-500}
+      SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI: ${SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI:-1000000}
+      SPONSORSHIP_PVG_MARGIN_PERCENT: ${SPONSORSHIP_PVG_MARGIN_PERCENT:-200}
       # public receipt lookup, per client IP per minute (see TRUST_PROXY below). The connector
       # polls every 2 s per pending op and waits after a 429, but gives up after 120 s: 429s that
       # last that long fail the dApp's receipt wait, not only delay it. Raise this if they occur.

@@ -1,9 +1,16 @@
+import type { ChainType } from "@appliedblockchain/giano-contracts";
 import { and, eq } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import type { Address, Hex } from "viem";
 import type { Db } from "../db/index.js";
 import { sponsorshipDecisions, tenantSponsorship } from "../db/schema.js";
+import type { LiveFees } from "./chain-fees.js";
 import type { ResolvedChainPolicy } from "./chain-policy.js";
+import {
+	type FeeSanityOptions,
+	feeSanityFailures,
+	preVerificationGasFailure,
+} from "./fee-sanity.js";
 import {
 	computeUserOpHash,
 	encodePaymasterAndData,
@@ -146,6 +153,23 @@ export type SponsorshipServiceOptions = {
 	chainPolicy?: () => Promise<
 		Pick<ResolvedChainPolicy, "policy" | "problems" | "paymasterProblems">
 	>;
+	/**
+	 * The live bounds on what an authorisation signs (fee-sanity.ts): the operation's fees next to
+	 * the chain's current fees, and its preVerificationGas next to what an operation of its size
+	 * needs. `data` only: a stub signs nothing, and its fees may be placeholders. Without it, both
+	 * checks are skipped.
+	 */
+	feeSanity?: FeeSanityOptions & {
+		/** The chain's fees now. A failed read refuses the request as an outage, never skips the bound. */
+		fees: () => Promise<LiveFees>;
+		/**
+		 * The margin over the static preVerificationGas bound, in percent; 0 turns that bound off.
+		 * Applied only on a chain of type `default`: on an OP Stack chain preVerificationGas also
+		 * carries the L1 data fee, which the static bound does not know.
+		 */
+		preVerificationGasMarginPercent: bigint;
+		chainType: () => Promise<ChainType>;
+	};
 	/**
 	 * Whether the request's signer is confirmed in this chain's paymaster signer set (`signer-set.ts`),
 	 * checking the chain when no result is kept for the signer's key. With an HSM signer, sponsorship is
@@ -397,6 +421,80 @@ export function createSponsorshipService(
 								detail: overCaps.join("; "),
 							},
 						],
+					});
+				}
+			}
+
+			// Then the live bounds, on what is about to be signed. The static caps above are far over
+			// normal fees on purpose, so alone they let a session holder have a priority fee at the cap
+			// signed, bundle the operation themselves and keep nearly the whole cost cap. A chain read
+			// that fails is an outage and refuses: skipping the bound would be the way around it. The
+			// refusal reuses `cost-exceeds-cap`, the reason wallets already map; the rule names say which
+			// bound it was.
+			if (options.feeSanity && method === "data") {
+				const sanity = options.feeSanity;
+				let failures: { rule: string; detail: string }[];
+				try {
+					// A fee of 0 offers nothing to compare; the route has checked the chain accepts it.
+					failures =
+						candidate.maxFeePerGas === 0n
+							? []
+							: feeSanityFailures(
+									{
+										maxFeePerGas: candidate.maxFeePerGas,
+										maxPriorityFeePerGas: BigInt(request.gasFees) >> 128n,
+									},
+									await sanity.fees(),
+									sanity,
+								).map((detail) => ({ rule: "fee-sanity", detail }));
+					if (
+						sanity.preVerificationGasMarginPercent > 0n &&
+						(await sanity.chainType()) === "default"
+					) {
+						const detail = preVerificationGasFailure(
+							{
+								preVerificationGas: candidate.preVerificationGas,
+								callData: candidate.callData,
+								factoryData: candidate.factoryData,
+								hasFactory: candidate.factory !== undefined,
+							},
+							sanity.preVerificationGasMarginPercent,
+						);
+						if (detail)
+							failures.push({ rule: "pre-verification-gas-sanity", detail });
+					}
+				} catch (error) {
+					options.log?.error(
+						{ err: error, tenantId: session.tenantId, chainId },
+						"sponsorship refused: the chain's current fees could not be read",
+					);
+					return refuse({
+						session,
+						method,
+						sender: candidate.sender,
+						reason: "temporarily-unavailable",
+						message:
+							"sponsorship is temporarily unavailable: the chain's current fees could not be read",
+						ruleResults: [
+							{
+								rule: "fee-sanity",
+								passed: false,
+								detail: "the chain's current fees could not be read",
+							},
+						],
+					});
+				}
+				if (failures.length > 0) {
+					return refuse({
+						session,
+						method,
+						sender: candidate.sender,
+						reason: "cost-exceeds-cap",
+						message: `the operation's gas pricing is far above what this chain charges now: ${failures.map((failure) => failure.detail).join("; ")}`,
+						ruleResults: failures.map((failure) => ({
+							...failure,
+							passed: false,
+						})),
 					});
 				}
 			}

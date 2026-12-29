@@ -165,6 +165,56 @@ L2 gas gets cheaper: at an L2 price of a few thousand wei and an L1 fee around 1
 Sepolia; if it fires, raise the cap for that chain in its descriptor (`walletApi.policy`) until
 per-chain defaults are measured.
 
+## Sponsorship fee bounds
+
+The relay's caps above are static, and far above normal fees on purpose. They are not enough for
+sponsorship. A sponsored operation need not pass through Giano's bundler: anyone may hand it to the
+EntryPoint and name themselves beneficiary. The EntryPoint then pays the beneficiary, from the
+paymaster's deposit, `gas × min(maxFeePerGas, base fee + maxPriorityFeePerGas)`, with
+`preVerificationGas` paid in full. The base fee is burned and the rest is the beneficiary's. With
+the static caps alone, a session holder could ask for an operation with the priority fee at the cap
+(20 gwei on Ethereum, 1 gwei on an OP Stack chain) or `preVerificationGas` at 10,000,000, bundle it
+themselves and keep nearly the tenant's whole per-transaction cap. A wallet-management operation
+needs no allowlisted target for that.
+
+So `pm_getPaymasterData` also compares what it is about to sign with the chain's live state
+(`src/services/fee-sanity.ts`), after the relay caps (`relay-gas-caps`) and before anything is
+reserved. `pm_getPaymasterStubData` signs nothing and is not held to them.
+
+| Rule | Refuses |
+| --- | --- |
+| `fee-sanity` | On a chain with a base fee: `maxFeePerGas` above `SPONSORSHIP_FEE_MARGIN_PERCENT` of the latest base fee plus the priority bound, or a priority fee above that bound. The bound is the larger of `SPONSORSHIP_FEE_MARGIN_PERCENT` of the node's `eth_maxPriorityFeePerGas` and `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI`. A priority fee above the bound still passes when `maxFeePerGas` is at most the base fee plus the bound: that is a wallet with the gas price in both fields, and the bundler's share is the same. On a chain with no base fee: either field above the margin on `eth_gasPrice`. On a chain whose node reports no charge at all (base fee 0, suggested tip 0, or a gas price of 0): any fee above 0 |
+| `pre-verification-gas-sanity` | On a chain that is not OP Stack: `preVerificationGas` above `SPONSORSHIP_PVG_MARGIN_PERCENT` of what an operation of its size needs (the ERC-4337 reference formula, every byte counted as non-zero, room for a 2048-byte signature). About 246,000 for a token transfer, where giano-bundler asks about 77,000. Not applied on OP Stack, where `preVerificationGas` also carries the L1 data fee: the relay's cap alone applies there |
+
+Both refuse with the existing `cost-exceeds-cap` (`-32006`), so a wallet needs no new reason; the
+rule name is in `data.ruleResults` and in the decision record. The chain's fees are read through its
+`rpcUrl` and kept for 5 seconds. If they cannot be read the request is refused with
+`temporarily-unavailable` (`-32011`, retryable): the bound is never skipped.
+
+The defaults do not refuse the published wallets. They price an operation as viem does (1.2 × base
+fee + the suggested tip), read through this service's own read relay from the same node, just
+before they ask for sponsorship. A wallet that reads its fees from another provider can see a
+higher tip suggestion than this node's: raise `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI` (or the margin)
+if `giano_sponsorship_decisions_total{reason="cost-exceeds-cap"}` rises for honest traffic.
+
+**What this leaves.** Whoever bundles a sponsored operation is still paid for it at a sane price.
+Per operation they keep at most the priority bound on each unit of gas the operation really uses,
+plus the whole price (`base fee + priority bound`) on the part of `preVerificationGas` that is above
+their real cost. Two examples, with the defaults:
+
+- Ethereum at a base fee of 1 gwei and a suggested tip of 0.05 gwei (priority bound 0.25 gwei): a
+  token transfer's `preVerificationGas` is held to about 246,000, worth about 0.0003 ETH at 1.25
+  gwei. The static caps allowed 10,000,000 gas at 21 gwei, 0.21 ETH, so in practice the tenant's
+  whole per-transaction cap.
+- Base at a base fee of 0.01 gwei and no suggested tip (priority bound 0.001 gwei, the floor):
+  `preVerificationGas` is held to the relay's 10,000,000 only, worth about 0.00011 ETH at 0.011
+  gwei. The static caps allowed about 0.01 ETH (1.01 gwei).
+
+An operation that really burns gas up to the relay's gas caps (about 12 million) adds the priority
+bound on that gas: 0.003 ETH in the first example, 0.000012 ETH in the second. Removing what
+remains needs a control in the paymaster contract (a bundler or beneficiary restriction), which is
+a contract release.
+
 ## Sponsorship signer
 
 One key signs the sponsorship authorisations of every chain. A platform admin can store it in the
@@ -276,6 +326,7 @@ example). Highlights:
 | `USEROP_RATE_LIMIT_PER_USER_PER_MINUTE` | relay submissions per user of a tenant per minute (20; `0` turns it off), counted before the tenant's window, so one user cannot spend it for the others. A refused submission takes no slot from the tenant's window. The stock wallet sends one submission per transaction or batch, and one per chain for an owner change |
 | `SPONSORSHIP_RATE_LIMIT_PER_MINUTE` / `SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE` | `POST /v1/paymaster` calls per tenant per minute (120), and per user of a tenant (40; `0` turns it off), counted before the tenant's window. The stock wallet makes 3 calls per transaction or batch |
 | `CHALLENGE_TTL_SECONDS` / `SESSION_TTL_SECONDS` / `CEREMONY_RATE_LIMIT_PER_MINUTE` | tuning |
+| `SPONSORSHIP_FEE_MARGIN_PERCENT` / `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI` / `SPONSORSHIP_PVG_MARGIN_PERCENT` | the live bounds on what `pm_getPaymasterData` signs ([Sponsorship fee bounds](#sponsorship-fee-bounds)): the margin over the chain's live fees in percent (500, at least 100), the priority fee that passes whatever the node suggests in wei (1000000), and the margin over the `preVerificationGas` an operation of its size needs on a chain that is not OP Stack (200; at least 110, or `0` to turn that bound off) |
 | `SPONSORSHIP_SIGNER_KEY_REF` | the sponsorship signer while none is stored: a KMS key ARN (never an alias ARN), or a 32-byte hex private key (refused in the `production` class, except in a TEE). Optional outside a TEE: with no signer at all, wallet-api starts, refuses sponsorship and answers `503` on `/readyz`. Once a platform admin stores a signer, this variable chooses the key only in a TEE ([Sponsorship signer](#sponsorship-signer)) |
 | `METRICS_BEARER_TOKEN` | bearer token for `GET /metrics`, at least 16 characters; required when `GIANO_DEPLOYMENT_CLASS` is `testnet` or `production` |
 | `SESSION_IDLE_TIMEOUT_SECONDS` / `SESSION_MAX_PER_USER` | wallet session idle timeout (3600; at least 300, at most `SESSION_TTL_SECONDS`), live sessions per user before the ones used longest ago are revoked (10) |

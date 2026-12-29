@@ -7,6 +7,7 @@ import { createPublicClient, http, type PublicClient } from "viem";
 import type { AppConfig, ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { type BundlerService, createBundlerService } from "./bundler.js";
+import { type ChainFees, createChainFees, feeClientOf } from "./chain-fees.js";
 import type { ChainPolicyService } from "./chain-policy.js";
 import type {
 	ChainProbeRecord,
@@ -45,6 +46,8 @@ export type ChainServices = {
 	 * the next call tries again.
 	 */
 	chainType: () => Promise<ChainType>;
+	/** What the chain charges for gas now, cached for a few seconds (chain-fees.ts). */
+	fees: ChainFees;
 	bundler: BundlerService;
 	/** Verbatim JSON-RPC to the node, for the wallet read relay (`/v1/rpc/:chainId`). */
 	nodeRpc: NodeRpcService;
@@ -139,6 +142,8 @@ export type BuildChainRegistryOptions = {
 	 * every chain: authorisations are separated per chain and per paymaster (MC-72).
 	 */
 	signer?: SignerSource;
+	/** Test override: how long a chain's fee reading is kept (chain-fees.ts). 0 reads every time. */
+	chainFeesTtlMs?: number;
 	/** Test override: one reader for every sponsoring chain, or one for each chain. */
 	paymasterReader?: PaymasterReader | ((chainId: number) => PaymasterReader);
 	onDecision?: (
@@ -193,6 +198,19 @@ export function buildChainRegistry(
 		// Not `fetchImpl`: that override stands in for the bundler in tests; the node is a real endpoint there.
 		const nodeRpc = createNodeRpcService(descriptor.rpcUrl, { limits });
 
+		// Both read the entry's client and type at call time, not the ones built here: the entry is
+		// what the rest of the service reads, and a test replaces its client.
+		const entryOf = () => {
+			const entry = entries.get(descriptor.chainId);
+			if (!entry)
+				throw new Error(`chain ${descriptor.chainId} is not in the registry`);
+			return entry;
+		};
+		const fees = createChainFees({
+			client: () => feeClientOf(entryOf().publicClient),
+			ttlMs: options.chainFeesTtlMs,
+		});
+
 		let paymaster: PaymasterReader | undefined;
 		let sponsorship: SponsorshipService | undefined;
 		// Sponsorship is available independently per chain (MC-65): enabled deployment-wide by
@@ -226,6 +244,15 @@ export function buildChainRegistry(
 				chainPolicy: chainPolicies
 					? () => chainPolicies.resolveFor(descriptor)
 					: undefined,
+				feeSanity: {
+					fees: fees.read,
+					marginPercent: BigInt(config.SPONSORSHIP_FEE_MARGIN_PERCENT),
+					minPriorityFeeCapWei: config.SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI,
+					preVerificationGasMarginPercent: BigInt(
+						config.SPONSORSHIP_PVG_MARGIN_PERCENT,
+					),
+					chainType: () => entryOf().chainType(),
+				},
 				// An HSM key's address must be confirmed in the signer set first (design D4); a local key
 				// is only warned about, so the dev and e2e stacks keep their start-up order.
 				signerRegistered: signerSet
@@ -242,6 +269,7 @@ export function buildChainRegistry(
 			chainId: descriptor.chainId,
 			publicClient,
 			chainType: chainTypeOnce(publicClient, descriptor.chainType),
+			fees,
 			bundler,
 			nodeRpc,
 			entryPoint: descriptor.entryPoint,

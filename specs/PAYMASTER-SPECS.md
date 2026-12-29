@@ -718,7 +718,7 @@ its copy off `reason`, never off the message.
 | `contract-not-allowed` | -32003 | Target not on the allowlist | no |
 | `function-not-allowed` | -32004 | Target allowed, selector not | no |
 | `wallet-management-not-sponsored` | -32005 | Self-call, and this tenant has explicitly opted out of sponsorship of Wallet Management operations (R-65). **Not** reachable by a tenant merely leaving something out of its allowlist — wallet management is sponsored by default (R-05) | no |
-| `cost-exceeds-cap` | -32006 | Above the tenant's per-transaction cap (R-04) | no |
+| `cost-exceeds-cap` | -32006 | Above the tenant's per-transaction cap (R-04), above the chain's relay gas or fee caps (rule `relay-gas-caps`), or priced far above the chain's live fees (rules `fee-sanity`, `pre-verification-gas-sanity`; see below) | no |
 | `insufficient-balance` | -32007 | `balance − reserved` cannot cover it (R-16) | after funding |
 | `tenant-in-deficit` | -32008 | Ledger deficit outstanding (O7) | after funding |
 | `not-your-wallet` | -32009 | Sender is not the session's wallet | no |
@@ -729,6 +729,25 @@ its copy off `reason`, never off the message.
 `temporarily-unavailable` is separated from every rule refusal on purpose: R-21 requires the wallet
 to be able to tell an outage from a misconfiguration, and the sponsorship service is now on the
 critical path for transacting.
+
+**Live fee bounds.** `GianoPaymaster` does not restrict who bundles a sponsored operation, and
+the EntryPoint pays the bundler `gas × min(maxFeePerGas, base fee + maxPriorityFeePerGas)` with
+`preVerificationGas` in full. The cost cap and the relay's static caps therefore do not bound what
+a session holder who bundles their own operation keeps. `pm_getPaymasterData` also refuses, before
+it reserves or signs:
+
+- `fee-sanity`: fees above `SPONSORSHIP_FEE_MARGIN_PERCENT` of the chain's live fees (the latest
+  base fee, and the node's suggested priority fee with `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI` as its
+  floor; `eth_gasPrice` on a chain with no base fee), and any fee above 0 on a chain whose node
+  reports no charge.
+- `pre-verification-gas-sanity`: on a chain that is not OP Stack, `preVerificationGas` above
+  `SPONSORSHIP_PVG_MARGIN_PERCENT` of what an operation of its size needs.
+
+A failed read of the chain's fees refuses with `temporarily-unavailable`. The stub is not held to
+either rule. What remains is a bundler paid for the operation's gas at a sane price (and, on OP
+Stack, for `preVerificationGas` up to the relay's cap at that price): closing that takes a bundler
+or beneficiary restriction in the paymaster contract. Detail and figures:
+`services/wallet-api/README.md`, "Sponsorship fee bounds".
 
 ### 5.5 Admin configuration API
 
@@ -1553,6 +1572,7 @@ New `wallet-api` environment, following the existing zod-validated conventions:
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | The platform cost cap on wallet-management operations (§6.3). A tenant may lower it, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window; minutes, not hours (R-07) |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Slightly above the validity window (§7.4) |
+| `SPONSORSHIP_FEE_MARGIN_PERCENT`, `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI`, `SPONSORSHIP_PVG_MARGIN_PERCENT` | The live fee bounds (§5.4): margin over the chain's live fees, the priority-fee floor, and the margin over the `preVerificationGas` an operation needs (0 = off) |
 | `SPONSORSHIP_RATE_LIMIT_PER_MINUTE` | Per tenant, overridable like the relay's |
 | `SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE` | Per user of a tenant, counted before the tenant's window: one session cannot spend the tenant's window for every other user |
 | `PAYMASTER_WATCHER_ENABLED`, `..._POLL_MS`, `..._CONFIRMATIONS` | Watcher behaviour |

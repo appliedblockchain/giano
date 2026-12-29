@@ -756,6 +756,9 @@ warning, so it can gate a rollout.
 | `SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI` | Platform cap on one wallet-management operation. Wallet management is sponsored whatever a tenant's allowlist says, so this is the bound on the one spend path a tenant cannot close. Tenants may lower it for themselves, never raise it |
 | `SPONSORSHIP_VALIDITY_SECONDS` | `validUntil` window. Minutes, not hours |
 | `SPONSORSHIP_RESERVATION_TTL_SECONDS` | Must exceed the validity window |
+| `SPONSORSHIP_FEE_MARGIN_PERCENT` | How far above the chain's live fees a sponsored operation's fees may be, in percent (default 500, at least 100). `pm_getPaymasterData` refuses more with `cost-exceeds-cap` (rule `fee-sanity`), so a session holder cannot have a fee at the static caps signed and keep the difference as the operation's own bundler. The published wallets price at 1.2 × base fee + the suggested tip and are not refused |
+| `SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI` | A priority fee up to this passes whatever the node suggests (default 1000000, 0.001 gwei). For chains whose suggested tip is 0 or near it. Raise it when wallets read fees from a provider that suggests more than wallet-api's node |
+| `SPONSORSHIP_PVG_MARGIN_PERCENT` | On a chain that is not OP Stack, the margin over the `preVerificationGas` an operation of its size needs (default 200; at least 110, or `0` to turn the bound off, for a chain of type `default` whose bundler prices an L1 data fee into it). Rule `pre-verification-gas-sanity` |
 | `SPONSORSHIP_RATE_LIMIT_PER_MINUTE` | Per tenant; its own budget so pre-flight traffic cannot hammer the signer |
 | `SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE` | Per user of a tenant (default 40, `0` turns it off), counted before the tenant's window so one user cannot spend it for the others. The stock wallet makes 3 calls per transaction |
 | `SPONSORSHIP_EMERGENCY_STOP` | Stops issuance immediately, without a restart |
