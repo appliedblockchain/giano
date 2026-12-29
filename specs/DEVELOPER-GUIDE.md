@@ -1193,7 +1193,7 @@ P-256 passkey).
 | A demo address returns **502** | the route is registered but its port is dead — the compose stack or that host fixture is not running |
 | dApp rejected as an unknown origin after a rename | the `TENANT_FIXTURES` in `deploy/docker-compose.e2e.yml` must match the names in `e2e/origins.mjs` — and renaming a *wallet* name also changes that tenant's RP ID |
 | Popup never opens / `POPUP_BLOCKED` | call wallet methods from a user gesture; remove `COOP: same-origin` from the dApp (use `same-origin-allow-popups`) |
-| Handshake times out | dApp COOP severed `window.opener`; or the tenant's `allowedDappOrigins` (console) does not list the dApp origin |
+| Handshake times out | dApp COOP severed `window.opener`; or the tenant's `allowedDappOrigins` (console) does not list the dApp origin; or the wallet is framed, or the handshake came from a window that did not open the popup (both are ignored) |
 | tenant create/edit refused, or the `init` service fails: `origin … is not valid for rpId` | every tenant `expectedOrigins` host must equal that tenant's rpId or be a subdomain of it |
 | ceremony calls return `403 unknown-tenant` | the request's `Origin` header matches no active tenant's `walletOrigin`/`expectedOrigins` — check the tenant in the console's Platform area (is it suspended?) |
 | wallet-api won't boot: `chain … not in the registry` | set `ENTRYPOINT_ADDRESS` and `FACTORY_ADDRESS` explicitly |

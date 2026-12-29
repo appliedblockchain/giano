@@ -46,6 +46,8 @@ tenants, and wallet-api tenant-scopes everything beneath that.
   and the bundler client to `/api/v1/bundler/<chainId>`, both over the same `/api` proxy — so
   neither a node URL nor a bundler is ever reachable from a browser;
 - sets `frame-ancestors 'none'` + `X-Frame-Options: DENY` (popup-only) and a same-origin-only CSP.
+  The transport host enforces the same model itself: it does not start when the wallet is framed,
+  and it accepts the handshake only from the window that opened the popup.
 
 **Bring-your-own-UI tenants must reproduce this serving contract** in their own edge/proxy.
 Two headers are load-bearing for tenant resolution: forward `Origin` untouched (ceremony
