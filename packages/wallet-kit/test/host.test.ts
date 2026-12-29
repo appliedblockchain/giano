@@ -12,7 +12,12 @@ import {
 import { type Address, encodeFunctionData, type Hex } from "viem";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { createConnectionGrants } from "../src/grants";
-import { createHostRequestHandler, type HostInvites } from "../src/host";
+import {
+	createHostRequestHandler,
+	type HostInvites,
+	PREPARE_LIMIT_REASON,
+} from "../src/host";
+import { createPrepareThrottle, PREPARE_LIMIT } from "../src/prepare-throttle";
 import { createRequestStore } from "../src/requests";
 import type { WalletRuntime, WalletRuntimes } from "../src/runtimes";
 import { pendingOf } from "./helpers";
@@ -2030,5 +2035,153 @@ describe("the fee of a user operation to sign", () => {
 			handler("eth_signUserOperation", [pricedUserOp()], context),
 		).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
 		expect(requests.current).toBeNull();
+	});
+});
+
+describe("eth_prepareUserOperation is limited per origin and account", () => {
+	const prepare = (
+		handler: ReturnType<typeof harness>["handler"],
+		context: ReturnType<typeof harness>["context"],
+	) => handler("eth_prepareUserOperation", DAPP_CALL, context);
+
+	it("answers -32005 past the limit, without reaching the provider", async () => {
+		const { handler, calls, context } = harness();
+		for (let taken = 0; taken < PREPARE_LIMIT; taken++)
+			await expect(prepare(handler, context)).resolves.toBe(
+				"result:eth_prepareUserOperation",
+			);
+		await expect(prepare(handler, context)).rejects.toMatchObject({
+			code: -32005,
+			message: expect.stringContaining("try again in"),
+			data: { reason: PREPARE_LIMIT_REASON, retryAfterMs: expect.any(Number) },
+		});
+		expect(
+			calls.filter((entry) => entry.method === "eth_prepareUserOperation"),
+		).toHaveLength(PREPARE_LIMIT);
+	});
+
+	it("leaves the other operation methods alone once the limit is reached", async () => {
+		const { handler, requests, context } = harness();
+		for (let taken = 0; taken < PREPARE_LIMIT; taken++)
+			await prepare(handler, context);
+		await expect(prepare(handler, context)).rejects.toMatchObject({
+			code: -32005,
+		});
+		await expect(
+			handler("eth_sendSignedUserOperation", [dappUserOp()], context),
+		).resolves.toBe("result:eth_sendSignedUserOperation");
+		const call = handler("eth_signUserOperation", [dappUserOp()], context);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		pendingOf(requests).approve();
+		await expect(call).resolves.toBe("result:eth_signUserOperation");
+	});
+
+	it("does not count a request it refuses: no grant, or a self-call", async () => {
+		const { handler, context, grants } = harness();
+		for (let refused = 0; refused < PREPARE_LIMIT + 1; refused++)
+			await expect(
+				handler(
+					"eth_prepareUserOperation",
+					[[{ to: ACCOUNT, data: ADD_OWNER }]],
+					context,
+				),
+			).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
+		grants.revoke(DAPP);
+		for (let refused = 0; refused < PREPARE_LIMIT + 1; refused++)
+			await expect(prepare(handler, context)).rejects.toMatchObject({
+				code: RPC_ERRORS.UNAUTHORIZED,
+			});
+		grants.grant(DAPP);
+		await expect(prepare(handler, context)).resolves.toBe(
+			"result:eth_prepareUserOperation",
+		);
+	});
+
+	it("shares the count between popups through the throttle's storage", async () => {
+		const items = new Map<string, string>();
+		const storage = {
+			getItem: (key: string) => items.get(key) ?? null,
+			setItem: (key: string, value: string) => void items.set(key, value),
+		};
+		const popup = () => {
+			const { runtime } = fakeRuntime(31337);
+			const grants = createConnectionGrants(null);
+			grants.grant(DAPP);
+			return createHostRequestHandler({
+				runtimes: {
+					servedChainIds: [31337],
+					runtimeFor: () => runtime,
+					descriptorFor: () => ({}) as never,
+				},
+				requests: createRequestStore(),
+				grants,
+				prepareThrottle: createPrepareThrottle(storage),
+			});
+		};
+		const context = { dappOrigin: DAPP, chainId: 31337 };
+		const first = popup();
+		for (let taken = 0; taken < PREPARE_LIMIT; taken++)
+			await first("eth_prepareUserOperation", DAPP_CALL, context);
+		await expect(
+			popup()("eth_prepareUserOperation", DAPP_CALL, context),
+		).rejects.toMatchObject({ code: -32005 });
+	});
+});
+
+describe("typed data that cannot be shown", () => {
+	const typed = (overrides: Record<string, unknown> = {}) => ({
+		domain: { name: "Test", version: "1", chainId: 31337 },
+		types: { Mail: [{ name: "contents", type: "string" }] },
+		primaryType: "Mail",
+		message: { contents: "hello" },
+		...overrides,
+	});
+
+	it.each([
+		["a string that is not JSON", "{not json"],
+		["no primary type", typed({ primaryType: undefined })],
+		[
+			"an undeclared primary type",
+			JSON.stringify(typed({ primaryType: "Other" })),
+		],
+		[
+			"a value its type cannot encode as shown",
+			typed({ message: { contents: { a: 1 } } }),
+		],
+		["nothing", undefined],
+	])("refuses %s with -32602, before consent", async (_name, typedData) => {
+		const { handler, requests, calls, context } = harness();
+		await expect(
+			handler("eth_signTypedData_v4", [ACCOUNT, typedData], context),
+		).rejects.toMatchObject({
+			code: RPC_ERRORS.INVALID_PARAMS,
+			message: expect.stringContaining("typed data"),
+		});
+		expect(requests.current).toBeNull();
+		expect(calls.map((entry) => entry.method)).not.toContain(
+			"eth_signTypedData_v4",
+		);
+	});
+
+	it.each([
+		["a JSON string", JSON.stringify(typed())],
+		["an object", typed()],
+		[
+			"an object with BigInts",
+			typed({
+				domain: { name: "Test", version: "1", chainId: 1n },
+				types: { Permit: [{ name: "value", type: "uint256" }] },
+				primaryType: "Permit",
+				message: { value: 123456789012345678901234567890n },
+			}),
+		],
+	])("asks consent for typed data sent as %s", async (_name, typedData) => {
+		const { handler, requests, context } = harness();
+		const params = [ACCOUNT, typedData];
+		const call = handler("eth_signTypedData_v4", params, context);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		expect(requests.current).toMatchObject({ kind: "sign", params });
+		pendingOf(requests).approve();
+		await expect(call).resolves.toBe("result:eth_signTypedData_v4");
 	});
 });

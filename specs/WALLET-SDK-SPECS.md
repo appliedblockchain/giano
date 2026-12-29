@@ -356,6 +356,18 @@ An operation a paymaster pays for is not bounded: the fee is the paymaster's to 
 do not make the fee small, only a network fee rather than an arbitrary one; the amount on the
 screen is what the user judges.
 
+**Preparing user operations (`eth_prepareUserOperation`).** Preparing needs a connection and no
+consent, and each call makes the sponsorship service sign an authorisation and hold a reservation
+(one sender may hold 16, each for 300 s). The host therefore serves at most 8 of them per origin
+and account in any 5 minutes, counted in the wallet origin's storage so that reopening the popup
+does not reset it, and answers the next with `-32005` (`data.reason: "prepare-limit"`,
+`data.retryAfterMs`). An honest raw flow prepares once per operation it then asks the user to sign.
+
+**Typed data (`eth_signTypedData_v4`).** The host refuses with `-32602`, before consent, typed data
+that `describeTypedData` cannot show as what the signature covers (unparseable, no declared primary
+type, a value its declared type cannot encode as shown). Typed data sent as an object is accepted
+like a JSON string, BigInts included.
+
 **Batches (`wallet_sendCalls`, EIP-5792).** An application can ask for several calls as one atomic
 batch. The host treats the request as a `transaction` consent, exactly like `eth_sendTransaction`:
 it needs the origin's connection grant, it restores a lost account without a prompt (WK-12), and it

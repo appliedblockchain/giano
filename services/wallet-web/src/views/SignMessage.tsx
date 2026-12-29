@@ -82,8 +82,13 @@ function renderPayload(request: PendingRequest): {
 	}
 	// personal_sign: [message, address]; eth_sign: [address, message]
 	const raw = request.method === "personal_sign" ? params[0] : params[1];
+	// Only a string is a message: anything else has no bytes the user could be shown.
 	if (typeof raw !== "string")
-		return { title: "Sign message", body: String(raw) };
+		return {
+			title: "Sign message",
+			body: "This message is malformed and cannot be shown.",
+			unrenderable: true,
+		};
 	const { body, rawHex } = describePersonalMessage(raw);
 	return {
 		title: "Sign message",
