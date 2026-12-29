@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	accountPaidUserOperation,
 	addVirtualAuthenticator,
 	approveConnect,
 	connectButton,
@@ -7,8 +8,11 @@ import {
 	expectOutContains,
 	openActionPopup,
 	openWalletPopup,
+	requestPopup,
 	seedCredentials,
+	sendWalletRequest,
 	TENANTS,
+	UNDESCRIBED_DATA,
 } from "./helpers";
 
 /**
@@ -137,6 +141,44 @@ test("typed data sent as an object with BigInts is shown in full, never '[object
 		popup.getByRole("button", { name: tenant.ui.sign }),
 	).toBeEnabled();
 	await popup.getByRole("button", { name: tenant.ui.rejectTx }).click();
+});
+
+test("a user operation to sign shows the fee the account can be charged, beside its call", async ({
+	page,
+}) => {
+	const { credentials } = await connectWallet(page, tenant);
+
+	// Built by hand, as an application can: the wallet did not price this operation.
+	const popup = await requestPopup(page, credentials, "eth_signUserOperation", [
+		accountPaidUserOperation(),
+	]);
+	const fee = popup.getByTestId("userop-fee");
+	await expect(fee).toHaveAttribute("data-payer", "account");
+	await expect(popup.getByTestId("userop-fee-amount")).toHaveText(
+		"0.00105 ETH",
+	);
+	await expect(fee).toContainText("paid from your account");
+	await expect(popup.getByTestId("userop-call")).toHaveCount(1);
+	await expect(popup.getByTestId("userop-calls")).toContainText(
+		UNDESCRIBED_DATA,
+	);
+	await expect(
+		popup.getByRole("button", { name: tenant.ui.sign }),
+	).toBeEnabled();
+	await popup.getByRole("button", { name: tenant.ui.rejectTx }).click();
+	await expectOutContains(page, "eth_signUserOperation:error: rpc:4001");
+});
+
+test("a user operation whose fee is far above the network's is refused before consent", async ({
+	page,
+}) => {
+	await connectWallet(page, tenant);
+
+	// 1,000,000 gwei a gas, paid by the account to whoever bundles the operation.
+	await sendWalletRequest(page, "eth_signUserOperation", [
+		accountPaidUserOperation({ maxFeePerGas: "0x38d7ea4c68000" }),
+	]);
+	await expectOutContains(page, "eth_signUserOperation:error: rpc:-32602");
 });
 
 test("hostile-origin message injection is ignored by the popup", async ({

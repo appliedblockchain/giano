@@ -2,8 +2,10 @@ import { type CDPSession, expect, type Page } from "@playwright/test";
 import {
 	type Address,
 	createPublicClient,
+	encodeFunctionData,
 	type Hex,
 	http,
+	parseAbi,
 	size,
 	slice,
 } from "viem";
@@ -292,6 +294,99 @@ export async function openActionPopup(
 	const { cdp, authenticatorId } = await addVirtualAuthenticator(popup);
 	await seedCredentials(cdp, authenticatorId, credentials);
 	return popup;
+}
+
+/**
+ * Sends one wallet request from the dApp page, for a request the fixture has no button for, and
+ * returns the popup it opens, with the user's credentials seeded. The outcome is written to the
+ * fixture's log as `<method>:ok` or `<method>:error: rpc:<code>`. With `withAccount`, the connected
+ * account is put before `params`, as the signing methods take it.
+ */
+export async function requestPopup(
+	page: Page,
+	credentials: VirtualCredential[],
+	method: string,
+	params: unknown[],
+	{ withAccount = false }: { withAccount?: boolean } = {},
+): Promise<Page> {
+	const [popup] = await Promise.all([
+		page.waitForEvent("popup"),
+		sendWalletRequest(page, method, params, { withAccount }),
+	]);
+	await popup.waitForLoadState("domcontentloaded");
+	const { cdp, authenticatorId } = await addVirtualAuthenticator(popup);
+	await seedCredentials(cdp, authenticatorId, credentials);
+	return popup;
+}
+
+/** The request of {@link requestPopup}, without waiting for its popup or its outcome. */
+export async function sendWalletRequest(
+	page: Page,
+	method: string,
+	params: unknown[],
+	{ withAccount = false }: { withAccount?: boolean } = {},
+): Promise<void> {
+	await page.evaluate(
+		({ method, params, withAccount }) => {
+			type Fixture = {
+				provider: {
+					request: (request: {
+						method: string;
+						params?: unknown;
+					}) => Promise<unknown>;
+				};
+				log: (label: string, value: unknown) => void;
+			};
+			const { provider, log } = (window as unknown as { giano: Fixture }).giano;
+			void provider
+				.request({ method: "eth_accounts" })
+				.then((accounts) =>
+					provider.request({
+						method,
+						params: withAccount
+							? [(accounts as string[])[0], ...params]
+							: params,
+					}),
+				)
+				.then(
+					(result) => log(`${method}:ok`, String(result).slice(0, 12)),
+					(error: { code?: number }) =>
+						log(`${method}:error`, `rpc:${error.code}`),
+				);
+		},
+		{ method, params, withAccount },
+	);
+}
+
+/** A target no mapping describes, and calldata it would not understand. */
+export const UNDESCRIBED_TARGET: Address =
+	"0x000000000000000000000000000000000000dEaD";
+export const UNDESCRIBED_DATA: Hex = "0x12345678";
+
+/**
+ * A user operation the account pays for, as an application would build it by hand: one call to
+ * {@link UNDESCRIBED_TARGET}, and gas fields that cost at most 0.00105 of the chain's currency
+ * (1,050,000 gas at 1 gwei). `sender` is left out: the wallet fills in the connected account.
+ */
+export function accountPaidUserOperation(
+	overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+	return {
+		nonce: "0x0",
+		callData: encodeFunctionData({
+			abi: parseAbi([
+				"function execute(address target, uint256 value, bytes data)",
+			]),
+			args: [UNDESCRIBED_TARGET, 0n, UNDESCRIBED_DATA],
+		}),
+		callGasLimit: "0x186a0", // 100,000
+		verificationGasLimit: "0xdbba0", // 900,000
+		preVerificationGas: "0xc350", // 50,000
+		maxFeePerGas: "0x3b9aca00", // 1 gwei
+		maxPriorityFeePerGas: "0x3b9aca00",
+		signature: "0x",
+		...overrides,
+	};
 }
 
 /**
