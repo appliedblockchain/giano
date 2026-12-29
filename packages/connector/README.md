@@ -156,6 +156,16 @@ const { ended } = await provider.signOut();
   await disconnectAsync(); // from wagmi's useDisconnect()
   ```
 
+  In this order no popup opens: after `signOut()` the provider has no connected account.
+
+`disconnect()` and `signOut()` are local and open no popup. `wallet_revokePermissions`, which wagmi's
+`disconnect` sends, also asks the wallet to forget the connection the user approved for your origin: it
+opens the wallet popup for a moment, so call it from a user gesture. It is best effort. Your application
+is disconnected and the request resolves with `null` also when the popup is blocked, the wallet does not
+answer within 10 seconds or it answers with an error; the SDK then warns in the console. The wallet keeps
+one connection for your origin, so with a provider for each chain a revoke through one ends it for all.
+The user stays signed in to the wallet.
+
 See `specs/INTEGRATION.md`, "Signing the user out".
 
 ### Name the user's passkey

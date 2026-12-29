@@ -537,9 +537,30 @@ it expires (by default after an hour without use, or a day at most), whatever yo
 
 | You call | Your application | Giano session on this browser | The user's other devices |
 | --- | --- | --- | --- |
-| `provider.disconnect()`, `wallet_revokePermissions`, or wagmi's `disconnect` | disconnected | open | signed in |
+| `provider.disconnect()` | disconnected | open | signed in |
+| `wallet_revokePermissions`, or wagmi's `disconnect` | disconnected, and the wallet is asked to forget the connection | open | signed in |
 | `provider.signOut()` | disconnected | **ended** | signed in |
 | `POST /v1/admin/sessions/revoke` from your backend, with the tenant admin key and `{ walletAddress }` | unchanged | **ended** | **signed out** |
+
+`disconnect()` and `signOut()` are local to your application and open no popup. The wallet keeps your
+origin in the connections the user approved, which changes nothing the user sees: the next connect asks
+for their approval again.
+
+`wallet_revokePermissions`, which is what wagmi's `disconnect` sends, also asks the wallet to forget
+that connection. For this it opens the wallet popup for a moment, so call it from a user gesture:
+
+- **Best effort.** Your application is disconnected and the request resolves with `null` whatever
+  happens: when the browser blocks the popup, when the wallet does not answer within 10 seconds, or when
+  it answers with an error. The SDK then warns in the console, and the wallet keeps the connection until
+  the user connects and disconnects again. Until the request resolves, at most those 10 seconds, your
+  application still shows the account.
+- **Nothing to forget.** A provider with no connected account opens no popup.
+- **One `disconnect` event,** when the request resolves.
+- **One connection per origin.** The wallet keeps one connection for your origin, not one per chain.
+  With a provider for each chain, a revoke through one ends it for all of them: the others drop their
+  account at their next wallet request, which fails with `4100`. Use `disconnect()` to leave one chain
+  only.
+- **The Giano session stays open.** The user is still signed in to the wallet.
 
 On a browser that other people may use, call `signOut()` from your own sign-out and from your inactivity
 timeout:
@@ -562,7 +583,9 @@ async function signOutUser() {
 - **A connect in progress.** One that is still finishing when you call `signOut()` or `disconnect()`
   rejects, so your application stays disconnected.
 - **wagmi and RainbowKit.** Also call wagmi's `disconnect` after `signOut()`. wagmi does not hear of the
-  provider's sign-out, so `useAccount()` would still show the account.
+  provider's sign-out, so `useAccount()` would still show the account. In this order no popup opens:
+  after `signOut()` the provider has no connected account, so wagmi's `disconnect` asks the wallet
+  nothing.
 - **Shared by applications.** Applications of one tenant share the wallet and its session, so the user is
   signed out of Giano for all of them. The others find out at their next wallet request, which fails with
   `4900` or asks the user to sign in.

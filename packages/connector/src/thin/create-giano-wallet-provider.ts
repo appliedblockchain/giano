@@ -73,6 +73,11 @@ export type GianoWalletProvider = {
 	/**
 	 * Disconnects this application only: the user stays signed in to the wallet. For the
 	 * application's own sign-out on a browser other people may use, see {@link signOut}.
+	 *
+	 * Local, and opens no popup: the wallet still lists this application as connected. To have the
+	 * wallet forget the connection as well, request `wallet_revokePermissions` from a user gesture
+	 * (wagmi's `disconnect` does): it briefly opens the wallet popup, and then disconnects as this
+	 * function does, whether or not the wallet could be reached.
 	 */
 	disconnect: () => void;
 	/**
@@ -272,6 +277,11 @@ const SIGN_OUT_HANDLE_TIMEOUT_MS = 5_000;
 const IN_DOUBT = "?";
 /** How long {@link GianoWalletProvider.signOut} waits for the wallet service. */
 const SIGN_OUT_TIMEOUT_MS = 10_000;
+/**
+ * How long `wallet_revokePermissions` waits for the wallet to forget the connection, from the
+ * opening of its popup to its answer, before the application is disconnected without it.
+ */
+const REVOKE_TIMEOUT_MS = 10_000;
 
 /**
  * The thin Giano SDK provider: all wallet trust (passkeys, signing, consent) lives on
@@ -371,7 +381,15 @@ export function createGianoWalletProvider(
 		popupManager,
 	});
 
+	/**
+	 * The `wallet_revokePermissions` in progress, if one is. While it runs, the wallet's own events
+	 * about the end of the connection are not passed on: the application hears of the disconnect
+	 * once, when the request is over.
+	 */
+	let revocation: Promise<void> | null = null;
+
 	transportClient.on("accountsChanged", (accounts) => {
+		if (revocation) return;
 		const session = readSession();
 		if (session && Array.isArray(accounts))
 			writeSession({ ...session, accounts: accounts as string[] });
@@ -418,6 +436,8 @@ export function createGianoWalletProvider(
 
 	/** Drops the cached session and notifies the dApp that a fresh connect is required. */
 	const clearSession = (error: unknown) => {
+		// The session goes at once, also for a disconnect() or signOut() called meanwhile.
+		if (revocation) return writeSession(null);
 		// A listener that throws must not keep the rest from running.
 		try {
 			writeSession(null);
@@ -511,6 +531,83 @@ export function createGianoWalletProvider(
 				clearSession(error);
 			}
 			throw error;
+		}
+	};
+
+	/**
+	 * `wallet_revokePermissions`: asks the wallet to forget this application's connection (WK-34),
+	 * then disconnects the application. The first part is best effort, and the second always
+	 * happens: a blocked popup, a wallet that does not answer in time and a wallet's error are
+	 * warned about and nothing more. Never rejects, because wagmi keeps a connection whose
+	 * disconnect rejected.
+	 *
+	 * The wallet is asked only when this provider has a connected account. Without one there is
+	 * nothing this provider was granted, and a disconnect that changes nothing must not open a
+	 * window. The popup opens with no await before it, so a call from a click is not blocked.
+	 *
+	 * The user stays signed in to the wallet (openspec app-sign-out).
+	 */
+	const revoke = (requestParams: unknown): Promise<void> => {
+		// A second call while one runs joins it: one request to the wallet, one notice.
+		if (revocation) return revocation;
+		const running = askWalletToForget(requestParams).then(() => {
+			try {
+				disconnects += 1;
+				// Closes the popup. Still quiet: the one notice is the clearSession below.
+				transportClient.disconnect();
+			} catch (error) {
+				console.error("[giano] an error while disconnecting", error);
+			}
+			revocation = null;
+			try {
+				clearSession({
+					code: RPC_ERRORS.DISCONNECTED,
+					message: "disconnected",
+				});
+			} catch (error) {
+				// From a listener of the application, or its storage: the session is dropped first.
+				console.error("[giano] an error while disconnecting", error);
+			}
+		});
+		revocation = running;
+		return running;
+	};
+
+	/** The wallet's part of {@link revoke}. Never rejects. */
+	const askWalletToForget = async (requestParams: unknown): Promise<void> => {
+		if ((readSession()?.accounts?.length ?? 0) === 0) return;
+		let deadline: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const forwarded = requestViaWallet<unknown>(
+				"wallet_revokePermissions",
+				requestParams,
+				{ timeoutMs: REVOKE_TIMEOUT_MS },
+			);
+			// One limit for the whole exchange: the handshake has its own, longer one. When this one
+			// ends first, the disconnect that follows ends the request, hence the catch on it.
+			forwarded.catch(() => {});
+			await Promise.race([
+				forwarded,
+				new Promise<never>((_, reject) => {
+					deadline = setTimeout(
+						() =>
+							reject(
+								new TransportError(
+									"REQUEST_TIMEOUT",
+									`no response for wallet_revokePermissions within ${REVOKE_TIMEOUT_MS}ms`,
+								),
+							),
+						REVOKE_TIMEOUT_MS,
+					);
+				}),
+			]);
+		} catch (error) {
+			console.warn(
+				"[giano] the wallet did not confirm that it forgot this application, which is disconnected all the same. The wallet may still list it as connected until the user connects and disconnects again.",
+				error,
+			);
+		} finally {
+			clearTimeout(deadline);
 		}
 	};
 
@@ -882,7 +979,7 @@ export function createGianoWalletProvider(
 					return null as T;
 				}
 				case "wallet_revokePermissions": {
-					provider.disconnect();
+					await revoke(requestParams);
 					return null as T;
 				}
 				case "waitForUserOperationReceipt": {
