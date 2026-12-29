@@ -72,6 +72,14 @@ const getOptions = async (
 	};
 };
 
+/**
+ * What wallet-api holds for a user of tenant A, as the tenant's backend is told with its admin key.
+ * Without the key the answer says nothing about the user (open registration). `authentication`
+ * never refuses, whatever the user's state.
+ */
+const knownUser = (externalUserId: string) =>
+	getOptions(externalUserId, "authentication", TENANT_A, TENANT_A.adminKey);
+
 const register = async (
 	externalUserId: string,
 	auth: TestAuthenticator,
@@ -334,7 +342,10 @@ describe("registration ceremony", () => {
 		expect(res.statusCode).toBe(400);
 		expect((res.json() as { error: string }).error).toBe("verification-failed");
 		// Nothing was registered: the user still has no credential.
-		expect((await getOptions("user-no-uv")).credentialIds).toEqual([]);
+		expect(await knownUser("user-no-uv")).toMatchObject({
+			userExists: false,
+			credentialIds: [],
+		});
 	});
 
 	it("rejects a challenge bound to a different user (challenge-user-mismatch)", async () => {
@@ -399,10 +410,10 @@ describe("registration ceremony", () => {
 			message: "challenge was issued for a different user",
 		});
 		// The victim still has only their own credential, and no user was created for the fresh id.
-		expect((await getOptions("victim-unbound")).credentialIds).toEqual([
+		expect((await knownUser("victim-unbound")).credentialIds).toEqual([
 			victim.credentialId,
 		]);
-		expect((await getOptions("attacker-fresh-id")).userExists).toBe(false);
+		expect((await knownUser("attacker-fresh-id")).userExists).toBe(false);
 	});
 
 	it("rejects a challenge issued for a new id when the body names an existing user (closed registration)", async () => {
@@ -604,31 +615,72 @@ describe("registration ceremony", () => {
 			});
 		const created = await verify(first.challenge);
 		expect(created.statusCode).toBe(200);
+		// With open registration this is where a registration for an existing user is refused:
+		// /options said nothing about the user to a caller without the admin key.
 		const res = await verify(second.challenge);
-		expect(res.statusCode).toBe(400);
-		expect((res.json() as { error: string }).error).toBe(
-			"challenge-user-mismatch",
-		);
-		expect((await getOptions("race-user")).credentialIds).toEqual([
+		expect(res.statusCode).toBe(409);
+		expect((res.json() as { error: string }).error).toBe("already-registered");
+		expect((await knownUser("race-user")).credentialIds).toEqual([
 			(created.json() as { credentialId: string }).credentialId,
 		]);
 	});
 
-	it("refuses registration options for a user who already holds an active passkey", async () => {
+	it("refuses registration for a user who already holds an active passkey: at /options for the tenant's backend, at verify for anyone else", async () => {
 		const victim = await register("victim-bound", createAuthenticator());
-		// Tenant A has open registration: this call carries no credential of any kind.
-		const res = await ctx.app.inject({
+		// The tenant's backend (admin key) is refused at /options, before any passkey is created.
+		const vouched = await ctx.app.inject({
 			method: "POST",
 			url: "/v1/webauthn/options",
-			headers: { origin: TEST_ORIGIN },
+			headers: {
+				origin: TEST_ORIGIN,
+				authorization: `Bearer ${TENANT_A.adminKey}`,
+			},
 			payload: { externalUserId: "victim-bound", kind: "registration" },
 		});
-		expect(res.statusCode).toBe(409);
-		expect((res.json() as { error: string }).error).toBe("already-registered");
-		// 'auto' still resolves to sign-in for that user.
-		const auto = await getOptions("victim-bound");
+		expect(vouched.statusCode).toBe(409);
+		expect((vouched.json() as { error: string }).error).toBe(
+			"already-registered",
+		);
+		// For it, 'auto' still resolves to sign-in for that user.
+		const auto = await getOptions(
+			"victim-bound",
+			undefined,
+			TENANT_A,
+			TENANT_A.adminKey,
+		);
 		expect(auto.kind).toBe("authentication");
 		expect(auto.credentialIds).toEqual([victim.credentialId]);
+
+		// Tenant A has open registration: a call with no admin key gets a challenge, as it would
+		// for an id nobody uses, and the registration is refused once it is presented.
+		for (const kind of ["registration", "auto"]) {
+			const options = await getOptions("victim-bound", kind);
+			expect(options).toMatchObject({
+				kind: "registration",
+				userExists: false,
+				credentialIds: [],
+			});
+			const res = await ctx.app.inject({
+				method: "POST",
+				url: "/v1/webauthn/registration/verify",
+				headers: { origin: TEST_ORIGIN },
+				payload: {
+					externalUserId: "victim-bound",
+					response: makeRegistrationResponse(createAuthenticator(), {
+						challenge: options.challenge,
+						origin: TEST_ORIGIN,
+						rpId: TEST_RP_ID,
+					}),
+				},
+			});
+			expect(res.statusCode).toBe(409);
+			expect((res.json() as { error: string }).error).toBe(
+				"already-registered",
+			);
+		}
+		expect((await knownUser("victim-bound")).credentialIds).toEqual([
+			victim.credentialId,
+		]);
 	});
 
 	it("refuses to register another user's public key, which would scope a session to their wallet", async () => {
@@ -750,13 +802,40 @@ describe("registration ceremony", () => {
 	it("on an open tenant, refuses registration for a user whose passkeys were all removed", async () => {
 		await register("removed-open-user", createAuthenticator());
 		await removeCredentials("removed-open-user");
-		// Tenant A has open registration: neither an explicit request nor 'auto' gets a challenge.
+		// Tenant A has open registration. For the tenant's backend (admin key), neither an explicit
+		// request nor 'auto' gets a challenge.
 		for (const kind of ["registration", "auto"]) {
 			const res = await ctx.app.inject({
 				method: "POST",
 				url: "/v1/webauthn/options",
-				headers: { origin: TEST_ORIGIN },
+				headers: {
+					origin: TEST_ORIGIN,
+					authorization: `Bearer ${TENANT_A.adminKey}`,
+				},
 				payload: { externalUserId: "removed-open-user", kind },
+			});
+			expect(res.statusCode).toBe(409);
+			expect((res.json() as { error: string }).error).toBe(
+				"already-registered",
+			);
+		}
+		// A caller without the key gets a challenge, as for any id, and is refused when it
+		// presents the registration.
+		for (const kind of ["registration", "auto"]) {
+			const options = await getOptions("removed-open-user", kind);
+			expect(options.kind).toBe("registration");
+			const res = await ctx.app.inject({
+				method: "POST",
+				url: "/v1/webauthn/registration/verify",
+				headers: { origin: TEST_ORIGIN },
+				payload: {
+					externalUserId: "removed-open-user",
+					response: makeRegistrationResponse(createAuthenticator(), {
+						challenge: options.challenge,
+						origin: TEST_ORIGIN,
+						rpId: TEST_RP_ID,
+					}),
+				},
 			});
 			expect(res.statusCode).toBe(409);
 			expect((res.json() as { error: string }).error).toBe(
@@ -829,7 +908,7 @@ describe("registration ceremony", () => {
 		expect((res.json() as { error: string }).error).toBe(
 			"key-already-registered",
 		);
-		expect((await getOptions("removed-key-new-id")).userExists).toBe(false);
+		expect((await knownUser("removed-key-new-id")).userExists).toBe(false);
 	});
 
 	it("refuses a key removed on another tenant with the generic verification failure, which says nothing about that tenant", async () => {
@@ -977,11 +1056,24 @@ describe("authentication ceremony", () => {
 		const auth = createAuthenticator();
 		const registered = await register("user-auth", auth);
 
-		const options = await getOptions("user-auth");
-		expect(options.kind).toBe("authentication");
-		expect(options.credentialIds).toContain(
+		// The tenant's backend is told the user's passkeys, and 'auto' means sign-in for it.
+		const vouched = await getOptions(
+			"user-auth",
+			undefined,
+			TENANT_A,
+			TENANT_A.adminKey,
+		);
+		expect(vouched.kind).toBe("authentication");
+		expect(vouched.credentialIds).toContain(
 			auth.credentialId.toString("base64url"),
 		);
+		// The wallet itself (no admin key) asks for a sign-in challenge, which names no passkey.
+		const options = await getOptions("user-auth", "authentication");
+		expect(options).toMatchObject({
+			kind: "authentication",
+			userExists: false,
+			credentialIds: [],
+		});
 
 		const res = await ctx.app.inject({
 			method: "POST",
@@ -1021,7 +1113,7 @@ describe("authentication ceremony", () => {
 	it("rejects an assertion without user verification (UP only) and issues no session", async () => {
 		const auth = createAuthenticator();
 		await register("user-auth-no-uv", auth);
-		const options = await getOptions("user-auth-no-uv");
+		const options = await getOptions("user-auth-no-uv", "authentication");
 
 		const res = await ctx.app.inject({
 			method: "POST",
@@ -1057,6 +1149,267 @@ describe("authentication ceremony", () => {
 			},
 		});
 		expect(res.statusCode).toBe(400);
+	});
+});
+
+describe("ceremony options say nothing about a user to a caller without the admin key (open registration)", () => {
+	const KINDS = [
+		{ kind: "auto" },
+		{ kind: "registration" },
+		{ kind: "authentication" },
+		{ kind: "authentication", discoverable: true },
+		// No kind at all: the default, 'auto'.
+		{},
+	];
+	const ask = (
+		externalUserId: string,
+		payload: Record<string, unknown>,
+		headers: Record<string, string> = {},
+	) =>
+		ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: TEST_ORIGIN, ...headers },
+			payload: { externalUserId, ...payload },
+		});
+	/** The challenge is random by design: everything else must match byte for byte. */
+	const withoutChallenge = (body: string) => {
+		const { challenge, ...rest } = JSON.parse(body) as { challenge: string };
+		expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		return JSON.stringify(rest);
+	};
+	const challengeRow = async (challenge: string) => {
+		const rows = await ctx.db.execute(sql`
+			SELECT kind, user_id, external_id FROM challenges WHERE challenge = ${challenge}`);
+		return rows.rows[0] as {
+			kind: string;
+			user_id: string | null;
+			external_id: string | null;
+		};
+	};
+
+	beforeAll(async () => {
+		// A user with one passkey, one with two, and one whose passkeys were all removed.
+		await register("enum-known", createAuthenticator());
+		await register("enum-removed", createAuthenticator());
+		await removeCredentials("enum-removed");
+	});
+
+	it("answers a known, a removed and an unknown id alike, for every kind", async () => {
+		for (const payload of KINDS) {
+			const answers = await Promise.all(
+				["enum-known", "enum-removed", "enum-nobody"].map((id) =>
+					ask(id, payload),
+				),
+			);
+			for (const answer of answers) expect(answer.statusCode).toBe(200);
+			const [known, removed, unknown] = answers.map((answer) =>
+				withoutChallenge(answer.body),
+			);
+			expect(known).toBe(unknown);
+			expect(removed).toBe(unknown);
+			expect(JSON.parse(unknown)).toEqual({
+				kind:
+					payload.kind === "authentication" ? "authentication" : "registration",
+				rpId: TEST_RP_ID,
+				userExists: false,
+				credentialIds: [],
+			});
+			// The same response headers too, apart from what counts requests.
+			const names = (answer: (typeof answers)[number]) =>
+				Object.keys(answer.headers)
+					.filter((name) => !name.startsWith("x-ratelimit"))
+					.sort();
+			expect(names(answers[0])).toEqual(names(answers[2]));
+			expect(answers[0].headers["content-length"]).toBe(
+				answers[2].headers["content-length"],
+			);
+		}
+	});
+
+	it("stores the same challenge for a known and an unknown id: bound to no user row", async () => {
+		for (const payload of KINDS) {
+			const rows = [];
+			for (const id of ["enum-known", "enum-nobody"]) {
+				const answer = await ask(id, payload);
+				rows.push(
+					await challengeRow(
+						(answer.json() as { challenge: string }).challenge,
+					),
+				);
+			}
+			const [known, unknown] = rows;
+			expect(known.user_id).toBeNull();
+			expect(unknown.user_id).toBeNull();
+			expect(known.kind).toBe(unknown.kind);
+			// A registration challenge is bound to the id it was asked for, a sign-in one to nothing.
+			expect(known.external_id).toBe(
+				known.kind === "registration" ? "enum-known" : null,
+			);
+			expect(unknown.external_id).toBe(
+				unknown.kind === "registration" ? "enum-nobody" : null,
+			);
+		}
+	});
+
+	it("reads no user and no credential to answer", async () => {
+		const select = vi.spyOn(ctx.db, "select");
+		const findUser = vi.spyOn(ctx.db.query.users, "findFirst");
+		try {
+			for (const payload of KINDS) {
+				for (const id of ["enum-known", "enum-nobody"]) {
+					expect((await ask(id, payload)).statusCode).toBe(200);
+				}
+			}
+			expect(findUser).not.toHaveBeenCalled();
+			expect(select).not.toHaveBeenCalled();
+			// The spies do see the lookup, when the tenant's backend asks.
+			await ask(
+				"enum-known",
+				{ kind: "authentication" },
+				{ authorization: `Bearer ${TENANT_A.adminKey}` },
+			);
+			expect(findUser).toHaveBeenCalled();
+			expect(select).toHaveBeenCalled();
+		} finally {
+			select.mockRestore();
+			findUser.mockRestore();
+		}
+	});
+
+	it("treats another tenant's admin key, and a key nobody issued, as no key", async () => {
+		for (const authorization of [
+			`Bearer ${TENANT_B.adminKey}`,
+			"Bearer not-a-key",
+		]) {
+			for (const payload of KINDS) {
+				const [known, unknown] = await Promise.all(
+					["enum-known", "enum-nobody"].map((id) =>
+						ask(id, payload, { authorization }),
+					),
+				);
+				expect(known.statusCode).toBe(200);
+				expect(withoutChallenge(known.body)).toBe(
+					withoutChallenge(unknown.body),
+				);
+				expect(
+					(known.json() as { credentialIds: string[] }).credentialIds,
+				).toEqual([]);
+			}
+		}
+	});
+
+	it("still tells the tenant's own backend, which asks with the admin key", async () => {
+		const vouched = { authorization: `Bearer ${TENANT_A.adminKey}` };
+		const known = await ask("enum-known", {}, vouched);
+		expect(known.statusCode).toBe(200);
+		const body = known.json() as {
+			kind: string;
+			challenge: string;
+			userExists: boolean;
+			credentialIds: string[];
+		};
+		expect(body.kind).toBe("authentication");
+		expect(body.userExists).toBe(true);
+		expect(body.credentialIds).toHaveLength(1);
+		// Its challenge is bound to the user, as before.
+		expect((await challengeRow(body.challenge)).user_id).not.toBeNull();
+
+		const unknown = await ask("enum-nobody", {}, vouched);
+		expect(unknown.json()).toMatchObject({
+			kind: "registration",
+			userExists: false,
+			credentialIds: [],
+		});
+		expect(
+			(await ask("enum-known", { kind: "registration" }, vouched)).statusCode,
+		).toBe(409);
+		// A user whose passkeys were all removed exists, with none to offer.
+		expect(
+			(await ask("enum-removed", { kind: "authentication" }, vouched)).json(),
+		).toMatchObject({ userExists: true, credentialIds: [] });
+	});
+
+	it("registers a new id, and signs a known user in, with the answers it gives", async () => {
+		const auth = createAuthenticator();
+		// 'auto' is a registration challenge for anyone: an id nobody uses registers with it.
+		const options = (await ask("enum-new", {})).json() as { challenge: string };
+		const registered = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				externalUserId: "enum-new",
+				response: makeRegistrationResponse(auth, {
+					challenge: options.challenge,
+					origin: TEST_ORIGIN,
+					rpId: TEST_RP_ID,
+				}),
+			},
+		});
+		expect(registered.statusCode).toBe(200);
+		// The sign-in challenge is bound to no user: asked for under any id, the passkey answers
+		// it and names its own user.
+		const signIn = (
+			await ask("some-other-id", { kind: "authentication" })
+		).json() as { challenge: string };
+		const verified = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/authentication/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				response: makeAuthenticationResponse(auth, {
+					challenge: signIn.challenge,
+					origin: TEST_ORIGIN,
+					rpId: TEST_RP_ID,
+				}),
+			},
+		});
+		expect(verified.statusCode).toBe(200);
+		expect((verified.json() as { externalUserId: string }).externalUserId).toBe(
+			"enum-new",
+		);
+	});
+
+	it("a registration challenge cannot be used to sign in, nor a sign-in challenge to register", async () => {
+		const auth = createAuthenticator();
+		await register("enum-kinds", auth);
+		const registration = (await ask("enum-kinds", {})).json() as {
+			challenge: string;
+		};
+		const signIn = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/authentication/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				response: makeAuthenticationResponse(auth, {
+					challenge: registration.challenge,
+					origin: TEST_ORIGIN,
+					rpId: TEST_RP_ID,
+				}),
+			},
+		});
+		expect(signIn.statusCode).toBe(400);
+		expect((signIn.json() as { error: string }).error).toBe("bad-challenge");
+
+		const authentication = (
+			await ask("enum-kinds-2", { kind: "authentication" })
+		).json() as { challenge: string };
+		const register_ = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TEST_ORIGIN },
+			payload: {
+				externalUserId: "enum-kinds-2",
+				response: makeRegistrationResponse(createAuthenticator(), {
+					challenge: authentication.challenge,
+					origin: TEST_ORIGIN,
+					rpId: TEST_RP_ID,
+				}),
+			},
+		});
+		expect(register_.statusCode).toBe(400);
+		expect((register_.json() as { error: string }).error).toBe("bad-challenge");
 	});
 });
 

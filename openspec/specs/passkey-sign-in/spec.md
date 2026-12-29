@@ -12,6 +12,21 @@ wallet-api SHALL issue, on request, a sign-in challenge bound to no user, list n
 - **WHEN** a device whose stored user is someone else signs in with a discoverable challenge
 - **THEN** the session is for the passkey's own user and wallet
 
+### Requirement: Ceremony options say nothing about a user without the admin key
+To a caller without the tenant's admin key, wallet-api's ceremony options SHALL NOT say whether an external user id has a user, nor name any of its credentials: the status, the body apart from the challenge, and the user data read SHALL be the same for a known and an unknown id, for every kind of challenge. A caller with the tenant's admin key SHALL get the user's active credential ids and whether the user exists. A registration for an external user id that already has a user SHALL be refused when the registration is verified. The wallet SHALL decide whether a connect signs in or creates a wallet from the session, the user's choice and what the device remembers, and SHALL NOT need wallet-api to name a user's credentials to sign in.
+
+#### Scenario: A known and an unknown id
+- **WHEN** a caller without the admin key asks for options on an open-registration tenant, once for an id that has passkeys and once for an id nobody uses
+- **THEN** both answers have the same status and the same body apart from the challenge, with `userExists` false and no credential ids
+
+#### Scenario: A returning user with no session
+- **WHEN** a device known to hold a passkey connects with no session and no choice
+- **THEN** it signs in with whichever passkey the device holds, and no passkey or wallet is created
+
+#### Scenario: A new wallet never reuses an id
+- **WHEN** the stock wallet creates a new wallet
+- **THEN** it registers under a fresh random external user id
+
 ### Requirement: A device that holds a passkey signs in with it
 When there is no session and the device is known to hold a passkey, approving a connect SHALL ask the browser for any passkey it holds for the wallet origin, and SHALL connect to the wallet the chosen passkey is bound to. The screen SHALL offer creating a new wallet instead.
 
