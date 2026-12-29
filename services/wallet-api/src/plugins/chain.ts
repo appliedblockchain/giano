@@ -28,7 +28,13 @@ export function requireChainOf(request: FastifyRequest): ChainServices {
 	return request.chain;
 }
 
-/** Reads the chain a request NAMES (path, body, ERC-7677 params[2], or query) — a request, never an instruction. */
+/**
+ * Reads the chain a request NAMES (path, body `chainId`, or query): a request, never an instruction.
+ *
+ * A JSON-RPC argument is never read as a chain. `/v1/paymaster` resolves the ERC-7677 chain
+ * (params[2]) itself, and on the chain-less `/v1/rpc` a positional argument is the method's own:
+ * the block of `eth_getStorageAt` sits at params[2] and is a hex quantity too.
+ */
 function extractChainId(request: FastifyRequest): number | undefined {
 	// A bundler client carries no chain in its calls, so the bundler relay puts it in the path.
 	const routeParams = request.params as { chainId?: unknown } | undefined;
@@ -38,18 +44,8 @@ function extractChainId(request: FastifyRequest): number | undefined {
 		/^\d+$/.test(routeParams.chainId)
 	)
 		return Number(routeParams.chainId);
-	const body = request.body as
-		| { chainId?: unknown; params?: unknown[] }
-		| undefined;
+	const body = request.body as { chainId?: unknown } | undefined;
 	if (typeof body?.chainId === "number") return body.chainId;
-	// ERC-7677 puts the chain at params[2], as a hex quantity.
-	if (
-		Array.isArray(body?.params) &&
-		typeof body.params[2] === "string" &&
-		/^0x[0-9a-fA-F]+$/.test(body.params[2])
-	) {
-		return Number(BigInt(body.params[2]));
-	}
 	const query = request.query as { chainId?: string } | undefined;
 	if (query?.chainId !== undefined && /^\d+$/.test(query.chainId))
 		return Number(query.chainId);

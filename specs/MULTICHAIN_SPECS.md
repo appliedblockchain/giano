@@ -1009,7 +1009,7 @@ declare module 'fastify' {
 
 // preHandler, after requireSession where a session is needed
 app.requireChain = async (request, reply) => {
-  const named = extractChainId(request);              // body.chainId | params[2] for ERC-7677 | query.chainId
+  const named = extractChainId(request);              // path :chainId | body.chainId | query.chainId; never a JSON-RPC argument
   if (named === undefined) {
     if (registry.size === 1) { request.chain = registry.sole; return; }      // MC-53
     return reply.code(400).send({ error: 'chain-required',

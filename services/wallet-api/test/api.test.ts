@@ -2192,6 +2192,21 @@ describe("rpc relay (JSON-RPC reads)", () => {
 		expect(status).toBe(400);
 		expect(body).toMatchObject({ error: "unsupported-chain" });
 	});
+
+	it("serves eth_getStorageAt at a hex block on the chain-less path: the block is not a chain", async () => {
+		// The block sits at params[2] as a hex quantity. Read as a chain id it was refused as
+		// unsupported-chain (or, with several chains, routed to whichever chain had that id).
+		for (const block of ["0x10", "0x7a6a"]) {
+			const { status, body } = await rpc(
+				"eth_getStorageAt",
+				["0x2222222222222222222222222222222222222222", "0x0", block],
+				"/v1/rpc",
+			);
+			expect(status, block).toBe(200);
+			expect(body.error, block).toBeUndefined();
+			expect(body.result, block).toBe("0x0"); // the mock node's answer
+		}
+	});
 });
 
 /**
