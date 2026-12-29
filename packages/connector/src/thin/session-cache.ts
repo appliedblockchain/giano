@@ -1,6 +1,3 @@
-/** Pre-namespacing cache key — migrated to the per-wallet key on first read. */
-const LEGACY_STORAGE_KEY = "giano:sdk:session";
-
 export type CachedSession = { accounts: string[]; chainId: string };
 
 export type SessionCache = {
@@ -27,16 +24,7 @@ export function createSessionCache({
 
 	const read = (): CachedSession | null => {
 		try {
-			let raw = storage?.getItem(storageKey);
-			if (!raw) {
-				// one-time migration from the pre-namespacing key
-				const legacy = storage?.getItem(LEGACY_STORAGE_KEY);
-				if (legacy) {
-					storage?.setItem(storageKey, legacy);
-					storage?.removeItem(LEGACY_STORAGE_KEY);
-					raw = legacy;
-				}
-			}
+			const raw = storage?.getItem(storageKey);
 			return raw ? (JSON.parse(raw) as CachedSession) : null;
 		} catch {
 			return null;

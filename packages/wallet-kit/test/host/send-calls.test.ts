@@ -46,8 +46,8 @@ describe("wallet_sendCalls (EIP-5792 batches)", () => {
 			method: "wallet_sendCalls",
 			chainName: "Chain 31337",
 		});
-		expect(requests.current?.params).toBe(params);
-		expect(requests.current?.calls).toEqual(CALLS);
+		expect(pendingOf(requests, "transaction").params).toBe(params);
+		expect(pendingOf(requests, "transaction").calls).toEqual(CALLS);
 		pendingOf(requests).approve();
 		await expect(call).resolves.toBe("result:wallet_sendCalls");
 	});
@@ -66,7 +66,7 @@ describe("wallet_sendCalls (EIP-5792 batches)", () => {
 			context,
 		);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
-		const shown = requests.current?.calls;
+		const shown = pendingOf(requests, "transaction").calls;
 		pendingOf(requests).approve();
 		await call;
 		const forwarded = calls.filter(
@@ -200,7 +200,7 @@ describe("wallet_sendCalls (EIP-5792 batches)", () => {
 			context,
 		);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
-		expect(requests.current?.calls).toEqual(CALLS);
+		expect(pendingOf(requests, "transaction").calls).toEqual(CALLS);
 		pendingOf(requests).reject();
 		await expect(call).rejects.toMatchObject({
 			code: RPC_ERRORS.USER_REJECTED,
@@ -315,7 +315,7 @@ describe("wallet_sendCalls (EIP-5792 batches)", () => {
 			context,
 		);
 		await vi.waitFor(() => expect(requests.current).not.toBeNull());
-		expect(requests.current?.calls).toEqual([
+		expect(pendingOf(requests, "transaction").calls).toEqual([
 			{ to: TOKEN, value: "0x0", data: APPROVE },
 			{ to: ACCOUNT, value: "0x1", data: "0x" },
 		]);

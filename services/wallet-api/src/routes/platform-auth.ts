@@ -1,14 +1,15 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { parseSiweMessage } from "viem/siwe";
 import { z } from "zod";
+import { ApiError } from "../errors.js";
 import {
 	ADDRESS_MESSAGE,
 	ADDRESS_RE,
 	errorBodySchema,
 } from "../http/schemas.js";
 import {
-	PLATFORM_UNAUTHORIZED,
+	platformUnauthorized,
 	requirePlatformAdminOf,
 } from "../plugins/auth.js";
 import type { PlatformSessionService } from "../services/platform-sessions.js";
@@ -70,17 +71,17 @@ export default async function platformAuthRoutes(
 					`admin-${route}:${request.ip}:${addressOf(request)}`,
 			},
 		},
-		preHandler: async (request: FastifyRequest, reply: FastifyReply) => {
+		preHandler: async (request: FastifyRequest) => {
 			// The client's own ceiling first: a client already over it is refused without
 			// spending the deployment-wide budget.
 			for (const check of [ceiling, deploymentCeiling]) {
 				const limit = await check(request);
 				if (!limit.isAllowed && limit.isExceeded) {
-					return reply.code(429).send({
-						error: "rate-limited",
-						message:
-							"too many platform admin sign-in attempts; try again shortly",
-					});
+					throw new ApiError(
+						429,
+						"rate-limited",
+						"too many platform admin sign-in attempts; try again shortly",
+					);
 				}
 			}
 		},
@@ -146,7 +147,7 @@ export default async function platformAuthRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const result = await opts.platformAdminSessions.verify({
 				message: request.body.message,
 				signature: request.body.signature as `0x${string}`,
@@ -157,7 +158,7 @@ export default async function platformAuthRoutes(
 					{ reason: result.reason },
 					"platform admin sign-in refused",
 				);
-				return reply.code(401).send(PLATFORM_UNAUTHORIZED);
+				throw platformUnauthorized();
 			}
 			const session = await opts.platformAdminSessions.createSession({
 				admin: result.admin,

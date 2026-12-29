@@ -26,15 +26,9 @@ spec:
           ports:
             - containerPort: 4337
           env:
-            # The chain document wallet-api reads; with the single-chain scalars, its one-entry form.
+            # The chain document wallet-api reads.
             - name: GIANO_CHAINS
-              {{- if .Values.config.chains }}
-              value: {{ toJson .Values.config.chains | quote }}
-              {{- else }}
-              {{- $chain := dict "chainId" .Values.config.chainId "name" (printf "chain %v" .Values.config.chainId) "rpcUrl" .Values.config.rpcUrl }}
-              {{- with .Values.config.entryPointAddress }}{{- $_ := set $chain "entryPoint" . }}{{- end }}
-              value: {{ toJson (list $chain) | quote }}
-              {{- end }}
+              value: {{ include "giano.chains" . | quote }}
             # the executor keys only, from the bundler's own Secret
             - name: BUNDLER_EXECUTOR_PRIVATE_KEYS
               valueFrom:

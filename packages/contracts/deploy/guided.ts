@@ -17,6 +17,7 @@ import {
 	loadOperatorEnv,
 	makeConfirm,
 	OperatorError,
+	refuseFormerKeyNameForOperator,
 	resolveRpc,
 	selectProfile,
 } from "./operator-session";
@@ -56,7 +57,10 @@ async function main() {
 	const { values } = parseArgs({
 		options: {
 			chain: { type: "string" },
+			"chain-config": { type: "string" },
+			// The former spellings, declared so they are refused by name (operator-session.ts).
 			config: { type: "string" },
+			profile: { type: "string" },
 			"env-file": { type: "string" },
 			rpc: { type: "string" },
 			"role-admin": { type: "string" },
@@ -71,7 +75,7 @@ async function main() {
 	});
 	if (values.help) {
 		console.log(
-			"pnpm contracts:deploy [--chain <profile> | --config <file>] [--env-file <file>] [--role-admin ADDRESS] [--release v1] [--plan] [--accept-unverified-implementation] [--signed-rpc]\nProfiles are persisted under deploy/chains/. Interactive runs can save public admin/release choices; --plan never writes or signs.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: the run refuses it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc signs every request with CANONICAL_DEPLOYER_PRIVATE_KEY, and refuses to start without it. A --plan stays unsigned.\nProvide keys and credential-bearing RPC URLs through the environment; profiles store only public values and environment references.\nSee deploy/contracts/README.md.",
+			"pnpm contracts:deploy [--chain <profile> | --chain-config <file>] [--env-file <file>] [--role-admin ADDRESS] [--release v1] [--plan] [--accept-unverified-implementation] [--signed-rpc]\nProfiles are persisted under deploy/chains/. Interactive runs can save public admin/release choices; --plan never writes or signs.\nOn an RPC that refuses eth_getStorageAt, the paymaster implementation can only be read from the proxy's Upgraded logs, which is not verified: the run refuses it unless --accept-unverified-implementation.\nOn an RPC that replaces `from` on unsigned calls (Silent Data), --signed-rpc signs every request with CANONICAL_DEPLOYER_PRIVATE_KEY, and refuses to start without it. A --plan stays unsigned.\nProvide keys and credential-bearing RPC URLs through the environment; profiles store only public values and environment references.\nSee deploy/contracts/README.md.",
 		);
 		return;
 	}
@@ -90,6 +94,8 @@ async function main() {
 		);
 	};
 	try {
+		// Before the profile prompt and any request; checked again once the operator file is loaded.
+		refuseFormerKeyNameForOperator("contracts:deploy");
 		let selected: ReturnType<typeof loadProfile>;
 		try {
 			selected = await selectProfile(values, () => ask(chainProfilePrompt()));
@@ -102,6 +108,7 @@ async function main() {
 		}
 		const { profile } = selected;
 		loadOperatorEnv(profile, values["env-file"], {
+			tool: "contracts:deploy",
 			unreadable:
 				"Cannot load --env-file. Provide a dotenv file with operator credentials; shell commands are not evaluated.",
 			mismatch: (field) =>

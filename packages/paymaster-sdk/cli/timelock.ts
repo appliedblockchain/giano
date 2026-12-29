@@ -17,6 +17,7 @@ import {
 } from "../src/index";
 import { isBytes32 } from "./args";
 import { type Context, submit } from "./context";
+import { TIMELOCK_ENV } from "./flags";
 import { bullet, emit, heading, ok, out, pad } from "./output";
 
 /** `--salt` and `--delay`, for reproducing or lengthening a proposal. */
@@ -107,7 +108,7 @@ export async function timelocked(
 		);
 
 	const role = TIMELOCKED_OPERATIONS[functionName].role;
-	const hint = `${functionName} is timelocked (${role}): pass --timelock <address> (or set GIANO_PAYMASTER_TIMELOCK) to print the proposal and Safe batch instead of sending.`;
+	const hint = `${functionName} is timelocked (${role}): pass --timelock <address> (or set ${TIMELOCK_ENV}) to print the proposal and Safe batch instead of sending.`;
 	if (!(await context.paymaster.hasRole(role, context.account)))
 		throw new PaymasterSdkError(
 			`${context.account} does not hold ${role}, so it cannot ${action}. ${hint}`,
@@ -126,7 +127,7 @@ export async function timelocked(
 export const requireTimelock = (context: Context): GianoTimelockClient => {
 	if (!context.timelock)
 		throw new PaymasterSdkError(
-			"this needs the timelock's address: pass --timelock <address> or set GIANO_PAYMASTER_TIMELOCK",
+			`this needs the timelock's address: pass --timelock <address> or set ${TIMELOCK_ENV}`,
 		);
 	return context.timelock;
 };

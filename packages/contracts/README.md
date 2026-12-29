@@ -30,6 +30,28 @@ The package is published to GitHub Packages under the `@appliedblockchain` scope
 > the published Giano packages. If you do need both in one project, override per-install with
 > `npm_config_@appliedblockchain:registry`.
 
+## Entry points
+
+The package has five entry points. Import the narrow one when you can: `addresses` and `chains`
+load no ABI.
+
+| Import | What it has |
+|---|---|
+| `@appliedblockchain/giano-contracts` | The curated list: the ABIs, addresses, chain schemas and helpers that Giano's own packages and the documented integrations use |
+| `@appliedblockchain/giano-contracts/abis` | Every generated ABI |
+| `@appliedblockchain/giano-contracts/addresses` | `gianoAddresses`, `getGianoDeployment`, `GianoDeployment`, `ENTRYPOINT_V09_ADDRESS` |
+| `@appliedblockchain/giano-contracts/chains` | The chain descriptor schemas and types, `validateChainList`, `defaultChainName` |
+| `@appliedblockchain/giano-contracts/timelock` | The paymaster's timelocked operations, roles and delay checks |
+
+```ts
+import { getGianoDeployment } from "@appliedblockchain/giano-contracts/addresses";
+import { gianoSmartWalletAbi } from "@appliedblockchain/giano-contracts/abis";
+```
+
+The root entry point exports a fixed list of names, pinned by `deploy/exports.test.ts`. A name that
+is not in it is not part of the package's interface, even when a source file exports it: import it
+from its subpath, or ask for it to be added.
+
 ## Addresses
 
 Every Giano contract is deployed with **CREATE3 through [CreateX](https://github.com/pcaversaccio/createx)**
@@ -110,7 +132,7 @@ role or funds on them once deployment ends ([`docs/key-ceremony.md`](../../docs/
 names the items). Load the key for the chain's class from its 1Password item into the deploying
 shell's environment only; never write it to a file in the repository or to a client's configuration.
 
-- **Verifying a chain needs no key.** Without `DEPLOYER_PRIVATE_KEY`, `core`, `testing`,
+- **Verifying a chain needs no key.** Without `CANONICAL_DEPLOYER_PRIVATE_KEY`, `core`, `testing`,
   `test-token` and `private-test-token` check that every contract is already in place with a release's code, record it, and
   send nothing. A missing contract fails the run.
 - **Chain Adoption** needs the class's Canonical Deployer. Each run prints, per contract, the
@@ -137,7 +159,7 @@ pnpm deploy:cli core --rpc <url> --role-admin <timelock>           # no key: ver
 pnpm deploy:cli core --rpc <url> --network testnet --role-admin <timelock>   # a chain without a profile
 pnpm deploy:cli core --rpc <local url> --role-admin <0x…> --impersonate      # local chains
 pnpm deploy:cli p256 --rpc <url>                                   # P-256 verifier, where RIP-7212 is missing
-# With the class's Canonical Deployer in DEPLOYER_PRIVATE_KEY (this shell only):
+# With the class's Canonical Deployer in CANONICAL_DEPLOYER_PRIVATE_KEY (this shell only):
 #   core --rpc <url> --chain <profile> --role-admin <timelock>     # a deviating mainnet: use deploy:guided
 #   testing --rpc <url> --holder <0x…> --owner <0x…>               # never on an R-29 chain
 #   test-token --rpc <url> --chain <profile> --holder <0x…>       # the test ERC-20 alone: served testnets
@@ -149,7 +171,7 @@ pnpm deploy:cli p256 --rpc <url>                                   # P-256 verif
 ```
 
 `--signed-rpc` signs every request after the chain id read with the key the command sends from
-(`deploy/signed-rpc.ts`): `DEPLOYER_PRIVATE_KEY`, or `ROLE_ADMIN_PRIVATE_KEY` for `timelock` and
+(`deploy/signed-rpc.ts`): `CANONICAL_DEPLOYER_PRIVATE_KEY`, or `ROLE_ADMIN_PRIVATE_KEY` for `timelock` and
 `handoff --execute`. `upgrade --execute` also signs the upgrader's own requests with
 `UPGRADER_PRIVATE_KEY`. A Silent Data RPC keeps `from` only on a request that `from` signed, so
 without the flag the CreateX simulation runs from a random address and role-gated estimates fail.
@@ -217,9 +239,9 @@ optionally `CHAIN_PROFILE_JSON` and `DEPLOYMENT_RECORD_JSON` (the chain's profil
 so a chain at non-deterministic addresses is verified where it is; see
 `scripts/deployer-entrypoint.mjs`. On an RPC that refuses `eth_getStorageAt` (Silent Data),
 `ACCEPT_UNVERIFIED_IMPLEMENTATION=true` passes `--accept-unverified-implementation` to `core`.
-`SELF_HOSTED=true` passes `--self-hosted`: a self-hosted install's own `DEPLOYER_PRIVATE_KEY` deploys
+`SELF_HOSTED=true` passes `--self-hosted`: a self-hosted install's own key, in `CANONICAL_DEPLOYER_PRIVATE_KEY`, deploys
 the contracts for the one chain it serves, at that key's own addresses, also on a mainnet
-([the mainnet guard](../../deploy/contracts/README.md#the-mainnet-guard)). Without `DEPLOYER_PRIVATE_KEY` it only verifies, which is how the
+([the mainnet guard](../../deploy/contracts/README.md#the-mainnet-guard)). Without `CANONICAL_DEPLOYER_PRIVATE_KEY` it only verifies, which is how the
 Helm pre-install Job runs in a client's cluster. Never give it a Canonical Deployer there.
 The image's `giano-addresses.<chainId>.json` lists the private test token only on a chain that gets
 it (a devnet, or a profile that opts in, with `DEPLOY_TESTING=true`).
@@ -334,7 +356,7 @@ pnpm storage:check
 ## Guided contract deployment
 
 Run `pnpm contracts:deploy` from the repository root. Public chain configuration persists in
-`deploy/chains/*.json`; use `--chain <profile>` or `--config <file>` to choose a deployment.
+`deploy/chains/*.json`; use `--chain <profile>` or `--chain-config <file>` to choose a deployment.
 The same profile drives `contracts:funding`, `contracts:provision`, `contracts:sponsorship` and
 `contracts:doctor`. See [the deployment and address-cutover runbook](../../deploy/contracts/README.md)
 for prerequisites, saved operator choices, read-only plans, provisioning, verification and recovery.

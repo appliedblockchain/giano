@@ -106,7 +106,7 @@ async function sendToSelf(via: typeof provider, chainId: number) {
 	});
 	log("userOpHash", hash);
 	const receipt = await via.request<{ success: boolean }>({
-		method: "waitForUserOperationReceipt",
+		method: "giano_waitForUserOperationReceipt",
 		params: [hash],
 	});
 	log("receipt:success", receipt.success);
@@ -210,7 +210,7 @@ byId("send-erc20").addEventListener("click", async () => {
 		});
 		log("userOpHash", hash);
 		const receipt = await provider.request<{ success: boolean }>({
-			method: "waitForUserOperationReceipt",
+			method: "giano_waitForUserOperationReceipt",
 			params: [hash],
 		});
 		log("receipt:success", receipt.success);

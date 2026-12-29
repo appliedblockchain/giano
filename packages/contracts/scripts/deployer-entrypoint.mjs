@@ -3,8 +3,11 @@
 // runtime has none (ABIP-2), so the CLI runs as a child `node` process with an argument array.
 //
 //   RPC_URL, CHAIN_ID          the chain (CHAIN_ID is checked against what the endpoint reports)
-//   DEPLOYER_PRIVATE_KEY       optional. Unset, the run only verifies: every Giano contract must
+//   CANONICAL_DEPLOYER_PRIVATE_KEY
+//                              optional. Unset, the run only verifies: every Giano contract must
 //                              already be on the chain with a release's code, and nothing is sent.
+//                              The name read before stops the run when it is set: the CLI
+//                              refuses it (deploy/keys.ts).
 //                              The canonical deployer keys are Applied Blockchain development-team
 //                              keys kept in 1Password (docs/key-ceremony.md): never put one in a
 //                              client's secret. Adopting a new chain is Applied Blockchain's operation.
@@ -27,7 +30,7 @@
 //                              paymaster implementation read from the proxy's Upgraded logs, with a
 //                              warning (`core --accept-unverified-implementation`). Without it, `core`
 //                              refuses that implementation, because it is not verified.
-//   SELF_HOSTED=true           DEPLOYER_PRIVATE_KEY is this chain's own deployer, for a self-hosted
+//   SELF_HOSTED=true           CANONICAL_DEPLOYER_PRIVATE_KEY is this chain's own deployer, for a self-hosted
 //                              install that serves only this chain (`core --self-hosted`). Its own
 //                              CREATE3 addresses are then the expected ones, on a testnet or a mainnet,
 //                              without the guided wizard. Overrides and contracts recorded elsewhere

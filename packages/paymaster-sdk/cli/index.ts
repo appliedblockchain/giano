@@ -24,8 +24,9 @@
  *   pnpm --filter @appliedblockchain/giano-paymaster-sdk cli -- <command> [args] [flags]
  *
  * The global flags, each with an environment fallback, are listed once, in `flags.ts`, which is
- * what `giano-paymaster help` prints with the command list. `--private-key` also falls back to
- * `DEPLOYER_PRIVATE_KEY`, and `--json` implies `--yes`.
+ * what `giano-paymaster help` prints with the command list and what the parser accepts: a flag that
+ * is not listed is refused. A write is sent with `--yes` or a yes at the prompt; `--json` does not
+ * confirm one.
  *
  * This file is the entry point and nothing else: `main.ts` picks the command and builds its
  * context, `connect.ts` (shared with `demo/cli.ts`) connects, `commands/` holds the commands.

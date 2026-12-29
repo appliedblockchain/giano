@@ -129,7 +129,7 @@ sequenceDiagram
     participant Rules as Rules engine
     participant Ledger as Ledger (Postgres)
     participant Signer as Signer (HSM)
-    participant Relay as wallet-api<br/>/v1/userops
+    participant Relay as wallet-api<br/>/v1/bundler/:chainId
     participant EP as EntryPoint v0.9
     participant PM as GianoPaymaster
     participant Watch as Watcher
@@ -155,7 +155,7 @@ sequenceDiagram
         Signer-->>SVC: signature (+ key id)
         SVC-->>PM7677: paymasterData (tenant, validity, fee, sig)
         PM7677->>User: passkey prompt (signs the whole op)
-        PM7677->>Relay: POST /v1/userops (signed op)
+        PM7677->>Relay: eth_sendUserOperation (signed op)
         Relay->>EP: eth_sendUserOperation (via bundler)
         EP->>PM: validatePaymasterUserOp (sig, tenant, balance)
         PM-->>EP: context + validity window
@@ -737,10 +737,17 @@ can only ever read or write its own tenant's rules (R-08, D7).
 
 | Method | Behaviour |
 |---|---|
-| `GET /v1/admin/sponsorship` | Current config plus its `updatedAt` and the writer's label |
+| `GET /v1/admin/sponsorship` | Current config, its `version` (also the `ETag`; `0` while none is stored), its `updatedAt` and the writer's label |
 | `PUT /v1/admin/sponsorship` | Full replace, validated by the zod schema (§6.1); rejected as 400 with per-path messages on any violation (R-10) |
 | `PATCH /v1/admin/sponsorship` | Field-level update, same validation |
-| `GET /v1/admin/sponsorship/history` | Config revisions, who wrote them and when (R-06 for configuration changes) |
+| `GET /v1/admin/sponsorship/history` | Config revisions, who wrote them and when (R-06 for configuration changes), a page at a time |
+
+Every request names its chain with `?chainId=`, also where one chain is served (`400 chain-required`
+without it). A `PUT` or `PATCH` carries `If-Match` with the version it read: `428
+precondition-required` without it, `412 version-mismatch` with the current version when it is
+stale. A body with an `allowlist` field is refused with `400`, naming the rules API (§6.1). Lists
+and histories page by `?cursor=&limit=` and answer with the entries and `nextCursor` (`null` on
+the last page).
 
 Balance and fee are absent from this surface by construction (D7): balance moves only through the
 chain, and the fee is Giano's (§13.1 covers the operator-side path for fee overrides).
@@ -772,7 +779,6 @@ value treated as *no sponsorship* rather than as permissive (R-02, R-10).
 sponsorship: {
   enabled: boolean,                       // default false — a new tenant sponsors nothing
   maxCostPerTxWei: bigintString,          // required when enabled (R-04)
-  allowlist?: Array<{ contract, functions }>, // DEPRECATED: mirrors the legacy rules (below)
   walletManagement?: {                    // opt-*out* only; sponsored by default (R-05, R-65, O6)
     enabled: boolean,                     // default true — absent means sponsored, not denied
     maxCostPerTxWei?: bigintString,       // may only *lower* the platform cap; a higher value is
@@ -801,13 +807,13 @@ only active rules, and only those for the operation's targets. A tenant with spo
 no active rule sponsors nothing, wallet management included. A tenant has at most
 `SPONSORSHIP_MAX_RULES_PER_CHAIN` active rules per chain. Every decision records the ids of the
 rules that allowed it (`sponsorship_decisions.rule_ids`), and every rule change is recorded in
-`tenant_sponsorship_rule_events`. The settings carry a `version`; a write with a stale `If-Match`
-is refused with `412`.
+`tenant_sponsorship_rule_events`. The settings carry a `version`; a write needs `If-Match`, and one
+with a stale version is refused with `412`. A rule write does not change the settings or their
+version.
 
-The legacy rules are those with neither a `clientReference` nor an `expiresAt`, which is all the
-old `allowlist` field could express. For one minor release that field still reads and writes them,
-and the stored settings keep it as their mirror so a rollback to the previous release still
-sponsors them.
+The settings name no contract. A settings write whose body has an `allowlist` field is refused
+with `400` and a message that names `/v1/admin/sponsorship/rules`; nothing is read from, or
+written to, an `allowlist` key that an earlier release left in a stored settings row.
 
 There is deliberately no way to express "any contract". `functions: 'all'` covers the legitimate
 need R-03 describes — allowing a contract without enumerating its ABI — while keeping the target
@@ -1239,7 +1245,7 @@ independent-verifiability clause.
 ### 8.5 Metrics and alerts
 
 New Prometheus series, all `tenant`-labelled to match the existing convention
-(`plugins/metrics.ts`):
+(`plugins/metrics.ts`): the label holds the tenant's slug, never its id.
 
 | Metric | Type | Alert |
 |---|---|---|
@@ -1494,10 +1500,12 @@ no credential (R-61), and is refused for a production class (§9.1).
 
 **Sponsorship configuration through the real write path.** A one-shot `sponsorship-provisioner`
 step in the compose profile (and the equivalent step in the e2e setup script) waits for
-`/readyz`, then `PUT`s each Demo Tenant's Sponsorship Rules through
-`/v1/admin/sponsorship` using the fixed admin key that tenant's fixture gives it (the stack's
+`/readyz`, then writes each Demo Tenant's settings and Sponsorship Rules through the admin API
+(read the settings' version, `PUT /v1/admin/sponsorship` with `If-Match`, then one
+`POST /v1/admin/sponsorship/rules` per contract, changing an existing rule's functions with
+`PATCH`) using the fixed admin key that tenant's fixture gives it (the stack's
 `init` service, [`PLATFORM-ADMIN-SPECS.md`](./PLATFORM-ADMIN-SPECS.md) §9). It uses the
-same endpoint a tenant would, so there is no dev-only seeding mechanism to disable in production and
+same endpoints a tenant would, so there is no dev-only seeding mechanism to disable in production and
 R-62 is satisfied by construction rather than by a flag. The tenant fixtures never touch sponsorship
 (S2), and §6.4's "no row means no sponsorship" stays true for real tenants.
 

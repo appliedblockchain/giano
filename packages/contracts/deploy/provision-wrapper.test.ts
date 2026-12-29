@@ -32,7 +32,7 @@ function wrapper(env: Record<string, string>): { code: number; out: string } {
 				GIANO_PROFILE_LOADED: "1",
 				CHAIN_ID: "8453",
 				RPC_URL: "http://127.0.0.1:1",
-				DEPLOYER_PRIVATE_KEY: KEY,
+				ROLE_ADMIN_PRIVATE_KEY: KEY,
 				SPONSORSHIP_PAYMASTER_ADDRESS: ADDRESS,
 				PAYMASTER_TENANTS: "demo:33333333-3333-4333-8333-333333333333",
 				...env,
@@ -142,7 +142,7 @@ test("a mainnet names all six role holders, each on its own address (G42 R1)", (
 	assert.notEqual(operator.code, 0);
 	assert.match(
 		operator.out,
-		new RegExp(`${ADDRESS} is the operator key \\(DEPLOYER_PRIVATE_KEY\\)`),
+		new RegExp(`${ADDRESS} is the operator key \\(ROLE_ADMIN_PRIVATE_KEY\\)`),
 	);
 	// A testnet may still name only some of them.
 	assert.doesNotMatch(
@@ -303,4 +303,24 @@ test("a sponsorship plan (GIANO_PLAN=1) runs its checks, shows the rules, and in
 		sponsorshipWrapper({ GIANO_PLAN: "1" }).out,
 		/set SPONSOR_ALLOWLIST/,
 	);
+});
+
+test("the doctor run takes the launcher's profile (GIANO_CHAIN_CONFIG) as --chain-config, and --chain-id only without one", () => {
+	const doctorOf = (env: Record<string, string>) => {
+		const lines = pnpmCommands("", env).filter((line) =>
+			line.includes("doctor chain"),
+		);
+		assert.equal(lines.length, 1);
+		return lines[0];
+	};
+	const withProfile = doctorOf({ GIANO_CHAIN_CONFIG: "/profiles/custom.json" });
+	assert.match(
+		withProfile,
+		/doctor chain --chain-config \/profiles\/custom\.json /,
+	);
+	assert.doesNotMatch(withProfile, /--chain-id/);
+	assert.doesNotMatch(withProfile, /--profile/);
+	const without = doctorOf({});
+	assert.match(without, /doctor chain --chain-id 8453 /);
+	assert.doesNotMatch(without, /--chain-config/);
 });

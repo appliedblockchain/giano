@@ -14,7 +14,6 @@ export {
 	type CreateGianoConnectorParams,
 	createGianoConnector,
 	type GianoProviderLike,
-	type SendTransactionFnParams,
 	UnsupportedChainSwitchError,
 } from "./connector";
 export { giano } from "./gianoWallet";

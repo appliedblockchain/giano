@@ -1,5 +1,6 @@
 import { parseDelayList, timelockDelays } from "../../src/index";
 import type { Command } from "../context";
+import { TIMELOCK_DELAYS_ENV } from "../flags";
 import { bad, bullet, emit, eth, heading, ok, out, pad, warn } from "../output";
 
 export const overviewCommands: Record<string, Command> = {
@@ -57,8 +58,7 @@ export const overviewCommands: Record<string, Command> = {
 			// With --timelock, the timelocked roles and delays are checked as the console and the doctor
 			// check them; without it the report says no timelock is configured.
 			const published =
-				args.flags["timelock-delays"] ??
-				process.env.GIANO_PAYMASTER_TIMELOCK_DELAYS;
+				args.flags["timelock-delays"] ?? process.env[TIMELOCK_DELAYS_ENV];
 			if (published && !timelock)
 				warn(
 					"--timelock-delays is ignored without --timelock: there is no timelock to compare them with",

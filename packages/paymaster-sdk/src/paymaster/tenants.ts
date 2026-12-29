@@ -1,5 +1,13 @@
 import type { gianoPaymasterAbi } from "@appliedblockchain/giano-contracts";
-import type { Address, Hex } from "viem";
+import {
+	type Address,
+	BaseError,
+	ContractFunctionRevertedError,
+	ContractFunctionZeroDataError,
+	ExecutionRevertedError,
+	type Hex,
+	InternalRpcError,
+} from "viem";
 import { PaymasterSdkError } from "../errors";
 import type { ContractIo } from "../internal/contract";
 import { toTenantId, toTenantUuid } from "../tenant-id";
@@ -20,6 +28,56 @@ export type TenantReader = {
 export type TenantRegisteredLog = {
 	args: { tenantId?: Hex; slug?: string };
 };
+
+/**
+ * The size of the on-chain roster, or `undefined` when the paymaster has none: its implementation
+ * predates `tenantCount`. A failure that is not the contract's answer is thrown.
+ */
+export async function readRosterSize(
+	getTenantCount: () => Promise<bigint>,
+): Promise<bigint | undefined> {
+	try {
+		return await getTenantCount();
+	} catch (error) {
+		if (isMissingFunctionError(error)) return undefined;
+		throw error;
+	}
+}
+
+/**
+ * Whether a failed view call is the contract's own answer that the function does not exist: a
+ * revert (a proxy reverts with no data on a selector its implementation lacks) or a call that
+ * returned no data. Everything else is a failed read: an unreachable RPC, a timeout, a refusal by
+ * the node, a rate limit.
+ *
+ * viem also reads a JSON-RPC internal error (-32603) as a revert, as some nodes report reverts
+ * that way. A gateway reports its own failures with the same code, so that one counts as a revert
+ * only when its text says so.
+ */
+export function isMissingFunctionError(error: unknown): boolean {
+	if (!(error instanceof BaseError)) return false;
+	if (
+		error.walk(
+			(cause) =>
+				cause instanceof ContractFunctionZeroDataError ||
+				cause instanceof ExecutionRevertedError,
+		)
+	)
+		return true;
+	const reverted = error.walk(
+		(cause) => cause instanceof ContractFunctionRevertedError,
+	);
+	if (!reverted) return false;
+	const root = error.walk() as {
+		code?: unknown;
+		details?: string;
+		message?: string;
+	};
+	return (
+		root.code !== InternalRpcError.code ||
+		/revert/i.test(root.details ?? root.message ?? "")
+	);
+}
 
 /** One tenant's record and the fee in force for it. Throws for a tenant that is not registered. */
 export async function readTenantView(
@@ -47,9 +105,15 @@ export async function listTenantViews(
 ): Promise<readonly TenantView[]> {
 	const defaultFeeWei = await reader.read("defaultFeeWei");
 
+	// The roster views were added after the paymaster's first deployments, so a proxy that has not
+	// been upgraded yet has no `tenantCount`. Only then is the roster rebuilt from logs, the only
+	// way to enumerate before those views existed: this client stays usable against both, without
+	// making every reader wait on an upgrade. A read that fails for any other reason is thrown.
+	const total = await readRosterSize(reader.getTenantCount);
 	let views: TenantView[];
-	try {
-		const total = await reader.getTenantCount();
+	if (total === undefined) {
+		views = await listTenantsFromLogs(reader, defaultFeeWei);
+	} else {
 		views = [];
 		for (let start = 0n; start < total; start += TENANT_PAGE_SIZE) {
 			const [ids, records] = await reader.read("getTenants", [
@@ -64,12 +128,6 @@ export async function listTenantViews(
 				views.push(toTenantView(id, record, fee));
 			});
 		}
-	} catch {
-		// The roster views were added after the paymaster's first deployments, so a proxy that has
-		// not been upgraded yet has no `tenantCount` and reverts here. Falling back to the log scan
-		// — the only way to enumerate before those views existed — keeps this client usable against
-		// both, rather than making every reader wait on an upgrade.
-		views = await listTenantsFromLogs(reader, defaultFeeWei);
 	}
 
 	if (!options.withSlugs) return views;

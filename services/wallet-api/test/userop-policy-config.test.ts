@@ -4,6 +4,7 @@ import {
 	FALLBACK_FEE_CAPS,
 	KNOWN_CHAIN_FEE_CAPS,
 } from "../src/services/chain-fee-caps.js";
+import { oneChainEnv } from "./helpers/chains.js";
 
 /**
  * Where the relay policy's per-chain defaults come from, and what a production deployment must
@@ -27,11 +28,13 @@ const BASE_ENV = {
 const singleChain = (chainId: number, extra: Record<string, string> = {}) =>
 	({
 		...BASE_ENV,
-		CHAIN_ID: String(chainId),
-		RPC_URL: "http://a:8545",
-		BUNDLER_URL: "http://a:4337",
-		ENTRYPOINT_ADDRESS: ENTRY_POINT,
-		FACTORY_ADDRESS: FACTORY,
+		...oneChainEnv({
+			chainId: chainId,
+			rpcUrl: "http://a:8545",
+			bundlerUrl: "http://a:4337",
+			entryPoint: ENTRY_POINT,
+			factory: FACTORY,
+		}),
 		...extra,
 	}) as NodeJS.ProcessEnv;
 
@@ -164,35 +167,30 @@ describe("overrides (chain-relay-policy-console D2)", () => {
 				multiChain([{ chainId: 8453, policy: { allowedTargets: [] } }]),
 			).CHAINS[0].policy.allowedTargets,
 		).toEqual({ value: "any", source: "GIANO_CHAINS" });
-		expect(
-			loadConfig(singleChain(31337, { USEROP_ALLOWED_TARGETS: "any" }))
-				.CHAINS[0].policy.allowedTargets,
-		).toEqual({ value: "any", source: "USEROP_ALLOWED_TARGETS" });
 	});
 
-	it("refuses a malformed single-chain allowlist", () => {
-		expect(() =>
-			loadConfig(singleChain(31337, { USEROP_ALLOWED_PAYMASTERS: "anything" })),
-		).toThrow(/USEROP_ALLOWED_PAYMASTERS: must be "any"/);
+	it("refuses a malformed allowlist in a chain entry", () => {
+		for (const allowedPaymasters of ["anything", ["0x1234"], " , "])
+			expect(() =>
+				loadConfig(
+					multiChain([{ chainId: 8453, policy: { allowedPaymasters } }]),
+				),
+			).toThrow(/GIANO_CHAINS: .*allowedPaymasters/);
 	});
 
-	it('refuses a separator-only allowlist: only "any" selects unrestricted', () => {
-		for (const field of [
-			"USEROP_ALLOWED_TARGETS",
-			"USEROP_ALLOWED_PAYMASTERS",
-		]) {
-			expect(() => loadConfig(singleChain(8453, { [field]: " , " }))).toThrow(
-				/must be "any" or comma-separated 0x addresses/,
-			);
+	it("has no env var for an allowlist: a set one is refused, whatever it holds (MC-61)", () => {
+		for (const field of ["allowedTargets", "allowedPaymasters"]) {
+			const name =
+				field === "allowedTargets"
+					? "USEROP_ALLOWED_TARGETS"
+					: "USEROP_ALLOWED_PAYMASTERS";
+			for (const value of ["any", " , ", PAYMASTER])
+				expect(() =>
+					loadConfig(multiChain([{ chainId: 8453 }], { [name]: value })),
+				).toThrow(
+					`\`${name}\` is no longer read: set \`walletApi.policy.${field}\` in the \`GIANO_CHAINS\` entry`,
+				);
 		}
-	});
-
-	it("refuses USEROP_ALLOWED_TARGETS=any with GIANO_CHAINS: allowlists are per chain (MC-61)", () => {
-		expect(() =>
-			loadConfig(
-				multiChain([{ chainId: 8453 }], { USEROP_ALLOWED_TARGETS: "any" }),
-			),
-		).toThrow(/USEROP_ALLOWED_TARGETS is single-chain shorthand/);
 	});
 });
 

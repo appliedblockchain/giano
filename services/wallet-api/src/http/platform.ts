@@ -1,6 +1,7 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
 import { ifMatchVersion } from "./if-match.js";
 
 /** The OpenAPI tags and security scheme of every platform admin route. */
@@ -43,27 +44,17 @@ export function platformRoute(
 }
 
 /**
- * The `If-Match` version a versioned write requires. Returns the version, or null after answering
- * 428 (header absent) or 412 (not a version) with the caller's messages; the caller then returns
- * the reply.
+ * The `If-Match` version a versioned write requires. Throws the 428 (header absent) or the 412 (not
+ * a version) with the caller's messages.
  */
 export function requireIfMatch(
 	request: FastifyRequest,
-	reply: FastifyReply,
 	messages: { required: string; malformed: string },
-): number | null {
+): number {
 	const version = ifMatchVersion(request);
-	if (version === undefined) {
-		reply
-			.code(428)
-			.send({ error: "precondition-required", message: messages.required });
-		return null;
-	}
-	if (version === null) {
-		reply
-			.code(412)
-			.send({ error: "version-mismatch", message: messages.malformed });
-		return null;
-	}
+	if (version === undefined)
+		throw new ApiError(428, "precondition-required", messages.required);
+	if (version === null)
+		throw new ApiError(412, "version-mismatch", messages.malformed);
 	return version;
 }

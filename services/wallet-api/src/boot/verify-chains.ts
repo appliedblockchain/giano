@@ -60,7 +60,7 @@ export async function verifyChainsAtBoot(app: App): Promise<{
 		if (verification.implementationUnchecked)
 			app.log.warn(
 				{ chainId: chain.chainId },
-				`chain ${chain.chainId}: no wallet implementation configured (walletApi.implementation, IMPLEMENTATION_ADDRESS) or registered — the factory's implementation was checked for release code and EntryPoint, but not compared with the chain's own`,
+				`chain ${chain.chainId}: no wallet implementation configured (walletApi.implementation in GIANO_CHAINS) or registered — the factory's implementation was checked for release code and EntryPoint, but not compared with the chain's own`,
 			);
 		if (verification.paymasterImplementationUnverified)
 			app.log.warn(

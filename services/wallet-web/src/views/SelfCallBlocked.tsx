@@ -1,6 +1,6 @@
 import {
 	checkSelfCall,
-	type PendingRequest,
+	type ReviewableRequest,
 } from "@appliedblockchain/giano-wallet-kit";
 
 /**
@@ -9,7 +9,7 @@ import {
  * consent; the screens block them as a second layer. A value-only transfer to the account
  * carries no calldata and is not blocked.
  */
-export function isSelfCallBlocked(request: PendingRequest): boolean {
+export function isSelfCallBlocked(request: ReviewableRequest): boolean {
 	const account = request.runtime.provider.getSmartAccount();
 	// No account means the host refuses the request after consent anyway.
 	return (
@@ -23,7 +23,7 @@ export function SelfCallBlocked({
 	request,
 	bannerLabel,
 }: {
-	request: PendingRequest;
+	request: ReviewableRequest;
 	bannerLabel: string;
 }) {
 	return (

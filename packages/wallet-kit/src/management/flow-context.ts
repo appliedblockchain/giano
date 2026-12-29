@@ -7,7 +7,7 @@ import type { WalletRuntime, WalletRuntimes } from "../runtimes";
 import { clearAccount } from "./apply-owner-change";
 import { computeState, type ManagementData } from "./owner-rows";
 import { createPoller, type Poller } from "./poll";
-import type { ManagementFlow, ManagementState } from "./types";
+import type { ManagementFlowStep, ManagementState } from "./types";
 
 /**
  * What the flows of a management controller share: one object, made once per controller, that
@@ -53,22 +53,24 @@ export type FlowContext = ManagementData & {
 	readonly poller: Poller;
 	/** Computes the state again and tells every listener. */
 	readonly notify: () => void;
-	readonly setFlow: (next: ManagementFlow | null) => void;
+	/** Makes `next` the current step, with `dismiss` on it, and tells every listener. */
+	readonly setFlow: (next: ManagementFlowStep | null) => void;
 	/** `setFlow`, unless the flow of `generation` was dismissed or replaced since. */
-	readonly setFlowIf: (generation: number, next: ManagementFlow | null) => void;
+	readonly setFlowIf: (
+		generation: number,
+		next: ManagementFlowStep | null,
+	) => void;
 	readonly stopPolling: () => void;
 	readonly resetToSignedOut: () => void;
 	readonly endRefusedSession: () => void;
 	readonly clearAccounts: () => Promise<void>;
-	/** Leaves the active flow: declines an abandoned slot, reloads when the flow changed the set. */
-	readonly dismissFlow: () => void;
 };
 
 export const log = (label: string, data?: unknown): void =>
 	console.log(`[giano-wallet-kit:manage] ${label}`, data ?? "");
 
 /** True for a flow that works without a session, so the end of one must not interrupt it. */
-function flowNeedsNoSession(flow: ManagementFlow): boolean {
+function flowNeedsNoSession(flow: ManagementFlowStep): boolean {
 	// A new device claiming a code, and a member joining from an invite link.
 	return flow.type === "claim" || flow.type === "join";
 }
@@ -122,7 +124,6 @@ export function createFlowContext(made: {
 		resetToSignedOut,
 		endRefusedSession,
 		clearAccounts,
-		dismissFlow,
 	});
 
 	function notify() {
@@ -132,12 +133,13 @@ export function createFlowContext(made: {
 		});
 	}
 
-	function setFlow(next: ManagementFlow | null) {
-		ctx.flow = next;
+	function setFlow(next: ManagementFlowStep | null) {
+		// The one place a step gets its way out, so no step can be without it.
+		ctx.flow = next && { ...next, dismiss: dismissFlow };
 		notify();
 	}
 
-	function setFlowIf(generation: number, next: ManagementFlow | null) {
+	function setFlowIf(generation: number, next: ManagementFlowStep | null) {
 		if (generation === ctx.flowGeneration) setFlow(next);
 	}
 
@@ -188,6 +190,11 @@ export function createFlowContext(made: {
 		);
 	}
 
+	/**
+	 * Every step's `dismiss`: leaves the current flow, whichever step it is on. An abandoned slot is
+	 * declined, the set is read again when the flow changed it, and a removal that ended the
+	 * session ends in signed-out.
+	 */
 	function dismissFlow() {
 		ctx.flowGeneration++; // invalidate any in-flight continuation of the dismissed flow
 		stopPolling();

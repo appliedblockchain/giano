@@ -10,9 +10,9 @@ import { log } from "./log";
  * reads the history again, and the answers to the old one's reads go nowhere.
  */
 export function SignerHistory() {
-	const { entries, next, loadingMore, error, loadMore } =
+	const { entries, nextCursor, loadingMore, error, loadMore } =
 		usePlatformHistory<SponsorshipSignerHistoryEntry>(
-			(api, before) => api.sponsorshipSignerHistory(before),
+			(api, cursor) => api.sponsorshipSignerHistory(cursor),
 			{
 				onRead: (page) => log("history read", page),
 				onFailed: (detail) =>
@@ -47,7 +47,7 @@ export function SignerHistory() {
 					</Text>
 				</Stack>
 			))}
-			{next && (
+			{nextCursor && (
 				<Button
 					size="xs"
 					variant="ghost"

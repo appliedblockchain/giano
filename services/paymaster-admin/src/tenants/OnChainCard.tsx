@@ -14,7 +14,7 @@ import {
 	Stack,
 	Text,
 } from "@chakra-ui/react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { ActionButton } from "../components/actions";
 import {
 	AddressInput,
@@ -23,7 +23,7 @@ import {
 	useAmountInput,
 } from "../components/inputs";
 import { QueuedMarker } from "../components/status";
-import { SectionCard } from "../components/ui";
+import { Fact, SectionCard } from "../components/ui";
 import { AddressLabel, Amount } from "../components/values";
 import type { TenantDetail, TenantStatus } from "../lib/platform-api";
 import { queuedKeys } from "../lib/queued";
@@ -165,15 +165,15 @@ function Registered({
 	return (
 		<Stack gap="4">
 			<DataList.Root orientation="horizontal" size="sm">
-				<Item label="Balance" testId="onchain-balance">
+				<Fact label="Balance" labelWidth="28" testId="onchain-balance">
 					<Amount wei={tenant.balance} />
-				</Item>
-				<Item label="Deficit">
+				</Fact>
+				<Fact label="Deficit" labelWidth="28">
 					<Box color={tenant.deficit > 0n ? "red.fg" : undefined}>
 						<Amount wei={tenant.deficit} />
 					</Box>
-				</Item>
-				<Item label="Fee" testId="onchain-fee">
+				</Fact>
+				<Fact label="Fee" labelWidth="28" testId="onchain-fee">
 					<Stack gap="1">
 						<HStack gap="2">
 							<Amount wei={tenant.effectiveFeeWei} decimals={6} />
@@ -183,8 +183,8 @@ function Registered({
 						</HStack>
 						<QueuedMarker keys={queuedKeys.tenantFee(tenant.id)} />
 					</Stack>
-				</Item>
-				<Item label="Withdraws to">
+				</Fact>
+				<Fact label="Withdraws to" labelWidth="28">
 					<Stack gap="1">
 						<AddressLabel
 							address={tenant.withdrawAddress}
@@ -192,7 +192,7 @@ function Registered({
 						/>
 						<QueuedMarker keys={queuedKeys.tenantWithdraw(tenant.id)} />
 					</Stack>
-				</Item>
+				</Fact>
 			</DataList.Root>
 
 			{ledger && (
@@ -396,23 +396,6 @@ function LedgerAgreement({
 				</Alert.Description>
 			</Alert.Content>
 		</Alert.Root>
-	);
-}
-
-function Item({
-	label,
-	children,
-	testId,
-}: {
-	label: string;
-	children: ReactNode;
-	testId?: string;
-}) {
-	return (
-		<DataList.Item data-testid={testId}>
-			<DataList.ItemLabel minW="28">{label}</DataList.ItemLabel>
-			<DataList.ItemValue>{children}</DataList.ItemValue>
-		</DataList.Item>
 	);
 }
 

@@ -12,15 +12,33 @@ set -eu
 #
 # Contract (see .env.development for the same names under `pnpm dev`):
 #   GIANO_WALLET_URL          required  the TENANT wallet origin
-#   GIANO_CHAINS              primary   JSON array of { chainId, name, rpcUrl, explorerUrl?, defaultToken?, privateToken? }
+#   GIANO_CHAINS              required  JSON array of { chainId, name, rpcUrl, explorerUrl?, defaultToken?, privateToken? }
 #   GIANO_OTHER_WALLET_URL    optional  a wallet origin that does not allow-list this dApp (failure lab)
 #   GIANO_APP_LABEL           optional  free-text tag beside the title
 #   GIANO_RPC_UPSTREAM_<id>   optional  keyed RPC for chain <id>, proxied same-origin at /rpc/<id>
 #   GIANO_CSP_CONNECT_SRC     optional  override for the CSP connect-src list
 #
-# Deprecated for one release, converted to GIANO_CHAINS with a log line, refused alongside it:
+# Removed, and refused when still set (below):
 #   GIANO_CHAIN_ID GIANO_CHAIN_NAME GIANO_RPC_URL GIANO_CHAIN_B_ID GIANO_CHAIN_B_NAME GIANO_RPC_B_URL
 #   GIANO_TEST_ERC20 GIANO_RPC_UPSTREAM
+
+# --- removed --------------------------------------------------------------------------------
+# The scalar pair is gone. One of its variables that is still set stops the container, naming what
+# replaces it: starting anyway would serve a chain list that differs from what the environment says.
+GIANO_REMOVED=""
+removed() {
+  echo "FATAL: $1 is no longer read: set $2" >&2
+  GIANO_REMOVED=1
+}
+[ -z "${GIANO_CHAIN_ID:-}" ] || removed GIANO_CHAIN_ID "chainId in a GIANO_CHAINS entry"
+[ -z "${GIANO_CHAIN_NAME:-}" ] || removed GIANO_CHAIN_NAME "name in a GIANO_CHAINS entry"
+[ -z "${GIANO_RPC_URL:-}" ] || removed GIANO_RPC_URL "rpcUrl in a GIANO_CHAINS entry"
+[ -z "${GIANO_CHAIN_B_ID:-}" ] || removed GIANO_CHAIN_B_ID "chainId in a second GIANO_CHAINS entry"
+[ -z "${GIANO_CHAIN_B_NAME:-}" ] || removed GIANO_CHAIN_B_NAME "name in a second GIANO_CHAINS entry"
+[ -z "${GIANO_RPC_B_URL:-}" ] || removed GIANO_RPC_B_URL "rpcUrl in a second GIANO_CHAINS entry"
+[ -z "${GIANO_TEST_ERC20:-}" ] || removed GIANO_TEST_ERC20 "defaultToken in each GIANO_CHAINS entry"
+[ -z "${GIANO_RPC_UPSTREAM:-}" ] || removed GIANO_RPC_UPSTREAM "GIANO_RPC_UPSTREAM_<chainId>, beside the GIANO_CHAINS entry it proxies"
+[ -z "$GIANO_REMOVED" ] || exit 1
 
 # --- required -----------------------------------------------------------------------------
 # The TENANT's wallet hostname, never Giano's own serving hostname. Pointing this at the shared
@@ -28,35 +46,8 @@ set -eu
 # one-character mistake §18 step 10 exists to catch.
 : "${GIANO_WALLET_URL:?set GIANO_WALLET_URL — the TENANT wallet origin, e.g. https://wallet.example.dev.giano.appliedblockchain.dev}"
 
-# --- chains: GIANO_CHAINS, or the deprecated scalar pair ----------------------------------
-if [ -n "${GIANO_CHAINS:-}" ] && [ -n "${GIANO_CHAIN_ID:-}" ]; then
-  echo "FATAL: GIANO_CHAINS and GIANO_CHAIN_ID are both set — supply one, not both." >&2
-  exit 1
-fi
-
-if [ -z "${GIANO_CHAINS:-}" ]; then
-  : "${GIANO_CHAIN_ID:?set GIANO_CHAINS (a JSON array of chains) — or, deprecated, GIANO_CHAIN_ID}"
-  : "${GIANO_RPC_URL:?set GIANO_RPC_URL (deprecated form; prefer GIANO_CHAINS)}"
-  echo "DEPRECATED: GIANO_CHAIN_ID/GIANO_CHAIN_B_ID are converted to GIANO_CHAINS; they will be removed in the next release." >&2
-  GIANO_CHAIN_B_ID="${GIANO_CHAIN_B_ID:-0}"
-  if [ "$GIANO_CHAIN_B_ID" != "0" ] && [ -z "${GIANO_RPC_B_URL:-}" ]; then
-    echo "FATAL: GIANO_CHAIN_B_ID=$GIANO_CHAIN_B_ID but GIANO_RPC_B_URL is unset." >&2
-    exit 1
-  fi
-  # jq builds the list, so a name with a quote or backslash in it is encoded rather than spliced.
-  # A chain id that is not a number is passed through as a string for src/config.ts to reject.
-  GIANO_CHAINS=$(jq -cn \
-    --arg a_id "$GIANO_CHAIN_ID" --arg a_name "${GIANO_CHAIN_NAME:-chain ${GIANO_CHAIN_ID}}" --arg a_rpc "$GIANO_RPC_URL" \
-    --arg b_id "$GIANO_CHAIN_B_ID" --arg b_name "${GIANO_CHAIN_B_NAME:-chain ${GIANO_CHAIN_B_ID}}" --arg b_rpc "${GIANO_RPC_B_URL:-}" \
-    --arg token "${GIANO_TEST_ERC20:-}" '
-      def chain($id; $name; $rpc):
-        { chainId: ($id | tonumber? // $id), name: $name, rpcUrl: $rpc }
-        + (if $token != "" then { defaultToken: $token } else {} end);
-      [ chain($a_id; $a_name; $a_rpc) ]
-      + (if $b_id != "0" then [ chain($b_id; $b_name; $b_rpc) ] else [] end)')
-  # The old single proxy upstream maps onto the first chain's /rpc/<id>.
-  if [ -n "${GIANO_RPC_UPSTREAM:-}" ]; then export "GIANO_RPC_UPSTREAM_${GIANO_CHAIN_ID}=${GIANO_RPC_UPSTREAM}"; fi
-fi
+# --- chains ---------------------------------------------------------------------------------
+: "${GIANO_CHAINS:?set GIANO_CHAINS — a JSON array of chains, one entry per chain}"
 
 # Shape check at the edge: a JSON array. The browser validates every field (src/config.ts) and
 # renders a configuration-error screen naming what is wrong — but only if config.js parses, so a

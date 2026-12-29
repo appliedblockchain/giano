@@ -2,14 +2,11 @@ import { bytesToHex, type Hex, hexToBytes } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InvalidP256PublicKeyError } from "../src/management";
 import { createGianoProvider } from "../src/provider";
-import type { GianoProviderInjection } from "../src/provider-injection";
 import {
 	createMockBundler,
 	createMockInjection,
-	createMockTransport,
-	FACTORY_ADDRESS,
+	providerChain,
 	TEST_CHAIN_ID,
-	testChain,
 } from "./helpers";
 import {
 	type InstalledWebAuthnMock,
@@ -49,38 +46,31 @@ afterEach(() => {
 });
 
 function buildProvider(handlerAddress: Hex | null) {
+	// An injection written for an earlier release could resolve to the wallet's address.
 	const onCredentialCreated = vi.fn(async () => handlerAddress);
-	const onCredentialKey = vi.fn<GianoProviderInjection["onCredentialKey"]>(
-		async () => {},
-	);
-	const { transport } = createMockTransport({ code: "0xabcd" });
 	const { bundler, sentUserOps } = createMockBundler();
 	const provider = createGianoProvider({
 		initialChainId: TEST_CHAIN_ID,
-		bundlers: { [TEST_CHAIN_ID]: bundler },
-		chains: [testChain],
-		transports: { [TEST_CHAIN_ID]: transport },
+		chains: [providerChain({ bundler })],
 		injection: createMockInjection(mock.authenticator, {
-			onCredentialCreated,
-			onCredentialKey,
+			onCredentialCreated: onCredentialCreated as never,
 		}),
-		factoryAddresses: { [TEST_CHAIN_ID]: FACTORY_ADDRESS },
 		logger: { debug: () => {}, warn: () => {}, error: () => {} },
-	}).gianoProvider;
-	return { provider, onCredentialCreated, onCredentialKey, sentUserOps };
+	});
+	return { provider, onCredentialCreated, sentUserOps };
 }
 
 describe("passkey registration with an invalid public key", () => {
 	it.each([
 		["the provider deploys the account", null],
 		[
-			"the handler returns the account address",
+			"the registration hook would resolve to an account address",
 			"0x000000000000000000000000000000000000cafe" as Hex,
 		],
 	])(
 		"fails before anything uses the credential when %s",
 		async (_, handlerAddress) => {
-			const { provider, onCredentialCreated, onCredentialKey, sentUserOps } =
+			const { provider, onCredentialCreated, sentUserOps } =
 				buildProvider(handlerAddress);
 
 			await expect(
@@ -89,7 +79,6 @@ describe("passkey registration with an invalid public key", () => {
 
 			// Nothing reached wallet-api, nothing was deployed, and no account was cached.
 			expect(onCredentialCreated).not.toHaveBeenCalled();
-			expect(onCredentialKey).not.toHaveBeenCalled();
 			expect(sentUserOps).toHaveLength(0);
 			expect(provider.getSmartAccount()).toBeNull();
 			expect(await provider.request({ method: "eth_accounts" })).toEqual([]);
@@ -98,16 +87,12 @@ describe("passkey registration with an invalid public key", () => {
 
 	it("still connects when the key is valid", async () => {
 		tamper.enabled = false;
-		const { provider, onCredentialCreated, onCredentialKey } =
-			buildProvider(null);
+		const { provider, onCredentialCreated } = buildProvider(null);
 
 		const [address] = await provider.request({ method: "eth_requestAccounts" });
 
 		expect(address).toMatch(/^0x[0-9a-fA-F]{40}$/);
 		expect(onCredentialCreated).toHaveBeenCalledOnce();
-		expect(onCredentialKey).toHaveBeenCalledWith(
-			expect.anything(),
-			mock.authenticator.getPublicKeyXY(onCredentialKey.mock.calls[0][0]),
-		);
+		expect(provider.getSmartAccount()).not.toBeNull();
 	});
 });

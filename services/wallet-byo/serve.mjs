@@ -14,13 +14,11 @@
 //                                 environment and anything missing is a loud failure.
 //
 // Chains (chains.mjs): set CHAINS, a JSON array of { chainId, name }, e.g.
-// [{"chainId":84532,"name":"Base Sepolia"}]. Without it, the older pair applies: CHAIN_ID
-// (required outside a devnet checkout), CHAIN_NAME, and an optional second chain CHAIN_B_ID /
-// CHAIN_B_NAME. A missing name is "chain <id>". Setting CHAINS together with any of these four
-// variables is refused at start-up, as are an empty list, an id that is not a positive
-// integer, a repeated id and an empty name. In a devnet checkout with no chain variable, the
-// list is every devnet chain, from CHAINS in ../../e2e/origins.mjs: Devnet A (31337), Devnet B (31338)
-// and Devnet SD (Silent Data) (31339).
+// [{"chainId":84532,"name":"Base Sepolia"}]. It is the only form, and required outside a devnet
+// checkout. The removed pair CHAIN_ID / CHAIN_NAME / CHAIN_B_ID / CHAIN_B_NAME is refused at
+// start-up, as are an empty list, an id that is not a positive integer, a repeated id and an
+// empty name. In a devnet checkout with CHAINS unset, the list is every devnet chain, from CHAINS
+// in ../../e2e/origins.mjs: Devnet A (31337), Devnet B (31338) and Devnet SD (Silent Data) (31339).
 //
 // The start-up esbuild bundle is deliberately kept: it is why this image is
 // environment-independent without any of wallet-web's /config.json machinery, and it is the
@@ -91,9 +89,9 @@ const walletApiUpstream = required(
 );
 
 // --- chain configuration ------------------------------------------------------------------
-// Only ids and names: every endpoint is wallet-api's. chains.mjs reads CHAINS, or the older
-// CHAIN_ID / CHAIN_B_ID pair, and refuses a bad list (see its header). In a devnet checkout with
-// no chain variable, the list is every chain the e2e stack runs, which keeps the multi-chain e2e
+// Only ids and names: every endpoint is wallet-api's. chains.mjs reads CHAINS and refuses a bad
+// list and the removed CHAIN_ID / CHAIN_B_ID pair (see its header). In a devnet checkout with
+// CHAINS unset, the list is every chain the e2e stack runs, which keeps the multi-chain e2e
 // suite (MC-129) passing with no environment at all.
 let chains;
 try {

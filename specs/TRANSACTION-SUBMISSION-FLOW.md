@@ -50,7 +50,7 @@ Code anchors: `Erc20Panel.tsx` · `create-giano-wallet-provider.ts` (connector) 
 `wallet-transport` client/host · `wallet-web/src/host.ts` + `wallet.ts` + `config.ts` ·
 `wallet-core/src/provider/` · `account/toGianoSmartAccount.ts` ·
 `create-wallet-api-injection.ts` · `wallet-api/src/plugins/tenant.ts` + `plugins/auth.ts` ·
-`wallet-api/src/routes/userops.ts` + `services/userop-policy.ts` + `services/tenant-policy.ts` +
+`wallet-api/src/routes/bundler-relay.ts` + `services/userop-relay.ts` + `services/userop-policy.ts` + `services/tenant-policy.ts` +
 `services/bundler.ts`.
 
 ```mermaid
@@ -149,7 +149,7 @@ sequenceDiagram
 
     %% ---------- 6. Policied, tenant-scoped relay ----------
     Note over GP: signedUserOp = prepared + sender + signature
-    GP->>API: POST {walletOrigin}/api/v1/userops<br/>{ userOperation } · Bearer session<br/>Origin: https://wallet.a.example
+    GP->>API: POST {walletOrigin}/api/v1/bundler/:chainId<br/>eth_sendUserOperation [userOperation, entryPoint] · Bearer session<br/>Origin: https://wallet.a.example
     activate API
     Note over API: onRequest: tenant ← getByOrigin(Origin)<br/>(wallet_origin or expected_origins)
     alt session's tenant ≠ Origin's tenant
@@ -158,19 +158,19 @@ sequenceDiagram
     else same tenant
         Note over API: relayLimit: fixed window keyed by session.tenantId<br/>max = tenant policy.relayRateLimitPerMinute<br/>?? USEROP_RATE_LIMIT_PER_MINUTE
         opt tenant over its own relay quota
-            API-->>GP: 429 rate-limited<br/>(giano_userop_relayed_total{status="rate-limited"})
+            API-->>GP: JSON-RPC error -32021 rate-limited<br/>(giano_userop_relayed_total{status="rate-limited"})
         end
-        Note over API: hash = getUserOperationHash(config.CHAIN_ID,<br/>bundler.entryPoint) — SERVER values only.<br/>schema .strip() drops any client-sent entryPoint
-        Note over API: policy = mergePolicy(env USEROP_* defaults,<br/>tenants.policy jsonb) — per-field override<br/>rules: sender-binding · call-gas-cap ·<br/>verification-gas-cap · max-fee-cap ·<br/>priority-fee-cap · target-allowlist ·<br/>paymaster-allowlist
+        Note over API: chain ← the path's :chainId (requireChain).<br/>hash = getUserOperationHash(chain.chainId,<br/>chain.entryPoint) — SERVER values only.<br/>another entryPoint in the call → -32010
+        Note over API: policy = the chain's relay policy (stored row,<br/>GIANO_CHAINS and USEROP_MAX_* overrides), then<br/>tenants.policy jsonb — per-field override<br/>rules: sender-binding · call-gas-cap ·<br/>verification-gas-cap · max-fee-cap ·<br/>priority-fee-cap · target-allowlist ·<br/>paymaster-allowlist
         alt policy rejects
             Note over API: userop_log row (tenant_id, user_id, session_id,<br/>status: rejected, full policyResults)<br/>giano_userop_policy_rejections_total{rule,tenant}++
-            API-->>GP: 403 policy-rejected (+ rule results)
+            API-->>GP: JSON-RPC error -32020 policy-rejected<br/>(data.reason = the rule, data.policy = rule results)
             GP-->>Host: error
             Host-->>UI: rejected
         else policy allows
             Note over API: userop_log row (status: accepted)<br/>ON CONFLICT (userop_hash) DO NOTHING
             opt hash already logged
-                Note over API: duplicate:true only when the row's tenant_id<br/>AND user_id match the caller — otherwise 409 generic
+                Note over API: sent again, and answered with the same hash, only when<br/>the row's tenant_id AND user_id match the caller —<br/>otherwise -32022, generic
             end
             API->>Bundler: eth_sendUserOperation(rpcOp,<br/>SERVER-configured entryPoint)
             activate Bundler
@@ -182,7 +182,7 @@ sequenceDiagram
             Bundler-->>API: userOpHash
             deactivate Bundler
             Note over API: userop_log → status: submitted<br/>giano_userop_relayed_total{status="submitted",tenant}++<br/>giano_userop_relay_seconds{tenant} observed
-            API-->>GP: { userOperationHash }
+            API-->>GP: result: userOperationHash
         end
     end
     deactivate API
@@ -196,7 +196,7 @@ sequenceDiagram
     Note over UI: notifyInfo("Transfer submitted — waiting for receipt…")
 
     %% ---------- 7. Await inclusion (receipt) ----------
-    UI->>Thin: request waitForUserOperationReceipt [hash]
+    UI->>Thin: request giano_waitForUserOperationReceipt [hash]
     activate Thin
     loop poll every 2s, up to 120s
         Thin->>API: GET {walletOrigin}/api/v1/userops/:hash/receipt<br/>(public, tenant-free · CORS ← tenant corsOrigins)
@@ -219,7 +219,7 @@ this flow:
 
 | Request on this path | Tenant resolved from | Failure mode |
 | --- | --- | --- |
-| `POST /v1/userops` | `Origin` (browsers send it on POST even same-origin) → `getByOrigin`, then **cross-checked** against `session.tenantId` | mismatch → `401` + `giano_cross_tenant_rejections_total{kind="session"}` |
+| `POST /v1/bundler/:chainId` (`eth_sendUserOperation`, and the estimate before it) | `Origin` (browsers send it on POST even same-origin) → `getByOrigin`, then **cross-checked** against `session.tenantId` | mismatch → `401` + `giano_cross_tenant_rejections_total{kind="session"}` |
 | `GET /v1/me/credentials/:id/public-key` (silent restore) | no resolvable `Origin` on this same-origin GET ⇒ the **session** is the tenant authority (`request.tenant` backfilled from `session.tenantId`) | no session → `401`; unknown credential for that user → `404` |
 | `GET /v1/userops/:hash/receipt` | **nothing** — deliberately tenant-free and unauthenticated (public chain state, so thin-SDK dApps need no bundler URL) | n/a |
 | `GET /v1/userops/:hash` (relay status, not on the happy path) | session; row must match **both** `tenantId` and `userId` | otherwise `404 not-found` (never "forbidden") |
@@ -266,19 +266,22 @@ contract — so all tenants' accounts are plain `GianoSmartWallet` clones from t
 and `userop_hash` is globally unique (it binds chain id + EntryPoint + op, so two tenants
 cannot legitimately collide).
 
-## Notes on the two submission paths
+## Notes on the submission path
 
-`wallet-core`'s `submitUserOperation` has **two** branches (`provider.ts`):
+Since release 10 `wallet-core`'s provider has **one** submission path
+(`provider/submit-user-operation.ts`): it resolves the fees, then calls `sendUserOperation` on the
+bundler client of the current chain, which prepares, signs and submits. The injection has no
+`submitUserOperation` hook any more, so the provider does not choose between a backend and a bundler.
+Where the operation goes is decided by the bundler client the wallet gives the provider for that
+chain (`chains: [{ chain, transport, bundler, factoryAddress }]`):
 
-- **With the wallet-api injection hook (shown above, the default for `wallet-web` and for
-  the BYO reference SPA)** — the provider estimates + prepares + signs locally, then hands
-  the *signed* op to `injection.submitUserOperation`, which `POST`s to `wallet-api`. The
-  bundler is only ever reached by the backend: for estimation and receipts through the
-  session-bound `/v1/bundler/:chainId` relay, for submission after tenant resolution and
-  policy. Neither the dApp nor the wallet origin holds a route to a bundler.
-- **Without the hook** — the provider calls `bundler.sendUserOperation(userOpRequest)`
-  directly (viem's account-abstraction client builds, signs and submits in one call). This is
-  the embedded/no-backend path: no tenant, no policy, no audit row, no per-tenant rate limit.
+- **`wallet-web` and the BYO reference SPA** build it with wallet-kit, whose default bundler URL is
+  wallet-api's session-bound relay, `/v1/bundler/:chainId`. Estimation, submission and receipts all
+  go through it, and wallet-api applies tenant resolution and policy to the submission. Neither the
+  dApp nor the wallet origin holds a route to a bundler.
+- **A wallet that gives the provider a client of a bundler it dials directly** (a `bundlerUrl` in
+  the chain's config, for development) submits there: no tenant, no policy, no audit row, no
+  per-tenant rate limit.
 
 The paymaster is attached by the bundler client's `getPaymasterStubData` / `getPaymasterData` hooks
 (chosen in `wallet.ts` from the tenant's `config.sponsorship`). The relay re-checks the paymaster

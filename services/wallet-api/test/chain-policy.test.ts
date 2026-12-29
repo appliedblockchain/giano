@@ -221,7 +221,7 @@ describe("resolveChainPolicy (design D2, D4)", () => {
 			overrides: {
 				allowedPaymasters: {
 					value: overridden,
-					source: "USEROP_ALLOWED_PAYMASTERS",
+					source: "GIANO_CHAINS",
 				},
 			},
 			production: true,
@@ -288,11 +288,10 @@ describe("the stored policy and the platform API", () => {
 		});
 
 	beforeAll(async () => {
-		// The single-chain stack overrides the paymaster allowlist from the env, so the API reports
-		// one overridden field.
-		ctx = await startTestStack({
-			...PLATFORM_ENV,
-			USEROP_ALLOWED_PAYMASTERS: PAYMASTER,
+		// The chain's GIANO_CHAINS entry sets the paymaster allowlist, so the API reports one
+		// overridden field.
+		ctx = await startTestStack(PLATFORM_ENV, {
+			policy: { allowedPaymasters: [PAYMASTER] },
 		});
 		token = await platformSignIn(ctx.app);
 	});
@@ -377,7 +376,7 @@ describe("the stored policy and the platform API", () => {
 		expect(chain.fields.allowedPaymasters).toEqual({
 			effective: [PAYMASTER.toLowerCase()],
 			source: "override",
-			overriddenBy: "USEROP_ALLOWED_PAYMASTERS",
+			overriddenBy: "GIANO_CHAINS",
 			stored: null,
 			note: null,
 		});
@@ -527,37 +526,122 @@ describe("the stored policy and the platform API", () => {
 			production: false,
 		});
 		const seen: string[] = [];
-		let before: string | undefined;
+		let cursor: string | undefined;
 		for (let page = 0; page < 5; page++) {
-			const result = await service.history(chainId, before, 1);
-			if (!result) throw new Error(`cursor ${before} was not found`);
-			const { entries, next } = result;
+			const { entries, nextCursor } = await service.history(chainId, cursor, 1);
 			seen.push(...entries.map((entry) => entry.actor));
-			if (!next) break;
-			before = next;
+			if (!nextCursor) break;
+			cursor = nextCursor;
 		}
 		expect(seen.sort()).toEqual(["test:1", "test:2", "test:3"]);
 	});
 
-	it("refuses a history cursor that is not an entry of the chain with 400", async () => {
+	it("pages the history over HTTP with limit and cursor, and ends with nextCursor null", async () => {
 		const [chain] = ctx.config.CHAINS;
-		const [other] = await ctx.db
-			.insert(chainRelayPolicyHistory)
-			.values({
-				chainId: 424243,
-				action: "update",
-				actor: "test:other-chain",
-				after: { maxCallGas: "1" },
-			})
-			.returning({ id: chainRelayPolicyHistory.id });
-		for (const before of [other?.id, "00000000-0000-4000-8000-000000000000"]) {
-			const res = await ctx.app.inject({
+		const url = `/v1/platform/chain-policies/${chain?.chainId}/history`;
+		const get = async (query: string) =>
+			ctx.app.inject({
 				method: "GET",
-				url: `/v1/platform/chain-policies/${chain?.chainId}/history?before=${before}`,
+				url: `${url}${query}`,
 				headers: { authorization: `Bearer ${token}` },
 			});
-			expect(res.statusCode).toBe(400);
-			expect(res.json()).toMatchObject({ error: "unknown-cursor" });
+		const inserted = await ctx.db
+			.insert(chainRelayPolicyHistory)
+			.values(
+				[1, 2, 3].map((n) => ({
+					chainId: chain?.chainId ?? 0,
+					action: "update" as const,
+					actor: `test:page:${n}`,
+					after: { maxCallGas: String(n) },
+				})),
+			)
+			.returning({ id: chainRelayPolicyHistory.id });
+		try {
+			const all = (await get("?limit=200")).json().entries as { id: string }[];
+			expect(all.length).toBeGreaterThanOrEqual(3);
+			const first = (await get("?limit=2")).json();
+			expect(first.entries).toHaveLength(2);
+			expect(first.nextCursor).toEqual(expect.any(String));
+			const seen = [...first.entries.map((e: { id: string }) => e.id)];
+			let cursor: string | null = first.nextCursor;
+			while (cursor) {
+				const page = (await get(`?limit=2&cursor=${cursor}`)).json();
+				seen.push(...page.entries.map((e: { id: string }) => e.id));
+				cursor = page.nextCursor;
+			}
+			expect(seen).toEqual(all.map((e) => e.id));
+		} finally {
+			for (const row of inserted)
+				await ctx.db
+					.delete(chainRelayPolicyHistory)
+					.where(eq(chainRelayPolicyHistory.id, row.id));
+		}
+	});
+
+	it("reads only this chain's older entries with a cursor returned for another chain", async () => {
+		const [chain] = ctx.config.CHAINS;
+		const otherChain = 424243;
+		const service = createChainPolicyService({
+			db: ctx.db,
+			chains: ctx.config.CHAINS,
+			production: false,
+		});
+		await ctx.db.insert(chainRelayPolicyHistory).values(
+			[1, 2].map((n) => ({
+				chainId: otherChain,
+				action: "update" as const,
+				actor: `test:other-chain:${n}`,
+				after: { maxCallGas: String(n) },
+				createdAt: new Date(`2026-0${n}-01T00:00:00.000Z`),
+			})),
+		);
+		const [mine] = await ctx.db
+			.insert(chainRelayPolicyHistory)
+			.values({
+				chainId: chain?.chainId ?? 0,
+				action: "update",
+				actor: "test:older-than-the-other-chain",
+				after: { maxCallGas: "1" },
+				createdAt: new Date("2025-06-01T00:00:00.000Z"),
+			})
+			.returning({ id: chainRelayPolicyHistory.id });
+		try {
+			const foreign = await service.history(otherChain, undefined, 1);
+			expect(foreign.nextCursor).toEqual(expect.any(String));
+			const res = await ctx.app.inject({
+				method: "GET",
+				url: `/v1/platform/chain-policies/${chain?.chainId}/history?cursor=${foreign.nextCursor}`,
+				headers: { authorization: `Bearer ${token}` },
+			});
+			expect(res.statusCode).toBe(200);
+			// Older than the cursor's position (2026-02-01), and of the requested chain only.
+			expect(
+				res.json().entries.map((entry: { actor: string }) => entry.actor),
+			).toEqual(["test:older-than-the-other-chain"]);
+		} finally {
+			await ctx.db
+				.delete(chainRelayPolicyHistory)
+				.where(eq(chainRelayPolicyHistory.id, mine.id));
+		}
+	});
+
+	it("refuses a malformed cursor, a limit out of range and the former before parameter with 400 validation", async () => {
+		const [chain] = ctx.config.CHAINS;
+		for (const query of [
+			"cursor=not-a-cursor",
+			"limit=0",
+			"limit=201",
+			"before=00000000-0000-4000-8000-000000000000",
+		]) {
+			const res = await ctx.app.inject({
+				method: "GET",
+				url: `/v1/platform/chain-policies/${chain?.chainId}/history?${query}`,
+				headers: { authorization: `Bearer ${token}` },
+			});
+			expect(res.statusCode, query).toBe(400);
+			expect(res.json(), query).toMatchObject({ error: "validation" });
+			if (query.startsWith("before"))
+				expect(JSON.stringify(res.json())).toContain("before");
 		}
 	});
 

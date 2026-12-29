@@ -37,11 +37,11 @@ import {
  * the bundler is a public, unauthenticated relay that bypasses every policy check here and
  * drains the executor (R3/R11 in specs/INFRASTRUCTURE.md). This endpoint is the third option:
  * the same JSON-RPC surface, spoken by wallet-api, behind the session, with
- * `eth_sendUserOperation` going through the identical pipeline as `POST /v1/userops`. The
- * bundler itself stays private to this process.
+ * `eth_sendUserOperation` as the one way to submit a user operation (policy, audit log, rate
+ * limit, idempotency). The bundler itself stays private to this process.
  *
- * Chain-bound, so the chain is in the path: `/v1/bundler/:chainId`. `/v1/bundler` without
- * one is the single-chain affordance (MC-53) and nothing else.
+ * Chain-bound, so the chain is in the path: `/v1/bundler/:chainId`. There is no chainless form
+ * (MC-53).
  */
 
 /**
@@ -218,7 +218,7 @@ export default async function bundlerRelayRoutes(
 			if (!parsed.success)
 				return fail(
 					"invalid-params",
-					"eth_estimateUserOperationGas expects [userOperation, entryPoint]",
+					`eth_estimateUserOperationGas expects [userOperation, entryPoint]${invalidFields(parsed.error)}`,
 				);
 			const [op, entryPoint] = parsed.data;
 			const mismatch = entryPointMismatch(chain, entryPoint);
@@ -250,7 +250,7 @@ export default async function bundlerRelayRoutes(
 			if (!parsed.success)
 				return fail(
 					"invalid-params",
-					"eth_sendUserOperation expects [userOperation, entryPoint]",
+					`eth_sendUserOperation expects [userOperation, entryPoint]${invalidFields(parsed.error)}`,
 				);
 			const [op, entryPoint] = parsed.data;
 			const mismatch = entryPointMismatch(chain, entryPoint);
@@ -307,7 +307,8 @@ export default async function bundlerRelayRoutes(
 		summary: "ERC-4337 bundler relay (JSON-RPC)",
 		description:
 			"The bundler surface a wallet origin points its bundler client at, so the bundler itself never has to be reachable " +
-			"from a browser. eth_sendUserOperation goes through the same policy, audit and idempotency pipeline as POST /v1/userops; " +
+			"from a browser. eth_sendUserOperation is the one way to submit a user operation: it applies the relay policy, the audit " +
+			"log, the tenant's rate limit and idempotency; " +
 			"eth_estimateUserOperationGas is bound to the session wallet; eth_getUserOperationReceipt and eth_getUserOperationByHash are " +
 			"forwarded; eth_chainId and eth_supportedEntryPoints are answered from configuration. Refusals carry a stable code in `error.code`.",
 		security: [{ session: [] }],
@@ -338,13 +339,22 @@ export default async function bundlerRelayRoutes(
 		},
 		handle,
 	);
+}
 
-	// Single-chain affordance only (MC-53): with several chains served this is refused as ambiguous.
-	app.post(
-		"/v1/bundler",
-		{ preHandler: [app.requireSession, app.requireChain], schema },
-		handle,
-	);
+/**
+ * The fields of `[userOperation, entryPoint]` that did not validate, as a suffix of the
+ * invalid-params message: `: callData: expected 0x-prefixed hex of whole bytes`. Empty when the
+ * parameters are not that pair at all.
+ */
+function invalidFields(error: z.ZodError): string {
+	const named = error.issues.flatMap((issue) => {
+		const [index, field] = issue.path;
+		if (index === 0 && typeof field === "string")
+			return [`${field}: ${issue.message}`];
+		if (index === 1) return [`entryPoint: ${issue.message}`];
+		return [];
+	});
+	return named.length > 0 ? `: ${named.join("; ")}` : "";
 }
 
 function entryPointMismatch(

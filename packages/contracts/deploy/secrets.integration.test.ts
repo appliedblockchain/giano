@@ -112,7 +112,7 @@ test("deploy:cli and the guided wizard never print or record the deployer key", 
 				"--record-dir",
 				dir,
 			],
-			{ DEPLOYER_PRIVATE_KEY: KEY },
+			{ CANONICAL_DEPLOYER_PRIVATE_KEY: KEY },
 		);
 		assert.equal(core.code, 0, core.stderr);
 		assert.match(core.stdout, /\+ giano\.paymaster\.proxy/);
@@ -159,7 +159,7 @@ test("deploy:cli and the guided wizard never print or record the deployer key", 
 					"--record-dir",
 					dir,
 				],
-				{ DEPLOYER_PRIVATE_KEY: bad },
+				{ CANONICAL_DEPLOYER_PRIVATE_KEY: bad },
 			);
 			assert.notEqual(result.code, 0);
 			assert.ok(

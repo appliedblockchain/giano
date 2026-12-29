@@ -42,41 +42,45 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 	it("validates the address: checksum, format, and not the wallet itself (WM-25)", async () => {
 		const h = harness();
 		await toInput(h);
-		let input = h.controller.flow as Extract<
+		let input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "input" }
 		>;
 		input.setAddress("not-an-address");
-		(h.controller.flow as typeof input).continue();
-		expect((h.controller.flow as typeof input).error).toBe("invalid-address");
+		(h.controller.state.flow as typeof input).continue();
+		expect((h.controller.state.flow as typeof input).error).toBe(
+			"invalid-address",
+		);
 
-		input = h.controller.flow as typeof input;
+		input = h.controller.state.flow as typeof input;
 		input.setAddress(checksummed.toLowerCase());
-		(h.controller.flow as typeof input).continue();
-		expect((h.controller.flow as typeof input).error).toBe("not-checksummed");
+		(h.controller.state.flow as typeof input).continue();
+		expect((h.controller.state.flow as typeof input).error).toBe(
+			"not-checksummed",
+		);
 
-		input = h.controller.flow as typeof input;
+		input = h.controller.state.flow as typeof input;
 		input.setAddress(getAddress(WALLET));
-		(h.controller.flow as typeof input).continue();
-		expect((h.controller.flow as typeof input).error).toBe("own-wallet");
+		(h.controller.state.flow as typeof input).continue();
+		expect((h.controller.state.flow as typeof input).error).toBe("own-wallet");
 	});
 
 	it("gates approval on the explicit acknowledgement of what is granted (WM-26)", async () => {
 		const h = harness();
 		await toInput(h);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "address"; step: "input" }
 			>
 		).setAddress(checksummed);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "address"; step: "input" }
 			>
 		).continue();
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "confirm" }
 		>;
@@ -84,11 +88,11 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 		expect(confirm.grantNotice).toMatch(/full and equal control/);
 
 		confirm.approve(); // not acknowledged: a no-op
-		expect((h.controller.flow as { step: string }).step).toBe("confirm");
+		expect((h.controller.state.flow as { step: string }).step).toBe("confirm");
 
 		confirm.acknowledge(true);
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ type: "address"; step: "confirm" }
 			>
@@ -113,15 +117,15 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 		await h.controller.load();
 		h.controller.startAddAddress();
 		await settle(flowIs(h, "address", "input"));
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "input" }
 		>;
 		input.setAddress(owner);
-		(h.controller.flow as typeof input).continue();
+		(h.controller.state.flow as typeof input).continue();
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "address"; step: "input" }
 				>
@@ -140,22 +144,22 @@ describe("adding an externally-owned account (WM-24…WM-26)", () => {
 		await h.controller.load();
 		h.controller.startAddAddress();
 		await settle(flowIs(h, "address", "input"));
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "input" }
 		>;
 		input.setAddress(owner);
-		(h.controller.flow as typeof input).continue();
-		const confirm = h.controller.flow as Extract<
+		(h.controller.state.flow as typeof input).continue();
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "confirm" }
 		>;
 		expect(confirm.step).toBe("confirm");
 		confirm.acknowledge(true);
-		(h.controller.flow as typeof confirm).approve();
+		(h.controller.state.flow as typeof confirm).approve();
 		await settle(flowIs(h, "address", "done"));
 
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "address"; step: "done" }
 		>;

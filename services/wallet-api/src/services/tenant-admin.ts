@@ -16,6 +16,7 @@ import {
 	useropLog,
 	users,
 } from "../db/schema.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
 import {
 	originClaims,
@@ -565,29 +566,35 @@ export function createTenantAdminService(db: Db) {
 		},
 
 		/** Newest first. `before` is the id of the last entry of the previous page. */
+		/** The tenant's writes, newest first, a page at a time (openspec list-pagination). */
 		async history(
 			slug: string,
-			{ before, limit }: { before?: string; limit: number },
+			{ cursor, limit }: { cursor?: string; limit: number },
 		) {
 			const [tenant] = await db
 				.select({ id: tenants.id })
 				.from(tenants)
 				.where(eq(tenants.slug, slug));
 			if (!tenant) throw notFound(slug);
-			const cursor = before
-				? sql`(${tenantHistory.createdAt}, ${tenantHistory.id}) < (SELECT created_at, id FROM tenant_history WHERE id = ${before})`
-				: undefined;
 			const rows = await db
-				.select()
+				.select({
+					entry: tenantHistory,
+					at: cursorAt(tenantHistory.createdAt),
+				})
 				.from(tenantHistory)
-				.where(and(eq(tenantHistory.tenantId, tenant.id), cursor))
+				.where(
+					and(
+						eq(tenantHistory.tenantId, tenant.id),
+						olderThanCursor(tenantHistory.createdAt, tenantHistory.id, cursor),
+					),
+				)
 				.orderBy(desc(tenantHistory.createdAt), desc(tenantHistory.id))
 				.limit(limit + 1);
-			const entries = rows.slice(0, limit);
-			return {
-				entries,
-				next: rows.length > limit ? entries[entries.length - 1].id : null,
-			};
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.entry.id,
+			}));
+			return { entries: page.map((row) => row.entry), nextCursor };
 		},
 	};
 

@@ -49,7 +49,7 @@ The dApp fixture holds two thin-SDK providers over the same wallet origin, one p
 so tests assert both directly. The same passkey produces the **same account address on both
 chains** — the property `tests/multichain.spec.ts` exists to verify.
 
-To run the stack with a **single chain** (the self-hosted profile, MC-88): comment out the
+To run the stack with a **single chain** (a one-entry chain list, the usual self-hosted profile): comment out the
 `anvil-b`, `anvil-sd` and `sd-gateway` services in `deploy/docker-compose.e2e.yml`, and remove
 the `depends_on` entries that name them: `anvil-b` and `sd-gateway` in the bundler, and
 `sd-gateway` in wallet-api and paymaster-admin. Compose refuses a dependency on a service that is
@@ -57,8 +57,8 @@ not defined. Drop every entry but 31337 from the shared `x-giano-chains` list (w
 bundler), from wallet-web's `GIANO_CHAINS` and from paymaster-admin's `GIANO_DEPLOYMENTS`, and set
 `SPONSOR_CHAIN_IDS=31337` on both the `sponsorship-provisioner` and the `tx-mapping-provisioner`.
 The BYO wallet fixture runs on the host and serves 31337, 31338 and 31339 by default, so start it
-with `CHAIN_B_ID=""` (Devnet A only) or with
-`CHAINS='[{"chainId":31337,"name":"Devnet A"}]'`.
+with `CHAINS='[{"chainId":31337,"name":"Devnet A"}]'` (Devnet A only). `CHAINS` is its only chain
+variable: it refuses to start while `CHAIN_ID`, `CHAIN_NAME`, `CHAIN_B_ID` or `CHAIN_B_NAME` is set.
 The single-chain wallet flows pass unmodified against the three-chain stack, so this is only
 needed when specifically exercising the single-chain shape.
 

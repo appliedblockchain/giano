@@ -186,24 +186,31 @@ test("the wallet-api reports every chain and its health (MC-56)", async ({
 	for (const chain of body.chains) expect(chain.status).toBe("ready");
 });
 
-test("relaying to a chain the deployment does not serve is refused with the served list (MC-52)", async ({
-	page,
+test("relaying to a chain the deployment does not serve is refused, and no door names no chain (MC-52, MC-53)", async ({
+	request,
 }) => {
-	await connectWallet(page, tenant);
-	// Straight at the relay, with a session but an unserved chainId in the body: the request
-	// must be refused by the registry before any hashing or policy work.
-	const result = await page.evaluate(async () => {
-		const response = await fetch("http://api.localhost/v1/userops", {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				authorization: "Bearer invalid-on-purpose",
-			},
-			body: JSON.stringify({ chainId: 424242, userOperation: {} }),
-		});
-		return { status: response.status };
-	});
-	// 401 (no session) is acceptable ordering — the point of this probe is that nothing 500s;
-	// the authoritative unserved-chain refusal is asserted through the SDK path above.
-	expect([400, 401]).toContain(result.status);
+	const api = process.env.WALLET_API_URL ?? "http://api.localhost";
+	const post = async (path: string, data: unknown) =>
+		(
+			await request.post(`${api}${path}`, {
+				headers: { authorization: "Bearer invalid-on-purpose" },
+				data,
+			})
+		).status();
+	const call = { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] };
+
+	// Straight at the relay of an unserved chain, without a valid session. 401 (no session) is
+	// acceptable ordering — the point of this probe is that nothing 500s; the authoritative
+	// unserved-chain refusal is asserted through the SDK path above.
+	expect([400, 401]).toContain(await post("/v1/bundler/424242", call));
+
+	// The removed doors: the REST submission, and the relays that named no chain.
+	expect(
+		await post("/v1/userops", {
+			chainId: CHAINS.a.chainId,
+			userOperation: {},
+		}),
+	).toBe(404);
+	expect(await post("/v1/bundler", call)).toBe(404);
+	expect(await post("/v1/rpc", call)).toBe(404);
 });

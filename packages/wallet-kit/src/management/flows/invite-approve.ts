@@ -15,6 +15,7 @@ import { preflightManagementOnAnyChain } from "../preflight";
 import {
 	INVITE_APPROVAL_WARNING,
 	INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
+	KIT_MESSAGE_CODE,
 	type PendingInviteRow,
 } from "../types";
 import type { SharedSteps } from "./shared";
@@ -61,7 +62,6 @@ export function createInviteApproveFlow(
 		setFlow,
 		setFlowIf,
 		endRefusedSession,
-		dismissFlow,
 	} = ctx;
 	const { passPreflight, progressTo, bindAdded, doneWithSave } = shared;
 
@@ -167,9 +167,6 @@ export function createInviteApproveFlow(
 				setFlow({ type: "invite", step: "preparing" });
 				void declineInvite(declining, invite.id);
 			},
-			back: () => {
-				if (generation === ctx.flowGeneration) dismissFlow();
-			},
 		});
 	}
 
@@ -203,6 +200,7 @@ export function createInviteApproveFlow(
 			setFlowIf(generation, {
 				type: "invite",
 				step: "error",
+				code: KIT_MESSAGE_CODE,
 				message: changed,
 			});
 			return;
@@ -220,6 +218,7 @@ export function createInviteApproveFlow(
 				setFlowIf(generation, {
 					type: "invite",
 					step: "error",
+					code: KIT_MESSAGE_CODE,
 					message:
 						"The account's settings could not be checked, so nothing was added. Try again.",
 				});
@@ -314,6 +313,7 @@ export function createInviteApproveFlow(
 			setFlowIf(generation, {
 				type: "invite",
 				step: "error",
+				code: KIT_MESSAGE_CODE,
 				message:
 					"The invite could not be declined, so it can still be approved. Try again.",
 			});

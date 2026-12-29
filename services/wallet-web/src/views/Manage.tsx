@@ -32,7 +32,8 @@ import { ServiceError } from "./service-error";
  * the transport request with nothing, WM-40).
  */
 export function Manage({ onClose }: { onClose?: () => void }) {
-	const { state, flow, actions } = useManagement();
+	const { state, actions } = useManagement();
+	const { flow } = state;
 	// Which entry point started the add flow is a copy decision, so it lives in the view.
 	const [addVariant, setAddVariant] = useState<AddVariant>("this-device");
 

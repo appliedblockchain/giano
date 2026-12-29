@@ -22,7 +22,11 @@ export const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 /** The message most address fields answer with. */
 export const ADDRESS_MESSAGE = "expected a 0x address";
 
-/** `?chainId=`: selects the chain when several are served; supplied automatically when one is (MC-53). */
+/**
+ * `?chainId=`: the chain an admin or tx-mappings request acts on. Optional in the schema only so
+ * that its absence is answered by `requireChain` with `400 chain-required` and the served chain
+ * ids; the request is refused without it, also where one chain is served (MC-53).
+ */
 export const optionalChainQuerySchema = z.object({
 	chainId: z.coerce.number().int().positive().optional(),
 });

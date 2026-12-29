@@ -11,12 +11,13 @@
  * custom-rpc's `signatures.ts` for an EOA signer. Delegates (`x-delegate`) and smart-wallet signers
  * (`x-signer-swc`) are not covered.
  *
- * `signatureHeaders` is the one implementation of the scheme: `signedHttp` (viem) and
- * provision-paymaster.ts (ethers) both use it.
+ * `signatureHeaders` is the one implementation of the scheme, and `signedHttp` the one transport
+ * that applies it: every tool that signs its requests (deploy:cli, the wizard, provision:paymaster)
+ * goes through it.
  */
 import { type HttpTransport, type HttpTransportConfig, http } from "viem";
 
-/** Signs an EIP-191 message: a viem account's or an ethers wallet's `signMessage`. */
+/** Signs an EIP-191 message and returns the signature. */
 export type SignMessage = (message: string) => Promise<string>;
 
 /**

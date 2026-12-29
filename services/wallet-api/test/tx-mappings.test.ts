@@ -93,7 +93,7 @@ describe("admin: write and read back", () => {
 	it("stores a valid descriptor and returns it with updatedAt", async () => {
 		const put = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
@@ -111,7 +111,7 @@ describe("admin: write and read back", () => {
 
 		const get = await ctx.app.inject({
 			method: "GET",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(get.statusCode).toBe(200);
@@ -126,7 +126,7 @@ describe("admin: write and read back", () => {
 		const upper = "0xABCDEF1111111111111111111111111111111111";
 		const put = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${upper}`,
+			url: `/v1/admin/tx-mappings/${upper}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(upper),
 		});
@@ -136,7 +136,7 @@ describe("admin: write and read back", () => {
 		// Stored under the lowercase address, so a read with it finds the mapping.
 		const get = await ctx.app.inject({
 			method: "GET",
-			url: `/v1/admin/tx-mappings/${lower}`,
+			url: `/v1/admin/tx-mappings/${lower}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(get.statusCode, get.body).toBe(200);
@@ -146,7 +146,7 @@ describe("admin: write and read back", () => {
 	it("refuses a descriptor that does not bind the requested contract, storing nothing", async () => {
 		const res = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(OTHER),
 		});
@@ -164,7 +164,7 @@ describe("admin: write and read back", () => {
 	it("refuses a descriptor bound to the same contract on another chain only", async () => {
 		const res = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC, 8453),
 		});
@@ -182,7 +182,7 @@ describe("admin: write and read back", () => {
 			"recipient";
 		const res = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: bad,
 		});
@@ -203,7 +203,7 @@ describe("admin: write and read back", () => {
 		huge.metadata.padding = "x".repeat(70 * 1024);
 		const res = await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: huge,
 		});
@@ -214,7 +214,7 @@ describe("admin: write and read back", () => {
 	it("refuses a malformed contract parameter", async () => {
 		const res = await ctx.app.inject({
 			method: "PUT",
-			url: "/v1/admin/tx-mappings/not-an-address",
+			url: "/v1/admin/tx-mappings/not-an-address?chainId=31337",
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
@@ -224,13 +224,13 @@ describe("admin: write and read back", () => {
 	it("replaces atomically and keeps the previous descriptor in history", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC, CHAIN, "First"),
 		});
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC, CHAIN, "Second"),
 		});
@@ -248,7 +248,7 @@ describe("admin: write and read back", () => {
 
 		const history = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings/history",
+			url: "/v1/admin/tx-mappings/history?chainId=31337",
 			headers: admin(TENANT_A.adminKey),
 		});
 		const revisions = (
@@ -272,13 +272,13 @@ describe("admin: list, delete, history, isolation", () => {
 	it("lists per chain and deletes with 204 then 404", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${OTHER}`,
+			url: `/v1/admin/tx-mappings/${OTHER}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(OTHER),
 		});
@@ -304,26 +304,26 @@ describe("admin: list, delete, history, isolation", () => {
 
 		const del = await ctx.app.inject({
 			method: "DELETE",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(del.statusCode).toBe(204);
 		const again = await ctx.app.inject({
 			method: "DELETE",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(again.statusCode).toBe(404);
 		const get = await ctx.app.inject({
 			method: "GET",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(get.statusCode).toBe(404);
 
 		const after = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings",
+			url: "/v1/admin/tx-mappings?chainId=31337",
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(
@@ -336,25 +336,25 @@ describe("admin: list, delete, history, isolation", () => {
 	it("records write, replace and delete in history, newest first, attributed by key hash", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC, CHAIN, "First"),
 		});
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC, CHAIN, "Second"),
 		});
 		await ctx.app.inject({
 			method: "DELETE",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings/history",
+			url: "/v1/admin/tx-mappings/history?chainId=31337",
 			headers: admin(TENANT_A.adminKey),
 		});
 		const revisions = (
@@ -387,33 +387,33 @@ describe("admin: list, delete, history, isolation", () => {
 	it("cannot read or delete another tenant's mapping (404, unchanged)", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
 
 		const get = await ctx.app.inject({
 			method: "GET",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_B.adminKey),
 		});
 		expect(get.statusCode).toBe(404);
 		const del = await ctx.app.inject({
 			method: "DELETE",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_B.adminKey),
 		});
 		expect(del.statusCode).toBe(404);
 		const list = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings",
+			url: "/v1/admin/tx-mappings?chainId=31337",
 			headers: admin(TENANT_B.adminKey),
 		});
 		expect((list.json() as { mappings: unknown[] }).mappings).toEqual([]);
 
 		const still = await ctx.app.inject({
 			method: "GET",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 		});
 		expect(still.statusCode).toBe(200);
@@ -422,7 +422,7 @@ describe("admin: list, delete, history, isolation", () => {
 	it("requires an admin key", async () => {
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings",
+			url: "/v1/admin/tx-mappings?chainId=31337",
 		});
 		expect(res.statusCode).toBe(401);
 	});
@@ -432,7 +432,7 @@ describe("wallet read", () => {
 	it("serves the tenant's valid descriptors by Origin with a cache header", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
@@ -457,7 +457,7 @@ describe("wallet read", () => {
 	it("resolves the tenant by Host when there is no Origin (a same-origin GET through the wallet's proxy)", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
@@ -465,7 +465,7 @@ describe("wallet read", () => {
 		// request nginx forwards from the stock wallet origin: no Origin, Host = the wallet's hostname.
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { host: "localhost:4000" },
 		});
 		expect(res.statusCode, res.body).toBe(200);
@@ -475,7 +475,7 @@ describe("wallet read", () => {
 		// Origin wins when both are present and disagree — it is what WebAuthn itself trusts.
 		const byOrigin = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { host: "localhost:4000", origin: TENANT_B.walletOrigin },
 		});
 		expect((byOrigin.json() as { mappings: unknown[] }).mappings).toEqual([]);
@@ -484,20 +484,20 @@ describe("wallet read", () => {
 	it("refuses an unknown Origin, or no Origin and an unknown Host, with 403 and discloses nothing", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
 		const none = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { host: "api.internal:8080" },
 		});
 		expect(none.statusCode).toBe(403);
 		expect((none.json() as { error: string }).error).toBe("unknown-tenant");
 		const unknown = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { host: "api.internal:8080", origin: "http://evil.example" },
 		});
 		expect(unknown.statusCode).toBe(403);
@@ -507,7 +507,7 @@ describe("wallet read", () => {
 	it("returns an empty list, not 404, when the tenant has nothing", async () => {
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: {
 				origin: TENANT_B.walletOrigin,
 				host: "wallet-b.localhost:4100",
@@ -524,13 +524,13 @@ describe("wallet read", () => {
 	it("does not serve another tenant's mappings", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { origin: TENANT_B.walletOrigin },
 		});
 		expect((res.json() as { mappings: unknown[] }).mappings).toEqual([]);
@@ -539,7 +539,7 @@ describe("wallet read", () => {
 	it("skips a stored descriptor that no longer validates and flags it for the admin", async () => {
 		await ctx.app.inject({
 			method: "PUT",
-			url: `/v1/admin/tx-mappings/${USDC}`,
+			url: `/v1/admin/tx-mappings/${USDC}?chainId=31337`,
 			headers: admin(TENANT_A.adminKey),
 			payload: descriptorFor(USDC),
 		});
@@ -557,7 +557,7 @@ describe("wallet read", () => {
 
 		const served = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/tx-mappings",
+			url: "/v1/tx-mappings?chainId=31337",
 			headers: { origin: TENANT_A.walletOrigin },
 		});
 		expect((served.json() as { mappings: unknown[] }).mappings).toEqual([
@@ -566,7 +566,7 @@ describe("wallet read", () => {
 
 		const listed = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/tx-mappings",
+			url: "/v1/admin/tx-mappings?chainId=31337",
 			headers: admin(TENANT_A.adminKey),
 		});
 		const mappings = (

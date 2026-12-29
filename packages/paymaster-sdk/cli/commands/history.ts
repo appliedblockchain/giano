@@ -1,12 +1,23 @@
 import type { SponsorshipRecord } from "../../src/index";
 import { count } from "../args";
 import type { Command } from "../context";
+import { type Flag, WINDOWS_FLAG } from "../flags";
 import { bullet, emit, eth, heading, out, pad } from "../output";
+
+const TENANT_FLAG: Flag = {
+	flag: "--tenant <id>",
+	help: "only this tenant's sponsorships",
+};
+const LIMIT_FLAG: Flag = {
+	flag: "--limit <n>",
+	help: "how many sponsorships to show, default 20",
+};
 
 export const historyCommands: Record<string, Command> = {
 	history: {
 		usage: "history [--tenant <id>] [--limit <n>] [--windows <n>]",
 		summary: "settled sponsorships, newest last",
+		flags: [TENANT_FLAG, LIMIT_FLAG, WINDOWS_FLAG],
 		// A log read covers one window of blocks, so filling a --limit means stepping back window by
 		// window. --windows caps how far: without it, a paymaster with no recent activity would walk
 		// toward genesis looking for rows that are not there.
@@ -59,6 +70,7 @@ export const historyCommands: Record<string, Command> = {
 	watch: {
 		usage: "watch [--tenant <id>]",
 		summary: "stream sponsorships as they settle (ctrl-c to stop)",
+		flags: [TENANT_FLAG],
 		run: async ({ paymaster, args }) =>
 			new Promise<void>((resolve) => {
 				heading("Watching for sponsorships — ctrl-c to stop");

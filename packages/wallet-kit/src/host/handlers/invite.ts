@@ -72,7 +72,7 @@ export async function handleInvite(
 	await requests.requestConsent({
 		kind: "invite",
 		method,
-		params: { label },
+		label,
 		...screenOf(runtime, context.dappOrigin),
 	});
 	requireGrant(context.dappOrigin);

@@ -1,9 +1,16 @@
 #!/usr/bin/env node
-// Record what the pre-ABIP-2 SPA entrypoints render for every fixture — the golden output the
-// rewritten entrypoints are held to (parity.test.mjs). Runs the entrypoint from a given git
-// revision, so the goldens stay reproducible after the scripts themselves have changed:
+// Record what the SPA entrypoints render for every fixture: the golden output parity.test.mjs
+// holds them to. Two sources:
 //
-//   node scripts/spa-parity/capture-golden.mjs [<rev>]     default: main
+//   node scripts/spa-parity/capture-golden.mjs [<rev>]            the entrypoint of a git
+//                                                                 revision (default: main)
+//   node scripts/spa-parity/capture-golden.mjs --worktree <label> the working tree's entrypoint
+//
+// A revision keeps a golden reproducible after the scripts have changed, and is how a rewrite is
+// held to what it replaces. --worktree is for a change of behaviour: the new entrypoint is the
+// reference, the label says which change recorded it, and the diff of the goldens is what gets
+// reviewed. Both run in the legacy layout (nginx:1.27-alpine with jq), not the hardened one the
+// test uses.
 //
 // Writes fixtures/<image>/<case>/expected.json.
 
@@ -24,7 +31,14 @@ import { IMAGES } from "./collect-envs.mjs";
 import { ROOT, render } from "./render.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const rev = process.argv[2] ?? "main";
+const worktree = process.argv[2] === "--worktree";
+if (worktree && !process.argv[3]) {
+	console.error("--worktree needs a label, e.g. the name of the change");
+	process.exit(2);
+}
+const rev = worktree
+	? `worktree: ${process.argv[3]}`
+	: (process.argv[2] ?? "main");
 
 function checkoutDockerDir(image) {
 	const dir = mkdtempSync(join(tmpdir(), `spa-golden-${image}-`));
@@ -49,7 +63,7 @@ function checkoutDockerDir(image) {
 
 let n = 0;
 for (const image of Object.keys(IMAGES)) {
-	const dockerDir = checkoutDockerDir(image);
+	const dockerDir = worktree ? undefined : checkoutDockerDir(image);
 	const base = join(HERE, "fixtures", image);
 	for (const name of readdirSync(base).sort()) {
 		const env = JSON.parse(readFileSync(join(base, name, "env.json"), "utf8"));
@@ -62,6 +76,6 @@ for (const image of Object.keys(IMAGES)) {
 		console.log(`${image}/${name}: exit ${r.exit}`);
 		n++;
 	}
-	rmSync(dockerDir, { recursive: true, force: true });
+	if (dockerDir) rmSync(dockerDir, { recursive: true, force: true });
 }
 console.log(`captured ${n} goldens from ${rev}`);

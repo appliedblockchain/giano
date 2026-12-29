@@ -9,6 +9,7 @@ import {
 	sponsorshipSettlements,
 } from "../db/schema.js";
 import { type ChainDrift, computeDrift } from "./drift.js";
+import { createLeaderLock, type LeaderTenure } from "./leader-lock.js";
 import type { PaymasterReader } from "./paymaster-contract.js";
 import {
 	eventArgs,
@@ -91,9 +92,16 @@ export type WatcherMetrics = {
  * lock key is derived from the chain id: each chain's watcher is an independent loop with
  * its own cursor and its own lock (MC-73), so one process running watchers for N chains
  * holds N locks — a deployment-wide key would leave every chain but the first permanently
- * on standby. `hashtextextended` rather than a two-int key because chain ids can exceed int4.
+ * on standby. The lock itself is `services/leader-lock.ts`.
+ *
+ * The key must not change: during a rolling deploy the old and the new replica compete for the
+ * lock by this name, and two names would let both ingest the same chain at once.
  */
 const WATCHER_LOCK_NAME = "giano.paymaster.watcher";
+
+/** The name of the lock a chain's watcher runs under. */
+export const watcherLockKey = (chainId: number): string =>
+	`${WATCHER_LOCK_NAME}.${chainId}`;
 
 /** Blocks to look back on a cold start, so a brief outage does not need a manual backfill. */
 const COLD_START_LOOKBACK = 5_000n;
@@ -172,13 +180,41 @@ export function createPaymasterWatcher(
 		error: () => {},
 	};
 
-	const lockKey = `${WATCHER_LOCK_NAME}.${chainId}`;
-	let lockConnection: pg.PoolClient | undefined;
 	let pollTimer: NodeJS.Timeout | undefined;
 	let reconcileTimer: NodeJS.Timeout | undefined;
-	let retryTimer: NodeJS.Timeout | undefined;
-	let standbyLogged = false;
-	let stopping = false;
+
+	const lock = createLeaderLock({
+		pool: options.pool,
+		key: watcherLockKey(chainId),
+		retryMs: options.lockRetryMs,
+		onAcquired: activate,
+		// The tenure ended, by `stop` or by a lost connection: stop watching, and forget the last
+		// drift rather than serve it as current.
+		onReleased(error) {
+			stopTimers();
+			options.onDriftLost?.();
+			if (error === undefined) return;
+			options.metrics?.setActive(false);
+			log.error(
+				{ err: error, watcher: "standby" },
+				"lost the paymaster watcher lock connection; retrying the lock",
+			);
+		},
+		onStandby() {
+			options.metrics?.setActive(false);
+			log.info(
+				{ watcher: "standby", retryMs: options.lockRetryMs },
+				"another replica is running the paymaster watcher; retrying the lock",
+			);
+		},
+		onError(error) {
+			options.metrics?.setActive(false);
+			log.warn(
+				{ err: error, watcher: "standby" },
+				"could not take the paymaster watcher lock; retrying",
+			);
+		},
+	});
 
 	async function cursor(): Promise<bigint | null> {
 		const [row] = await db
@@ -394,12 +430,11 @@ export function createPaymasterWatcher(
 
 	const watcher: PaymasterWatcher = {
 		async pollOnce() {
-			// The lock this poll started under: if it is lost before the poll ends, `demote` or `stop`
-			// has already removed the lag, and this poll must not put it back.
-			const connection = lockConnection;
+			// The tenure this poll started under: if the lock is lost or stopped before the poll ends,
+			// the lag has already been removed, and this poll must not put it back.
+			const tenure = lock.current();
 			const setLag = (blocks: bigint) => {
-				if (connection === lockConnection && !stopping)
-					options.metrics?.setLag(blocks);
+				if (lock.isCurrent(tenure)) options.metrics?.setLag(blocks);
 			};
 			// cacheTime: 0 — viem otherwise serves a head up to `pollingInterval` old, and a poll bounded
 			// by a stale head skips blocks already mined: the event lands a whole poll late, or, for a
@@ -494,11 +529,11 @@ export function createPaymasterWatcher(
 		},
 
 		async driftOnce() {
-			// The lock this pass started under: if it is lost while the chain is read, `demote` has
-			// already forgotten the last result, and this one must not put it (and the gauges) back.
-			const connection = lockConnection;
+			// The tenure this pass started under: if the lock is lost while the chain is read, the last
+			// result has already been forgotten, and this one must not put it (and the gauges) back.
+			const tenure = lock.current();
 			const drift = await computeDrift({ db, chainId, paymaster });
-			if (connection === lockConnection && !stopping) options.onDrift?.(drift);
+			if (lock.isCurrent(tenure)) options.onDrift?.(drift);
 			if (drift.entries.length > 0)
 				log.warn(
 					{ alert: "paymaster-drift", drift: drift.entries },
@@ -665,30 +700,11 @@ export function createPaymasterWatcher(
 		 * retrying, and takes over once the holder drains, crashes or loses its connection.
 		 */
 		async start() {
-			stopping = false;
-			await attempt();
+			await lock.start();
 		},
 
 		async stop() {
-			stopping = true;
-			if (retryTimer) clearTimeout(retryTimer);
-			retryTimer = undefined;
-			stopTimers();
-			options.onDriftLost?.();
-			const connection = lockConnection;
-			lockConnection = undefined;
-			if (connection) {
-				try {
-					await connection.query(
-						"SELECT pg_advisory_unlock(hashtextextended($1, 0))",
-						[lockKey],
-					);
-					connection.release();
-				} catch (error) {
-					// The lock dies with the session, so a connection that cannot unlock is destroyed instead.
-					connection.release(error as Error);
-				}
-			}
+			await lock.stop();
 			options.metrics?.setActive(false);
 		},
 	};
@@ -700,61 +716,7 @@ export function createPaymasterWatcher(
 		reconcileTimer = undefined;
 	}
 
-	function scheduleRetry(): void {
-		if (stopping) return;
-		retryTimer = setTimeout(() => {
-			retryTimer = undefined;
-			void attempt();
-		}, options.lockRetryMs);
-		retryTimer.unref?.();
-	}
-
-	/** One try at the lock. Never throws: a failure is logged and retried like a held lock. */
-	async function attempt(): Promise<void> {
-		if (stopping) return;
-		let connection: pg.PoolClient | undefined;
-		try {
-			connection = await options.pool.connect();
-			const { rows } = await connection.query<{ locked: boolean }>(
-				"SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
-				[lockKey],
-			);
-			if (rows[0]?.locked && !stopping) {
-				await activate(connection);
-				return;
-			}
-			if (rows[0]?.locked)
-				await connection.query(
-					"SELECT pg_advisory_unlock(hashtextextended($1, 0))",
-					[lockKey],
-				);
-			connection.release();
-			if (!standbyLogged) {
-				standbyLogged = true;
-				options.metrics?.setActive(false);
-				log.info(
-					{ watcher: "standby", retryMs: options.lockRetryMs },
-					"another replica is running the paymaster watcher; retrying the lock",
-				);
-			}
-		} catch (error) {
-			connection?.release(error as Error);
-			options.metrics?.setActive(false);
-			log.warn(
-				{ err: error, watcher: "standby" },
-				"could not take the paymaster watcher lock; retrying",
-			);
-		}
-		scheduleRetry();
-	}
-
-	async function activate(connection: pg.PoolClient): Promise<void> {
-		lockConnection = connection;
-		standbyLogged = false;
-		// A checked-out client with no error listener crashes the process when its socket drops.
-		// Postgres frees the lock with the session, so another replica may already hold it: stop
-		// watching and compete for it again.
-		connection.on("error", (error) => demote(connection, error));
+	async function activate(tenure: LeaderTenure): Promise<void> {
 		options.metrics?.setActive(true);
 		log.info(
 			{ watcher: "active", paymaster: paymaster.address },
@@ -763,16 +725,7 @@ export function createPaymasterWatcher(
 
 		// Every pass first proves the lock's session is still alive, so a replica that lost it never
 		// runs a pass alongside the new holder.
-		const holdsLock = async (): Promise<boolean> => {
-			if (stopping || lockConnection !== connection) return false;
-			try {
-				await connection.query("SELECT 1");
-				return true;
-			} catch (error) {
-				demote(connection, error);
-				return false;
-			}
-		};
+		const holdsLock = () => lock.verify(tenure);
 		// The poll and the drift-and-reconcile pass run one at a time: drift must not read a poll
 		// half-way (a balance written, its deficit not yet). A pass already queued is not queued again.
 		const serial = createSerialRunner();
@@ -793,27 +746,11 @@ export function createPaymasterWatcher(
 
 		await runPoll();
 		await runReconcile();
-		if (lockConnection !== connection || stopping) return;
+		if (!lock.isCurrent(tenure)) return;
 		pollTimer = setInterval(runPoll, options.pollMs);
 		reconcileTimer = setInterval(runReconcile, options.reconcileIntervalMs);
 		pollTimer.unref?.();
 		reconcileTimer.unref?.();
-	}
-
-	function demote(connection: pg.PoolClient, error: unknown): void {
-		if (lockConnection !== connection) return;
-		lockConnection = undefined;
-		stopTimers();
-		options.onDriftLost?.();
-		connection.release(
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		options.metrics?.setActive(false);
-		log.error(
-			{ err: error, watcher: "standby" },
-			"lost the paymaster watcher lock connection; retrying the lock",
-		);
-		scheduleRetry();
 	}
 
 	return watcher;

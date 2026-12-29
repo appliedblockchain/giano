@@ -1,5 +1,4 @@
 import type {
-	ManagementController,
 	ManagementFlow,
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
@@ -20,11 +19,9 @@ import {
 export function RemoveFlow({
 	flow,
 	state,
-	actions,
 }: {
 	flow: Extract<ManagementFlow, { type: "remove" }>;
 	state: ManagementState;
-	actions: ManagementController;
 }) {
 	if (flow.step === "confirm") {
 		const { owner } = flow;
@@ -73,7 +70,7 @@ export function RemoveFlow({
 				) : null}
 				<ChainsNotice chains={state.chains} />
 				<div className="actions">
-					<button type="button" onClick={flow.cancel}>
+					<button type="button" onClick={flow.dismiss}>
 						Cancel
 					</button>
 					<button
@@ -128,7 +125,7 @@ export function RemoveFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						{flow.endedSession ? "Sign out" : "Back to the list"}
@@ -147,7 +144,7 @@ export function RemoveFlow({
 				testId="manage-flow-error"
 			/>
 			<div className="actions">
-				<button type="button" onClick={() => actions.dismissFlow()}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 			</div>

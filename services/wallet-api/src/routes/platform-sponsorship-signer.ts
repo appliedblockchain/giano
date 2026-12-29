@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import type { Address } from "viem";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
+import { nextCursorSchema, pageQueryFields } from "../http/pagination.js";
 import { platformRoute, requireIfMatch } from "../http/platform.js";
 import { errorBodyPassthroughSchema } from "../http/schemas.js";
 import { requirePlatformAdminOf } from "../plugins/auth.js";
@@ -225,11 +227,12 @@ export default async function platformSponsorshipSignerRoutes(
 		return { probe, chains };
 	}
 
-	const noLocalKey = {
-		error: "no-local-key",
-		message:
+	const noLocalKey = () =>
+		new ApiError(
+			400,
+			"no-local-key",
 			"this wallet-api has no local key, so it cannot sign with a local signer. Choose a KMS key",
-	};
+		);
 
 	app.get(
 		"/v1/platform/sponsorship-signer",
@@ -260,9 +263,9 @@ export default async function platformSponsorshipSignerRoutes(
 				response: { 200: checkSchema, ...errors },
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			if (request.body.kind === "local" && !store.localAddress)
-				return reply.code(400).send(noLocalKey);
+				throw noLocalKey();
 			const { probe, chains } = await check(request.body);
 			return {
 				kind: request.body.kind,
@@ -297,34 +300,25 @@ export default async function platformSponsorshipSignerRoutes(
 		async (request, reply) => {
 			// 0. In a TEE the environment chooses the key: a switch could move it outside the TEE.
 			if (store.environmentChooses)
-				return reply.code(409).send({
-					error: "environment-chooses-signer",
-					message:
-						"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
-				});
+				throw new ApiError(
+					409,
+					"environment-chooses-signer",
+					"wallet-api runs in a TEE (GIANO_KEY_CUSTODY=tee), where the environment chooses the sponsorship signer: set SPONSORSHIP_SIGNER_KEY_REF and restart wallet-api",
+				);
 			// 1. The version.
-			const version = requireIfMatch(request, reply, {
+			const version = requireIfMatch(request, {
 				required:
 					"If-Match with the sponsorship signer's version is required (0 when none is stored)",
 				malformed:
 					'If-Match must carry the sponsorship signer version, e.g. "3"',
 			});
-			if (version === null) return reply;
 			// A stale version is refused before the key and chain checks; the transaction checks it again
 			// for a switch that lands meanwhile.
 			const current = (await store.read())?.version ?? 0;
-			if (current !== version) {
-				const mismatch = versionMismatch(current, version);
-				return reply.code(mismatch.status).send({
-					error: mismatch.code,
-					message: mismatch.message,
-					...mismatch.detail,
-				});
-			}
+			if (current !== version) throw versionMismatch(current, version);
 			// 2. The body; the schema refused an unknown field or a value that is not a key ARN.
 			const { body } = request;
-			if (body.kind === "local" && !store.localAddress)
-				return reply.code(400).send(noLocalKey);
+			if (body.kind === "local" && !store.localAddress) throw noLocalKey();
 			// Each chain's check is numbered before its read, so a newer check of the new version that
 			// answers before this switch records its own is not replaced by it (design D4).
 			const reserved = new Map(
@@ -338,26 +332,30 @@ export default async function platformSponsorshipSignerRoutes(
 			// 3 and 4. The probe and the signer set, before the transaction: network calls hold no row lock.
 			const { probe, chains } = await check(body);
 			if (!probe.passed || !probe.address)
-				return reply.code(422).send({
-					error: "probe-failed",
-					message: `the key did not pass the signing probe, so the signer was not switched: ${probe.message ?? "no address"}`,
-				});
+				throw new ApiError(
+					422,
+					"probe-failed",
+					`the key did not pass the signing probe, so the signer was not switched: ${probe.message ?? "no address"}`,
+				);
 			const missing = chains.filter(({ view }) => view.registered === false);
 			if (body.kind === "hsm" && missing.length > 0)
-				return reply.code(422).send({
-					error: "not-a-signer",
-					message: `the key's address ${probe.address.toLowerCase()} is not a signer on ${missing
+				throw new ApiError(
+					422,
+					"not-a-signer",
+					`the key's address ${probe.address.toLowerCase()} is not a signer on ${missing
 						.map(
 							({ view }) =>
 								`chain ${view.chainId} (paymaster ${view.paymaster})`,
 						)
 						.join(", ")}: add it in the Paymaster tab first`,
-					address: probe.address.toLowerCase(),
-					chains: missing.map(({ view }) => ({
-						chainId: view.chainId,
-						paymaster: view.paymaster,
-					})),
-				});
+					{
+						address: probe.address.toLowerCase(),
+						chains: missing.map(({ view }) => ({
+							chainId: view.chainId,
+							paymaster: view.paymaster,
+						})),
+					},
+				);
 			// 5. The row and its history entry, in one transaction that checks the version again.
 			const next: SignerSnapshot = {
 				kind: body.kind,
@@ -411,8 +409,10 @@ export default async function platformSponsorshipSignerRoutes(
 			schema: {
 				...docs,
 				summary:
-					"Every change of the sponsorship signer, newest first, 50 per page",
-				querystring: z.object({ before: z.string().uuid().optional() }),
+					"Every change of the sponsorship signer, newest first, a page at a time",
+				querystring: z.strictObject(
+					pageQueryFields({ max: 200, default: HISTORY_PAGE_SIZE }),
+				),
 				response: {
 					200: z.object({
 						entries: z.array(
@@ -427,22 +427,19 @@ export default async function platformSponsorshipSignerRoutes(
 								createdAt: z.string(),
 							}),
 						),
-						next: z.string().nullable(),
+						nextCursor: nextCursorSchema,
 					}),
 					...errors,
 				},
 			},
 		},
-		async (request, reply) => {
-			const page = await store.history(request.query.before, HISTORY_PAGE_SIZE);
-			if (!page)
-				return reply.code(400).send({
-					error: "unknown-cursor",
-					message:
-						"before is not a sponsorship signer history entry: start again without it",
-				});
+		async (request) => {
+			const page = await store.history(
+				request.query.cursor,
+				request.query.limit,
+			);
 			return {
-				next: page.next,
+				nextCursor: page.nextCursor,
 				entries: page.entries.map((entry) => ({
 					id: entry.id,
 					action: entry.action,

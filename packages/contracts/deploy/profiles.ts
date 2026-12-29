@@ -205,20 +205,39 @@ export function listProfiles(): string[] {
 		.map((name) => name.slice(0, -5))
 		.sort();
 }
+/**
+ * Why the run must stop: a former way to select a chain profile was used. Every contract tool takes
+ * `--chain <name>` or `--chain-config <file>` (openspec operator-tool-conventions); `--config`,
+ * `--profile` and `GIANO_PROFILE` are refused by name, never ignored. Undefined when none is used.
+ */
+export function formerProfileSelectionProblem(
+	flags: { config?: unknown; profile?: unknown },
+	env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+	const former = [
+		...(flags.config !== undefined ? ["--config"] : []),
+		...(flags.profile !== undefined ? ["--profile"] : []),
+		...(env.GIANO_PROFILE?.trim() ? ["GIANO_PROFILE"] : []),
+	];
+	if (!former.length) return undefined;
+	return `${former.join(" and ")} ${former.length === 1 ? "is" : "are"} no longer accepted: select the chain profile with --chain <name> (a profile under deploy/chains/) or --chain-config <file>.`;
+}
+
+/** The profile `--chain <name>` (deploy/chains/) or `--chain-config <file>` selects. */
 export function loadProfile(options: {
 	chain?: string;
-	config?: string;
+	chainConfig?: string;
 }): ProfileFile {
-	if (Boolean(options.chain) === Boolean(options.config))
+	if (Boolean(options.chain) === Boolean(options.chainConfig))
 		throw new Error(
-			"Choose exactly one of --chain <profile> or --config <file>.",
+			"Choose exactly one of --chain <profile> or --chain-config <file>.",
 		);
 	if (options.chain && !/^[a-z0-9][a-z0-9-]*$/.test(options.chain))
 		throw new Error(
 			"Use a profile name listed in deploy/chains/, without a file path.",
 		);
-	const file = options.config
-		? resolve(REPO_ROOT, options.config)
+	const file = options.chainConfig
+		? resolve(REPO_ROOT, options.chainConfig)
 		: resolve(PROFILES_DIR, `${options.chain}.json`);
 	let profile: ChainProfile;
 	try {

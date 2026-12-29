@@ -26,16 +26,23 @@ const config = loadConfig({
 	GIANO_DEPLOYMENT_CLASS: "production",
 	LOG_LEVEL: "error",
 	DATABASE_URL: "postgres://user:pass@localhost:5432/openapi-codegen",
-	CHAIN_ID: "84532",
-	// Explicit rather than from the contracts registry, which only lists chains with a committed
-	// deployment: the document must not depend on which chains happen to be deployed.
-	ENTRYPOINT_ADDRESS: ENTRYPOINT_V09_ADDRESS,
-	// A stand-in: the document does not depend on any chain's addresses.
-	FACTORY_ADDRESS: "0x0000000000000000000000000000000000000002",
-	RPC_URL: "http://localhost:8545",
-	BUNDLER_URL: "http://localhost:4337",
+	// One chain, as a one-entry GIANO_CHAINS. The addresses are explicit rather than from the
+	// contracts registry, which only lists chains with a committed deployment: the document must
+	// not depend on which chains happen to be deployed. The factory and the paymaster are stand-ins.
+	GIANO_CHAINS: JSON.stringify([
+		{
+			chainId: 84532,
+			name: "Base Sepolia",
+			rpcUrl: "http://localhost:8545",
+			entryPoint: ENTRYPOINT_V09_ADDRESS,
+			sponsorshipPaymaster: "0x0000000000000000000000000000000000000001",
+			walletApi: {
+				bundlerUrl: "http://localhost:4337",
+				factory: "0x0000000000000000000000000000000000000002",
+			},
+		},
+	]),
 	SPONSORSHIP_ENABLED: "true",
-	SPONSORSHIP_PAYMASTER_ADDRESS: "0x0000000000000000000000000000000000000001",
 	// A local key is refused for a production deployment class, which is the point — so the document is
 	// generated against the production signer shape, a KMS key ARN. The adapter below stands in for the key.
 	SPONSORSHIP_SIGNER_KEY_REF:

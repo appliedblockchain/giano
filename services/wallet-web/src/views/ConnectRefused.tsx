@@ -1,7 +1,4 @@
-import type {
-	PendingRequest,
-	RefusalNotice,
-} from "@appliedblockchain/giano-wallet-kit";
+import type { PendingRefusal } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect } from "react";
 
 /**
@@ -13,8 +10,8 @@ import { useEffect } from "react";
  * added while the wallet was not deployed on a network never reaches it, and a wallet deployed
  * there later starts with only the passkey it was created with.
  */
-export function ConnectRefused({ request }: { request: PendingRequest }) {
-	const notice = request.params as RefusalNotice;
+export function ConnectRefused({ request }: { request: PendingRefusal }) {
+	const { notice } = request;
 
 	useEffect(() => {
 		console.error("[giano] connect refused: this passkey is not an owner", {
@@ -58,7 +55,7 @@ export function ConnectRefused({ request }: { request: PendingRequest }) {
 				<button
 					type="button"
 					className="primary"
-					onClick={request.approve}
+					onClick={request.close}
 					data-testid="connect-refused-close"
 				>
 					Close

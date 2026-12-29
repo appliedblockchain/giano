@@ -65,11 +65,13 @@ let node: Awaited<ReturnType<typeof startNode>>;
 
 beforeAll(async () => {
 	node = await startNode();
-	ctx = await startTestStack({
-		RPC_URL: node.url,
-		UPSTREAM_TIMEOUT_MS: String(TIMEOUT_MS),
-		UPSTREAM_MAX_RESPONSE_BYTES: String(MAX_BYTES),
-	});
+	ctx = await startTestStack(
+		{
+			UPSTREAM_TIMEOUT_MS: String(TIMEOUT_MS),
+			UPSTREAM_MAX_RESPONSE_BYTES: String(MAX_BYTES),
+		},
+		{ rpcUrl: node.url },
+	);
 }, 120_000);
 
 afterAll(async () => {

@@ -2,7 +2,7 @@ import {
 	describePersonalMessage,
 	describeSignInMessage,
 	describeTypedData,
-	type PendingRequest,
+	type PendingSign,
 	type RequestCall,
 	type SignInMessageDifference,
 	type SignInMessageDisplay,
@@ -25,7 +25,7 @@ function toChainId(value: unknown): number | undefined {
 	return undefined;
 }
 
-function renderPayload(request: PendingRequest): {
+function renderPayload(request: PendingSign): {
 	title: string;
 	body: string;
 	domainChainId?: number;
@@ -37,12 +37,12 @@ function renderPayload(request: PendingRequest): {
 } {
 	const params = (request.params as unknown[]) ?? [];
 	if (
-		request.method === "eth_signUserOperation" ||
-		request.method === "signed_eth_call"
+		request.method === "giano_signUserOperation" ||
+		request.method === "giano_signedCall"
 	) {
 		return {
 			title:
-				request.method === "eth_signUserOperation"
+				request.method === "giano_signUserOperation"
 					? "Sign user operation"
 					: "Authorise contract read",
 			body: JSON.stringify(
@@ -120,7 +120,7 @@ function UserOperationCalls({
 	calls,
 	descriptions,
 }: {
-	request: PendingRequest;
+	request: PendingSign;
 	calls: readonly RequestCall[];
 	descriptions: readonly TransactionDescription[] | null;
 }) {
@@ -172,11 +172,11 @@ function UserOperationCalls({
  * screen gets them. Null while they are pending, and for any other request.
  */
 function useCallDescriptions(
-	request: PendingRequest,
+	request: PendingSign,
 ): TransactionDescription[] | null {
 	// a blocked self-call is never shown, so there is nothing to describe
 	const calls =
-		request.method === "eth_signUserOperation" && !isSelfCallBlocked(request)
+		request.method === "giano_signUserOperation" && !isSelfCallBlocked(request)
 			? request.calls
 			: undefined;
 	// The kit's review gate, with no sponsorship question: a user operation to sign is not submitted
@@ -202,7 +202,7 @@ function useCallDescriptions(
 	return review?.descriptions ?? null;
 }
 
-export function SignMessage({ request }: { request: PendingRequest }) {
+export function SignMessage({ request }: { request: PendingSign }) {
 	const descriptions = useCallDescriptions(request);
 	// A user operation that makes the account call itself is never signable here. The host
 	// refuses it before consent; this blocks it as a second layer.
@@ -230,7 +230,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 	// As on the transaction screen, no passkey prompt before the user has seen what the
 	// user operation's calls do.
 	const describing =
-		request.method === "eth_signUserOperation" &&
+		request.method === "giano_signUserOperation" &&
 		(request.calls?.length ?? 0) > 0 &&
 		descriptions === null;
 	return (
@@ -259,7 +259,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						escapes. Only sign if you know why they are there.
 					</div>
 				) : null}
-				{request.method === "eth_signUserOperation" && request.calls ? (
+				{request.method === "giano_signUserOperation" && request.calls ? (
 					<UserOperationCalls
 						request={request}
 						calls={request.calls}
@@ -313,7 +313,7 @@ export function SignMessage({ request }: { request: PendingRequest }) {
 						sign if you meant to sign for that other chain.
 					</div>
 				) : null}
-				{request.method === "eth_signUserOperation" ? null : (
+				{request.method === "giano_signUserOperation" ? null : (
 					<p>
 						Only sign if you trust this application. Signatures are replay-safe:
 						they bind to your account and chain.

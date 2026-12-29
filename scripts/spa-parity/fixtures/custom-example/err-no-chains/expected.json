@@ -1,7 +1,7 @@
 {
-  "rev": "main",
+  "rev": "worktree: refactoring-breaking-changes (B16)",
   "exit": 2,
-  "stderr": "/entrypoint.sh: line 39: GIANO_CHAIN_ID: set GIANO_CHAINS (a JSON array of chains) — or, deprecated, GIANO_CHAIN_ID\n",
+  "stderr": "/entrypoint.sh: line 50: GIANO_CHAINS: set GIANO_CHAINS — a JSON array of chains, one entry per chain\n",
   "config": null,
   "conf": null
 }

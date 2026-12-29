@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
 import * as http from "node:http";
 import { GAS_PRICE_ORACLE } from "@appliedblockchain/giano-contracts";
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { privateKeyToAccount } from "viem/accounts";
 import { type BuildAppOptions, buildApp } from "../src/app.js";
 import { type AppConfig, loadConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db/index.js";
-import { runMigrations } from "../src/migrate.js";
 import { bootstrapAdmins } from "../src/services/platform-admins.js";
 import {
 	loadTenantFixtures,
 	parseTenantFixtures,
 } from "../src/services/tenant-fixtures.js";
-import { stopPostgres } from "./postgres.js";
+import { chainEntry, oneChainEnv, type TestChain } from "./helpers/chains.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * Two tenants for the tests. Tenant A keeps the pre-tenancy test values (origin
@@ -250,7 +250,7 @@ export function createMockBundlerFetch(results: Record<string, unknown> = {}) {
 }
 
 export type TestContext = {
-	container: StartedPostgreSqlContainer;
+	database: TestDatabase;
 	db: Db;
 	pool: { end: () => Promise<void> };
 	rpc: { url: string; close: () => Promise<void> };
@@ -285,10 +285,11 @@ const tenantFixtures = parseTenantFixtures(
 
 export async function startTestStack(
 	envOverrides: Record<string, string> = {},
+	/** Changes to the one chain the stack serves; a GIANO_CHAINS override replaces it whole. */
+	chain: TestChain = {},
 ): Promise<TestContext> {
-	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
-	const databaseUrl = container.getConnectionUri();
-	await runMigrations(databaseUrl);
+	const database = await createTestDatabase();
+	const databaseUrl = database.getConnectionUri();
 
 	const chainState = createMockChainState();
 	const rpc = await startMockRpc(chainState);
@@ -300,26 +301,14 @@ export async function startTestStack(
 		GIANO_ENVIRONMENT: "test",
 		LOG_LEVEL: "error",
 		DATABASE_URL: databaseUrl,
-		CHAIN_ID: "31337",
-		RPC_URL: rpc.url,
-		BUNDLER_URL: "http://bundler.test",
-		ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-		FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+		...oneChainEnv({
+			rpcUrl: rpc.url,
+			bundlerUrl: "http://bundler.test",
+			...chain,
+		}),
 		CEREMONY_RATE_LIMIT_PER_MINUTE: "1000",
 		USEROP_RATE_LIMIT_PER_MINUTE: "1000",
 	};
-	// GIANO_CHAINS and the scalar shorthand are mutually exclusive by design: a test that
-	// supplies the list gets the scalars dropped rather than a config error.
-	if (envOverrides.GIANO_CHAINS) {
-		for (const key of [
-			"CHAIN_ID",
-			"RPC_URL",
-			"BUNDLER_URL",
-			"ENTRYPOINT_ADDRESS",
-			"FACTORY_ADDRESS",
-		])
-			delete baseEnv[key];
-	}
 	const config = loadConfig({
 		...baseEnv,
 		...envOverrides,
@@ -331,7 +320,7 @@ export async function startTestStack(
 	await bootstrapAdmins(db, "test", TEST_ADMINS);
 	const app = await buildApp({ config, db, fetchImpl });
 	return {
-		container,
+		database,
 		db,
 		pool,
 		rpc,
@@ -346,7 +335,7 @@ export async function stopTestStack(ctx: TestContext): Promise<void> {
 	await ctx.app.close();
 	await ctx.pool.end();
 	await ctx.rpc.close();
-	await stopPostgres(ctx.container);
+	await stopPostgres(ctx.database);
 }
 
 // ── Sponsorship fixtures ───────────────────────────────────────────────────────
@@ -494,11 +483,12 @@ export async function startSponsorshipStack(
 	options: Pick<BuildAppOptions, "hsmSignerAdapterFor"> & {
 		/** Serve these chains (GIANO_CHAINS), each with its own fake paymaster. Default: chain 31337 alone. */
 		chainIds?: number[];
+		/** Changes to the one chain the default stack serves (ignored with `chainIds`). */
+		chain?: TestChain;
 	} = {},
 ): Promise<SponsorshipTestContext> {
-	const container = await new PostgreSqlContainer("postgres:17-alpine").start();
-	const databaseUrl = container.getConnectionUri();
-	await runMigrations(databaseUrl);
+	const database = await createTestDatabase();
+	const databaseUrl = database.getConnectionUri();
 
 	const chainState = createMockChainState();
 	const rpc = await startMockRpc(chainState);
@@ -515,31 +505,26 @@ export async function startSponsorshipStack(
 			createFakePaymasterReader(state),
 		]),
 	);
-	// GIANO_CHAINS and the scalar shorthand are mutually exclusive: a stack with its own chains drops the scalars.
 	const chainEnv: Record<string, string> = options.chainIds
 		? {
 				GIANO_CHAINS: JSON.stringify(
-					chainIds.map((chainId) => ({
-						chainId,
-						name: `Devnet ${chainId}`,
-						rpcUrl: rpc.url,
-						entryPoint: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-						sponsorshipPaymaster: TEST_PAYMASTER_ADDRESS,
-						walletApi: {
+					chainIds.map((chainId) =>
+						chainEntry({
+							chainId,
+							name: `Devnet ${chainId}`,
+							rpcUrl: rpc.url,
 							bundlerUrl: `http://bundler-${chainId}.test`,
-							factory: "0x2222222222222222222222222222222222222222",
-						},
-					})),
+							sponsorshipPaymaster: TEST_PAYMASTER_ADDRESS,
+						}),
+					),
 				),
 			}
-		: {
-				CHAIN_ID: "31337",
-				RPC_URL: rpc.url,
-				BUNDLER_URL: "http://bundler.test",
-				ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-				FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
-				SPONSORSHIP_PAYMASTER_ADDRESS: TEST_PAYMASTER_ADDRESS,
-			};
+		: oneChainEnv({
+				rpcUrl: rpc.url,
+				bundlerUrl: "http://bundler.test",
+				sponsorshipPaymaster: TEST_PAYMASTER_ADDRESS,
+				...options.chain,
+			});
 
 	const config = loadConfig({
 		NODE_ENV: "test",
@@ -568,7 +553,7 @@ export async function startSponsorshipStack(
 		hsmSignerAdapterFor: options.hsmSignerAdapterFor,
 	});
 	return {
-		container,
+		database,
 		db,
 		pool,
 		rpc,

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
 	actionPins,
@@ -18,6 +20,7 @@ import {
 	toolPins,
 	updateType,
 } from "./check-stale-pins.mjs";
+import { ROOT } from "./lib/repo.mjs";
 
 const NOW = Date.parse("2026-11-17T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -226,13 +229,41 @@ describe("toolPins", () => {
 		);
 	});
 
-	it("reads the Anvil pin of both devnet scripts", () => {
+	it("reads the Anvil pin the devnet scripts share", () => {
+		const tool = TOOLS.find((t) => t.files?.includes("e2e/devnet/lib.mjs"));
+		assert.deepEqual(
+			toolPins(tool, 'export const PINNED_ANVIL_VERSION = "1.7.1";', "lib.mjs")
+				.pins,
+			[{ name: "foundry", pinned: "1.7.1", where: "lib.mjs:1" }],
+		);
+		// the real file still matches, and the two state scripts no longer hold a copy
+		const read = (file) => readFileSync(join(ROOT, file), "utf8");
+		assert.equal(
+			toolPins(tool, read("e2e/devnet/lib.mjs"), "lib.mjs").pins.length,
+			1,
+		);
+		for (const script of ["generate-state.mjs", "upgrade-paymaster.mjs"])
+			assert.doesNotMatch(
+				read(`e2e/devnet/${script}`),
+				/PINNED_ANVIL_VERSION = "/,
+			);
+	});
+
+	it("reads the Foundry release local CI asks for", () => {
 		const tool = TOOLS.find((t) =>
-			t.files?.includes("e2e/devnet/upgrade-paymaster.mjs"),
+			t.files?.includes("scripts/ci-local.jobs.mjs"),
 		);
 		assert.deepEqual(
-			toolPins(tool, 'const PINNED_ANVIL_VERSION = "1.7.1";', "u.mjs").pins,
-			[{ name: "foundry", pinned: "1.7.1", where: "u.mjs:1" }],
+			toolPins(tool, 'const FOUNDRY = "1.7.1";', "jobs.mjs").pins,
+			[{ name: "foundry", pinned: "1.7.1", where: "jobs.mjs:1" }],
+		);
+		assert.equal(
+			toolPins(
+				tool,
+				readFileSync(join(ROOT, "scripts/ci-local.jobs.mjs"), "utf8"),
+				"jobs.mjs",
+			).pins.length,
+			1,
 		);
 	});
 

@@ -90,7 +90,7 @@ chain's entry of the `chains` secret.
    | Variable | Value |
    |---|---|
    | `<rpcUrlEnv>` (for example `BASE_SEPOLIA_RPC_URL`) | the keyed RPC URL |
-   | `DEPLOYER_PRIVATE_KEY` | the admin (`ROLE_ADMIN`) key, for provisioning and the hand-off |
+   | `ROLE_ADMIN_PRIVATE_KEY` | the admin (`ROLE_ADMIN`) key, for provisioning, the timelock and the hand-off |
    | `SPONSORSHIP_SIGNER_ADDRESS` | the signer's address |
    | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | the executor key; the funding command reports its balance |
    | `ROLE_HOLDER_*`, or `PAYMASTER_GRANT_ALL_TO` on a testnet | the immediate role holders |
@@ -309,11 +309,13 @@ Read them back (prints no key):
 ```sh
 K="$(op read '<op:// reference>')"
 curl -sS -H "Authorization: Bearer $K" "$WALLET_API_URL/v1/admin/sponsorship?chainId=<chainId>" \
-  | jq -c '{configured, valid, enabled: .config.enabled, allowlist: [.config.allowlist[]?.contract]}'
+  | jq -c '{configured, valid, enabled: .config.enabled}'
+curl -sS -H "Authorization: Bearer $K" "$WALLET_API_URL/v1/admin/sponsorship/rules?chainId=<chainId>" \
+  | jq -c '[.rules[].contract]'
 unset K
 ```
 
-Every line must show `configured`, `valid` and `enabled` as `true`, with the intended allowlist.
+The first line must show `configured`, `valid` and `enabled` as `true`, and the second the intended contracts.
 
 On a testnet, allow-listing the open-mint test ERC-20 lets anyone spend that tenant's balance with sponsored
 mints. Do it only for demo tenants with testnet funds.

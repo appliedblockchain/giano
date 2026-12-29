@@ -8,6 +8,7 @@ import {
 } from "../db/schema.js";
 import type { PlatformAdminSeed } from "../environments.js";
 import { ApiError } from "../errors.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import type { PlatformAdminContext } from "./platform-sessions.js";
 
@@ -317,16 +318,31 @@ export function createPlatformAdminService(db: Db) {
 			});
 		},
 
-		/** Newest first. */
-		async history(limit: number) {
-			return db
-				.select()
+		/** Newest first, a page at a time (openspec list-pagination). */
+		async history(cursor: string | undefined, limit: number) {
+			const rows = await db
+				.select({
+					entry: platformAdminHistory,
+					at: cursorAt(platformAdminHistory.createdAt),
+				})
 				.from(platformAdminHistory)
+				.where(
+					olderThanCursor(
+						platformAdminHistory.createdAt,
+						platformAdminHistory.id,
+						cursor,
+					),
+				)
 				.orderBy(
 					desc(platformAdminHistory.createdAt),
 					desc(platformAdminHistory.id),
 				)
-				.limit(limit);
+				.limit(limit + 1);
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.entry.id,
+			}));
+			return { entries: page.map((row) => row.entry), nextCursor };
 		},
 	};
 }

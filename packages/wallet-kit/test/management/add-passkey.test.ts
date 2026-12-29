@@ -29,7 +29,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "refused"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			type: "refused",
 			reason: "wallet-management-not-sponsored",
 		});
@@ -58,7 +58,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await settle(() => h.depositPasskey.mock.calls.length > 0);
 		expect(h.depositPasskey.mock.calls[0][0].userName).toBe("Test Wallet");
 		expect(h.events).toContain("preflight:31338");
-		expect(h.controller.flow?.type).not.toBe("refused");
+		expect(h.controller.state.flow?.type).not.toBe("refused");
 	});
 
 	it("refuses before the ceremony only when every chain refuses, reporting the tenant's own reason", async () => {
@@ -84,7 +84,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "refused"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			type: "refused",
 			reason: "wallet-management-not-sponsored",
 		});
@@ -110,7 +110,9 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "refused"));
-		expect(h.controller.flow).toMatchObject({ reason: "sponsorship-disabled" });
+		expect(h.controller.state.flow).toMatchObject({
+			reason: "sponsorship-disabled",
+		});
 		expect(h.events).not.toContain("preflight:31338");
 		expect(h.depositPasskey).not.toHaveBeenCalled();
 	});
@@ -152,7 +154,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "refused"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			reason: "wallet-management-not-sponsored",
 		});
 		expect(h.depositPasskey).not.toHaveBeenCalled();
@@ -169,13 +171,13 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "confirm-fingerprint" }
 		>;
 		confirm.setName("Backup");
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ step: "confirm-fingerprint" }
 			>
@@ -190,7 +192,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 			name: "Backup",
 		});
 
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "done"; type: "add" }
 		>;
@@ -215,14 +217,14 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ step: "confirm-fingerprint" }
 			>
 		).approve();
 		await settle(flowIs(h, "add", "done"));
 
-		const done = h.controller.flow as Extract<
+		const done = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "done"; type: "add" }
 		>;
@@ -243,7 +245,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ step: "confirm-fingerprint" }
 			>
@@ -252,7 +254,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		expect(h.api.completePendingAddition).not.toHaveBeenCalled();
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ step: "done"; type: "add" }
 				>
@@ -273,7 +275,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "confirm-fingerprint" }
 		>;
@@ -297,7 +299,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ step: "confirm-fingerprint" }
 				>
@@ -319,7 +321,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ step: "confirm-fingerprint" }
 				>
@@ -339,7 +341,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 		(
-			h.controller.flow as Extract<
+			h.controller.state.flow as Extract<
 				ManagementFlow,
 				{ step: "confirm-fingerprint" }
 			>
@@ -365,13 +367,12 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		await h.controller.load();
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "confirm-fingerprint" }
 		>;
-		expect(confirm.cancel).toBeTypeOf("function");
-		confirm.cancel?.();
-		await settle(() => h.controller.flow === null);
+		confirm.dismiss();
+		await settle(() => h.controller.state.flow === null);
 		expect(h.api.declinePendingAddition).toHaveBeenCalledWith(
 			"slot-1",
 			"cancelled",
@@ -424,10 +425,10 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		done.retrySave?.();
 		await settle(
 			() =>
-				(h.controller.flow as { saveFailed?: boolean } | null)?.saveFailed !==
-				true,
+				(h.controller.state.flow as { saveFailed?: boolean } | null)
+					?.saveFailed !== true,
 		);
-		const retried = h.controller.flow as Extract<
+		const retried = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "add"; step: "done" }
 		>;
@@ -443,10 +444,11 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
 		expect(
-			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+			(h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>)
+				.message,
 		).toMatch(/could not be checked/);
 		// The raw answer ends the message, so a wallet with its own text needs the code.
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			code: "sponsorship-unavailable",
 		});
 		expect(h.depositPasskey).not.toHaveBeenCalled();
@@ -465,7 +467,8 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "error"));
 		expect(
-			(h.controller.flow as Extract<ManagementFlow, { step: "error" }>).message,
+			(h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>)
+				.message,
 		).toMatch(/declined/);
 	});
 
@@ -530,7 +533,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
 		const message = (
-			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+			h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>
 		).message;
 		expect(message).toMatch(/could not load your account/);
 		expect(message).toMatch(/sign in again/);
@@ -549,7 +552,7 @@ describe("adding a passkey (WM-14, WM-15, WM-20)", () => {
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
 		const message = (
-			h.controller.flow as Extract<ManagementFlow, { step: "error" }>
+			h.controller.state.flow as Extract<ManagementFlow, { step: "error" }>
 		).message;
 		expect(message).toMatch(/not deployed on any network/);
 		expect(message).not.toMatch(/sign in again/);

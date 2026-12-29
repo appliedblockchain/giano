@@ -1,8 +1,7 @@
-import { getAddress } from "viem";
+import { getAddress, toHex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	assertCredentialInfo,
-	assertDecodedUserId,
 	assertHex,
 	assertHexAddress,
 	assertHexHash,
@@ -35,6 +34,7 @@ import {
 	serializeUserOperation,
 	toBase64Url,
 } from "../src/provider-injection/wallet-api/serialization";
+import { WalletApiError } from "../src/wallet-api/error";
 import { createMockInjection, FACTORY_ADDRESS } from "./helpers";
 import {
 	type InstalledWebAuthnMock,
@@ -134,26 +134,6 @@ describe("assertXYVector", () => {
 		expect(() => assertXYVector(null)).toThrow(/must be an object/);
 		expect(() => assertXYVector({ x: "0x00", y: HEX32 })).toThrow(
 			/X-coordinate/,
-		);
-	});
-});
-
-describe("assertDecodedUserId", () => {
-	// No chainId field: the handle is chain-independent by design (MC-78).
-	const valid = { userId: "abc", walletFactoryAddress: ADDR, chainType: 0 };
-	it("accepts a well-formed decoded id", () => {
-		expect(() => assertDecodedUserId(valid)).not.toThrow();
-	});
-	it("rejects malformed ids", () => {
-		expect(() => assertDecodedUserId(null)).toThrow(/must be an object/);
-		expect(() => assertDecodedUserId({ ...valid, userId: "" })).toThrow(
-			/userId/,
-		);
-		expect(() =>
-			assertDecodedUserId({ ...valid, walletFactoryAddress: "0x00" }),
-		).toThrow(/walletFactoryAddress/);
-		expect(() => assertDecodedUserId({ ...valid, chainType: 99 })).toThrow(
-			/chainType/,
 		);
 	});
 });
@@ -314,16 +294,24 @@ describe("isGianoProviderInjection", () => {
 		expect(
 			isGianoProviderInjection({ ...injection, encodeUserId: undefined }),
 		).toBe(false);
-		// submitUserOperation is optional
+		// Only the hooks the provider calls are required: the ones removed with 10.0 are not.
+		expect(Object.keys(injection).sort()).toEqual([
+			"encodeUserId",
+			"getCredentialInfo",
+			"getNameForCredential",
+			"getPublicKeyByCredentialId",
+			"onCredentialCreated",
+			"onCredentialSignedIn",
+		]);
+		// An injection written for an earlier release still passes: what it has more is ignored.
 		expect(
 			isGianoProviderInjection({
 				...injection,
-				submitUserOperation: undefined,
+				submitUserOperation: async () => HEX32,
+				onCredentialKey: async () => {},
+				decodeUserId: () => ({}),
 			}),
 		).toBe(true);
-		expect(
-			isGianoProviderInjection({ ...injection, submitUserOperation: "x" }),
-		).toBe(false);
 	});
 });
 
@@ -338,10 +326,16 @@ describe("withValidation", () => {
 		);
 	});
 
-	it("leaves optional undefined hooks undefined and wraps the rest", async () => {
-		const injection = createMockInjection(mock.authenticator); // no submitUserOperation
+	it("wraps the hooks the provider calls, and nothing a former release had more", async () => {
+		const injection = {
+			...createMockInjection(mock.authenticator),
+			submitUserOperation: async () => HEX32,
+		};
 		const wrapped = withValidation(injection);
-		expect(wrapped.submitUserOperation).toBeUndefined();
+		expect(wrapped).not.toHaveProperty("submitUserOperation");
+		expect(wrapped).not.toHaveProperty("onCredentialKey");
+		expect(wrapped).not.toHaveProperty("decodeUserId");
+		expect(wrapped).not.toHaveProperty("getNameForWallet");
 		expect(await wrapped.getNameForCredential()).toBe("Test Passkey");
 		expect(wrapped.implementation).toBe(injection);
 	});
@@ -352,42 +346,34 @@ describe("withValidation", () => {
 		const wrapped = withValidation({
 			...base,
 			getNameForCredential: () => "",
-			onCredentialCreated: async () => "0xnotanaddress" as never,
 			onCredentialSignedIn: async () => "yes" as never,
-			submitUserOperation: async () => "0xshort" as never,
 		}) as unknown as GianoProviderInjection;
 		await expect(wrapped.getNameForCredential()).rejects.toThrow(
 			/non-empty string/,
 		);
-		await expect(
-			wrapped.onCredentialCreated("n", new Uint8Array([1]), {} as never),
-		).rejects.toThrow(/wallet address/);
 		await expect(wrapped.onCredentialSignedIn({} as never)).rejects.toThrow(
 			/signed-in wallet address/,
 		);
-		if (!wrapped.submitUserOperation)
-			throw new Error("the wrapped injection has no submitUserOperation");
-		await expect(wrapped.submitUserOperation({} as never, 1)).rejects.toThrow(
-			/User operation hash/,
-		);
 	});
 
-	it("passes valid hook returns through, including a null onCredentialCreated and onCredentialKey", async () => {
-		const wrapped = withValidation(
-			createMockInjection(mock.authenticator),
-		) as unknown as GianoProviderInjection;
+	it("drops whatever onCredentialCreated resolves to: it returns nothing", async () => {
+		const created = vi.fn(
+			async () => "0x000000000000000000000000000000000000cafe",
+		);
+		const wrapped = withValidation({
+			...createMockInjection(mock.authenticator),
+			// An injection written for an earlier release, which could answer the wallet's address.
+			onCredentialCreated: created as never,
+		}) as unknown as GianoProviderInjection;
 		expect(
 			await wrapped.onCredentialCreated("n", new Uint8Array([1]), {} as never),
-		).toBeNull();
-		expect(
-			await wrapped.onCredentialKey(new Uint8Array([1]).buffer, {
-				x: HEX32,
-				y: HEX32,
-			}),
 		).toBeUndefined();
-		expect(await wrapped.decodeUserId(new Uint8Array([1]))).toMatchObject({
-			chainType: 0,
-		});
+		expect(created).toHaveBeenCalledOnce();
+		expect(
+			await withValidation(
+				createMockInjection(mock.authenticator),
+			).onCredentialCreated("n", new Uint8Array([1]), {} as never),
+		).toBeUndefined();
 	});
 });
 
@@ -522,7 +508,7 @@ describe("createWalletApiInjection", () => {
 		expect(injection.getNameForCredential()).toBe("Giano Passkey");
 	});
 
-	it("gets credential info, registers, signs in, fetches keys and submits userops", async () => {
+	it("gets credential info, registers, signs in and fetches keys, and has no door for user operations", async () => {
 		const authenticator = new MockAuthenticator();
 		const created = await authenticator.create({
 			publicKey: {
@@ -553,7 +539,6 @@ describe("createWalletApiInjection", () => {
 				session: { token: "tok-auth" },
 			},
 			[`/v1/me/credentials/${credIdParam}/public-key`]: { x, y },
-			"/v1/userops": { userOperationHash: HEX32 },
 		});
 
 		const grant = vi.fn(async () => ({ "x-grant": "yes" }));
@@ -575,7 +560,7 @@ describe("createWalletApiInjection", () => {
 				new Uint8Array([1]),
 				created as never,
 			),
-		).toBeNull();
+		).toBeUndefined();
 		expect(injection.getSessionToken()).toBe("tok-reg");
 		expect(onSessionChanged).toHaveBeenCalledWith("tok-reg");
 
@@ -591,28 +576,12 @@ describe("createWalletApiInjection", () => {
 		const key = await injection.getPublicKeyByCredentialId(created.rawId);
 		expect(key).toEqual({ x, y });
 
-		if (!injection.submitUserOperation)
-			throw new Error("the injection has no submitUserOperation");
-		const hash = await injection.submitUserOperation(
-			{
-				sender: ADDR,
-				nonce: 0n,
-				callData: "0x",
-				callGasLimit: 1n,
-				verificationGasLimit: 1n,
-				preVerificationGas: 1n,
-				maxFeePerGas: 1n,
-				maxPriorityFeePerGas: 1n,
-				signature: "0x",
-			} as never,
-			1,
-		);
-		expect(hash).toBe(HEX32);
-
-		await injection.onCredentialKey(created.rawId, { x, y }); // no-op, server already stored the key
+		// The provider submits through its bundler client: the injection never posts an operation.
+		expect(injection).not.toHaveProperty("submitUserOperation");
+		expect(injection).not.toHaveProperty("onCredentialKey");
 	});
 
-	it("round-trips encodeUserId / decodeUserId — the handle carries no chain id (MC-78)", async () => {
+	it("encodeUserId lays out id, factory and chain type — the handle carries no chain id (MC-78)", async () => {
 		const injection = createWalletApiInjection({
 			apiUrl: "https://wallet.test/api",
 			externalUserId: "u",
@@ -624,12 +593,13 @@ describe("createWalletApiInjection", () => {
 		);
 		// id(16) + factory(20) + chainType(1): every field is chain-independent by design
 		expect((encoded as Uint8Array).byteLength).toBe(37);
-		const decoded = await injection.decodeUserId(encoded);
-		expect(decoded.walletFactoryAddress.toLowerCase()).toBe(
-			FACTORY_ADDRESS.toLowerCase(),
+		const bytes = encoded as Uint8Array;
+		expect(toHex(bytes.slice(0, 16))).toBe(
+			"0x11223344556677889900aabbccddeeff",
 		);
-		expect(decoded.chainType).toBe(0);
-		expect("chainId" in decoded).toBe(false);
+		expect(toHex(bytes.slice(16, 36))).toBe(FACTORY_ADDRESS.toLowerCase());
+		expect(bytes[36]).toBe(0);
+		expect(injection).not.toHaveProperty("decodeUserId");
 	});
 
 	it("throws a helpful error when the API responds non-ok", async () => {
@@ -674,9 +644,83 @@ describe("createWalletApiInjection", () => {
 			}),
 		).toMatchObject({
 			message: "wallet-api /v1/webauthn/options failed: 502",
-			code: undefined,
+			// An answer without a code carries its status as the code (SDK-3).
+			code: "502",
 			status: 502,
 		});
+	});
+
+	it("reports every failed call as a WalletApiError (SDK-3)", async () => {
+		const failed = await createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: (async () => ({
+				ok: false,
+				status: 409,
+				json: async () => ({ error: "unknown-credential" }),
+			})) as never,
+		})
+			.getCredentialInfo()
+			.catch((error: unknown) => error);
+		expect(failed).toBeInstanceOf(WalletApiError);
+		expect(failed).toMatchObject({ code: "unknown-credential", status: 409 });
+	});
+
+	it("a call that needs a session and has none fails with the code no-session, sending nothing", async () => {
+		const fetchImpl = vi.fn();
+		const error = await createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			fetch: fetchImpl as never,
+		})
+			.getPublicKeyByCredentialId(new ArrayBuffer(2))
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WalletApiError);
+		expect(error).toMatchObject({ code: "no-session", status: 401 });
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("a 401 for a session a sign-in replaced in flight fails with the code session-replaced, and ends nothing", async () => {
+		const authenticator = new MockAuthenticator();
+		const created = await authenticator.create({
+			publicKey: {
+				rp: { id: "localhost", name: "g" },
+				user: { id: new Uint8Array([1]), name: "a", displayName: "a" },
+				challenge: new Uint8Array([1]),
+				pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+			},
+		});
+		const signedIn = await authenticator.get({
+			publicKey: {
+				challenge: new Uint8Array([2]),
+				allowCredentials: [{ type: "public-key", id: created.rawId }],
+			},
+		});
+		// The first answer is the sign-in that replaces the session; the second is the 401 for the
+		// request that was in flight with the old token.
+		let injection!: ReturnType<typeof createWalletApiInjection>;
+		const ended = vi.fn();
+		const fetchImpl = vi.fn(async (url: string) => {
+			if (url.endsWith("/authentication/verify"))
+				return Response.json({ verified: true, session: { token: "new" } });
+			await injection.onCredentialSignedIn(signedIn as never);
+			return Response.json({ error: "unauthorized" }, { status: 401 });
+		});
+		injection = createWalletApiInjection({
+			apiUrl: "https://wallet.test/api",
+			externalUserId: "u",
+			sessionToken: "old",
+			fetch: fetchImpl as never,
+		});
+		injection.onSessionEnded(ended);
+		const error = await injection
+			.getPublicKeyByCredentialId(new ArrayBuffer(2))
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WalletApiError);
+		expect(error).not.toBeInstanceOf(SessionEndedError);
+		expect(error).toMatchObject({ code: "session-replaced", status: 401 });
+		expect(injection.getSessionToken()).toBe("new");
+		expect(ended).not.toHaveBeenCalled();
 	});
 
 	it("requires a session for authenticated calls and clears it on logout", async () => {
@@ -1141,8 +1185,10 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			sessionToken: "tok",
 			fetch: fetchImpl as never,
 		});
-		injection.setConnectChoice("new");
-		expect((await injection.getCredentialInfo()).credentialId).toBeNull();
+		expect(
+			(await injection.getCredentialInfo({ connectChoice: "new" }))
+				.credentialId,
+		).toBeNull();
 	});
 
 	it("returns the wallet the sign-in bound the credential to", async () => {
@@ -1265,7 +1311,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				new Uint8Array([1]),
 				created as never,
 			),
-		).resolves.toBeNull();
+		).resolves.toBeUndefined();
 
 		expect(registered).toEqual([
 			{ credentialId: "cred-1", walletAddress: WALLET },
@@ -1273,24 +1319,15 @@ describe("createWalletApiInjection with several credentials per user", () => {
 		expect(injection.getSessionToken()).toBe("tok");
 	});
 
-	it("names a passkey after its wallet only when walletName is given", () => {
+	it("has no hook that names a passkey after its wallet, also when an old `walletName` option is passed", () => {
 		const { fetchImpl } = walletApi({});
-		const without = createWalletApiInjection({
+		const injection = createWalletApiInjection({
 			apiUrl: "https://wallet.test/api",
 			externalUserId: "u",
 			fetch: fetchImpl as never,
+			...({ walletName: () => "Brand" } as object),
 		});
-		expect(without.getNameForWallet).toBeUndefined();
-
-		const named = createWalletApiInjection({
-			apiUrl: "https://wallet.test/api",
-			externalUserId: "u",
-			fetch: fetchImpl as never,
-			walletName: (address) => `Brand · ${address.slice(0, 6)}`,
-		});
-		expect(named.getNameForWallet?.(WALLET)).toBe(
-			`Brand · ${WALLET.slice(0, 6)}`,
-		);
+		expect(injection).not.toHaveProperty("getNameForWallet");
 	});
 
 	describe("the connect choice", () => {
@@ -1310,9 +1347,9 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "stale",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
-
-			const info = await injection.getCredentialInfo();
+			const info = await injection.getCredentialInfo({
+				connectChoice: "existing",
+			});
 
 			expect(info.credentialId).toBe("user-pick");
 			expect(info.address).toBeUndefined();
@@ -1507,7 +1544,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			expect(onUnknownCredential).toHaveBeenCalledOnce();
 		});
 
-		it("a choice passed with the call wins over the deprecated shared one", async () => {
+		it("a call that names no choice gets the default, whatever an earlier call chose", async () => {
 			const { fetchImpl } = walletApi({
 				"/v1/webauthn/options": options([DEVICE_A]),
 			});
@@ -1516,7 +1553,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "u",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
+			await injection.getCredentialInfo({ connectChoice: "existing" });
 			const info = await injection.getCredentialInfo({ connectChoice: null });
 			expect([...(info.credentialId as Uint8Array)]).toEqual([0xa1, 0xa1]);
 		});
@@ -1537,9 +1574,11 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "fresh-device",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("new");
 
-			expect((await injection.getCredentialInfo()).credentialId).toBeNull();
+			expect(
+				(await injection.getCredentialInfo({ connectChoice: "new" }))
+					.credentialId,
+			).toBeNull();
 			expect(injection.getExternalUserId()).toBe("fresh-device");
 		});
 
@@ -1581,7 +1620,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			expect(injection.getExternalUserId()).toBe("someone");
 		});
 
-		it("a session still decides over a shared choice, with a challenge bound to no user", async () => {
+		it("a session decides over 'existing', with a challenge bound to no user", async () => {
 			const { fetchImpl, requests } = walletApi({
 				"/v1/webauthn/options": options([]),
 				"/v1/me": {
@@ -1598,9 +1637,9 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				sessionToken: "tok-b",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("new");
-
-			const info = await injection.getCredentialInfo();
+			const info = await injection.getCredentialInfo({
+				connectChoice: "existing",
+			});
 
 			expect([...(info.credentialId as Uint8Array)]).toEqual([0xb2, 0xb2]);
 			expect(info.address).toBe(WALLET);
@@ -1613,7 +1652,7 @@ describe("createWalletApiInjection with several credentials per user", () => {
 			]);
 		});
 
-		it("clearing the choice restores the default: the stored user's credentials", async () => {
+		it("the choice is not kept on the injection: a later call without one gets the stored user's credentials", async () => {
 			const { fetchImpl } = walletApi({
 				"/v1/webauthn/options": options([DEVICE_A]),
 			});
@@ -1622,8 +1661,11 @@ describe("createWalletApiInjection with several credentials per user", () => {
 				externalUserId: "u",
 				fetch: fetchImpl as never,
 			});
-			injection.setConnectChoice("existing");
-			injection.setConnectChoice(null);
+			expect(
+				(await injection.getCredentialInfo({ connectChoice: "existing" }))
+					.credentialId,
+			).toBe("user-pick");
+			expect("setConnectChoice" in injection).toBe(false);
 
 			const info = await injection.getCredentialInfo();
 

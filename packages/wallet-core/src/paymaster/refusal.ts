@@ -1,4 +1,4 @@
-import { GianoError } from "../giano-error";
+import { WalletApiError } from "../wallet-api/error";
 
 /**
  * Why a sponsorship request was refused.
@@ -77,10 +77,14 @@ export type SponsorshipRuleResult = {
 	detail?: string;
 };
 
-export class SponsorshipRefusedError extends GianoError {
+/**
+ * A sponsorship request that was refused. A `WalletApiError` whose `code` is the JSON-RPC number
+ * of the refusal; key behaviour off `reason`.
+ */
+export class SponsorshipRefusedError extends WalletApiError {
 	override readonly name: string = "SponsorshipRefusedError";
+	declare readonly code: number;
 	readonly reason: SponsorshipRefusalReason;
-	readonly code: number;
 	readonly retryable: boolean;
 	readonly ruleResults: SponsorshipRuleResult[];
 
@@ -93,9 +97,8 @@ export class SponsorshipRefusedError extends GianoError {
 			cause?: unknown;
 		},
 	) {
-		super(message, { cause: args.cause });
+		super(message, { code: args.code, cause: args.cause });
 		this.reason = args.reason;
-		this.code = args.code;
 		this.retryable = isRetryableRefusal(args.reason);
 		this.ruleResults = args.ruleResults ?? [];
 	}

@@ -3,7 +3,7 @@ import {
 	gianoSmartWalletAbi,
 	PAYMASTER_MIN_POST_OP_GAS_LIMIT,
 } from "@appliedblockchain/giano-contracts";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import type { Address, Hex } from "viem";
 import { encodeFunctionData } from "viem";
 import {
@@ -22,12 +22,12 @@ import {
 	sponsorshipDecisions,
 	sponsorshipReservations,
 	tenantSponsorship,
+	tenantSponsorshipHistory,
 	tenantSponsorshipRuleEvents,
 	tenantSponsorshipRules,
 	tenants,
 } from "../src/db/schema.js";
 import { MAX_LIVE_RESERVATIONS_PER_SENDER } from "../src/services/sponsorship-ledger.js";
-import { reconcileAllLegacyRules } from "../src/services/sponsorship-rule-store.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
 import {
 	ADMIN_KEY,
@@ -37,6 +37,7 @@ import {
 	TENANT_A,
 	TENANT_B,
 } from "./setup.js";
+import { type RuleInput, setSponsorship } from "./sponsorship-helpers.js";
 
 /**
  * The ERC-7677 sponsorship service, end to end through the HTTP surface.
@@ -169,14 +170,11 @@ function candidateOp(
 	};
 }
 
-async function setConfig(adminKey: string, config: Record<string, unknown>) {
-	return ctx.app.inject({
-		method: "PUT",
-		url: "/v1/admin/sponsorship",
-		headers: { authorization: `Bearer ${adminKey}` },
-		payload: config,
-	});
-}
+/** Settings, and with `rules` the tenant's whole rule set, each through its own routes. */
+const setConfig = (
+	adminKey: string,
+	config: Record<string, unknown> & { rules?: RuleInput[] },
+) => setSponsorship(ctx.app, adminKey, config);
 
 /** Registers and funds a tenant on the fake chain, and mirrors it into the ledger cache. */
 async function fund(tenantId: string, balanceWei: bigint, deficitWei = 0n) {
@@ -203,10 +201,13 @@ async function fund(tenantId: string, balanceWei: bigint, deficitWei = 0n) {
 		});
 }
 
-const generousConfig = {
+const generousSettings = {
 	enabled: true,
 	maxCostPerTxWei: (10n ** 17n).toString(),
-	allowlist: [{ contract: TOKEN, functions: [TRANSFER] }],
+};
+const generousConfig = {
+	...generousSettings,
+	rules: [{ contract: TOKEN, functions: [TRANSFER] }],
 };
 
 beforeEach(async () => {
@@ -574,7 +575,7 @@ describe("deny by default", () => {
 		await ctx.db.insert(tenantSponsorship).values({
 			tenantId: tenantAId,
 			chainId: 31337,
-			config: { enabled: true, allowlist: "everything" },
+			config: { enabled: "yes" },
 		});
 
 		const body = await rpc(
@@ -686,13 +687,13 @@ describe("the tenant's paymaster record", () => {
 		expect(rules.some((r) => r.rule === "paymaster-tenant")).toBe(false);
 	});
 
-	it("keeps the tenant-wide no-sponsorship-config reason for an empty allowlist", async () => {
+	it("keeps the tenant-wide no-sponsorship-config reason for a tenant with no rule", async () => {
 		const session = await newSession(`empty-unregistered-${Math.random()}`);
 		// written directly: whether the admin API accepts this shape is not the point here
 		await ctx.db.insert(tenantSponsorship).values({
 			tenantId: tenantAId,
 			chainId: 31337,
-			config: { enabled: true, allowlist: [] },
+			config: { enabled: true },
 		});
 		ctx.paymasterState.registered.delete(bytes16());
 
@@ -1035,13 +1036,14 @@ describe("rule refusals", () => {
 	it("rejects a tenant wallet-management cap above the platform cap at write time", async () => {
 		const response = await ctx.app.inject({
 			method: "PUT",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: {
 				authorization: `Bearer ${ADMIN_KEY}`,
 				origin: TENANT_A.walletOrigin,
+				"if-match": '"0"',
 			},
 			payload: {
-				...generousConfig,
+				...generousSettings,
 				walletManagement: {
 					enabled: true,
 					maxCostPerTxWei: (10n ** 19n).toString(),
@@ -1178,7 +1180,7 @@ describe("stub versus data", () => {
 
 		const afterStubs = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect((afterStubs.json() as { reservedWei: string }).reservedWei).toBe(
@@ -1189,12 +1191,33 @@ describe("stub versus data", () => {
 
 		const afterData = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect(
 			BigInt((afterData.json() as { reservedWei: string }).reservedWei),
 		).toBeGreaterThan(0n);
+	});
+
+	it("labels the decision and signature metrics with the tenant slug, never the tenant id (B4)", async () => {
+		const session = await newSession(`metric-label-${Math.random()}`);
+		const op = candidateOp(session.walletAddress, execute(TOKEN, TRANSFER));
+		const signed = await rpc(session.token, "pm_getPaymasterData", op);
+		expect(signed.result).toBeDefined();
+
+		const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+			.body;
+		const lines = (name: string) =>
+			metrics.split("\n").filter((line) => line.startsWith(`${name}{`));
+		for (const name of [
+			"giano_sponsorship_decisions_total",
+			"giano_sponsorship_signatures_total",
+		]) {
+			expect(lines(name).length).toBeGreaterThan(0);
+			for (const line of lines(name))
+				expect(line).toContain(`tenant="${TENANT_A.slug}"`);
+		}
+		expect(metrics).not.toContain(tenantAId);
 	});
 
 	it("returns a stub whose signature is the same length as a real one", async () => {
@@ -1296,7 +1319,7 @@ describe("sponsorship rules as records", () => {
 			.where(eq(tenantSponsorshipRules.tenantId, tenantId));
 	}
 
-	it("turns the deprecated allowlist into rules with no reference", async () => {
+	it("creates a rule with no reference and no expiry for a contract named alone", async () => {
 		const rules = await rulesOf(tenantAId);
 		expect(rules).toHaveLength(1);
 		expect(rules[0]).toMatchObject({
@@ -1352,7 +1375,7 @@ describe("sponsorship rules as records", () => {
 		const [rule] = await rulesOf(tenantAId);
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const [decision] = (
@@ -1362,130 +1385,264 @@ describe("sponsorship rules as records", () => {
 		expect(decision.ruleIds).toEqual([rule.id]);
 	});
 
-	it("leaves rules with a reference alone when the deprecated allowlist is rewritten", async () => {
-		await ctx.db.insert(tenantSponsorshipRules).values({
-			tenantId: tenantAId,
-			chainId: 31337,
-			contract: OTHER,
-			functions: "all",
-			clientReference: "milestone-1",
-		});
-		const res = await setConfig(ADMIN_KEY, {
-			...generousConfig,
-			allowlist: [{ contract: THIRD, functions: "all" }],
-		});
-		expect(res.statusCode).toBe(200);
-		// The response and the stored value show the mirror: the legacy rules only.
-		expect(
-			(res.json() as { config: { allowlist: unknown[] } }).config.allowlist,
-		).toEqual([{ contract: THIRD, functions: "all" }]);
-		const contracts = (await rulesOf(tenantAId)).map((r) => r.contract).sort();
-		expect(contracts).toEqual([OTHER, THIRD]);
-	});
+	const ruleEvents = async () =>
+		(
+			await ctx.db
+				.select()
+				.from(tenantSponsorshipRuleEvents)
+				.where(eq(tenantSponsorshipRuleEvents.tenantId, tenantAId))
+		).length;
 
-	it("refuses a deprecated allowlist that names a contract with a referenced rule", async () => {
-		await ctx.db.insert(tenantSponsorshipRules).values({
-			tenantId: tenantAId,
-			chainId: 31337,
-			contract: OTHER,
-			functions: "all",
-			clientReference: "milestone-1",
-		});
-		const res = await setConfig(ADMIN_KEY, {
-			...generousConfig,
-			allowlist: [{ contract: OTHER, functions: "all" }],
-		});
-		expect(res.statusCode).toBe(400);
-		expect(
-			(res.json() as { issues: Array<{ path: string }> }).issues[0].path,
-		).toBe("allowlist");
-	});
-
-	it("keeps the rules when settings are written without an allowlist", async () => {
-		const res = await setConfig(ADMIN_KEY, {
-			enabled: true,
-			maxCostPerTxWei: "12345",
-		});
-		expect(res.statusCode).toBe(200);
-		expect(await rulesOf(tenantAId)).toHaveLength(1);
-		expect(
-			(res.json() as { config: { allowlist: unknown[] } }).config.allowlist,
-		).toEqual([{ contract: TOKEN, functions: [TRANSFER] }]);
-	});
-
-	const patchConfig = (body: unknown) =>
+	const writeSettings = (
+		method: "PUT" | "PATCH",
+		body: unknown,
+		ifMatch?: string,
+	) =>
 		ctx.app.inject({
-			method: "PATCH",
-			url: "/v1/admin/sponsorship",
-			headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			method,
+			url: "/v1/admin/sponsorship?chainId=31337",
+			headers: {
+				authorization: `Bearer ${ADMIN_KEY}`,
+				...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
+			},
 			payload: body as object,
 		});
 
-	it("changes no rule on a settings PATCH that does not name allowlist", async () => {
-		const events = async () =>
+	it.each([
+		["PUT", { ...generousSettings, allowlist: [] }],
+		[
+			"PUT",
+			{
+				...generousSettings,
+				allowlist: [{ contract: OTHER, functions: "all" }],
+			},
+		],
+		["PATCH", { allowlist: [{ contract: OTHER, functions: "all" }] }],
+	] as const)(
+		"refuses a settings %s that names allowlist, pointing to the rules routes, and changes nothing",
+		async (method, body) => {
+			const before = await ruleEvents();
+			const res = await writeSettings(method, body, '"1"');
+			expect(res.statusCode).toBe(400);
+			const refusal = res.json() as {
+				error: string;
+				issues: Array<{ path: string; message: string }>;
+			};
+			expect(refusal.error).toBe("validation");
+			expect(refusal.issues).toHaveLength(1);
+			expect(refusal.issues[0].path).toBe("allowlist");
+			expect(refusal.issues[0].message).toContain(
+				"/v1/admin/sponsorship/rules",
+			);
+			expect(await ruleEvents()).toBe(before);
+			expect((await rulesOf(tenantAId)).map((r) => r.contract)).toEqual([
+				TOKEN,
+			]);
+			const [row] = await ctx.db
+				.select({ version: tenantSponsorship.version })
+				.from(tenantSponsorship)
+				.where(eq(tenantSponsorship.tenantId, tenantAId));
+			expect(row.version).toBe(1);
+		},
+	);
+
+	it.each([
+		["PUT", { enabled: true, maxCostPerTxWei: "12345" }],
+		["PATCH", { maxCostPerTxWei: "12345" }],
+	] as const)(
+		"refuses a settings %s without If-Match with 428, and changes nothing",
+		async (method, body) => {
+			const res = await writeSettings(method, body);
+			expect(res.statusCode).toBe(428);
+			expect((res.json() as { error: string }).error).toBe(
+				"precondition-required",
+			);
+			const [row] = await ctx.db
+				.select()
+				.from(tenantSponsorship)
+				.where(eq(tenantSponsorship.tenantId, tenantAId));
+			expect(row.version).toBe(1);
+			expect(row.config).toMatchObject({
+				maxCostPerTxWei: generousSettings.maxCostPerTxWei,
+			});
+		},
+	);
+
+	it("requires If-Match of a tenant with no settings too: version 0", async () => {
+		await ctx.db.delete(tenantSponsorship);
+		expect((await writeSettings("PUT", generousSettings)).statusCode).toBe(428);
+		const stale = await writeSettings("PUT", generousSettings, '"3"');
+		expect(stale.statusCode).toBe(412);
+		expect(stale.json()).toMatchObject({
+			error: "version-mismatch",
+			currentVersion: 0,
+		});
+		const first = await writeSettings("PUT", generousSettings, '"0"');
+		expect(first.statusCode).toBe(200);
+		expect((first.json() as { version: number }).version).toBe(1);
+	});
+
+	it.each(["PUT", "PATCH"] as const)(
+		"changes no rule on a settings %s, and returns settings without an allowlist",
+		async (method) => {
+			const before = await ruleEvents();
+			const res = await writeSettings(
+				method,
+				method === "PUT"
+					? { enabled: true, maxCostPerTxWei: "12345" }
+					: { maxCostPerTxWei: "12345" },
+				'"1"',
+			);
+			expect(res.statusCode).toBe(200);
+			expect((res.json() as { config: unknown }).config).toEqual({
+				enabled: true,
+				maxCostPerTxWei: "12345",
+			});
+			expect(await ruleEvents()).toBe(before);
+			expect(await rulesOf(tenantAId)).toHaveLength(1);
+		},
+	);
+
+	it("leaves the settings version alone when a rule is created, changed or removed", async () => {
+		const headers = { authorization: `Bearer ${ADMIN_KEY}` };
+		const created = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
+			headers,
+			payload: { contract: OTHER, functions: "all" },
+		});
+		expect(created.statusCode).toBe(201);
+		const id = (created.json() as { id: string }).id;
+		await ctx.app.inject({
+			method: "PATCH",
+			url: `/v1/admin/sponsorship/rules/${id}?chainId=31337`,
+			headers,
+			payload: { functions: [TRANSFER] },
+		});
+		await ctx.app.inject({
+			method: "DELETE",
+			url: `/v1/admin/sponsorship/rules/${id}?chainId=31337`,
+			headers,
+		});
+		// The version read before the rule writes still writes the settings.
+		const res = await writeSettings("PATCH", { maxCostPerTxWei: "777" }, '"1"');
+		expect(res.statusCode, res.body).toBe(200);
+	});
+
+	describe("an allowlist an earlier release stored", () => {
+		const leftover = [
+			{ contract: OTHER, functions: "all" },
+			{ contract: THIRD, functions: "all" },
+		];
+		const storedConfig = async () =>
 			(
 				await ctx.db
-					.select()
-					.from(tenantSponsorshipRuleEvents)
-					.where(eq(tenantSponsorshipRuleEvents.tenantId, tenantAId))
-			).length;
-		const before = await events();
-		const res = await patchConfig({ maxCostPerTxWei: "54321" });
-		expect(res.statusCode).toBe(200);
-		expect(await events()).toBe(before);
-		expect(await rulesOf(tenantAId)).toHaveLength(1);
-	});
+					.select({ config: tenantSponsorship.config })
+					.from(tenantSponsorship)
+					.where(eq(tenantSponsorship.tenantId, tenantAId))
+			)[0].config as Record<string, unknown>;
 
-	it("lets a deprecated allowlist name a contract whose only rule expired", async () => {
-		await ctx.db.insert(tenantSponsorshipRules).values({
-			tenantId: tenantAId,
-			chainId: 31337,
-			contract: OTHER,
-			functions: "all",
-			clientReference: "milestone-1",
-			expiresAt: new Date(Date.now() - 1_000),
+		beforeEach(async () => {
+			await ctx.db
+				.update(tenantSponsorship)
+				.set({ config: { ...generousSettings, allowlist: leftover } })
+				.where(eq(tenantSponsorship.tenantId, tenantAId));
+			await ctx.db.insert(tenantSponsorshipHistory).values({
+				tenantId: tenantAId,
+				chainId: 31337,
+				config: { ...generousSettings, allowlist: leftover },
+			});
 		});
-		const res = await patchConfig({
-			allowlist: [
-				{ contract: TOKEN, functions: [TRANSFER] },
-				{ contract: OTHER, functions: "all" },
-			],
-		});
-		expect(res.statusCode, res.body).toBe(200);
-		const other = (await rulesOf(tenantAId)).find((r) => r.contract === OTHER);
-		expect(other).toMatchObject({ clientReference: null, expiresAt: null });
-	});
 
-	it("applies an allowlist the previous release wrote during a rollback", async () => {
-		// The previous release replaces TOKEN with OTHER, writing only the stored settings.
-		await ctx.db
-			.update(tenantSponsorship)
-			.set({
-				config: {
-					...generousConfig,
-					allowlist: [{ contract: OTHER, functions: "all" }],
-				},
-			})
-			.where(eq(tenantSponsorship.tenantId, tenantAId));
-		const changed = await reconcileAllLegacyRules(ctx.db, {
-			now: new Date(),
-			maxRules: 1000,
+		it("is not returned and does not make the settings invalid", async () => {
+			const res = await ctx.app.inject({
+				method: "GET",
+				url: "/v1/admin/sponsorship?chainId=31337",
+				headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			});
+			expect(res.json()).toMatchObject({ configured: true, valid: true });
+			expect((res.json() as { config: unknown }).config).toEqual(
+				generousSettings,
+			);
+			const history = await ctx.app.inject({
+				method: "GET",
+				url: "/v1/admin/sponsorship/history?chainId=31337",
+				headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			});
+			for (const revision of (
+				history.json() as { revisions: Array<{ config: object }> }
+			).revisions)
+				expect(revision.config).not.toHaveProperty("allowlist");
 		});
-		expect(changed).toBeGreaterThanOrEqual(1);
-		expect((await rulesOf(tenantAId)).map((r) => r.contract)).toEqual([OTHER]);
-		// Applied once: nothing left to do.
-		expect(
-			await reconcileAllLegacyRules(ctx.db, {
-				now: new Date(),
-				maxRules: 1000,
-			}),
-		).toBe(0);
+
+		it("decides nothing: the rules do, and they are what they were", async () => {
+			const session = await newSession(`leftover-${Math.random()}`);
+			const allowed = await rpc(
+				session.token,
+				"pm_getPaymasterStubData",
+				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER)),
+			);
+			expect(allowed.error).toBeUndefined();
+			// OTHER is in the stored allowlist and has no rule.
+			const refused = await rpc(
+				session.token,
+				"pm_getPaymasterStubData",
+				candidateOp(session.walletAddress, execute(OTHER, TRANSFER)),
+			);
+			expect(refused.error?.data?.reason).toBe("contract-not-allowed");
+			expect((await rulesOf(tenantAId)).map((r) => r.contract)).toEqual([
+				TOKEN,
+			]);
+		});
+
+		it("stays stored as it is through a settings write, which records a revision without it", async () => {
+			const before = await ruleEvents();
+			const patched = await writeSettings(
+				"PATCH",
+				{ maxCostPerTxWei: "4242" },
+				'"1"',
+			);
+			expect(patched.statusCode, patched.body).toBe(200);
+			expect((patched.json() as { config: unknown }).config).toEqual({
+				enabled: true,
+				maxCostPerTxWei: "4242",
+			});
+			expect(await storedConfig()).toEqual({
+				enabled: true,
+				maxCostPerTxWei: "4242",
+				allowlist: leftover,
+			});
+			const replaced = await writeSettings("PUT", { enabled: false }, '"2"');
+			expect(replaced.statusCode, replaced.body).toBe(200);
+			expect(await storedConfig()).toEqual({
+				enabled: false,
+				allowlist: leftover,
+			});
+			const [latest] = await ctx.db
+				.select({ config: tenantSponsorshipHistory.config })
+				.from(tenantSponsorshipHistory)
+				.where(eq(tenantSponsorshipHistory.tenantId, tenantAId))
+				.orderBy(desc(tenantSponsorshipHistory.createdAt))
+				.limit(1);
+			expect(latest.config).toEqual({ enabled: false });
+			// No rule was read, created or removed on the way.
+			expect(await ruleEvents()).toBe(before);
+			expect((await rulesOf(tenantAId)).map((r) => r.contract)).toEqual([
+				TOKEN,
+			]);
+		});
+
+		it("is not written into the settings a tenant with none creates", async () => {
+			await ctx.db.delete(tenantSponsorship);
+			await writeSettings("PUT", generousSettings, '"0"');
+			expect(await storedConfig()).toEqual(generousSettings);
+		});
 	});
 
 	it("records each rule change as an event", async () => {
 		await setConfig(ADMIN_KEY, {
 			...generousConfig,
-			allowlist: [{ contract: THIRD, functions: "all" }],
+			rules: [{ contract: THIRD, functions: "all" }],
 		});
 		const events = await ctx.db
 			.select()
@@ -1521,7 +1678,7 @@ describe("decision records", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const decisions = (
@@ -1555,7 +1712,7 @@ describe("decision records", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/decisions",
+			url: "/v1/admin/sponsorship/decisions?chainId=31337",
 			headers: { authorization: `Bearer ${TENANT_B.adminKey}` },
 		});
 		expect((res.json() as { decisions: unknown[] }).decisions).toHaveLength(0);
@@ -1584,20 +1741,16 @@ describe("tenant configuration", () => {
 		await setConfig(ADMIN_KEY, {
 			enabled: true,
 			maxCostPerTxWei: "1000",
-			allowlist: [
-				{ contract: TOKEN, functions: ["transfer(address,uint256)"] },
-			],
+			rules: [{ contract: TOKEN, functions: ["transfer(address,uint256)"] }],
 		});
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
-		const config = (
-			res.json() as { config: { allowlist: Array<{ functions: string[] }> } }
-		).config;
-		expect(config.allowlist[0].functions).toEqual([TRANSFER]);
+		const { rules } = res.json() as { rules: Array<{ functions: string[] }> };
+		expect(rules[0].functions).toEqual([TRANSFER]);
 	});
 
 	it("records who changed the rules and when", async () => {
@@ -1606,7 +1759,7 @@ describe("tenant configuration", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/history",
+			url: "/v1/admin/sponsorship/history?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const revisions = (
@@ -1622,17 +1775,13 @@ describe("tenant configuration", () => {
 
 		const patched = await ctx.app.inject({
 			method: "PATCH",
-			url: "/v1/admin/sponsorship",
-			headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			url: "/v1/admin/sponsorship?chainId=31337",
+			headers: { authorization: `Bearer ${ADMIN_KEY}`, "if-match": '"1"' },
 			payload: { maxCostPerTxWei: "12345" },
 		});
 		expect(patched.statusCode).toBe(200);
 		expect(
-			(
-				patched.json() as {
-					config: { maxCostPerTxWei: string; allowlist: unknown[] };
-				}
-			).config,
+			(patched.json() as { config: { maxCostPerTxWei: string } }).config,
 		).toMatchObject({
 			maxCostPerTxWei: "12345",
 		});
@@ -1640,8 +1789,8 @@ describe("tenant configuration", () => {
 		// A patch must not be able to leave the settings in a state a full replace would reject.
 		const broken = await ctx.app.inject({
 			method: "PATCH",
-			url: "/v1/admin/sponsorship",
-			headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			url: "/v1/admin/sponsorship?chainId=31337",
+			headers: { authorization: `Bearer ${ADMIN_KEY}`, "if-match": '"2"' },
 			payload: {
 				maxCostPerTxWei: undefined,
 				enabled: true,
@@ -1656,7 +1805,7 @@ describe("tenant configuration", () => {
 
 		const other = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship",
+			url: "/v1/admin/sponsorship?chainId=31337",
 			headers: { authorization: `Bearer ${TENANT_B.adminKey}` },
 		});
 		expect((other.json() as { configured: boolean }).configured).toBe(false);
@@ -1681,7 +1830,7 @@ describe("tenant reads", () => {
 
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		const body = res.json() as {
@@ -1706,7 +1855,7 @@ describe("tenant reads", () => {
 		ctx.paymasterState.unreachable = true;
 		const res = await ctx.app.inject({
 			method: "GET",
-			url: "/v1/admin/sponsorship/balance",
+			url: "/v1/admin/sponsorship/balance?chainId=31337",
 			headers: { authorization: `Bearer ${ADMIN_KEY}` },
 		});
 		expect(res.statusCode).toBe(503);

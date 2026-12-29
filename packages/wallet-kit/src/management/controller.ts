@@ -48,8 +48,12 @@ export {
 	CLAIM_EXPIRED_GRACE_MS,
 	type CreateManagementControllerOptions,
 	FINAL_JOIN_CODES,
+	type FlowDone,
+	type FlowError,
+	type FlowSave,
 	INVITE_APPROVAL_WARNING,
 	INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
+	KIT_MESSAGE_CODE,
 	type ManagementChainStatus,
 	type ManagementController,
 	type ManagementFlow,
@@ -90,7 +94,6 @@ export function createManagementController({
 		resetToSignedOut,
 		endRefusedSession,
 		clearAccounts,
-		dismissFlow,
 	} = ctx;
 
 	const shared = createSharedSteps(ctx);
@@ -286,9 +289,6 @@ export function createManagementController({
 		get state() {
 			return ctx.state;
 		},
-		get flow() {
-			return ctx.flow;
-		},
 		subscribe(listener) {
 			watchSession();
 			listeners.add(listener);
@@ -298,7 +298,6 @@ export function createManagementController({
 		load,
 
 		signIn: () => signInWithHeldPasskey(),
-		signInWithExistingPasskey: () => signInWithHeldPasskey(),
 		createWallet,
 
 		logout: () =>
@@ -341,7 +340,6 @@ export function createManagementController({
 		startApproveInvite,
 		cancelInvite,
 		joinFromInvite,
-		dismissFlow,
 
 		destroy() {
 			stopPolling();

@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
+import { ApiError } from "../errors.js";
 import type { TenantService } from "../services/tenant-resolver.js";
 import type { Tenant } from "../services/tenant-schema.js";
 
@@ -62,34 +63,27 @@ export default fp(
 		});
 
 		/** Fail closed: an unknown Origin never falls back to any default tenant. */
-		app.decorate(
-			"requireTenant",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				if (!request.tenant) {
-					return reply.code(403).send({
-						error: "unknown-tenant",
-						message: "Origin header missing or not a registered tenant origin",
-					});
-				}
-			},
-		);
+		app.decorate("requireTenant", async (request: FastifyRequest) => {
+			if (!request.tenant) {
+				throw new ApiError(
+					403,
+					"unknown-tenant",
+					"Origin header missing or not a registered tenant origin",
+				);
+			}
+		});
 
 		/** Host-based resolution for the ROR well-known document and the tenant config (no Origin on same-origin GETs). */
-		app.decorate(
-			"requireTenantByHost",
-			async (request: FastifyRequest, reply: FastifyReply) => {
-				const host = request.headers.host;
-				const tenant = host ? await opts.tenants.getByHost(host) : null;
-				if (!tenant) {
-					// a probe on the API's raw host learns nothing
-					return reply
-						.code(404)
-						.send({ error: "not-found", message: "not found" });
-				}
-				request.tenant = tenant;
-				request.log = request.log.child({ tenant: tenant.slug });
-			},
-		);
+		app.decorate("requireTenantByHost", async (request: FastifyRequest) => {
+			const host = request.headers.host;
+			const tenant = host ? await opts.tenants.getByHost(host) : null;
+			if (!tenant) {
+				// a probe on the API's raw host learns nothing
+				throw new ApiError(404, "not-found", "not found");
+			}
+			request.tenant = tenant;
+			request.log = request.log.child({ tenant: tenant.slug });
+		});
 	},
 	{ name: "tenant" },
 );

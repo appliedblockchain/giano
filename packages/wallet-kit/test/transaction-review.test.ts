@@ -1,9 +1,10 @@
 import type { TransactionDescription } from "@appliedblockchain/giano-tx-describe";
 import { describe, expect, it, vi } from "vitest";
-import type { PendingRequest, RequestCall } from "../src/requests";
+import type { RequestCall } from "../src/requests";
 import type { SponsorshipPreflight } from "../src/runtimes";
 import {
 	createTransactionReview,
+	type ReviewableRequest,
 	reviewStatus,
 	type TransactionReviewState,
 } from "../src/transaction-review";
@@ -40,9 +41,9 @@ function harness({
 	params = [{ to: TOKEN, data: CALL.data }],
 	account = ACCOUNT,
 }: {
-	kind?: PendingRequest["kind"];
+	kind?: ReviewableRequest["kind"];
 	method?: string;
-	/** Null for a request from a host that put no calls on it. */
+	/** Null for a signature that makes no calls. */
 	calls?: readonly RequestCall[] | null;
 	params?: unknown;
 	account?: string | null;
@@ -75,7 +76,7 @@ function harness({
 			describeCalls,
 			checkSponsorship,
 		}),
-	} as unknown as PendingRequest;
+	} as unknown as ReviewableRequest;
 	return { pending, describeCalls, checkSponsorship, descriptions, preflights };
 }
 
@@ -276,15 +277,17 @@ describe("the review gate of a transaction", () => {
 		expect(createTransactionReview(pending).state.status).toBe("preparing");
 	});
 
-	it("reads the one call of a transaction off its params when the host gave no calls", () => {
+	it("reviews the calls the host put on the request, never ones read off its params", () => {
+		// A signature that makes no calls carries none, whatever its params look like.
 		const { pending, describeCalls } = harness({
+			kind: "sign",
+			method: "personal_sign",
 			calls: null,
 			params: [{ to: TOKEN }],
 		});
-		createTransactionReview(pending);
-		expect(describeCalls).toHaveBeenCalledWith([
-			{ to: TOKEN, value: "0x0", data: "0x" },
-		]);
+		const review = createTransactionReview(pending);
+		expect(review.state.calls).toEqual([]);
+		expect(describeCalls).toHaveBeenCalledWith([]);
 	});
 });
 

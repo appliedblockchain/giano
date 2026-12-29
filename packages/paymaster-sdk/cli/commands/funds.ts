@@ -1,15 +1,24 @@
 import { PaymasterSdkError } from "../../src/index";
-import { requireAddress, requireArg, requireEth } from "../args";
+import {
+	requireAddress,
+	requireArg,
+	requireEth,
+	requireSubcommand,
+} from "../args";
 import { type Command, submit } from "../context";
 import { bullet, emit, eth, heading, warn } from "../output";
 
+/** A subcommand each: showing reads and needs no key, the other sends. */
+const STAKE_FORMS = ["show", "add <eth> <unstake-delay-seconds>"];
+const TREASURY_FORMS = ["show", "withdraw <to> <eth>"];
+
 export const fundsCommands: Record<string, Command> = {
 	stake: {
-		usage: "stake [<eth> <unstake-delay-seconds>]",
+		usage: `stake ${STAKE_FORMS.join(" | ")}`,
 		summary: "show the stake, or add to it (STAKE_ADMIN_ROLE)",
-		writes: true,
+		writes: (args) => args.positional[0] === "add",
 		run: async (context) => {
-			if (context.args.positional.length === 0) {
+			if (requireSubcommand(context, "stake", STAKE_FORMS) === "show") {
 				const info = await context.paymaster.getStakeInfo();
 				emit(info);
 				heading("Stake");
@@ -23,8 +32,8 @@ export const fundsCommands: Record<string, Command> = {
 					warn("not staked — bundlers will reject this paymaster’s operations");
 				return;
 			}
-			const amount = requireEth(context, 0, "eth");
-			const delay = Number(requireArg(context, 1, "unstake-delay-seconds"));
+			const amount = requireEth(context, 1, "eth");
+			const delay = Number(requireArg(context, 2, "unstake-delay-seconds"));
 			if (!Number.isInteger(delay) || delay <= 0)
 				throw new PaymasterSdkError(
 					"<unstake-delay-seconds> must be a positive integer",
@@ -66,19 +75,19 @@ export const fundsCommands: Record<string, Command> = {
 	},
 
 	treasury: {
-		usage: "treasury [<to> <eth>]",
+		usage: `treasury ${TREASURY_FORMS.join(" | ")}`,
 		summary: "show accrued fees, or withdraw them (FEE_COLLECTOR_ROLE)",
-		writes: true,
+		writes: (args) => args.positional[0] === "withdraw",
 		run: async (context) => {
-			if (context.args.positional.length === 0) {
+			if (requireSubcommand(context, "treasury", TREASURY_FORMS) === "show") {
 				const treasury = await context.paymaster.getTreasury();
 				emit({ treasuryWei: treasury });
 				heading("Treasury");
 				bullet(`accrued  ${eth(treasury)}`);
 				return;
 			}
-			const to = requireAddress(context, 0, "to");
-			const amount = requireEth(context, 1, "eth");
+			const to = requireAddress(context, 1, "to");
+			const amount = requireEth(context, 2, "eth");
 			await submit(context, `withdraw ${eth(amount)} of fees to ${to}`, () =>
 				context.paymaster.withdrawFees(to, amount),
 			);

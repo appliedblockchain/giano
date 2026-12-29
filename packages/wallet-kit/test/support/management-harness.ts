@@ -67,7 +67,8 @@ export function harness({
 	session = "token" as string | null,
 	invitesEnabled = false,
 	invites = [] as MemberInvite[],
-	walletOrigin = "https://wallet.example",
+	/** Null gives the controller none, so it falls back to the page's origin. */
+	walletOrigin = "https://wallet.example" as string | null,
 	inviteStates = ["open"] as MemberInviteState[],
 	/** What /v1/me says of the fingerprint check, and what the invite's status tells the member. */
 	fingerprintCheck = { tenant: {}, member: true } as {
@@ -154,7 +155,7 @@ export function harness({
 							);
 							return "0xhash";
 						}
-						if (method === "waitForUserOperationReceipt") {
+						if (method === "giano_waitForUserOperationReceipt") {
 							events.push(`receipt:${chainId}`);
 							return { success: true };
 						}
@@ -292,7 +293,7 @@ export function harness({
 		runtimes,
 		config: { walletApiUrl: "/api", branding: { name: "Test Wallet" } },
 		pollIntervalMs: 5,
-		walletOrigin,
+		walletOrigin: walletOrigin ?? undefined,
 		internals: {
 			api,
 			depositPasskey: realDeposit ? undefined : depositPasskey,
@@ -327,9 +328,9 @@ export async function settle(predicate: () => boolean) {
 }
 
 export const flowIs = (h: Harness, type: string, step?: string) => () =>
-	h.controller.flow?.type === type &&
+	h.controller.state.flow?.type === type &&
 	(step === undefined ||
-		(h.controller.flow as { step?: string }).step === step);
+		(h.controller.state.flow as { step?: string }).step === step);
 
 /** Adds a passkey on this device through to the flow's last step. */
 export const approveSameDeviceAdd = async (h: Harness) => {
@@ -337,13 +338,13 @@ export const approveSameDeviceAdd = async (h: Harness) => {
 	h.controller.startAddThisDevice();
 	await settle(flowIs(h, "add", "confirm-fingerprint"));
 	(
-		h.controller.flow as Extract<
+		h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ step: "confirm-fingerprint" }
 		>
 	).approve();
 	await settle(flowIs(h, "add", "done"));
-	return h.controller.flow as Extract<
+	return h.controller.state.flow as Extract<
 		ManagementFlow,
 		{ type: "add"; step: "done" }
 	>;
@@ -351,4 +352,7 @@ export const approveSameDeviceAdd = async (h: Harness) => {
 
 /** The add flow's last step, as the controller holds it now. */
 export const doneFlow = (h: Harness) =>
-	h.controller.flow as Extract<ManagementFlow, { type: "add"; step: "done" }>;
+	h.controller.state.flow as Extract<
+		ManagementFlow,
+		{ type: "add"; step: "done" }
+	>;

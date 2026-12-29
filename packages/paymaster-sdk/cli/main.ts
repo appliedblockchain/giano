@@ -3,9 +3,22 @@ import type { Address, Hex } from "viem";
 import { type GianoPaymasterClient, PaymasterSdkError } from "../src/index";
 import { isAddressText, isBytes32, parseArgs } from "./args";
 import { commands } from "./commands";
-import { ANVIL_KEY, connect, paymasterAt, signerFor } from "./connect";
+import {
+	ANVIL_KEY,
+	connect,
+	paymasterAt,
+	refuseFormerEnv,
+	signerFor,
+} from "./connect";
 import type { Context } from "./context";
-import { isJsonMode, setJsonMode, warn } from "./output";
+import {
+	flagTable,
+	GLOBAL_FLAGS,
+	PRIVATE_KEY_ENV,
+	PROPOSAL_FLAGS,
+	TIMELOCK_ENV,
+} from "./flags";
+import { setJsonMode, warn } from "./output";
 
 export async function main(): Promise<void> {
 	// `pnpm run <script> -- <args>` forwards a bare `--`, and the repo's root `paymaster` script
@@ -21,21 +34,38 @@ export async function main(): Promise<void> {
 				),
 		);
 	const [name = "help", ...rest] = argv;
-	const args = parseArgs(rest);
-	setJsonMode(args.flags.json === "true");
 
 	const command = commands[name];
 	if (!command)
 		throw new PaymasterSdkError(
 			`unknown command "${name}". Run \`giano-paymaster help\`.`,
 		);
+	// The command's own table: a flag it does not define is refused here, before any request.
+	const args = parseArgs(
+		rest,
+		{
+			...flagTable(
+				GLOBAL_FLAGS,
+				command.timelocked ? PROPOSAL_FLAGS : [],
+				command.flags ?? [],
+			),
+			...Object.fromEntries(
+				Object.entries(command.formerFlags ?? {}).map(([flag, former]) => [
+					flag,
+					{ former },
+				]),
+			),
+		},
+		` for \`${name}\`. Run \`giano-paymaster help\`.`,
+	);
+	setJsonMode(args.flags.json === "true");
 	if (name === "help") return command.run({} as Context);
 
+	refuseFormerEnv();
 	const connection = await connect(args.flags.rpc);
 	const { chainId, isLocal } = connection;
 
-	const timelockAddress =
-		args.flags.timelock ?? process.env.GIANO_PAYMASTER_TIMELOCK;
+	const timelockAddress = args.flags.timelock ?? process.env[TIMELOCK_ENV];
 	if (timelockAddress && !isAddressText(timelockAddress))
 		throw new PaymasterSdkError(
 			`--timelock is not an address: ${timelockAddress}`,
@@ -51,8 +81,7 @@ export async function main(): Promise<void> {
 	// client that can already sign and never sees the key itself.
 	const rawKey =
 		args.flags["private-key"] ??
-		process.env.PAYMASTER_PRIVATE_KEY ??
-		process.env.DEPLOYER_PRIVATE_KEY ??
+		process.env[PRIVATE_KEY_ENV] ??
 		(isLocal ? ANVIL_KEY : undefined);
 
 	let walletClient: GianoPaymasterClient["walletClient"];
@@ -77,7 +106,7 @@ export async function main(): Promise<void> {
 		}
 	} else if (writes) {
 		throw new PaymasterSdkError(
-			`${name} sends a transaction, so it needs --private-key (or PAYMASTER_PRIVATE_KEY).` +
+			`${name} sends a transaction, so it needs --private-key (or ${PRIVATE_KEY_ENV}).` +
 				(command.timelocked
 					? " It is timelocked: pass --timelock <address> to print the proposal instead, which needs no key."
 					: ""),
@@ -98,7 +127,7 @@ export async function main(): Promise<void> {
 		account,
 		chainId,
 		isLocal,
-		assumeYes: args.flags.yes === "true" || isJsonMode(),
+		assumeYes: args.flags.yes === "true",
 		args,
 	});
 }

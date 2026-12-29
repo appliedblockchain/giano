@@ -12,6 +12,7 @@ import {
 	Textarea,
 } from "@chakra-ui/react";
 import { LuPlus, LuTrash2 } from "react-icons/lu";
+import { Fact } from "../components/ui";
 import { getAdminConfig } from "../config";
 import {
 	CAP_FIELDS,
@@ -234,17 +235,14 @@ export function PolicyView({ policy }: { policy: Record<string, unknown> }) {
 		<Stack gap="2">
 			<DataList.Root orientation="horizontal" size="sm">
 				{caps.map((field) => (
-					<Entry
-						key={field}
-						label={CAP_LABELS[field]}
-						value={String(policy[field])}
-					/>
+					<Fact key={field} label={CAP_LABELS[field]} labelWidth="44" mono>
+						{String(policy[field])}
+					</Fact>
 				))}
 				{policy.relayRateLimitPerMinute !== undefined && (
-					<Entry
-						label="Relay rate limit"
-						value={`${String(policy.relayRateLimitPerMinute)} per minute`}
-					/>
+					<Fact label="Relay rate limit" labelWidth="44" mono>
+						{`${String(policy.relayRateLimitPerMinute)} per minute`}
+					</Fact>
 				)}
 			</DataList.Root>
 			{Object.entries(perChain).map(([chainId, entry]) => (
@@ -255,11 +253,14 @@ export function PolicyView({ policy }: { policy: Record<string, unknown> }) {
 					<DataList.Root orientation="horizontal" size="sm">
 						{CAP_FIELDS.filter((field) => entry[field] !== undefined).map(
 							(field) => (
-								<Entry
+								<Fact
 									key={field}
 									label={CAP_LABELS[field]}
-									value={String(entry[field])}
-								/>
+									labelWidth="44"
+									mono
+								>
+									{String(entry[field])}
+								</Fact>
 							),
 						)}
 						{LIST_FIELDS.filter(
@@ -269,32 +270,19 @@ export function PolicyView({ policy }: { policy: Record<string, unknown> }) {
 							const list =
 								entry[field] === "any" ? [] : (entry[field] as string[]);
 							return (
-								<Entry
+								<Fact
 									key={field}
 									label={LIST_LABELS[field]}
-									value={list.length === 0 ? "any address" : list.join("\n")}
-								/>
+									labelWidth="44"
+									mono
+								>
+									{list.length === 0 ? "any address" : list.join("\n")}
+								</Fact>
 							);
 						})}
 					</DataList.Root>
 				</Box>
 			))}
 		</Stack>
-	);
-}
-
-function Entry({ label, value }: { label: string; value: string }) {
-	return (
-		<DataList.Item>
-			<DataList.ItemLabel minW="44">{label}</DataList.ItemLabel>
-			<DataList.ItemValue
-				fontFamily="mono"
-				fontSize="xs"
-				whiteSpace="pre-wrap"
-				wordBreak="break-all"
-			>
-				{value}
-			</DataList.ItemValue>
-		</DataList.Item>
 	);
 }

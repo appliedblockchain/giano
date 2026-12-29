@@ -74,12 +74,12 @@ by `src/config.ts`, validated with zod. The same names drive `pnpm dev` from `.e
 | `GIANO_APP_LABEL` | no | free text |
 | `GIANO_CSP_CONNECT_SRC` | no | override of the composed `connect-src` |
 
-Deprecated for one release, converted with a log line, refused when `GIANO_CHAINS` is also set:
+Removed, and refused by the entrypoint when still set, with or without `GIANO_CHAINS`:
 `GIANO_CHAIN_ID`, `GIANO_CHAIN_NAME`, `GIANO_RPC_URL`, `GIANO_CHAIN_B_ID`, `GIANO_CHAIN_B_NAME`,
-`GIANO_RPC_B_URL`, `GIANO_TEST_ERC20`, `GIANO_RPC_UPSTREAM` (maps to the first chain). Removal is
-the release after the one that ships this document.
+`GIANO_RPC_B_URL`, `GIANO_TEST_ERC20`, `GIANO_RPC_UPSTREAM`. The message names the variable and the
+`GIANO_CHAINS` field that replaces it (`GIANO_RPC_UPSTREAM_<chainId>` for the last).
 
-Validation splits: the entrypoint checks presence, mutual exclusivity and that `GIANO_CHAINS` is an
+Validation splits: the entrypoint checks presence, the removed variables and that `GIANO_CHAINS` is an
 array; the browser validates every field and renders a configuration-error screen naming the invalid
 paths, constructing no provider.
 

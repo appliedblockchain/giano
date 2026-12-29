@@ -14,7 +14,7 @@ import { ADMIN_KEY, type SponsorshipTestContext, TENANT_A } from "./setup.js";
 
 /**
  * Sponsorship requests through the HTTP surface, for the tests of the sponsorship signer: tenant A with a
- * funded balance and an allowlisted token transfer, a new passkey session for each call, and the
+ * funded balance and a rule for a token transfer, a new passkey session for each call, and the
  * paymaster JSON-RPC call.
  */
 
@@ -33,6 +33,82 @@ export type RpcResult = {
 		};
 	};
 };
+
+type Injecting = Pick<SponsorshipTestContext["app"], "inject">;
+
+/** What the helpers below return of an injected response. */
+export type SettingsWrite = {
+	statusCode: number;
+	body: string;
+	headers: Record<string, unknown>;
+	json: <T = unknown>() => T;
+};
+
+/** A contract to sponsor, as the body of `POST /v1/admin/sponsorship/rules` names it. */
+export type RuleInput = { contract: string; functions: "all" | string[] };
+
+/**
+ * Writes a tenant's sponsorship settings the way a client must: reads the version, then sends it as
+ * `If-Match`. Returns the response of the write.
+ */
+export async function writeSponsorshipSettings(
+	app: Injecting,
+	adminKey: string,
+	settings: Record<string, unknown>,
+	method: "PUT" | "PATCH" = "PUT",
+): Promise<SettingsWrite> {
+	const headers = { authorization: `Bearer ${adminKey}` };
+	const read = await app.inject({
+		method: "GET",
+		url: "/v1/admin/sponsorship?chainId=31337",
+		headers,
+	});
+	const version = (read.json() as { version?: number }).version ?? 0;
+	return app.inject({
+		method,
+		url: "/v1/admin/sponsorship?chainId=31337",
+		headers: { ...headers, "if-match": `"${version}"` },
+		payload: settings,
+	});
+}
+
+/**
+ * Sets a tenant's sponsorship for a test: the settings, and when `rules` is given, exactly those
+ * rules, through the rules routes (every existing rule is removed first). Returns the response of
+ * the settings write; a rule the API refuses fails the test.
+ */
+export async function setSponsorship(
+	app: Injecting,
+	adminKey: string,
+	{ rules, ...settings }: Record<string, unknown> & { rules?: RuleInput[] },
+): Promise<SettingsWrite> {
+	const written = await writeSponsorshipSettings(app, adminKey, settings);
+	if (written.statusCode !== 200 || rules === undefined) return written;
+	const headers = { authorization: `Bearer ${adminKey}` };
+	const listed = await app.inject({
+		method: "GET",
+		url: "/v1/admin/sponsorship/rules?chainId=31337&limit=500",
+		headers,
+	});
+	for (const rule of (listed.json() as { rules: { id: string }[] }).rules) {
+		const removed = await app.inject({
+			method: "DELETE",
+			url: `/v1/admin/sponsorship/rules/${rule.id}?chainId=31337`,
+			headers,
+		});
+		expect(removed.statusCode, removed.body).toBeLessThan(300);
+	}
+	for (const rule of rules) {
+		const created = await app.inject({
+			method: "POST",
+			url: "/v1/admin/sponsorship/rules?chainId=31337",
+			headers,
+			payload: rule,
+		});
+		expect(created.statusCode, created.body).toBe(201);
+	}
+	return written;
+}
 
 /** One stack and its helpers: a tenant with a funded balance, a session and a sponsorship call. */
 export function stackHelpers(
@@ -70,15 +146,10 @@ export function stackHelpers(
 			balanceWei: (10n ** 18n).toString(),
 			deficitWei: "0",
 		});
-		const res = await ctx.app.inject({
-			method: "PUT",
-			url: "/v1/admin/sponsorship",
-			headers: { authorization: `Bearer ${ADMIN_KEY}` },
-			payload: {
-				enabled: true,
-				maxCostPerTxWei: (10n ** 17n).toString(),
-				allowlist: [{ contract: TOKEN, functions: [TRANSFER] }],
-			},
+		const res = await setSponsorship(ctx.app, ADMIN_KEY, {
+			enabled: true,
+			maxCostPerTxWei: (10n ** 17n).toString(),
+			rules: [{ contract: TOKEN, functions: [TRANSFER] }],
 		});
 		expect(res.statusCode).toBe(200);
 	}

@@ -7,6 +7,7 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { tenantTxMappings, tenantTxMappingsHistory } from "../db/schema.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import { ADDRESS_RE } from "../http/schemas.js";
 
 /**
@@ -197,21 +198,39 @@ export function createTxMappingService(db: Db) {
 			});
 		},
 
-		async history(tenantId: string, chainId: number, limit: number) {
-			return db
-				.select()
+		/** Newest first, a page at a time (openspec list-pagination). */
+		async history(
+			tenantId: string,
+			chainId: number,
+			{ cursor, limit }: { cursor?: string; limit: number },
+		) {
+			const rows = await db
+				.select({
+					revision: tenantTxMappingsHistory,
+					at: cursorAt(tenantTxMappingsHistory.createdAt),
+				})
 				.from(tenantTxMappingsHistory)
 				.where(
 					and(
 						eq(tenantTxMappingsHistory.tenantId, tenantId),
 						eq(tenantTxMappingsHistory.chainId, chainId),
+						olderThanCursor(
+							tenantTxMappingsHistory.createdAt,
+							tenantTxMappingsHistory.id,
+							cursor,
+						),
 					),
 				)
 				.orderBy(
 					desc(tenantTxMappingsHistory.createdAt),
 					desc(tenantTxMappingsHistory.id),
 				)
-				.limit(limit);
+				.limit(limit + 1);
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.revision.id,
+			}));
+			return { revisions: page.map((row) => row.revision), nextCursor };
 		},
 
 		/**

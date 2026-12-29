@@ -368,14 +368,22 @@ describe("nativeCurrency in the wallet config", () => {
 		if (!chain) throw new Error("the config has no chains");
 		return chain;
 	};
-	const raw = {
+	const chain = {
 		chainId: 31337,
 		factoryAddress: "0x1111111111111111111111111111111111111111" as const,
 		sponsorship: "off" as const,
 	};
+	/** A config of the one chain, with `nativeCurrency` set on it when given. */
+	const rawWith = (nativeCurrency?: unknown) => ({
+		chains: [
+			nativeCurrency === undefined ? chain : { ...chain, nativeCurrency },
+		],
+	});
 
 	it("defaults to ETH with 18 decimals", () => {
-		expect(firstChain(resolveWalletConfig({ raw })).nativeCurrency).toEqual({
+		expect(
+			firstChain(resolveWalletConfig({ raw: rawWith() })).nativeCurrency,
+		).toEqual({
 			symbol: "ETH",
 			decimals: 18,
 			name: "Ether",
@@ -386,18 +394,18 @@ describe("nativeCurrency in the wallet config", () => {
 		expect(
 			firstChain(
 				resolveWalletConfig({
-					raw: { ...raw, nativeCurrency: { symbol: "MATIC", decimals: 18 } },
+					raw: rawWith({ symbol: "MATIC", decimals: 18 }),
 				}),
 			).nativeCurrency,
 		).toEqual({ symbol: "MATIC", decimals: 18 });
 		expect(() =>
 			resolveWalletConfig({
-				raw: { ...raw, nativeCurrency: { symbol: "", decimals: 18 } },
+				raw: rawWith({ symbol: "", decimals: 18 }),
 			}),
 		).toThrow(/nativeCurrency/);
 		expect(() =>
 			resolveWalletConfig({
-				raw: { ...raw, nativeCurrency: { symbol: "X", decimals: 1.5 } },
+				raw: rawWith({ symbol: "X", decimals: 1.5 }),
 			}),
 		).toThrow(/nativeCurrency/);
 	});

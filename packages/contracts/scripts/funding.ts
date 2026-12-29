@@ -21,6 +21,7 @@ import {
 	sampleHandleOps,
 	tenantCount,
 } from "../deploy/funding";
+import { formerKeyNameProblem, KEY_ENV } from "../deploy/keys";
 import {
 	chargesNoGas,
 	GAS_PRICE_ORACLE,
@@ -30,6 +31,16 @@ import {
 
 async function main(): Promise<void> {
 	const env = process.env;
+	// Before any request. The message names variables only, so it is printed as it is.
+	const formerName = formerKeyNameProblem("contracts:funding", [
+		"canonicalDeployer",
+		"roleAdmin",
+	]);
+	if (formerName) {
+		console.error(formerName);
+		process.exitCode = 1;
+		return;
+	}
 	const client = createPublicClient({ transport: http(env.RPC_URL) });
 
 	let gasPrice: bigint | undefined;
@@ -88,10 +99,10 @@ async function main(): Promise<void> {
 	const rows: [string, string | undefined, Suggestion][] = [
 		[
 			"Canonical deployer",
-			env.CANONICAL_DEPLOYER_PRIVATE_KEY,
+			env[KEY_ENV.canonicalDeployer],
 			suggestions.canonicalDeployer,
 		],
-		["Operator", env.DEPLOYER_PRIVATE_KEY, suggestions.operator],
+		["Operator", env[KEY_ENV.roleAdmin], suggestions.operator],
 		[
 			"Bundler executor",
 			(env.BUNDLER_EXECUTOR_PRIVATE_KEYS || "").split(",")[0].trim(),
@@ -114,7 +125,7 @@ async function main(): Promise<void> {
 		}
 		let address: Address;
 		try {
-			// ethers, which the workflows use, also takes a key without 0x.
+			// The workflows also take a key without 0x (scripts/format.ts accountFromKey).
 			const hex = key.startsWith("0x") ? key : `0x${key}`;
 			address = privateKeyToAccount(hex as `0x${string}`).address;
 		} catch {

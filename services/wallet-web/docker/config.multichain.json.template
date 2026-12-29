@@ -1,5 +1,0 @@
-{
-  "chains": ${GIANO_CHAINS},
-  "walletApiUrl": "${GIANO_WALLET_API_URL}",
-  "passkeyDevicePreference": "${GIANO_PASSKEY_DEVICE_PREFERENCE}"
-}

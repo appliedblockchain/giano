@@ -542,7 +542,7 @@ sequenceDiagram
     PKA->>User: Biometric prompt on device A
     User-->>PKA: Confirm
     PKA-->>GP: WebAuthn assertion
-    GP->>API: POST /v1/userops
+    GP->>API: POST /v1/bundler/:chainId (eth_sendUserOperation)
     Note over API: WM-34 — sender must be the session's own wallet.<br/>WM-50 — allowed or refused, the decision is audited
     API->>Node: relay through the bundler
     Node->>Wallet: validateUserOp then _isValidSignature<br/>against passkey A's owner bytes

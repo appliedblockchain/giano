@@ -97,7 +97,7 @@ describe("enrollment registers the new passkey with no device hint (prefer-mobil
 		await settle(flowIs(h, "add", "confirm-fingerprint"));
 
 		browser.expectUnhinted();
-		const confirm = h.controller.flow as Extract<
+		const confirm = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "add"; step: "confirm-fingerprint" }
 		>;
@@ -119,7 +119,7 @@ describe("enrollment registers the new passkey with no device hint (prefer-mobil
 		const h = harness({ session: null, realDeposit: true });
 		const browser = enrollmentBrowser(h);
 		h.controller.startClaimOnThisDevice("AB3D9KFM");
-		const input = h.controller.flow as Extract<
+		const input = h.controller.state.flow as Extract<
 			ManagementFlow,
 			{ type: "claim"; step: "input" }
 		>;
@@ -132,7 +132,7 @@ describe("enrollment registers the new passkey with no device hint (prefer-mobil
 		});
 		expect(
 			(
-				h.controller.flow as Extract<
+				h.controller.state.flow as Extract<
 					ManagementFlow,
 					{ type: "claim"; step: "deposited" }
 				>

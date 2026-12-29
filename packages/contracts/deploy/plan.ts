@@ -800,8 +800,8 @@ export function upgradeDeviation(
 			kind: "refuse",
 			reason:
 				selfHosted && same(selfHosted, canonical)
-					? `refusing to upgrade: ${message}. This chain is self-hosted: load the key of ${canonical}, its own deployer, which the deployment record names, into DEPLOYER_PRIVATE_KEY.`
-					: `refusing to upgrade: ${message}. Load the mainnet canonical deployer key from its 1Password item into DEPLOYER_PRIVATE_KEY.`,
+					? `refusing to upgrade: ${message}. This chain is self-hosted: load the key of ${canonical}, its own deployer, which the deployment record names, into CANONICAL_DEPLOYER_PRIVATE_KEY.`
+					: `refusing to upgrade: ${message}. Load the mainnet canonical deployer key from its 1Password item into CANONICAL_DEPLOYER_PRIVATE_KEY.`,
 		};
 	}
 	return { kind: "record", message, deviation };

@@ -21,14 +21,20 @@ import {
 } from "../passkey-device-preference";
 import { withValidation } from "../provider-injection/_with-validation";
 import { checkSendCallsRequest } from "../send-calls";
+import { validateProviderChains } from "./chains";
 import { createConnectMethods } from "./connect";
 import {
 	assertConnected,
 	assertOwnAddress,
 	GianoChainMismatchError,
+	GianoUnsupportedMethodError,
 	requireAccount,
 } from "./errors";
 import { createFeesFor } from "./fees";
+import {
+	canonicalProviderMethod,
+	PROVIDER_CHAIN_READ_METHODS,
+} from "./methods";
 import { toPersonalMessageBytes } from "./personal-message";
 import { createChainAccessors, createProviderState } from "./state";
 import { createStaticCallReader } from "./static-call-reader";
@@ -48,45 +54,52 @@ export {
 	GianoAddressMismatchError,
 	GianoChainMismatchError,
 	GianoNotConnectedError,
+	GianoUnsupportedMethodError,
 } from "./errors";
 export { type FeeValues, resolveUserOpFees } from "./fees";
+export {
+	canonicalProviderMethod,
+	PROVIDER_CHAIN_READ_METHODS,
+	PROVIDER_METHOD_ALIASES,
+} from "./methods";
 export { toPersonalMessageBytes } from "./personal-message";
 export type {
 	CreateGianoProviderParams,
 	GianoConnectOptions,
 	GianoProvider,
+	GianoProviderChain,
 	ProviderRequestMethod,
 } from "./types";
 
+/**
+ * Creates the EIP-1193 provider of a wallet origin, and returns it. The chain configuration is
+ * checked here (see {@link CreateGianoProviderParams.chains}). Nothing else is returned: a client
+ * captured for the initial chain would still point at it after a chain switch.
+ */
 export const createGianoProvider = (
 	options: CreateGianoProviderParams,
-): {
-	readonly gianoClient: PublicClient;
-	readonly gianoProvider: GianoProvider;
-} => {
+): GianoProvider => {
 	const preference = resolvePasskeyDevicePreference(
 		options.passkeyDevicePreference,
 	);
 	const getFn = passkeyCredentialGet(preference);
 	const injection = withValidation(options.injection);
-	const { transports, chains, initialChainId, bundlers, factoryAddresses } =
-		options;
+	const chains = validateProviderChains(options);
+	const { initialChainId } = options;
 	const logger = options.logger ?? defaultGianoLogger;
 
 	const state = createProviderState();
 	const { requireChain, requireClient, requireBundler, requireFactoryAddress } =
 		createChainAccessors(state);
 	const feesFor = createFeesFor(options, { requireChain, requireClient });
-	// Authenticated-read signatures (signed_eth_call): the reader owns their cache.
+	// Authenticated-read signatures (giano_signedCall): the reader owns their cache.
 	const staticCalls = createStaticCallReader({ state, requireClient, logger });
 	const clearStaticSignatures = staticCalls.clear;
 	const eventListeners: Partial<EventListeners> = {};
 
 	const submitUserOperation = createSubmitUserOperation({
-		injection,
 		feesFor,
 		requireBundler,
-		requireChain,
 	});
 
 	const emit: Emit = (event, payload) => {
@@ -102,27 +115,18 @@ export const createGianoProvider = (
 		if (chainId === state.chain?.id) {
 			return;
 		}
-		const newChain = chains.find((chain) => chain.id === chainId);
-		if (!newChain) {
-			throw new Error(`Unknown chain: ${chainId}`);
+		// One entry holds everything bound to the chain, and it was checked at construction: a
+		// switch can never leave the previous chain's bundler or factory in place (MC-113).
+		const entry = chains.get(chainId);
+		if (!entry) {
+			throw new GianoError(`Unknown chain: ${chainId}`);
 		}
-		const newTransport = transports?.[newChain.id];
-		if (!newTransport) {
-			throw new Error("No transport for chain");
-		}
-		// Throwing rather than falling back is deliberate: a chain configured for reads but
-		// not for submission is a misconfiguration, and silently keeping the previous chain's
-		// bundler is exactly the defect this closes (MC-113) — a "switched" provider would
-		// keep submitting user operations to the OLD chain's bundler and deriving addresses
-		// from the OLD chain's factory.
-		const newBundler = bundlers[newChain.id];
-		if (!newBundler) {
-			throw new Error(`No bundler for chain ${chainId}`);
-		}
-		const newFactory = factoryAddresses[newChain.id];
-		if (!newFactory) {
-			throw new Error(`No factory address for chain ${chainId}`);
-		}
+		const {
+			chain: newChain,
+			transport: newTransport,
+			bundler: newBundler,
+			factoryAddress: newFactory,
+		} = entry;
 		state.smartAccount = null;
 		// The cached authenticated-read signature was produced against a specific account on a
 		// specific chain, with a lifetime read from that account. Carrying it across a chain
@@ -194,7 +198,7 @@ export const createGianoProvider = (
 
 			return requireClient().request({ method: "eth_call", params });
 		},
-		signed_eth_call: staticCalls.signedEthCall,
+		giano_signedCall: staticCalls.signedEthCall,
 		wallet_addEthereumChain: async () => {
 			// MC-14: an explicit, typed refusal — never a silent no-op that appears to succeed.
 			// A chain is a member of the deployment's closed configured list (D8), never a value
@@ -249,7 +253,7 @@ export const createGianoProvider = (
 			const id = await submitUserOperation({ calls, account });
 			return { id };
 		},
-		waitForUserOperationReceipt: async ([hash]: [Hash]) => {
+		giano_waitForUserOperationReceipt: async ([hash]: [Hash]) => {
 			return requireBundler().waitForUserOperationReceipt({ hash });
 		},
 		personal_sign: async ([message, address]: [string, Address]) => {
@@ -281,8 +285,8 @@ export const createGianoProvider = (
 				typeof typedData === "string" ? JSON.parse(typedData) : typedData;
 			return state.smartAccount.signTypedData(parsedTypedData);
 		},
-		eth_signUserOperation: async ([userOp]: [SignUserOperationRequest]) => {
-			logger.debug("eth_signUserOperation", { userOp });
+		giano_signUserOperation: async ([userOp]: [SignUserOperationRequest]) => {
+			logger.debug("giano_signUserOperation", { userOp });
 			// Check and sign with one account instance. A restore or login can replace
 			// `smartAccount` during the await below, and the new account would sign as itself.
 			const account = requireAccount(state.smartAccount);
@@ -301,25 +305,16 @@ export const createGianoProvider = (
 
 			return account.signUserOperation(operation);
 		},
-		eth_sendSignedUserOperation: async ([signedUserOp]: [
+		giano_sendSignedUserOperation: async ([signedUserOp]: [
 			UserOperation<GianoEntryPointVersion>,
 		]) => {
-			logger.debug("eth_sendSignedUserOperation", { signedUserOp });
+			logger.debug("giano_sendSignedUserOperation", { signedUserOp });
 			assertConnected(state.smartAccount);
 
 			// Submit the exact operation the caller already signed. Preparing or signing it
 			// again changes its paymaster authorisation and breaks the raw three-step flow.
 			const sender = await state.smartAccount.getAddress();
 			assertOwnAddress(signedUserOp.sender, sender);
-			if (injection.submitUserOperation) {
-				return injection.submitUserOperation(
-					{
-						...signedUserOp,
-						account: { entryPoint: { address: GianoEntryPointAddress } },
-					} as Parameters<NonNullable<typeof injection.submitUserOperation>>[0],
-					requireChain().id,
-				);
-			}
 			// viem prepares again when either the request or client supplies an account.
 			return sendUserOperation(
 				{ ...requireBundler(), account: undefined },
@@ -330,8 +325,8 @@ export const createGianoProvider = (
 				},
 			);
 		},
-		eth_prepareUserOperation: async ([calls, options = {}]) => {
-			logger.debug("eth_prepareUserOperation", { calls, options });
+		giano_prepareUserOperation: async ([calls, options = {}]) => {
+			logger.debug("giano_prepareUserOperation", { calls, options });
 			assertConnected(state.smartAccount);
 
 			const op = {
@@ -362,10 +357,17 @@ export const createGianoProvider = (
 	const provider: GianoProvider = {
 		getSmartAccount: () => state.smartAccount,
 		request: (async (args: EIP1193Parameters, options?: unknown) => {
-			const { method, params } = args;
+			const { params } = args;
+			// A former name is the method it stands for, before anything else looks at it (B7).
+			const method = canonicalProviderMethod(args.method);
 
-			if (!(method in methods)) {
-				return requireClient().request({ ...args } as Parameters<
+			if (!Object.hasOwn(methods, method)) {
+				// Only the listed reads go to the chain's node. Any other name is refused here: a
+				// method the provider does not know must never reach the node unchecked.
+				if (!PROVIDER_CHAIN_READ_METHODS.has(method)) {
+					throw new GianoUnsupportedMethodError(method);
+				}
+				return requireClient().request({ method, params } as Parameters<
 					PublicClient["request"]
 				>[0]);
 			}
@@ -406,8 +408,5 @@ export const createGianoProvider = (
 		},
 	};
 
-	return <const>{
-		gianoClient: requireClient(),
-		gianoProvider: provider,
-	};
+	return provider;
 };

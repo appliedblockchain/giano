@@ -86,7 +86,8 @@ describe("passkeyName", () => {
 		expect(passkeyName("Giano", ADDRESS)).toBe("Giano");
 	});
 
-	it("still takes the deprecated third argument, and ignores it", () => {
-		expect(passkeyName("Giano", "Maria", new Date(0))).toBe("Giano · Maria");
+	it("takes the brand and the name, and nothing else", () => {
+		expect(passkeyName).toHaveLength(2);
+		expect(passkeyName("Giano", "Maria")).toBe("Giano · Maria");
 	});
 });

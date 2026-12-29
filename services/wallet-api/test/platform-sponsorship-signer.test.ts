@@ -42,6 +42,8 @@ import { refusedRules, stackHelpers } from "./sponsorship-helpers.js";
  * surface, with a fake KMS for each key ARN and a fake paymaster on each chain.
  */
 
+/** A relay policy that states its address lists: any target, any paymaster. */
+const ANY_ADDRESS = { allowedTargets: "any", allowedPaymasters: "any" };
 const OTHER_ARN =
 	"arn:aws:kms:eu-west-2:111122223333:key/0000aaaa-12ab-34cd-56ef-1234567890ab";
 /** A key wallet-api's role may not sign with: KMS refuses `Sign`. */
@@ -431,17 +433,25 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 		});
 	});
 
-	it("refuses an unknown history cursor", async () => {
-		const response = await call(
-			ctx.app,
-			"GET",
-			`/v1/platform/sponsorship-signer/history?before=${crypto.randomUUID()}`,
-			token,
-		);
-		expect(response.statusCode).toBe(400);
+	it("refuses a malformed history cursor and the former before parameter with 400 validation", async () => {
+		for (const query of [
+			"cursor=not-a-cursor",
+			`before=${crypto.randomUUID()}`,
+		]) {
+			const response = await call(
+				ctx.app,
+				"GET",
+				`/v1/platform/sponsorship-signer/history?${query}`,
+				token,
+			);
+			expect(response.statusCode, query).toBe(400);
+			expect(response.json(), query).toMatchObject({ error: "validation" });
+			if (query.startsWith("before"))
+				expect(JSON.stringify(response.json())).toContain("before");
+		}
 	});
 
-	it("pages the history through next, with entries that share a created_at, and skips or repeats none", async () => {
+	it("pages the history through nextCursor, with entries that share a created_at, and skips or repeats none", async () => {
 		const snapshot = { kind: "hsm", keyRef: KEY_ARN, address: A };
 		const start = Date.parse("2026-01-01T00:00:00Z");
 		// 60 entries, three for each created_at, so the first page ends inside a group that shares one.
@@ -477,20 +487,20 @@ describe("the sponsorship signer platform routes, with two chains", () => {
 
 			const seen: string[] = [];
 			const sizes: number[] = [];
-			let before: string | null = null;
+			let cursor: string | null = null;
 			do {
 				const response = await call(
 					ctx.app,
 					"GET",
-					`/v1/platform/sponsorship-signer/history${before ? `?before=${before}` : ""}`,
+					`/v1/platform/sponsorship-signer/history${cursor ? `?cursor=${cursor}` : ""}`,
 					token,
 				);
 				expect(response.statusCode).toBe(200);
 				const page = response.json();
 				sizes.push(page.entries.length);
 				seen.push(...page.entries.map((entry: { id: string }) => entry.id));
-				before = page.next;
-			} while (before && sizes.length < 10);
+				cursor = page.nextCursor;
+			} while (cursor && sizes.length < 10);
 
 			expect(sizes).toEqual([50, expected.length - 50]);
 			expect(seen).toEqual(expected);
@@ -654,12 +664,12 @@ describe.each([
 		{
 			GIANO_DEPLOYMENT_CLASS: "production",
 			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
-			// production sponsors only with a stated relay policy (G6)
-			USEROP_ALLOWED_TARGETS: "any",
-			USEROP_ALLOWED_PAYMASTERS: "any",
+			// production sponsors only with a stated relay policy (G6): these caps, and the address
+			// lists of the chain entry below
 			USEROP_MAX_FEE_PER_GAS: "100000000000",
 			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
 		},
+		{ policy: ANY_ADDRESS },
 	],
 	[
 		"a self-hosted install with a console",
@@ -667,8 +677,9 @@ describe.each([
 			GIANO_ENVIRONMENT: "reference",
 			GIANO_CONSOLE_DOMAIN: "console.example.com",
 		},
+		{},
 	],
-])("%s with no key yet", (_name, extraEnv) => {
+] as const)("%s with no key yet", (_name, extraEnv, chain) => {
 	let ctx: SponsorshipTestContext;
 	let token: string;
 	const helpers = stackHelpers(() => ctx);
@@ -681,7 +692,7 @@ describe.each([
 				SPONSORSHIP_SIGNER_KEY_REF: "",
 				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
 			},
-			{ hsmSignerAdapterFor },
+			{ hsmSignerAdapterFor, chain },
 		);
 		await helpers.setUp();
 		token = await platformSignIn(ctx.app, ADMIN);
@@ -811,20 +822,21 @@ describe("a self-hosted install in a TEE (reference)", () => {
 
 	beforeAll(async () => {
 		// A production-class self-hosted install in a TEE with a local key, and a console.
-		ctx = await startSponsorshipStack({
-			...PLATFORM_ENV,
-			GIANO_ENVIRONMENT: "reference",
-			GIANO_CONSOLE_DOMAIN: "console.example.com",
-			GIANO_DEPLOYMENT_CLASS: "production",
-			GIANO_KEY_CUSTODY: "tee",
-			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
-			// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
-			USEROP_ALLOWED_TARGETS: "any",
-			USEROP_ALLOWED_PAYMASTERS: "any",
-			USEROP_MAX_FEE_PER_GAS: "100000000000",
-			USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
-			SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
-		});
+		ctx = await startSponsorshipStack(
+			{
+				...PLATFORM_ENV,
+				GIANO_ENVIRONMENT: "reference",
+				GIANO_CONSOLE_DOMAIN: "console.example.com",
+				GIANO_DEPLOYMENT_CLASS: "production",
+				GIANO_KEY_CUSTODY: "tee",
+				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
+				// production needs a stated relay policy with fee caps (G6), or sponsorship is refused
+				USEROP_MAX_FEE_PER_GAS: "100000000000",
+				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+				SPONSORSHIP_WALLET_MANAGEMENT_CAP_WEI: (10n ** 18n).toString(),
+			},
+			{ chain: { policy: ANY_ADDRESS } },
+		);
 		token = await platformSignIn(ctx.app, ADMIN);
 	}, 180_000);
 

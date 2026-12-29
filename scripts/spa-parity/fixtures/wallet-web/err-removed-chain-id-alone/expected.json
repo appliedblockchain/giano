@@ -1,0 +1,7 @@
+{
+  "rev": "worktree: refactoring-breaking-changes (B16)",
+  "exit": 1,
+  "stderr": "FATAL: GIANO_CHAIN_ID is no longer read: set chainId in the GIANO_CHAINS entry\n",
+  "config": null,
+  "conf": null
+}

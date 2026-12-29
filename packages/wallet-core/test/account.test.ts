@@ -542,7 +542,7 @@ const WEBAUTHN_AUTH = [
 ] as const;
 
 /**
- * An assertion Chrome's virtual authenticator produced in CI (e2e demo, `signed_eth_call`) whose
+ * An assertion Chrome's virtual authenticator produced in CI (e2e demo, `giano_signedCall`) whose
  * `r` has a leading zero byte: 31 significant bytes, DER-encoded as `0x00 ‖ r` since its top bit is
  * set. ox's `parseAsn1Signature` skipped the sign byte, then still read 32 bytes — `oxR`, the real
  * `r` shifted left a byte with `s`'s INTEGER tag (0x02) appended — and the account reverted with

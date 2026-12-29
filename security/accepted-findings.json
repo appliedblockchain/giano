@@ -262,6 +262,20 @@
 			"owner": "Rui Sereno",
 			"reason": "False positive. The line is test data: an example decentralized identifier (DID) of the key method, used to check that a sign-in message whose URI has no host gets the full view. Rule generic-api-key reads the method name as a key name and the identifier as the secret. An identifier of this method contains only a public key, so it gives access to nothing. The commit stays in the PR's scan range until the PR is merged, so a new commit cannot remove the finding. A rebase changes the commit SHA, and with it the fingerprint, so update this entry after each rebase.",
 			"followUp": "Only PR #486 scans this commit. Remove the entry once #486 is merged."
+		},
+		{
+			"id": "AF-061",
+			"tool": "gitleaks",
+			"match": {
+				"fingerprint": "11310b17ad9db454dd795d9d469389c29dfd4cae:services/wallet-api/test/list-pagination.test.ts:generic-api-key:88"
+			},
+			"severity": "informational",
+			"location": "services/wallet-api/test/list-pagination.test.ts:88, commit 11310b17 (PR #497).",
+			"accepted": "2026-12-24",
+			"expires": "2027-03-24",
+			"owner": "Giovanni Pinto",
+			"reason": "False positive. The flagged value is an invented UUID that a unit test uses as the tiebreak of a pagination cursor, to check that a cursor decodes to the position it was made from. It identifies nothing and grants no access. gitleaks rule generic-api-key flags it because the property it is assigned to is named key.",
+			"followUp": "Remove the entry once #497 is merged."
 		}
 	]
 }

@@ -1,5 +1,12 @@
 /** On-chain code: whether an address has any, which release it is, and the P-256 verifier. */
-import { concat, type JsonRpcProvider, keccak256, toBeHex } from "ethers";
+import {
+	type Address,
+	concat,
+	type Hex,
+	keccak256,
+	numberToHex,
+	type PublicClient,
+} from "viem";
 import { P256_VERIFIER_ADDRESS } from "../../deploy/p256";
 import type { CoreKey } from "../../deploy/plan";
 import { type ReleaseContractName, releaseOf } from "../../release-code";
@@ -17,12 +24,19 @@ export const P256_VECTOR = {
 	y: 90223116347859880166570198725387569567414254547569925327988539833150573990206n,
 };
 
+/** The runtime code at `address`, `0x` when there is none. */
+export async function codeAt(
+	client: PublicClient,
+	address: Address,
+): Promise<Hex> {
+	return (await client.getCode({ address })) ?? "0x";
+}
+
 export async function hasCode(
-	provider: JsonRpcProvider,
-	address: string,
+	client: PublicClient,
+	address: Address,
 ): Promise<boolean> {
-	const code = await provider.getCode(address);
-	return code !== undefined && code !== "0x";
+	return (await codeAt(client, address)) !== "0x";
 }
 
 /** The core contract addresses this run found in use, for the placement report. */
@@ -33,14 +47,14 @@ export const inUse: Partial<Record<CoreKey, `0x${string}`>> = {};
  * its release fingerprint (releaseOf) wherever it sits. Returns whether it is.
  */
 export async function reportReleaseCode(
-	provider: JsonRpcProvider,
-	address: string,
+	client: PublicClient,
+	address: Address,
 	contract: ReleaseContractName,
 	what: string,
 ): Promise<boolean> {
-	const code = (await provider.getCode(address)) as `0x${string}`;
-	if (!code || code === "0x") return false;
-	const match = releaseOf(contract, code, address as `0x${string}`);
+	const code = await codeAt(client, address);
+	if (code === "0x") return false;
+	const match = releaseOf(contract, code, address);
 	if (match)
 		report("ok", `${what} runs release code`, `${contract} ${match.release}`);
 	else
@@ -54,33 +68,35 @@ export async function reportReleaseCode(
 
 /** Returns 'precompile' | 'verifier' | 'none' — how (if at all) this chain can verify P-256 sigs. */
 export async function checkP256(
-	provider: JsonRpcProvider,
+	client: PublicClient,
 ): Promise<"precompile" | "verifier" | "none"> {
+	const word = (value: bigint) => numberToHex(value, { size: 32 });
 	const input = concat([
-		P256_VECTOR.hash,
-		toBeHex(P256_VECTOR.r, 32),
-		toBeHex(P256_VECTOR.s, 32),
-		toBeHex(P256_VECTOR.x, 32),
-		toBeHex(P256_VECTOR.y, 32),
+		P256_VECTOR.hash as Hex,
+		word(P256_VECTOR.r),
+		word(P256_VECTOR.s),
+		word(P256_VECTOR.x),
+		word(P256_VECTOR.y),
 	]);
-	const returnsOne = (result: string) => /^0x0{63}1$/.test(result);
+	const returnsOne = (result: Hex | undefined) =>
+		/^0x0{63}1$/.test(result ?? "0x");
 
 	try {
-		const precompileResult = await provider.call({
+		const precompileResult = await client.call({
 			to: RIP7212_PRECOMPILE,
 			data: input,
 		});
-		if (returnsOne(precompileResult)) return "precompile";
+		if (returnsOne(precompileResult.data)) return "precompile";
 	} catch {
 		/* precompile absent — fall through */
 	}
 	try {
-		if (await hasCode(provider, P256_VERIFIER_ADDRESS)) {
-			const verifierResult = await provider.call({
+		if (await hasCode(client, P256_VERIFIER_ADDRESS)) {
+			const verifierResult = await client.call({
 				to: P256_VERIFIER_ADDRESS,
 				data: input,
 			});
-			if (returnsOne(verifierResult)) return "verifier";
+			if (returnsOne(verifierResult.data)) return "verifier";
 		}
 	} catch {
 		/* verifier absent */

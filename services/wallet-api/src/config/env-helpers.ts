@@ -39,27 +39,6 @@ export const optionalPositiveBigint = z.preprocess(
 	z.coerce.bigint().positive().optional(),
 );
 
-/**
- * A single-chain relay allowlist: `any`, or comma-separated addresses. Unset (or empty) is
- * `undefined` — no recorded choice — which only a non-production deployment accepts.
- */
-export const envAllowlist = z
-	.string()
-	.optional()
-	.transform((value): "any" | `0x${string}`[] | undefined => {
-		if (!value?.trim()) return undefined;
-		if (value.trim() === "any") return "any";
-		return csv(value).map((a) => a.toLowerCase() as `0x${string}`);
-	})
-	.refine(
-		// A separator-only value (`,`) is a typo, not a choice: only "any" means unrestricted.
-		(value) =>
-			value === undefined ||
-			value === "any" ||
-			(value.length > 0 && value.every((a) => /^0x[0-9a-f]{40}$/.test(a))),
-		'must be "any" or comma-separated 0x addresses',
-	);
-
 /** The named address ranges Fastify's trustProxy (proxy-addr) accepts in place of a CIDR. */
 const TRUST_PROXY_RANGES = new Set(["loopback", "linklocal", "uniquelocal"]);
 

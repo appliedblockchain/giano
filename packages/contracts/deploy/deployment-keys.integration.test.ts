@@ -124,7 +124,7 @@ test("the deployer never has authority, and the bootstrap key has none after the
 			JSON.parse(readFileSync(join(dir, `${CHAIN_ID}.json`), "utf8"));
 
 		cli(["core", "--self-hosted", "--role-admin", BOOTSTRAP], {
-			DEPLOYER_PRIVATE_KEY: key("deployer"),
+			CANONICAL_DEPLOYER_PRIVATE_KEY: key("deployer"),
 		});
 		const { paymasterProxy, paymasterImplementation } = readRecord().contracts;
 		const paymaster = getAddress(paymasterProxy.address);
@@ -175,7 +175,7 @@ test("the deployer never has authority, and the bootstrap key has none after the
 			{
 				RPC_URL: rpc,
 				GIANO_NETWORK: "mainnet",
-				DEPLOYER_PRIVATE_KEY: key("bootstrap"),
+				ROLE_ADMIN_PRIVATE_KEY: key("bootstrap"),
 			},
 		);
 		assert.deepEqual(await rolesOf(DEPLOYER), []);
@@ -190,7 +190,7 @@ test("the deployer never has authority, and the bootstrap key has none after the
 				"--release",
 				paymasterImplementation.release,
 			],
-			{ DEPLOYER_PRIVATE_KEY: key("deployer") },
+			{ CANONICAL_DEPLOYER_PRIVATE_KEY: key("deployer") },
 		);
 		const target = getAddress(readRecord().upgrades[0].address);
 		assert.notEqual(target, getAddress(paymasterImplementation.address));

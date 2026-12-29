@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { KIT_MESSAGE_CODE } from "../../src/management/controller";
 import { flowIs, harness, settle } from "../support/management-harness";
 
 describe("the code next to an error (D6)", () => {
@@ -35,7 +36,7 @@ describe("the code next to an error (D6)", () => {
 		}
 	});
 
-	it("carries a code when opening an addition fails, and none when the kit wrote the message (D6)", async () => {
+	it("carries the failure's code when opening an addition fails, and the kit's own code when the kit wrote the message (D6)", async () => {
 		const h = harness();
 		await h.controller.load();
 		vi.mocked(h.api.openPendingAddition).mockRejectedValueOnce(
@@ -46,12 +47,12 @@ describe("the code next to an error (D6)", () => {
 		);
 		h.controller.startAddThisDevice();
 		await settle(flowIs(h, "add", "error"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			message: "/v1/wallet/pending-additions failed with 500",
 			code: "unavailable",
 		});
 
-		h.controller.dismissFlow();
+		h.controller.state.flow?.dismiss();
 		vi.mocked(h.api.getPendingAddition).mockResolvedValue({
 			id: "slot-1",
 			status: "consumed",
@@ -60,9 +61,9 @@ describe("the code next to an error (D6)", () => {
 		} as never);
 		h.controller.startAddSecondDevice();
 		await settle(flowIs(h, "add", "error"));
-		expect(h.controller.flow).toMatchObject({
+		expect(h.controller.state.flow).toMatchObject({
 			message: expect.stringMatching(/already used/),
+			code: KIT_MESSAGE_CODE,
 		});
-		expect(h.controller.flow).not.toHaveProperty("code");
 	});
 });

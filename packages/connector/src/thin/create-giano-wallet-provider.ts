@@ -7,10 +7,12 @@ import {
 	TransportClient,
 	TransportError,
 	TransportRpcError,
+	WALLET_METHOD_ALIASES,
 	WALLET_POPUP_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { Chain, EIP1193Parameters, Transport } from "viem";
 import { createPublicClient, http } from "viem";
+import { SDK_VERSION } from "../version";
 import { createConnectOptions } from "./connect-options";
 import { getCallsStatus, getCapabilities } from "./eip5792";
 import { toHexChainId } from "./encoding";
@@ -34,7 +36,6 @@ export type CreateGianoWalletProviderParams = {
 	walletApiPath?: string;
 	/** Persistence for session resume; defaults to localStorage. */
 	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-	sdkVersion?: string;
 	/**
 	 * Who the user is, in words they recognise, such as their email: a passkey the connect creates is
 	 * named `<wallet brand> · <passkeyUserName>` in the user's password manager. The wallet shows the
@@ -187,12 +188,7 @@ const SIGN_OUT_TIMEOUT_MS = 10_000;
 export function createGianoWalletProvider(
 	params: CreateGianoWalletProviderParams,
 ): GianoWalletProvider {
-	const {
-		walletUrl,
-		chain,
-		sdkVersion = "1.0.0",
-		walletApiPath = "/api",
-	} = params;
+	const { walletUrl, chain, walletApiPath = "/api" } = params;
 	const walletOrigin = new URL(walletUrl).origin;
 	const storage =
 		params.storage ??
@@ -247,7 +243,8 @@ export function createGianoWalletProvider(
 	const transportClient = new TransportClient({
 		walletUrl,
 		chainId: chain.id,
-		sdkVersion,
+		// This package's own version, always: there is no option to send another.
+		sdkVersion: SDK_VERSION,
 		popupManager,
 	});
 
@@ -535,7 +532,7 @@ export function createGianoWalletProvider(
 					provider.disconnect();
 					return null as T;
 				}
-				case "waitForUserOperationReceipt": {
+				case "giano_waitForUserOperationReceipt": {
 					const [hash] = requestParams as [string];
 					return waitForUserOpReceipt(receiptSource, hash) as Promise<T>;
 				}
@@ -570,6 +567,23 @@ export function createGianoWalletProvider(
 							// Ephemeral popup: close it once this signing/transaction request settles.
 							transportClient.dismissPopup();
 						}
+					}
+					// B7: the names Giano's own methods had before the `giano_` namespace. The connector
+					// sends the new names only, so it says which one to call instead of passing the old
+					// name to the chain's node, which would answer "method not found".
+					if (Object.hasOwn(WALLET_METHOD_ALIASES, method)) {
+						throw new TransportRpcError(
+							RPC_ERRORS.UNSUPPORTED_METHOD,
+							`${method} was renamed: call ${WALLET_METHOD_ALIASES[method]}`,
+						);
+					}
+					// A `giano_*` method this connector does not know (a newer wallet's, a wallet-internal
+					// one, or a misspelling) is Giano's, never the chain's: it does not go to the node.
+					if (method.startsWith("giano_")) {
+						throw new TransportRpcError(
+							RPC_ERRORS.UNSUPPORTED_METHOD,
+							`${method} is not supported by this connector`,
+						);
 					}
 					// read path: answered dApp-side without touching the popup
 					return publicClient.request({

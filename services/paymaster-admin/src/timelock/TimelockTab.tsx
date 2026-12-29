@@ -31,8 +31,11 @@ export function TimelockTab({ tenants }: { tenants: readonly TenantView[] }) {
 					<Text as="span" fontFamily="mono">
 						timelockAddress
 					</Text>{" "}
-					on it in the console config (GIANO_TIMELOCK_ADDRESS for a
-					single-deployment container) to see its delays and operations, and to
+					on it in the console config (in the entry&apos;s{" "}
+					<Text as="span" fontFamily="mono">
+						paymasterAdmin
+					</Text>{" "}
+					section of GIANO_DEPLOYMENTS) to see its delays and operations, and to
 					propose and schedule changes.
 				</Text>
 			</SectionCard>

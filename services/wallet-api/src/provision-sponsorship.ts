@@ -3,11 +3,18 @@
  *
  * The deployable counterpart of `e2e/devnet/provision-sponsorship.mjs`, which hardcodes the e2e
  * tenants' admin keys and reads `e2e/devnet/addresses.json` (INFRASTRUCTURE §16.3). Everything
- * here comes from the environment instead: tenant slug, chain ids and rules in, a
- * `PUT /v1/admin/sponsorship` out. Run by `aws ecs run-task` against the one-shot task definition
- * in `infra/iac/ecs_tasks_oneshot.tf`, once per tenant.
+ * here comes from the environment instead: tenant slug, chain ids, settings and contracts in; out, a
+ * `PUT /v1/admin/sponsorship` carrying `If-Match`, then one `POST /v1/admin/sponsorship/rules` per
+ * contract. Run by `aws ecs run-task` against the one-shot task definition in
+ * `infra/iac/ecs_tasks_oneshot.tf`, once per tenant.
  *
- * Rules go in the way a tenant would put them in — a `PUT` with that tenant's own admin key —
+ * `SPONSORSHIP_CONFIG` is this script's own input: the settings, plus an `allowlist` of
+ * `{ contract, functions }` naming the contracts to sponsor. The API's settings have no such field;
+ * the script turns each entry into a rule. A rerun converges: a contract that already has a rule
+ * keeps it, with its functions brought to what the input says. A rule the input no longer names is
+ * left alone, since a tenant may have added it.
+ *
+ * Settings and rules go in the way a tenant would put them in — with that tenant's own admin key —
  * rather than through a seeding path that would then have to be disabled in production. "A tenant
  * with no configuration gets no sponsorship" therefore stays true for real tenants because it is
  * true here too, and a restart cannot revert a tenant's edit.
@@ -17,7 +24,11 @@
  * "every transaction is refused", which looks exactly like a bug in the wallet.
  */
 import { z } from "zod";
-import { sponsorshipConfigSchema } from "./services/sponsorship-config.js";
+import {
+	ruleContractSchema,
+	ruleFunctionsSchema,
+	sponsorshipConfigSchema,
+} from "./services/sponsorship-config.js";
 
 const fail = (message: string): never => {
 	console.error(message);
@@ -62,7 +73,18 @@ if (chainIds.length === 0) fail("CHAIN_ID is required");
  * caught locally names the field, while a 400 arriving after the run has started reads as the
  * environment rejecting the operator.
  */
-const config = (() => {
+const provisionInputSchema = sponsorshipConfigSchema.extend({
+	allowlist: z
+		.array(
+			z.object({
+				contract: ruleContractSchema,
+				functions: ruleFunctionsSchema,
+			}),
+		)
+		.optional(),
+});
+
+const input = (() => {
 	const raw = required("SPONSORSHIP_CONFIG");
 	let json: unknown;
 	try {
@@ -72,7 +94,7 @@ const config = (() => {
 			`SPONSORSHIP_CONFIG is not valid JSON: ${(error as Error).message}`,
 		);
 	}
-	const parsed = sponsorshipConfigSchema.safeParse(json);
+	const parsed = provisionInputSchema.safeParse(json);
 	if (!parsed.success) {
 		return fail(
 			`SPONSORSHIP_CONFIG is not a valid rule set:\n${parsed.error.issues
@@ -82,15 +104,28 @@ const config = (() => {
 				.join("\n")}`,
 		);
 	}
+	const { allowlist = [], ...settings } = parsed.data;
 	// The API accepts sponsorship on with no contracts (the rules may come from the rules API), but
 	// this one-shot provisioner writes the contracts itself: on with none here sponsors nothing.
-	if (parsed.data.enabled && (parsed.data.allowlist?.length ?? 0) === 0) {
+	if (settings.enabled && allowlist.length === 0) {
 		return fail(
 			"SPONSORSHIP_CONFIG has enabled: true but no allowlist entry, so it would sponsor nothing",
 		);
 	}
-	return parsed.data;
+	// A contract has one rule, so two entries for it leave which functions win to the order.
+	const contracts = allowlist.map((entry) => entry.contract);
+	const repeated = contracts.find(
+		(contract, index) => contracts.indexOf(contract) !== index,
+	);
+	if (repeated) {
+		return fail(
+			`SPONSORSHIP_CONFIG lists ${repeated} twice in allowlist: merge the function lists into one entry`,
+		);
+	}
+	return { settings, allowlist };
 })();
+/** The settings the API stores: `SPONSORSHIP_CONFIG` without its `allowlist`. */
+const config = input.settings;
 
 /**
  * The tenant's admin key, as paymaster-admin issued it. Never logged, and never echoed back by
@@ -179,13 +214,79 @@ const failChain = (chainId: number, message: string) => {
 	failures += 1;
 };
 
+type StoredRule = { id: string; contract: string; functions: "all" | string[] };
+
+const sameFunctions = (a: "all" | string[], b: "all" | string[]): boolean => {
+	if (a === "all" || b === "all") return a === b;
+	const left = new Set(a.map((selector) => selector.toLowerCase()));
+	return (
+		left.size === new Set(b.map((selector) => selector.toLowerCase())).size &&
+		b.every((selector) => left.has(selector.toLowerCase()))
+	);
+};
+
+/**
+ * Makes one contract's rule what the input says, through the rules routes. Returns the reason it
+ * could not, or undefined. A contract that already has an active rule answers 409 with that rule,
+ * whose functions are then changed only when they differ.
+ */
+async function installRule(
+	chainId: number,
+	entry: (typeof input.allowlist)[number],
+): Promise<string | undefined> {
+	const json = { "content-type": "application/json", ...authorized };
+	const create = await request(
+		`${apiUrl}/v1/admin/sponsorship/rules?chainId=${chainId}`,
+		{ method: "POST", headers: json, body: JSON.stringify(entry) },
+	);
+	if (create.ok) return undefined;
+	if (create.status !== 409)
+		return `POST /v1/admin/sponsorship/rules for ${entry.contract} returned ${await describe(create)}`;
+	const refusal = (await create.json()) as {
+		error?: string;
+		message?: string;
+		rule?: StoredRule;
+	};
+	if (refusal.error !== "duplicate-contract" || !refusal.rule)
+		return `POST /v1/admin/sponsorship/rules for ${entry.contract} returned 409 ${refusal.message ?? refusal.error ?? ""}`;
+	if (sameFunctions(refusal.rule.functions, entry.functions)) return undefined;
+	const patch = await request(
+		`${apiUrl}/v1/admin/sponsorship/rules/${refusal.rule.id}?chainId=${chainId}`,
+		{
+			method: "PATCH",
+			headers: json,
+			body: JSON.stringify({ functions: entry.functions }),
+		},
+	);
+	return patch.ok
+		? undefined
+		: `PATCH /v1/admin/sponsorship/rules/${refusal.rule.id} for ${entry.contract} returned ${await describe(patch)}`;
+}
+
 for (const chainId of chainIds) {
 	try {
+		// A settings write must say which version it replaces; a tenant with no settings is at 0.
+		const current = await request(
+			`${apiUrl}/v1/admin/sponsorship?chainId=${chainId}`,
+			{ headers: authorized },
+		);
+		if (!current.ok) {
+			failChain(
+				chainId,
+				`GET /v1/admin/sponsorship returned ${await describe(current)}`,
+			);
+			continue;
+		}
+		const { version } = (await current.json()) as { version: number };
 		const write = await request(
 			`${apiUrl}/v1/admin/sponsorship?chainId=${chainId}`,
 			{
 				method: "PUT",
-				headers: { "content-type": "application/json", ...authorized },
+				headers: {
+					"content-type": "application/json",
+					"if-match": `"${version}"`,
+					...authorized,
+				},
 				body: JSON.stringify(config),
 			},
 		);
@@ -194,6 +295,16 @@ for (const chainId of chainIds) {
 				chainId,
 				`PUT /v1/admin/sponsorship returned ${await describe(write)}`,
 			);
+			continue;
+		}
+
+		let ruleFailure: string | undefined;
+		for (const entry of input.allowlist) {
+			ruleFailure = await installRule(chainId, entry);
+			if (ruleFailure) break;
+		}
+		if (ruleFailure) {
+			failChain(chainId, ruleFailure);
 			continue;
 		}
 		console.log(`  ✓ ${tenantSlug}@${chainId}: sponsorship rules installed`);
@@ -214,26 +325,16 @@ for (const chainId of chainIds) {
 		const stored = (await readBack.json()) as {
 			configured: boolean;
 			valid: boolean;
-			config: { enabled?: boolean; allowlist?: { contract: string }[] };
+			config: { enabled?: boolean };
 		};
-		// Every contract asked for must read back: a rule refused or dropped is a silent gap.
-		const storedContracts = new Set(
-			(stored.config.allowlist ?? []).map((entry) =>
-				entry.contract.toLowerCase(),
-			),
-		);
-		const missing = (config.allowlist ?? [])
-			.map((entry) => entry.contract.toLowerCase())
-			.filter((contract) => !storedContracts.has(contract));
 		if (
 			!stored.configured ||
 			!stored.valid ||
-			stored.config.enabled !== config.enabled ||
-			missing.length > 0
+			stored.config.enabled !== config.enabled
 		) {
 			failChain(
 				chainId,
-				`read-back says configured=${stored.configured} valid=${stored.valid} enabled=${stored.config.enabled}${missing.length > 0 ? ` missing=${missing.join(",")}` : ""}`,
+				`read-back says configured=${stored.configured} valid=${stored.valid} enabled=${stored.config.enabled}`,
 			);
 			continue;
 		}

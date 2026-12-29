@@ -23,8 +23,8 @@ export type TransportClientOptions = {
 	 * connection outright; there is no default chain.
 	 */
 	chainId: number;
-	sdkVersion?: string;
-	capabilities?: string[];
+	/** The version of the package that opens the session, sent in the handshake. Never a placeholder. */
+	sdkVersion: string;
 	/** ms to wait for the popup's ready+handshake:ack (default 15s). */
 	handshakeTimeoutMs?: number;
 	/** ms to wait for an rpc:response — user actions can be slow (default 5 min). */
@@ -50,7 +50,7 @@ export class TransportClient {
 	private readonly options: Required<
 		Pick<
 			TransportClientOptions,
-			"sdkVersion" | "capabilities" | "handshakeTimeoutMs" | "requestTimeoutMs"
+			"sdkVersion" | "handshakeTimeoutMs" | "requestTimeoutMs"
 		>
 	>;
 	private readonly listenWindow: Window;
@@ -77,8 +77,7 @@ export class TransportClient {
 		this.walletOrigin = new URL(options.walletUrl).origin;
 		this.chainId = options.chainId;
 		this.options = {
-			sdkVersion: options.sdkVersion ?? "0.0.0",
-			capabilities: options.capabilities ?? [],
+			sdkVersion: options.sdkVersion,
 			handshakeTimeoutMs: options.handshakeTimeoutMs ?? 15_000,
 			requestTimeoutMs: options.requestTimeoutMs ?? 300_000,
 		};
@@ -235,7 +234,6 @@ export class TransportClient {
 					type: "handshake",
 					payload: {
 						sdkVersion: this.options.sdkVersion,
-						capabilities: this.options.capabilities,
 						chainId: this.chainId,
 					},
 				});

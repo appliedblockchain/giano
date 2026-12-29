@@ -2,13 +2,24 @@ import type { Address, Hex } from "viem";
 import { z } from "zod";
 import { ADDRESS_RE } from "../http/schemas.js";
 
-/** Hex primitives of the JSON-RPC encoding. The patterns are part of the published API. */
+/**
+ * Hex primitives of the JSON-RPC encoding. The patterns are part of the published API, and they are
+ * the bundler's own (services/bundler/src/userop.ts): data is whole bytes, a quantity fits 256 bits.
+ * So an operation the bundler would refuse for its encoding is refused here, before any policy
+ * check and before anything is forwarded.
+ */
 export const hexDataSchema = z
 	.string()
-	.regex(/^0x[0-9a-fA-F]*$/) as z.ZodType<Hex>;
+	.regex(
+		/^0x([0-9a-fA-F]{2})*$/,
+		"expected 0x-prefixed hex of whole bytes",
+	) as z.ZodType<Hex>;
 export const hexQuantitySchema = z
 	.string()
-	.regex(/^0x[0-9a-fA-F]+$/) as z.ZodType<Hex>;
+	.regex(
+		/^0x[0-9a-fA-F]{1,64}$/,
+		"expected a 0x-prefixed hex quantity of at most 64 digits",
+	) as z.ZodType<Hex>;
 export const addressSchema = z.string().regex(ADDRESS_RE) as z.ZodType<Address>;
 export const hash32Schema = z
 	.string()

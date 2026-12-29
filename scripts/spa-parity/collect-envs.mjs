@@ -22,9 +22,19 @@ export const IMAGES = {
 	"custom-example": "services/custom-example",
 };
 
+// The name each image is published under (ghcr.io/appliedblockchain/giano-<name>).
+const PUBLISHED = {
+	"wallet-web": "wallet-web",
+	"paymaster-admin": "paymaster-admin",
+	"custom-example": "example",
+};
+
 // A value of the right shape for a variable a compose file requires, so the fixture renders like a
 // real deployment would rather than tripping over a non-numeric chain id.
 function placeholder(name) {
+	// the backend chain document, which the AWS reference also hands to the console
+	if (name === "GIANO_CHAINS")
+		return `[{"chainId":84532,"name":"Base Sepolia","rpcUrl":"https://rpc-url.example/key","sponsorshipPaymaster":"0x${"ab".repeat(20)}","paymasterAdmin":{"refreshSeconds":15}}]`;
 	if (/(^|_)ID$/.test(name)) return "84532";
 	if (/ADDRESS$/.test(name)) return `0x${"ab".repeat(20)}`;
 	if (/URL$/.test(name))
@@ -57,16 +67,27 @@ function composeServices(file) {
 	throw new Error(`${file}: too many required variables`);
 }
 
+// Overrides that only make sense on top of another file (`-f base -f override`); alone they are
+// not a compose project and `docker compose config` refuses them. They start no SPA of their own.
+const OVERRIDES = new Set([
+	"docker-compose.e2e.ci.yml",
+	"docker-compose.rehearsal.yml",
+]);
+
 function fromCompose() {
 	const cases = [];
-	const files = readdirSync(join(ROOT, "deploy")).filter((f) =>
-		/^docker-compose\..*\.yml$/.test(f),
+	const files = readdirSync(join(ROOT, "deploy")).filter(
+		(f) => /^docker-compose\..*\.yml$/.test(f) && !OVERRIDES.has(f),
 	);
 	for (const file of files) {
 		const services = composeServices(join("deploy", file));
 		for (const [svc, def] of Object.entries(services)) {
+			// built from source (the local stacks) or pulled by name (the reference deployment)
 			const df = def.build?.dockerfile ?? "";
-			const image = Object.keys(IMAGES).find((k) => df.startsWith(IMAGES[k]));
+			const pulled = (def.image ?? "").match(/\/giano-([a-z-]+):/)?.[1];
+			const image = Object.keys(IMAGES).find(
+				(k) => df.startsWith(IMAGES[k]) || PUBLISHED[k] === pulled,
+			);
 			if (!image) continue;
 			const env = Object.fromEntries(
 				Object.entries(def.environment ?? {}).filter(([, v]) => v !== null),
@@ -81,13 +102,14 @@ function fromCompose() {
 	return cases;
 }
 
-// deploy/helm/giano/templates/wallet-web.yaml with values.yaml defaults, single-chain branch.
+// deploy/helm/giano/templates/wallet-web.yaml for a values file with one config.chains entry
+// ({ chainId: 8453, name: Base, rpcUrl }) and no walletWeb.chains: the wallet's list is derived.
 const helm = [
 	{
 		image: "wallet-web",
-		name: "helm-defaults",
+		name: "helm-one-chain",
 		env: {
-			GIANO_CHAIN_ID: "8453",
+			GIANO_CHAINS: '[{"chainId":8453,"name":"Base"}]',
 			GIANO_WALLET_API_UPSTREAM: "http://giano-wallet-api:8080",
 		},
 	},
@@ -96,12 +118,19 @@ const helm = [
 const CHAINS_A =
 	'[{"chainId":31337,"name":"Devnet A","rpcUrl":"http://rpc.example"}]';
 
+const WALLET_CHAINS = '[{"chainId":8453,"name":"Base"}]';
+const KEYED_DEPLOYMENT =
+	'[{"name":"chain 8453","chainId":8453,"rpcUrl":"https://base.example/v2/SECRETKEY",' +
+	'"sponsorshipPaymaster":"0x00000000000000000000000000000000000000bb"}]';
+
 // What each entrypoint must refuse, plus inputs that exercise quoting and optional branches.
+// The err-removed-* cases hold the refusal of the single-chain variables removed in 10.0.0
+// (openspec spa-container-runtime, demo-deployment): each must stop start-up and be named.
 const edge = [
 	{
 		image: "wallet-web",
 		name: "err-no-upstream",
-		env: { GIANO_CHAIN_ID: "8453" },
+		env: { GIANO_CHAINS: WALLET_CHAINS },
 	},
 	{
 		image: "wallet-web",
@@ -118,22 +147,85 @@ const edge = [
 		},
 	},
 	{
+		// what the Helm chart rendered before config.chains was required
 		image: "wallet-web",
-		name: "single-chain-test-paymaster",
+		name: "err-removed-chain-id-alone",
+		env: {
+			GIANO_CHAIN_ID: "8453",
+			GIANO_WALLET_API_UPSTREAM: "http://giano-wallet-api:8080",
+		},
+	},
+	{
+		// what Terraform set beside GIANO_CHAINS until this release
+		image: "wallet-web",
+		name: "err-removed-sponsorship-mode",
 		env: {
 			GIANO_WALLET_API_UPSTREAM: "http://api:8080",
+			GIANO_CHAINS: WALLET_CHAINS,
+			GIANO_SPONSORSHIP_MODE: "service",
+		},
+	},
+	{
+		image: "wallet-web",
+		name: "err-removed-scalars",
+		env: {
+			GIANO_WALLET_API_UPSTREAM: "http://api:8080",
+			GIANO_CHAINS: WALLET_CHAINS,
 			GIANO_CHAIN_ID: "84532",
-			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000aa",
 			GIANO_RPC_URL: "https://rpc.example/key",
 			GIANO_BUNDLER_URL: "https://bundler.example",
+			GIANO_FACTORY_ADDRESS: "0x00000000000000000000000000000000000000ff",
+			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000aa",
+			GIANO_SPONSORSHIP_MODE: "test-paymaster",
+			GIANO_PAYMASTER_SERVICE_URL: "/api/v1/paymaster",
 			GIANO_NATIVE_CURRENCY_SYMBOL: "SDR",
+			GIANO_NATIVE_CURRENCY_DECIMALS: "18",
+		},
+	},
+	{
+		// one chain, with every field the removed scalars used to set
+		image: "wallet-web",
+		name: "one-chain-test-paymaster",
+		env: {
+			GIANO_WALLET_API_UPSTREAM: "http://api:8080",
+			GIANO_CHAINS:
+				'[{"chainId":84532,"rpcUrl":"https://rpc.example/key","bundlerUrl":"https://bundler.example",' +
+				'"sponsorship":"test-paymaster","testPaymasterAddress":"0x00000000000000000000000000000000000000aa",' +
+				'"nativeCurrency":{"symbol":"SDR","decimals":18}}]',
+			GIANO_CSP_CONNECT_SRC: "https://rpc.example https://bundler.example",
+		},
+	},
+	{
+		image: "wallet-web",
+		name: "prefer-mobile",
+		env: {
+			GIANO_WALLET_API_UPSTREAM: "http://api:8080",
+			GIANO_CHAINS: WALLET_CHAINS,
+			GIANO_PASSKEY_DEVICE_PREFERENCE: "prefer-mobile",
 		},
 	},
 	{ image: "paymaster-admin", name: "err-nothing", env: {} },
 	{
 		image: "paymaster-admin",
-		name: "err-no-rpc",
+		name: "err-removed-chain-id-alone",
 		env: { GIANO_CHAIN_ID: "1" },
+	},
+	{
+		image: "paymaster-admin",
+		name: "err-removed-scalars",
+		env: {
+			GIANO_DEPLOYMENTS: KEYED_DEPLOYMENT,
+			GIANO_CHAIN_ID: "8453",
+			GIANO_RPC_URL: "https://base.example/v2/SECRETKEY",
+			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000bb",
+			GIANO_ENVIRONMENT_LABEL: "dev (Base)",
+			GIANO_WALLET_RPC_URL: "https://mainnet.base.org",
+			GIANO_TIMELOCK_ADDRESS: "0x00000000000000000000000000000000000000a1",
+			GIANO_TIMELOCK_DELAYS: '{"minDelay":300}',
+			GIANO_EXPLORER_URL: "https://basescan.org",
+			GIANO_WRITE_GAS_LIMIT: "1000000",
+			GIANO_REFRESH_SECONDS: "15",
+		},
 	},
 	{
 		image: "paymaster-admin",
@@ -143,10 +235,23 @@ const edge = [
 	{
 		image: "paymaster-admin",
 		name: "single-keyed-rpc",
+		env: { GIANO_DEPLOYMENTS: KEYED_DEPLOYMENT },
+	},
+	// a per-minute proxy rate gets a two-second burst; a low one keeps a burst of at least one
+	{
+		image: "paymaster-admin",
+		name: "single-keyed-rpc-per-minute",
 		env: {
-			GIANO_CHAIN_ID: "8453",
-			GIANO_RPC_URL: "https://base.example/v2/SECRETKEY",
-			GIANO_PAYMASTER_ADDRESS: "0x00000000000000000000000000000000000000bb",
+			GIANO_DEPLOYMENTS: KEYED_DEPLOYMENT,
+			GIANO_RPC_PROXY_RATE: "600r/m",
+		},
+	},
+	{
+		image: "paymaster-admin",
+		name: "single-keyed-rpc-low-per-minute",
+		env: {
+			GIANO_DEPLOYMENTS: KEYED_DEPLOYMENT,
+			GIANO_RPC_PROXY_RATE: "60r/m",
 		},
 	},
 	{
@@ -214,11 +319,13 @@ const edge = [
 		},
 	},
 	{
+		// the removed scalar pair alone: two chains, a token and the single proxy upstream
 		image: "custom-example",
-		name: "deprecated-scalars-two-chains",
+		name: "err-removed-scalars-two-chains",
 		env: {
 			GIANO_WALLET_URL: "https://w.example",
 			GIANO_CHAIN_ID: "31337",
+			GIANO_CHAIN_NAME: "Devnet A",
 			GIANO_RPC_URL: "http://rpc-a.example",
 			GIANO_CHAIN_B_ID: "31338",
 			GIANO_CHAIN_B_NAME: 'Devnet "B"',
@@ -229,12 +336,24 @@ const edge = [
 	},
 	{
 		image: "custom-example",
-		name: "err-deprecated-b-without-rpc",
+		name: "err-removed-b-without-rpc",
 		env: {
 			GIANO_WALLET_URL: "https://w.example",
 			GIANO_CHAIN_ID: "31337",
 			GIANO_RPC_URL: "http://rpc-a.example",
 			GIANO_CHAIN_B_ID: "31338",
+		},
+	},
+	{
+		// what the removed pair used to convert to: two chains, a token, and a proxied keyed RPC
+		image: "custom-example",
+		name: "two-chains-token-and-upstream",
+		env: {
+			GIANO_WALLET_URL: "https://w.example",
+			GIANO_CHAINS:
+				'[{"chainId":31337,"name":"chain 31337","rpcUrl":"http://rpc-a.example","defaultToken":"0x00000000000000000000000000000000000000cc"},' +
+				'{"chainId":31338,"name":"Devnet \\"B\\"","rpcUrl":"http://rpc-b.example","defaultToken":"0x00000000000000000000000000000000000000cc"}]',
+			GIANO_RPC_UPSTREAM_31337: "https://keyed.example/abc",
 		},
 	},
 	{

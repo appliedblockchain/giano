@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
-import { type Address, concatHex, type Hex, toHex } from "viem";
+import { type Address, concatHex, toHex } from "viem";
 import type { SmartAccount } from "viem/account-abstraction";
 import {
 	createWebAuthnCredential,
@@ -27,7 +27,6 @@ import {
 	type GianoProviderInjection,
 } from "../provider-injection";
 import { toBase64Url } from "../provider-injection/wallet-api/serialization";
-import { signalPasskeyName } from "../signal-passkey-name";
 import { ChainType } from "./chain-type";
 import type { ChainAccessors, ProviderState } from "./state";
 import type { Emit } from "./types";
@@ -94,43 +93,6 @@ export function createConnectMethods({
 	ChainAccessors,
 	"requireChain" | "requireClient" | "requireFactoryAddress"
 >) {
-	/**
-	 * Once a new passkey's wallet is known, asks the browser to show the passkey under the name the
-	 * injection gives that wallet: a first passkey was created before its wallet existed. Best effort
-	 * and not awaited, so a browser without the Signal API, or a refusal, never holds up or fails the
-	 * connect. The handle is the new credential's own, so no other passkey is renamed.
-	 */
-	const renameNewPasskey = (userHandle: BufferSource, walletAddress: Hex) => {
-		const nameFor = injection.getNameForWallet;
-		// The relying party the credential was created for: ox's default, as no rp is passed.
-		const rpId = (
-			globalThis as { window?: { location?: { hostname?: string } } }
-		).window?.location?.hostname;
-		if (!nameFor || !rpId) return;
-		const handle =
-			userHandle instanceof ArrayBuffer
-				? new Uint8Array(userHandle)
-				: new Uint8Array(
-						userHandle.buffer,
-						userHandle.byteOffset,
-						userHandle.byteLength,
-					);
-		void Promise.resolve()
-			.then(() => nameFor.call(injection, walletAddress))
-			.then((name) =>
-				signalPasskeyName({ rpId, userId: toBase64Url(handle), name }),
-			)
-			.then(
-				(accepted) =>
-					logger.debug(
-						accepted
-							? "Asked the browser to rename the new passkey"
-							: "The browser does not rename passkeys (no Signal API)",
-					),
-				(error) => logger.debug("Could not name the new passkey:", error),
-			);
-	};
-
 	const restoreAccount = async (): Promise<Address[]> => {
 		if (state.smartAccount) {
 			return [await state.smartAccount.getAddress()];
@@ -265,7 +227,6 @@ export function createConnectMethods({
 		const givenName = passkeyNameOf(options);
 		const credentialName =
 			givenName ?? (await injection.getNameForCredential());
-		const chainId = toHexChainId(requireChain().id);
 		const residentKey =
 			credentialInfo.residentKey ?? DEFAULT_RESIDENT_KEY_REQUIREMENT;
 		const userVerification =
@@ -291,9 +252,9 @@ export function createConnectMethods({
 
 		// Validate the key before anything uses the credential: a rejected key must not reach
 		// wallet-api (onCredentialCreated) or be cached as the connected account.
-		const xyVector = parseP256PublicKey(credential.publicKey);
+		parseP256PublicKey(credential.publicKey);
 
-		const handlerCreatedAddress = await injection.onCredentialCreated(
+		await injection.onCredentialCreated(
 			credentialName,
 			credentialInfo.challenge,
 			credential.raw,
@@ -304,24 +265,6 @@ export function createConnectMethods({
 		if (replacing) {
 			state.smartAccount = null;
 			clearStaticSignatures();
-		}
-
-		if (handlerCreatedAddress) {
-			adopt(
-				await toGianoSmartAccount({
-					client: requireClient(),
-					owners: [toWebAuthnAccount({ getFn, credential })],
-					address: handlerCreatedAddress,
-					factoryAddress: requireFactoryAddress(),
-				}),
-			);
-
-			// A name the wallet gave is the one the user saw: it stays.
-			if (givenName === null)
-				renameNewPasskey(userHandle, handlerCreatedAddress);
-			emit("connect", { chainId });
-			emit("accountsChanged", [handlerCreatedAddress]);
-			return [handlerCreatedAddress];
 		}
 
 		const created = adopt(
@@ -345,11 +288,7 @@ export function createConnectMethods({
 			logger.error("Failed to ensure smart account is deployed:", error);
 		}
 
-		// Always call the injection callback regardless of deployment status
-		await injection.onCredentialKey(credential.raw.rawId, xyVector);
-
 		const smartAccountAddress = await created.getAddress();
-		if (givenName === null) renameNewPasskey(userHandle, smartAccountAddress);
 
 		emit("connect", { chainId: toHexChainId(requireChain().id) });
 		emit("accountsChanged", [smartAccountAddress]);

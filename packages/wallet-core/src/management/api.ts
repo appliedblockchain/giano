@@ -1,5 +1,6 @@
 import type { Hex } from "viem";
 import { serializeRegistrationCredential } from "../provider-injection/wallet-api/serialization";
+import { WalletApiError } from "../wallet-api/error";
 import { createWalletApiHttp } from "../wallet-api/http";
 
 /**
@@ -127,14 +128,13 @@ export type RegistryCredential = {
  * Carries the machine-readable error code, so a caller can tell `pending-expired` from a
  * network failure (WM-23) and key its copy off the code rather than the prose.
  */
-export class WalletManagementApiError extends Error {
-	constructor(
-		public readonly code: string,
-		message: string,
-		public readonly status: number,
-	) {
-		super(message);
-		this.name = "WalletManagementApiError";
+export class WalletManagementApiError extends WalletApiError {
+	override readonly name: string = "WalletManagementApiError";
+	declare readonly code: string;
+	declare readonly status: number;
+
+	constructor(code: string, message: string, status: number) {
+		super(message, { code, status });
 	}
 }
 

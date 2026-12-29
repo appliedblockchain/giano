@@ -1,7 +1,6 @@
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { eventsAboutTenant } from "../src/paymaster/history";
-import { requireImplementation } from "../src/paymaster/implementation";
 import { slugsOf, toTenantView } from "../src/paymaster/tenants";
 import { paymasterWrites } from "../src/paymaster/writes";
 import { PAYMASTER_ROLES } from "../src/roles";
@@ -357,17 +356,5 @@ describe("tenant views", () => {
 				{ args: { tenantId: ID, slug: "" } },
 			]),
 		]).toEqual([[ID, ""]]);
-	});
-});
-
-describe("requireImplementation", () => {
-	it("returns the implementation, and refuses an empty slot", () => {
-		expect(requireImplementation(ACCOUNT, ACCOUNT)).toBe(ACCOUNT);
-		expect(() =>
-			requireImplementation(
-				ACCOUNT,
-				"0x0000000000000000000000000000000000000000",
-			),
-		).toThrow(`${ACCOUNT} has no ERC-1967 implementation`);
 	});
 });

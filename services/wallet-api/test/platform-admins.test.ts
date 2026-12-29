@@ -182,6 +182,43 @@ describe("managing admins from the console", () => {
 		]);
 	});
 
+	it("pages the admin history by cursor, where it returned only the newest 100", async () => {
+		const token = await platformSignIn(ctx.app, ADMIN);
+		const all = (
+			await as(token, "GET", "/v1/platform/admins/history?limit=200")
+		).json().entries as { id: string }[];
+		expect(all.length).toBeGreaterThanOrEqual(2);
+
+		const seen: string[] = [];
+		let cursor: string | null = null;
+		let pages = 0;
+		do {
+			const page: { entries: { id: string }[]; nextCursor: string | null } = (
+				await as(
+					token,
+					"GET",
+					`/v1/platform/admins/history?limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+				)
+			).json();
+			expect(page.entries).toHaveLength(1);
+			seen.push(page.entries[0].id);
+			cursor = page.nextCursor;
+			pages += 1;
+		} while (cursor && pages < 500);
+		expect(cursor).toBeNull();
+		expect(seen).toEqual(all.map((entry) => entry.id));
+
+		for (const query of ["cursor=not-a-cursor", "before=x"]) {
+			const refused = await as(
+				token,
+				"GET",
+				`/v1/platform/admins/history?${query}`,
+			);
+			expect(refused.statusCode, query).toBe(400);
+			expect(refused.json(), query).toMatchObject({ error: "validation" });
+		}
+	});
+
 	it("never removes the last admin", async () => {
 		const service = createPlatformAdminService(ctx.db);
 		const saved = await ctx.db.select().from(platformAdmins);

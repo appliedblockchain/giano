@@ -4,6 +4,7 @@ import {
 	checkChainEnv,
 	relayPolicyEnvFields,
 	resolveChains,
+	withoutRemovedChainEnv,
 } from "./config/chains.js";
 import {
 	addIssue,
@@ -191,9 +192,8 @@ const envSchema = z
 		/** Rate limit for ceremony endpoints, requests per minute per tenant + client IP (see TRUST_PROXY). */
 		CEREMONY_RATE_LIMIT_PER_MINUTE: positiveInt(30),
 		/**
-		 * Submission rate limit, per tenant per minute (policy-overridable). One window whichever
-		 * door an operation arrives through — POST /v1/userops or eth_sendUserOperation on the
-		 * bundler relay.
+		 * Submission rate limit, per tenant per minute (policy-overridable): eth_sendUserOperation on
+		 * the bundler relay, the one door an operation arrives through.
 		 */
 		USEROP_RATE_LIMIT_PER_MINUTE: positiveInt(60),
 		/**
@@ -290,7 +290,7 @@ const envSchema = z
 	})
 	.transform((env) => {
 		return {
-			...env,
+			...withoutRemovedChainEnv(env),
 			CHAINS: resolveChains(env),
 			ENVIRONMENT: resolveEnvironment(
 				env.GIANO_ENVIRONMENT,

@@ -4,7 +4,7 @@
  *   pnpm deploy:cli addresses
  *   pnpm deploy:cli core     --rpc <url> --role-admin <0x…> [--release vN] [paymaster options]
  *                            [--chain <profile> | --chain-config <file> | --network mainnet|testnet]
- *                            [--signed-rpc]   (sign every request with DEPLOYER_PRIVATE_KEY)
+ *                            [--signed-rpc]   (sign every request with CANONICAL_DEPLOYER_PRIVATE_KEY)
  *                            [--accept-unverified-implementation] [--self-hosted]
  *   pnpm deploy:cli testing  --rpc <url> --holder <0x…> --owner <0x…> [--fund-eth <n>]
  *   pnpm deploy:cli test-token --rpc <url> [--holder <0x…>]      (--holder required to deploy)
@@ -20,7 +20,7 @@
  *                            --min-delay <dur> --delay <function>=<dur> … [--release vN]
  *   pnpm deploy:cli handoff  --rpc <url> --timelock <0x…> [--execute] [--safe-json <file>]
  *   --signed-rpc (core, testing, private-test-token, upgrade, p256, timelock, handoff) signs every request after the
- *       chain id read with the key the command sends from: DEPLOYER_PRIVATE_KEY, and for
+ *       chain id read with the key the command sends from: CANONICAL_DEPLOYER_PRIVATE_KEY, and for
  *       `upgrade --execute` also UPGRADER_PRIVATE_KEY for the upgrader's own requests;
  *       ROLE_ADMIN_PRIVATE_KEY for `timelock` and `handoff --execute`. A `handoff` plan only reads,
  *       so it goes unsigned and needs no key. It is for an RPC that replaces `from` on an unsigned
@@ -41,13 +41,14 @@
  * are expected (deploy/config.ts DEPLOYERS); a class whose deployer is not configured yet is
  * planned but never signed for.
  *
- * Signing: DEPLOYER_PRIVATE_KEY, or --impersonate on a local chain. A key that is not the class's
+ * Signing: CANONICAL_DEPLOYER_PRIVATE_KEY, or --impersonate on a local chain. The name read before
+ * stops every command when it is set (deploy/keys.ts). A key that is not the class's
  * canonical deployer deploys at its own CREATE3 addresses: every such contract is a deviation. On a
  * mainnet `core` always refuses a deviation (an override, another key, a contract recorded
  * elsewhere): this command has no prompt, and nothing skips the typed confirmation, so a deviating
  * mainnet deployment goes through the guided wizard (deploy/guided.ts), which shows the deviations
  * and asks for it. `--self-hosted` is for an operator who deploys their own Giano for the one chain
- * their install serves: DEPLOYER_PRIVATE_KEY becomes this chain's canonical deployer for the run
+ * their install serves: CANONICAL_DEPLOYER_PRIVATE_KEY becomes this chain's canonical deployer for the run
  * (deploy/config.ts activateSelfHosted), so its own addresses are expected and no wizard is needed,
  * on a mainnet too. Overrides and contracts recorded elsewhere are still deviations. The run marks the
  * deployment record self-hosted (`selfHosted: true`, the key as `deployer`), and refuses a record
@@ -106,7 +107,9 @@ import * as testing from "./commands/testing";
 import * as timelock from "./commands/timelock";
 import * as upgrade from "./commands/upgrade";
 import { redactRpcUrls } from "./config";
+import { type KeyRole, refuseFormerKeyName } from "./keys";
 import { selfHostedProblem } from "./preflight";
+import { formerProfileSelectionProblem } from "./profiles";
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
@@ -126,6 +129,9 @@ const { positionals, values } = parseArgs({
 		/** A profile file outside deploy/chains/ (the operator workflows pass the one they selected). */
 		"chain-config": { type: "string" },
 		network: { type: "string" },
+		// The former spellings of other tools, declared so they are refused by name (main).
+		config: { type: "string" },
+		profile: { type: "string" },
 		// core
 		"role-admin": { type: "string" },
 		"entry-point": { type: "string", default: ENTRY_POINT_ADDRESS },
@@ -176,7 +182,22 @@ const COMMANDS = new Map<string, (cli: Cli) => Promise<void>>([
 	["handoff", handoff.run],
 ]);
 
+/** The keys each command signs with; every other command signs as the canonical deployer. */
+const COMMAND_KEYS: Record<string, KeyRole[]> = {
+	timelock: ["roleAdmin"],
+	handoff: ["roleAdmin"],
+	upgrade: ["canonicalDeployer", "upgrader"],
+};
+
 async function main(): Promise<void> {
+	// Before anything else, a request included: the name these commands read before must not be
+	// ignored, or `core` and `testing` would run verify-only for an operator who still sets it.
+	refuseFormerKeyName(
+		command ? `deploy:cli ${command}` : "deploy:cli",
+		COMMAND_KEYS[command] ?? ["canonicalDeployer"],
+	);
+	const formerSelection = formerProfileSelectionProblem(values);
+	if (formerSelection) throw new Error(formerSelection);
 	// Every command parses every option: refuse the flag here, or a command that never reaches
 	// deployerContext would ignore it without a word.
 	if (values["self-hosted"] && command !== "core")

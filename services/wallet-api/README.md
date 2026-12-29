@@ -40,8 +40,8 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
 - **Every relayed op passes a policy pipeline** (see [Relay policy](#relay-policy)) — sender
   must match the session credential's wallet, gas/fee caps, target and paymaster allowlists —
   and every rule's verdict is persisted as an audit row, accepted or rejected. Each chain's caps and
-  allowlists live in the database and are edited in the console; `GIANO_CHAINS` and the `USEROP_*`
-  env vars override them per field; each tenant's `policy` jsonb applies on top, and each tenant has
+  allowlists live in the database and are edited in the console; `GIANO_CHAINS` (every field) and
+  the `USEROP_MAX_*` env vars (the caps) override them per field; each tenant's `policy` jsonb applies on top, and each tenant has
   its own relay rate limit.
 - **Registration is closed by default** (per-tenant `openRegistration: false`): the client
   project's backend requests ceremony options server-to-server with one of the TENANT'S OWN
@@ -50,8 +50,8 @@ creates the `TENANT_FIXTURES` tenants (insert-only). Anywhere else it refuses `T
 
 ## Relay policy
 
-Before an operation sent to `POST /v1/userops` or `eth_sendUserOperation` on `/v1/bundler/:chainId`
-reaches the bundler, `evaluatePolicy` (`src/services/userop-policy.ts`) runs every rule below and
+Before an operation sent with `eth_sendUserOperation` on `/v1/bundler/:chainId`, the one way to
+submit, reaches the bundler, `evaluatePolicy` (`src/services/userop-policy.ts`) runs every rule below and
 records each verdict on the operation's `userop_log` row. The first failed rule is the refusal
 reason; each failure is counted in `giano_userop_policy_rejections_total{rule,tenant,chain}`.
 
@@ -107,18 +107,16 @@ none, and never touches an existing one:
 
 If the seed cannot be written, wallet-api does not start.
 
-**The paymaster seed is stricter than before, in every deployment class.** An unset
-`USEROP_ALLOWED_PAYMASTERS` used to allow any paymaster outside production; now the seed allows only
-the chain's own Giano paymaster, which in the single-chain shorthand comes from the contracts registry
-even when `SPONSORSHIP_PAYMASTER_ADDRESS` is unset. A deployment that sends operations through any
-other paymaster has them refused under `paymaster-allowlist` after the upgrade. That includes the
-permissive test paymaster: wallet-web's `test-paymaster` mode (selected by `GIANO_PAYMASTER_ADDRESS`,
+**The paymaster seed allows one paymaster, in every deployment class:** the chain's own Giano
+paymaster, from its `GIANO_CHAINS` entry (`sponsorshipPaymaster`) or, without one, the contracts
+registry. A deployment that sends operations through any other paymaster has them refused under
+`paymaster-allowlist`. That includes the permissive test paymaster: wallet-web's `test-paymaster` mode (selected by `GIANO_PAYMASTER_ADDRESS`,
 the Helm chart's `config.paymasterAddress`) and `services/wallet-byo` with `SPONSORSHIP_MODE=test-paymaster`.
 To keep such a deployment working, add the paymaster to the chain's list in the console (Relay
-policy), or set `USEROP_ALLOWED_PAYMASTERS` / `walletApi.policy.allowedPaymasters`.
+policy), or set `walletApi.policy.allowedPaymasters` in the chain's `GIANO_CHAINS` entry.
 
 **Where each value comes from.** Per chain and field: the chain descriptor's `walletApi.policy`
-(`GIANO_CHAINS`), else the matching `USEROP_*` env var when set, else the stored row. Then the
+(`GIANO_CHAINS`), else, for a cap, the matching `USEROP_MAX_*` env var when set, else the stored row. Then the
 tenant's `policy`, then its `policy.perChain[chainId]`; later wins. Allowlists are per chain only
 (MC-61): a tenant with no `perChain` entry for a chain inherits the chain's.
 A tenant's value replaces the chain's rather than narrowing it, so it can widen the chain's policy:
@@ -141,7 +139,7 @@ operations refused until a platform admin sets them: check the chain list before
 
 **The chain's own paymaster is always allowed** by a stored `allowedPaymasters` list, so a move to a
 new paymaster proxy does not refuse sponsored operations. The console shows it in the effective value,
-with a note. An override (`GIANO_CHAINS` or `USEROP_ALLOWED_PAYMASTERS`) is applied exactly as set. wallet-api never refuses to start
+with a note. An override (`walletApi.policy.allowedPaymasters` in `GIANO_CHAINS`) is applied exactly as set. wallet-api never refuses to start
 because of a chain policy or a tenant row: one chain's or tenant's gap must not stop the others.
 
 **Suggested alerts:** any increase of `giano_userop_policy_rejections_total{rule=~"chain-policy|tenant-policy"}`
@@ -215,15 +213,14 @@ Swagger UI at `/docs` outside production).
 | `POST /v1/sessions/logout` | session | revoke session |
 | `POST /v1/sessions/sign-out-handle` | session | the session's sign-out handle, which the wallet gives to a connected application (openspec `app-sign-out`) |
 | `POST /v1/sessions/revoke` | the sign-out handle, as the form field `token`; per-IP rate limit | an application ends that one session on its own sign-out, after RFC 7009: `200` for a valid, unknown or used handle alike |
-| `POST /v1/userops` | session; per-tenant policy + rate limit | policy-checked relay to the bundler |
-| `POST /v1/bundler/:chainId` | session; per-tenant rate limits | JSON-RPC bundler facade for wallet origins: `eth_sendUserOperation` through the same pipeline as `/v1/userops`, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
+| `POST /v1/bundler/:chainId` | session; per-tenant policy + rate limits | JSON-RPC bundler facade for wallet origins, and the only way to submit an operation: `eth_sendUserOperation` through the policy-checked relay, `eth_estimateUserOperationGas` bound to the session wallet, receipts forwarded, `eth_chainId`/`eth_supportedEntryPoints` answered locally — so no bundler is ever browser-reachable |
 | `POST /v1/rpc/:chainId` | `Origin` → tenant; per-tenant rate limit | JSON-RPC read relay to the chain node (allowlisted `eth_*` reads only) — so a wallet origin needs no node URL and a keyed provider URL never reaches a browser |
 | `GET /v1/userops/:hash` | session (tenant-scoped) | relay log/status incl. policy audit |
 | `GET /v1/userops/:hash/receipt` | public (deliberately tenant-free), rate-limited per client IP | read-only receipt proxy (the connector's receipt waiting); `{ receipt, chainId }`, with `chainId` the chain the op went to; `{ receipt: null }` for an op this deployment did not relay |
 | `GET /.well-known/webauthn` | `Host` → tenant | that tenant's Related Origin Requests document |
 | `GET /v1/tenant-config` | `Host` → tenant (the `Origin` is ignored); `404` for a host that is no active tenant | the stock wallet's settings for that tenant: `rpId`, `allowedDappOrigins` and `branding` (`name`, falling back to `rpName`, and `logoUrl`); `Cache-Control: no-store` |
 | `GET/POST/DELETE /v1/admin/ror-origins` | tenant admin key | manage the key's tenant's Related Origins |
-| `GET/PUT/PATCH /v1/admin/sponsorship` | tenant admin key | the tenant's sponsorship settings on one chain (`enabled`, caps, wallet management), versioned: send `If-Match: "<version>"`, a stale one gets `412 version-mismatch`. Its `allowlist` field is deprecated (`specs/INTEGRATION.md` §7.1) |
+| `GET/PUT/PATCH /v1/admin/sponsorship` | tenant admin key | the tenant's sponsorship settings on one chain (`enabled`, caps, wallet management), versioned: send `If-Match: "<version>"`, a stale one gets `412 version-mismatch`. `428 precondition-required` without it. Which contracts are sponsored is not a setting: a body with `allowlist` gets `400`, naming the rules API below (`specs/INTEGRATION.md` §7.1) |
 | `POST/GET /v1/admin/sponsorship/rules`, `GET/PATCH/DELETE /v1/admin/sponsorship/rules/:id`, `GET /v1/admin/sponsorship/rules/events` | tenant admin key | the contracts the tenant sponsors, one rule each: idempotent create by `clientReference`, optional `expiresAt`, at most `SPONSORSHIP_MAX_RULES_PER_CHAIN` (1000) active per chain, every change recorded |
 | `POST /v1/platform/auth/challenge`, `/verify`, `/logout` | none / platform admin session; any `Origin` refused | platform admin sign-in with a wallet (EIP-4361): a server-issued message, exchanged once for a `gps_` session |
 | `GET/POST /v1/platform/tenants`, `GET/PATCH/DELETE /v1/platform/tenants/:slug`, `…/suspend`, `…/resume`, `…/admin-keys`, `…/sessions/revoke`, `…/history` | platform admin session; any `Origin` refused | runtime tenant CRUD and lifecycle (active → suspended → deleted tombstone), generated admin keys, revoking one user's sessions (G5), history |
@@ -237,9 +234,23 @@ Swagger UI at `/docs` outside production).
 | `GET /v1/platform/sponsorship-signer` | platform admin session; any `Origin` refused | the stored sponsorship signer (kind, KMS key ARN, address, version, who changed it and when; `version` 0 when none is stored), its health, its address's registration on each sponsoring chain, whether this wallet-api has a local key, and the previous signer with `removableAfter` ([Sponsorship signer](#sponsorship-signer)) |
 | `POST /v1/platform/sponsorship-signer/check` | platform admin session; any `Origin` refused | a switch's checks on a key (`{ "kind": "hsm", "keyRef": "<key ARN>" }` or `{ "kind": "local" }`): its address, the signing probe and its registration on each chain. Stores nothing |
 | `PUT /v1/platform/sponsorship-signer` | platform admin session; any `Origin` refused | switch the signer: `If-Match: "<version>"` (`428` without it, `412` for another), `400` for an alias ARN, an unknown field or `local` with no local key, `422` when the key fails the probe or is not a signer on a chain that answers, `409` in a TEE, where the environment chooses the signer, `503 environment-signer-unavailable` on the first switch when KMS does not give the environment key's address |
-| `GET /v1/platform/sponsorship-signer/history?before=` | platform admin session; any `Origin` refused | every switch of the signer (`update`), newest first, 50 per page |
+| `GET /v1/platform/sponsorship-signer/history?cursor=&limit=` | platform admin session; any `Origin` refused | every switch of the signer (`update`), newest first, 50 per page unless `limit` says otherwise |
 | `GET /healthz`, `GET /readyz` | public | liveness / readiness: the database, at least one ready chain, and the sponsorship signer; `/readyz?signer=skip` leaves out the signer |
 | `GET /metrics` | bearer `METRICS_BEARER_TOKEN`; open only in a `development` deployment without the token | Prometheus metrics, `tenant`-labelled |
+
+**Every chain-scoped request names its chain**, in the path (`/v1/bundler/:chainId`,
+`/v1/rpc/:chainId`) or as `?chainId=`, never in the body and never by default, also on a deployment
+that serves one chain: `400 chain-required` with `servedChainIds` when it is missing,
+`400 unsupported-chain` for a chain not served, `503 chain-unavailable` for one that is not ready.
+`/v1/paymaster` is the exception the standard makes: ERC-7677 carries the chain in the call's
+parameters.
+
+**Every list and history endpoint pages the same way**: `?cursor=&limit=`, answered with the
+entries and `nextCursor` (`null` on the last page). The cursor is opaque; send back the one the
+previous page gave. Any other query parameter, `before` included, is `400`.
+
+**Metrics carry the tenant's slug** in the `tenant` label, on every family; none carries the
+tenant's id.
 
 The wallet address bound to a credential is computed by calling the factory's on-chain
 `getAddress(owners, nonce)` — the same source of truth the connector uses, so client- and
@@ -259,12 +270,9 @@ example). Highlights:
 | `GIANO_KEY_CUSTODY` | `tee`, `reference` only: wallet-api runs in a measured TEE where the operator created the sponsorship key, so a production deployment accepts a `local` key. Unset elsewhere; setting it on an ordinary host protects nothing |
 | `RUN_MIGRATIONS` | `true` = apply `migrations/*.sql` before listening. `false` in every compose file and on AWS, where the init step runs them (also: `node dist/migrate.js` one-shot) |
 | `TENANT_FIXTURES` | **read only by the init step (`node dist/init.js`), only on a local-stack environment, never by the API**; init refuses to start if it is set anywhere else (which no longer reads the retired `TENANTS_SEED` either). JSON array of tenants, each created if its slug is missing and otherwise left untouched. Per tenant: `slug`, `id?` (pinned, for a tenant pre-registered on a devnet paymaster), `walletOrigin`, `rpId?` (defaults to and must equal the walletOrigin host — **irreversible per tenant**), `rpName`, `expectedOrigins?`, `allowedDappOrigins?`, `corsOrigins?`, `openRegistration?`, `adminKeys?` (plaintext in, stored sha256-hashed), `policy?` (partial `USEROP_*` overrides, bigints as decimal strings, plus `relayRateLimitPerMinute`), `branding?` |
-| `GIANO_CHAINS` + `BUNDLER_BASE_URL` | the chains served: the backend chain document (`packages/contracts/chains.ts`) giano-bundler reads too; each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another bundler |
-| `CHAIN_ID` / `RPC_URL` / `BUNDLER_URL` | single-chain shorthand, mutually exclusive with `GIANO_CHAINS`; `BUNDLER_URL` is the exact endpoint. The shorthand has no `chainType`: wallet-api checks the GasPriceOracle code through `RPC_URL` to decide OP Stack. If giano-bundler sets `bundler.chainType` for this chain, use `GIANO_CHAINS` instead, so both services take the same type |
-| `ENTRYPOINT_ADDRESS` / `FACTORY_ADDRESS` | default from the `@appliedblockchain/giano-contracts` registry for `CHAIN_ID` |
-| `IMPLEMENTATION_ADDRESS` | the wallet implementation `FACTORY_ADDRESS` must clone; default from the registry only when the factory also comes from the registry. Without either, the comparison is skipped with a warning (`walletApi.implementation` in `GIANO_CHAINS`) |
+| `GIANO_CHAINS` + `BUNDLER_BASE_URL` | required: the chains served, one entry each, and the only way to name a chain (a deployment that serves one chain lists one entry). It is the backend chain document (`packages/contracts/chains.ts`) giano-bundler reads too. Per entry: `chainId`, `name`, `rpcUrl`, `entryPoint` and `walletApi.factory` (both default from the `@appliedblockchain/giano-contracts` registry for a chain it lists), `sponsorshipPaymaster`, `walletApi.implementation` (the wallet implementation the factory must clone; from the registry only when the factory also is; without either, the comparison is skipped with a warning), `walletApi.policy`, and `bundler.chainType`. Each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another bundler |
+| `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`, `IMPLEMENTATION_ADDRESS`, `SPONSORSHIP_PAYMASTER_ADDRESS`, `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | **no longer read.** wallet-api refuses to start while one of them is set (an empty value counts as unset) and names the `GIANO_CHAINS` field that replaced it: `chainId`, `rpcUrl`, `walletApi.bundlerUrl` (or `BUNDLER_BASE_URL`), `entryPoint`, `walletApi.factory`, `walletApi.implementation`, `sponsorshipPaymaster`, `walletApi.policy.allowedTargets`, `walletApi.policy.allowedPaymasters`. The one-shot `provision-sponsorship` task still takes its own `CHAIN_ID` and optional `SPONSORSHIP_PAYMASTER_ADDRESS`: they are that script's inputs, not wallet-api's |
 | `USEROP_MAX_CALL_GAS`, `USEROP_MAX_VERIFICATION_GAS`, `USEROP_MAX_PRE_VERIFICATION_GAS`, `USEROP_MAX_PAYMASTER_VERIFICATION_GAS`, `USEROP_MAX_PAYMASTER_POST_OP_GAS`, `USEROP_MAX_FEE_PER_GAS`, `USEROP_MAX_PRIORITY_FEE_PER_GAS` | **overrides**, no default: set, each overrides that field of every chain's stored relay policy whose `GIANO_CHAINS` descriptor does not set it ([Relay policy](#relay-policy)); unset or empty, the stored policy applies. Prefer the console |
-| `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | single-chain shorthand only, **overrides**: `any`, or comma-separated addresses. Unset, the stored policy applies |
 | `USEROP_RATE_LIMIT_PER_MINUTE` | relay submissions per tenant per minute; a tenant's `policy` overrides it |
 | `CHALLENGE_TTL_SECONDS` / `SESSION_TTL_SECONDS` / `CEREMONY_RATE_LIMIT_PER_MINUTE` | tuning |
 | `SPONSORSHIP_SIGNER_KEY_REF` | the sponsorship signer while none is stored: a KMS key ARN (never an alias ARN), or a 32-byte hex private key (refused in the `production` class, except in a TEE). Optional outside a TEE: with no signer at all, wallet-api starts, refuses sponsorship and answers `503` on `/readyz`. Once a platform admin stores a signer, this variable chooses the key only in a TEE ([Sponsorship signer](#sponsorship-signer)) |
@@ -276,7 +284,7 @@ example). Highlights:
 | `RPC_RELAY_RATE_LIMIT_PER_MINUTE` / `RPC_RELAY_MAX_LOG_BLOCKS` | the tenant chain read relay (`/v1/rpc/:chainId`): forwarded reads per tenant per minute (3000), and the widest `eth_getLogs` range it forwards (10000) |
 | `USEROP_RECEIPT_RATE_LIMIT_PER_MINUTE` | the public receipt lookup (`GET /v1/userops/:hash/receipt`): requests per client IP per minute (1200). Not overridable per tenant, because the route has no tenant |
 | `UPSTREAM_TIMEOUT_MS` / `UPSTREAM_MAX_RESPONSE_BYTES` | limits on every call to the bundler or a chain's node: the longest one call may take, headers and body together (10000), and the largest response body accepted (10485760, 10 MiB). A call past either limit gets a defined error: JSON-RPC `-32023` on the relays, and `504 upstream-timeout` or `502 upstream-response-too-large` on the REST routes |
-| `UPSTREAM_SEND_TIMEOUT_MS` | the longest one `eth_sendUserOperation` to the bundler may take (300000). Longer than `UPSTREAM_TIMEOUT_MS` because giano-bundler holds a send until an executor lane is free, and above its stuck-lane bound (270 s with its defaults). A send past this limit is not recorded as failed: the bundler may still land it. The same applies to any other send error except the bundler's own JSON-RPC error (a dropped connection, a non-2xx HTTP status), because the bundler may have taken the operation before it. The row stays `accepted`, the caller gets JSON-RPC `-32023` or `504 send-outcome-unknown` with the `userOperationHash` to poll, and `GET /v1/userops/:hash` marks it `submitted` once the bundler finds it on chain. Sending the same operation again sends it to the bundler again (safe: the bundler returns the hash of an operation it already holds, and the EntryPoint nonce stops a second execution). The answer is `duplicate: true` only once the bundler accepts it; a refused resend leaves the row `accepted` |
+| `UPSTREAM_SEND_TIMEOUT_MS` | the longest one `eth_sendUserOperation` to the bundler may take (300000). Longer than `UPSTREAM_TIMEOUT_MS` because giano-bundler holds a send until an executor lane is free, and above its stuck-lane bound (270 s with its defaults). A send past this limit is not recorded as failed: the bundler may still land it. The same applies to any other send error except the bundler's own JSON-RPC error (a dropped connection, a non-2xx HTTP status), because the bundler may have taken the operation before it. The row stays `accepted`, the caller gets JSON-RPC `-32023` with `data.reason: "send-outcome-unknown"` and the `data.userOperationHash` to poll, and `GET /v1/userops/:hash` marks it `submitted` once the bundler finds it on chain. Sending the same operation again sends it to the bundler again (safe: the bundler returns the hash of an operation it already holds, and the EntryPoint nonce stops a second execution) and answers with the same hash once the bundler accepts it; a refused resend leaves the row `accepted` |
 | `TENANT_DELETE_MAX_LEDGER_LAG_BLOCKS` | delete refuses a ledger further than this behind the chain head (50); must exceed `PAYMASTER_WATCHER_CONFIRMATIONS` |
 
 CORS is per-tenant (`corsOrigins`) and fail-closed; there is no global CORS allowlist.
@@ -285,7 +293,7 @@ CORS is per-tenant (`corsOrigins`) and fail-closed; there is no global CORS allo
 
 ```bash
 pnpm dev            # tsx watch (needs DATABASE_URL etc. in env)
-pnpm test           # vitest + testcontainers (needs Docker)
+pnpm test           # vitest + testcontainers (needs Docker): one Postgres for the run, a cloned database per test stack
 pnpm typecheck
 pnpm openapi        # regenerate openapi/openapi.json (CI checks drift)
 pnpm migrate        # apply migrations to DATABASE_URL

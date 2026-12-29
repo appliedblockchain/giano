@@ -288,7 +288,7 @@ export async function applyOwnerChange(
 			log(`${label}: submitted`, { chainId, userOpHash });
 
 			const receipt = (await runtime.provider.request({
-				method: "waitForUserOperationReceipt",
+				method: "giano_waitForUserOperationReceipt",
 				params: [userOpHash as `0x${string}`],
 			})) as { success: boolean };
 			if (receipt.success) {

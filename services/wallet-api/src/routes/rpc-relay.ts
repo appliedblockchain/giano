@@ -33,8 +33,8 @@ const BODY_LIMIT_BYTES = 256 * 1024;
  * lives only in this process, and a wallet origin needs no chain configuration of its own.
  * What may be forwarded is decided in services/rpc-read-relay.ts, shared with the platform relay.
  *
- * Chain in the path, as for the bundler relay: `/v1/rpc/:chainId`; `/v1/rpc` is the
- * single-chain affordance (MC-53).
+ * Chain in the path, as for the bundler relay: `/v1/rpc/:chainId`. There is no chainless form
+ * (MC-53).
  */
 export default async function rpcRelayRoutes(
 	instance: FastifyInstance,
@@ -93,16 +93,6 @@ export default async function rpcRelayRoutes(
 				...schema,
 				params: chainIdParamsSchema,
 			},
-		},
-		handle,
-	);
-
-	app.post(
-		"/v1/rpc",
-		{
-			bodyLimit: BODY_LIMIT_BYTES,
-			preHandler: [app.requireTenant, app.requireChain],
-			schema,
 		},
 		handle,
 	);

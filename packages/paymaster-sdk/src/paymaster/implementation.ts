@@ -3,7 +3,6 @@ import {
 	type UpgradedLogWalkOptions,
 } from "@appliedblockchain/giano-contracts";
 import { type Address, type Hex, zeroAddress } from "viem";
-import { PaymasterSdkError } from "../errors";
 import type { PaymasterPublicClient } from "./types";
 
 /** `bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)`. Pinned in `test/client-upgrade.test.ts`. */
@@ -18,55 +17,41 @@ export const ERC1967_IMPLEMENTATION_SLOT: Hex =
  */
 export const IMPLEMENTATION_LOG_REQUESTS_PER_READ = 100;
 
+/** How {@link GianoPaymasterClient.getImplementation} reads: the log walk's bounds, and the code. */
+export type ImplementationReadOptions = UpgradedLogWalkOptions & {
+	/** Also read the runtime code at the implementation. No code is read for an empty slot. */
+	code?: boolean;
+};
+
 /**
- * The proxy's implementation and where the address came from: the ERC-1967 slot, or, on an RPC that
- * refuses `eth_getStorageAt`, the proxy's latest `Upgraded` event. The zero address for an empty
- * slot. See `GianoPaymasterClient.readImplementationWithSource`.
+ * The implementation behind the proxy. `address` is the zero address for an empty slot: the proxy
+ * address is then not a UUPS proxy. `source` is `"slot"` when the address was read from the
+ * ERC-1967 slot and `"logs"` when the RPC refuses `eth_getStorageAt` and it was read from the
+ * proxy's latest `Upgraded` event. `code` is set only when it was asked for and there is some.
  */
+export type PaymasterImplementation = {
+	address: Address;
+	source: "slot" | "logs";
+	code?: Hex;
+};
+
+/** See `GianoPaymasterClient.getImplementation`. */
 export async function readProxyImplementation(
 	publicClient: PaymasterPublicClient,
 	proxy: Address,
 	deployBlock: bigint | undefined,
-	options: UpgradedLogWalkOptions,
-): Promise<{ address: Address; source: "slot" | "logs" }> {
+	{ code: withCode, ...walk }: ImplementationReadOptions,
+): Promise<PaymasterImplementation> {
 	const { implementation, source } = await proxyImplementationWithSource(
 		publicClient,
 		proxy,
 		{
 			fromBlock: deployBlock,
 			maxChunks: IMPLEMENTATION_LOG_REQUESTS_PER_READ,
-			...options,
+			...walk,
 		},
 	);
-	return { address: implementation ?? zeroAddress, source };
-}
-
-/** `implementation`, or an error when the slot is empty: `proxy` is then not a proxy at all. */
-export function requireImplementation(
-	proxy: Address,
-	implementation: Address,
-): Address {
-	// An empty slot is not a proxy: say so, rather than report 0x000… as the implementation.
-	if (implementation === zeroAddress)
-		throw new PaymasterSdkError(
-			`${proxy} has no ERC-1967 implementation: it is not a UUPS proxy`,
-		);
-	return implementation;
-}
-
-/** The implementation with its runtime code; no code is read for an empty slot. */
-export async function implementationCode(
-	publicClient: PaymasterPublicClient,
-	{ address, source }: { address: Address; source: "slot" | "logs" },
-): Promise<{
-	address: Address;
-	code: Hex | undefined;
-	source: "slot" | "logs";
-}> {
-	if (address === zeroAddress) return { address, code: undefined, source };
-	return {
-		address,
-		code: await publicClient.getCode({ address }),
-		source,
-	};
+	const address = implementation ?? zeroAddress;
+	if (!withCode || address === zeroAddress) return { address, source };
+	return { address, source, code: await publicClient.getCode({ address }) };
 }

@@ -57,8 +57,19 @@ What happens at runtime:
   open the wallet popup, where the user approves with a passkey on the wallet origin.
 - The session (`accounts`, `chainId`) is cached in `localStorage`, so `eth_accounts`
   answers instantly across reloads without a popup.
-- `waitForUserOperationReceipt` polls the wallet-api's public receipt endpoint — dApps
+- `giano_waitForUserOperationReceipt` polls the wallet-api's public receipt endpoint — dApps
   never need a bundler URL.
+- Every method Giano adds is named `giano_*`: `giano_prepareUserOperation`,
+  `giano_signUserOperation`, `giano_sendSignedUserOperation`, `giano_signedCall` and
+  `giano_waitForUserOperationReceipt` were `eth_prepareUserOperation`, `eth_signUserOperation`,
+  `eth_sendSignedUserOperation`, `signed_eth_call` and `waitForUserOperationReceipt` before
+  release 10. The provider refuses a former name with `4200` and names the new one. A wallet on
+  release 10 still accepts the former names from a release 9 connector, until the next major.
+- A `giano_*` method the provider does not know is refused with `4200`, and is never sent to
+  the chain's node. The wallet refuses every method it does not serve, with `4200` too.
+- The handshake carries this package's own version. There is no `sdkVersion` option.
+- A session stored by a connector older than the per-chain session keys (under the single key
+  `giano:sdk:session`) is not read: the user connects once more.
 - `wallet_sendCalls` (EIP-5792) opens the wallet popup for a batch of up to 10 calls: one
   review, one passkey prompt, one user operation that executes every call or none.
   `wallet_getCallsStatus` and `wallet_getCapabilities` are answered without a popup, so viem's

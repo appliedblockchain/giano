@@ -1,10 +1,11 @@
 import { PAYMASTER_MIN_POST_OP_GAS_LIMIT } from "@appliedblockchain/giano-contracts";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ResolvedChain } from "../config.js";
 import type { Db } from "../db/index.js";
 import { chainRelayPolicy, chainRelayPolicyHistory } from "../db/schema.js";
 import { ApiError } from "../errors.js";
+import { cursorAt, olderThanCursor, pageOf } from "../http/pagination.js";
 import { ADDRESS_MESSAGE, ADDRESS_RE } from "../http/schemas.js";
 import { FALLBACK_FEE_CAPS, KNOWN_CHAIN_FEE_CAPS } from "./chain-fee-caps.js";
 
@@ -44,8 +45,12 @@ export type ChainPolicyField = (typeof CHAIN_POLICY_FIELDS)[number];
 /** An allowlist as the relay reads it: `"any"`, or lowercase addresses. */
 export type Allowlist = "any" | string[];
 
-/** The env var that overrides each field, for a deployment that sets it. */
-export const CHAIN_POLICY_ENV: Record<ChainPolicyField, string> = {
+/**
+ * The env var that overrides each cap on every chain, for a deployment that sets it. The two
+ * address lists have none: the same address is a different contract on another chain (MC-61), so a
+ * deployment sets them per chain, in `walletApi.policy` of the GIANO_CHAINS entry.
+ */
+export const CHAIN_POLICY_ENV: Record<ChainCapField, string> = {
 	maxCallGas: "USEROP_MAX_CALL_GAS",
 	maxVerificationGas: "USEROP_MAX_VERIFICATION_GAS",
 	maxPreVerificationGas: "USEROP_MAX_PRE_VERIFICATION_GAS",
@@ -53,11 +58,15 @@ export const CHAIN_POLICY_ENV: Record<ChainPolicyField, string> = {
 	maxPaymasterPostOpGas: "USEROP_MAX_PAYMASTER_POST_OP_GAS",
 	maxFeePerGas: "USEROP_MAX_FEE_PER_GAS",
 	maxPriorityFeePerGas: "USEROP_MAX_PRIORITY_FEE_PER_GAS",
-	allowedTargets: "USEROP_ALLOWED_TARGETS",
-	allowedPaymasters: "USEROP_ALLOWED_PAYMASTERS",
 };
 
-/** One overridden field: its value and where it was set (`GIANO_CHAINS` or an env var's name). */
+/** Where a deployment's configuration can set a field, for the message of an undecided one. */
+const configuredIn = (field: ChainPolicyField): string =>
+	field in CHAIN_POLICY_ENV
+		? `${CHAIN_POLICY_ENV[field as ChainCapField]} / walletApi.policy.${field} in GIANO_CHAINS`
+		: `walletApi.policy.${field} in GIANO_CHAINS`;
+
+/** One overridden field: its value and where it was set (`GIANO_CHAINS` or a cap's env var). */
 export type ChainPolicyOverride<V> = { value: V; source: string };
 
 /** What the deployment's configuration sets for one chain; each field it sets wins over the database. */
@@ -228,8 +237,8 @@ const display = (value: bigint | Allowlist) =>
  * Resolves one chain's policy, field by field (design D2): override, else stored, else undecided.
  * The chain's own Giano paymaster (`ownPaymaster`) is always allowed by a *stored* list: that list
  * is written once, at the seed, so without this a move to a new paymaster proxy would refuse every
- * sponsored operation on the chain until someone edited it. An override (GIANO_CHAINS or
- * USEROP_ALLOWED_PAYMASTERS) is the deployment's explicit choice and stays authoritative.
+ * sponsored operation on the chain until someone edited it. An override (`walletApi.policy` in
+ * GIANO_CHAINS) is the deployment's explicit choice and stays authoritative.
  * An undecided field falls back outside production and is a problem in production: one only an
  * operation with a paymaster is checked against (the paymaster gas caps and allowlist) refuses only
  * those operations, every other one refuses the whole chain. A stored policy
@@ -301,7 +310,7 @@ export function resolveChainPolicy({
 				if (rowUsable) {
 					const paymasterOnly = PAYMASTER_FIELDS.has(field);
 					(paymasterOnly ? paymasterProblems : problems).push(
-						`chain ${chainId}: ${field} is not set, so the chain's operations${paymasterOnly ? " that carry a paymaster" : ""} are refused. Set it in the console (Relay policy), or ${CHAIN_POLICY_ENV[field]} / walletApi.policy.${field} in GIANO_CHAINS`,
+						`chain ${chainId}: ${field} is not set, so the chain's operations${paymasterOnly ? " that carry a paymaster" : ""} are refused. Set it in the console (Relay policy), or ${configuredIn(field)}`,
 					);
 				}
 			} else {
@@ -565,37 +574,34 @@ export function createChainPolicyService({
 		 * The chain's changes, newest first, `limit` per page; `before` is the last entry's id. Returns
 		 * null when `before` is not an entry of this chain: an empty page would read as the end of it.
 		 */
-		async history(chainId: number, before: string | undefined, limit: number) {
-			if (before) {
-				const [anchor] = await db
-					.select({ id: chainRelayPolicyHistory.id })
-					.from(chainRelayPolicyHistory)
-					.where(
-						and(
-							eq(chainRelayPolicyHistory.id, before),
-							eq(chainRelayPolicyHistory.chainId, chainId),
-						),
-					);
-				if (!anchor) return null;
-			}
-			// A (created_at, id) cursor compared in SQL, as tenant history does: entries that share a
-			// timestamp are not skipped, and no sub-millisecond precision is lost through a JS Date.
-			const cursor = before
-				? sql`(${chainRelayPolicyHistory.createdAt}, ${chainRelayPolicyHistory.id}) < (SELECT created_at, id FROM chain_relay_policy_history WHERE id = ${before} AND chain_id = ${chainId})`
-				: undefined;
-			const entries = await db
-				.select()
+		async history(chainId: number, cursor: string | undefined, limit: number) {
+			// A cursor is a position: one returned for another chain reads this chain's older entries.
+			const rows = await db
+				.select({
+					entry: chainRelayPolicyHistory,
+					at: cursorAt(chainRelayPolicyHistory.createdAt),
+				})
 				.from(chainRelayPolicyHistory)
-				.where(and(eq(chainRelayPolicyHistory.chainId, chainId), cursor))
+				.where(
+					and(
+						eq(chainRelayPolicyHistory.chainId, chainId),
+						olderThanCursor(
+							chainRelayPolicyHistory.createdAt,
+							chainRelayPolicyHistory.id,
+							cursor,
+						),
+					),
+				)
 				.orderBy(
 					desc(chainRelayPolicyHistory.createdAt),
 					desc(chainRelayPolicyHistory.id),
 				)
 				.limit(limit + 1);
-			return {
-				entries: entries.slice(0, limit),
-				next: entries.length > limit ? (entries[limit - 1]?.id ?? null) : null,
-			};
+			const { page, nextCursor } = pageOf(rows, limit, (row) => ({
+				at: row.at,
+				key: row.entry.id,
+			}));
+			return { entries: page.map((row) => row.entry), nextCursor };
 		},
 		/** Whether wallet-api serves the chain. */
 		serves: (chainId: number) => chainOf(chainId) !== undefined,

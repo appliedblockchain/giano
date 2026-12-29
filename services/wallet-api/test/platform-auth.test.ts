@@ -10,6 +10,7 @@ import {
 } from "../src/db/schema.js";
 import { resolveEnvironment } from "../src/environments.js";
 import { platformAdminInputSchema } from "../src/services/platform-admins.js";
+import { oneChainEnv } from "./helpers/chains.js";
 import {
 	ADMIN,
 	ADMIN_KEY,
@@ -382,11 +383,7 @@ describe("configuration", () => {
 		GIANO_DEPLOYMENT_CLASS: "development",
 		GIANO_ENVIRONMENT: "test",
 		DATABASE_URL: "postgres://u:p@localhost:5432/db",
-		CHAIN_ID: "31337",
-		RPC_URL: "http://localhost:8545",
-		BUNDLER_URL: "http://localhost:4337",
-		ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-		FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+		...oneChainEnv(),
 	};
 	const load = (env: Record<string, string>) => () =>
 		loadConfig({ ...baseEnv, ...env } as NodeJS.ProcessEnv);

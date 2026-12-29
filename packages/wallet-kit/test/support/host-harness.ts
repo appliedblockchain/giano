@@ -3,7 +3,11 @@ import { type Address, encodeFunctionData, type Hex } from "viem";
 import { type Mock, vi } from "vitest";
 import { createConnectionGrants } from "../../src/grants";
 import { createHostRequestHandler, type HostInvites } from "../../src/host";
-import { createRequestStore } from "../../src/requests";
+import {
+	createRequestStore,
+	SCREEN_KINDS,
+	type ScreenKind,
+} from "../../src/requests";
 import { chainIdentity, fakeRuntime, fakeRuntimes } from "./fake-runtime";
 
 export const ACCOUNT: Address = "0x1111111111111111111111111111111111111111";
@@ -45,7 +49,7 @@ export type FakeOptions = {
 	session?: string | null;
 };
 
-/** A user operation's calls that only call a dApp contract, as eth_prepareUserOperation takes them. */
+/** A user operation's calls that only call a dApp contract, as giano_prepareUserOperation takes them. */
 export const DAPP_CALL = [[{ to: DAPP_CONTRACT, data: "0x" }]];
 
 export function hostRuntime(
@@ -60,8 +64,6 @@ export function hostRuntime(
 ) {
 	let accountAddress: Address | null = account ? ACCOUNT : null;
 	const calls: { method: string; params?: unknown }[] = [];
-	/** Every connect choice the host set on the injection, in order. */
-	const connectChoices: (string | null)[] = [];
 	const listeners = new Map<string, ((data: unknown) => void)[]>();
 	/** Fires a provider event, as the real provider does on connect or sign-in. */
 	const emit = (event: string, data: unknown) => {
@@ -71,9 +73,6 @@ export function hostRuntime(
 		...chainIdentity(chainId),
 		injection: {
 			getSessionToken: () => session,
-			setConnectChoice: (choice: string | null) => {
-				connectChoices.push(choice);
-			},
 			isWalletApiUrl: () => false,
 		},
 		provider: {
@@ -106,10 +105,14 @@ export function hostRuntime(
 	const setAccount = (address: Address | null) => {
 		accountAddress = address;
 	};
-	return { runtime, calls, setAccount, emit, connectChoices };
+	return { runtime, calls, setAccount, emit };
 }
 
 export const DAPP = "https://app.test";
+
+/** Every screen but the ones named: what a wallet UI that does not render those declares. */
+export const screensWithout = (...missing: ScreenKind[]): ScreenKind[] =>
+	SCREEN_KINDS.filter((kind) => !missing.includes(kind));
 
 export function harness(
 	chainId = 31337,
@@ -120,18 +123,18 @@ export function harness(
 		invites?: HostInvites;
 		/** Set when the wallet accepts applications' passkey names (openspec app-passkey-names). */
 		appPasskeyBrand?: string;
-		/** True when the wallet has a screen for pending members (openspec pending-members-screen). */
-		pendingMembers?: boolean;
+		/** The screens the wallet UI renders; all of them when omitted. */
+		screens?: readonly ScreenKind[];
 	} = {},
 ) {
 	const {
 		connected = true,
 		invites,
 		appPasskeyBrand,
-		pendingMembers,
+		screens,
 		...runtimeOptions
 	} = options;
-	const { runtime, calls, setAccount, emit, connectChoices } = hostRuntime(
+	const { runtime, calls, setAccount, emit } = hostRuntime(
 		chainId,
 		runtimeOptions,
 	);
@@ -154,14 +157,13 @@ export function harness(
 		sendEvent,
 		invites,
 		appPasskeyBrand,
-		pendingMembers,
+		...(screens ? { screens } : {}),
 	});
 	const context = { dappOrigin: DAPP, chainId };
 	return {
 		handler,
 		requests,
 		calls,
-		connectChoices,
 		context,
 		runtime,
 		setAccount,

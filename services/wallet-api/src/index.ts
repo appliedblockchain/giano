@@ -11,7 +11,6 @@ import {
 	pruneExpiredChallenges,
 } from "./services/housekeeping.js";
 import { ignoredSignerKindWarning } from "./services/signer-key-ref.js";
-import { reconcileAllLegacyRules } from "./services/sponsorship-rule-store.js";
 
 const config = loadConfig();
 
@@ -47,29 +46,6 @@ if (signerKindWarning) app.log.warn(signerKindWarning);
 // nothing.
 await app.sponsorshipSigner?.logAtBoot();
 const registry = app.chains;
-
-/**
- * Sponsorship rules (openspec sponsorship-rules-api, design D8): an earlier release writes only the
- * settings' `allowlist`, during a rollback or a rolling deploy. Applied to the rules at boot and on
- * each housekeeping tick, so a contract removed meanwhile is not sponsored again.
- */
-const reconcileSponsorshipRules = () =>
-	reconcileAllLegacyRules(db, {
-		now: new Date(),
-		maxRules: config.SPONSORSHIP_MAX_RULES_PER_CHAIN,
-	}).then((changed) => {
-		if (changed > 0)
-			app.log.warn(
-				{ tenantChains: changed },
-				"sponsorship rules rebuilt from an allowlist an earlier release wrote",
-			);
-	});
-await reconcileSponsorshipRules().catch((error: Error) =>
-	app.log.warn(
-		{ error: error.message },
-		"sponsorship rule reconciliation failed at boot",
-	),
-);
 
 // Chain verification at boot (§3.5, §4.2): structural misconfiguration refuses start-up; mere
 // unreachability does not (boot/verify-chains.ts).
@@ -111,12 +87,6 @@ prober.unref();
 const housekeeping = setInterval(() => {
 	pruneExpiredChallenges(db).catch((error: Error) =>
 		app.log.warn({ error: error.message }, "challenge housekeeping failed"),
-	);
-	reconcileSponsorshipRules().catch((error: Error) =>
-		app.log.warn(
-			{ error: error.message },
-			"sponsorship rule reconciliation failed",
-		),
 	);
 }, HOUSEKEEPING_INTERVAL_MS);
 housekeeping.unref();

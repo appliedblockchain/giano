@@ -1,3 +1,4 @@
+import { KIT_MESSAGE_CODE } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect } from "react";
 
 /** Any failure the user cannot act on by its code. */
@@ -25,19 +26,26 @@ const TEXT_BY_CODE: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * What the screen says about a failure. With a code, the kit's message is or contains raw text from
- * a service, a network or the browser, so this wallet's own text is shown instead. Without one, the
- * kit wrote the message for the user.
+ * True when the kit wrote the message for the user: it gave no code (the management state's
+ * `error`), or its own code (a flow's error step, which always has one).
+ */
+const kitWrote = (code?: string) =>
+	code === undefined || code === KIT_MESSAGE_CODE;
+
+/**
+ * What the screen says about a failure. When the kit wrote the message for the user, it is shown
+ * as it is. With any other code, the message is or contains raw text from a service, a network or
+ * the browser, so this wallet's own text is shown instead.
  */
 export function serviceErrorText(message: string, code?: string): string {
-	if (code === undefined) return message;
-	return TEXT_BY_CODE.get(code) ?? GENERAL;
+	if (kitWrote(code)) return message;
+	return TEXT_BY_CODE.get(code as string) ?? GENERAL;
 }
 
 /** Writes the raw text of a failure to the console with its code, as the screen does not show it. */
 export function useRawErrorLog(message?: string, code?: string) {
 	useEffect(() => {
-		if (message === undefined || code === undefined) return;
+		if (message === undefined || kitWrote(code)) return;
 		console.error("[giano] raw error", { code, message });
 	}, [message, code]);
 }
@@ -54,7 +62,12 @@ export function ServiceError({
 }) {
 	useRawErrorLog(message, code);
 	return (
-		<div className="error" data-testid={testId} data-code={code}>
+		<div
+			className="error"
+			data-testid={testId}
+			// The kit's own code says only who wrote the text: no failure to name.
+			data-code={kitWrote(code) ? undefined : code}
+		>
 			{serviceErrorText(message, code)}
 		</div>
 	);

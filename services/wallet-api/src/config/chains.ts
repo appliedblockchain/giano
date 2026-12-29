@@ -2,7 +2,6 @@ import {
 	bundlerChainSectionSchema,
 	type ChainPolicy,
 	type ChainType,
-	defaultChainName,
 	type GianoDeployment,
 	gianoAddresses,
 	PAYMASTER_MIN_POST_OP_GAS_LIMIT,
@@ -17,16 +16,11 @@ import {
 	CHAIN_POLICY_ENV,
 	type ChainPolicyOverrides,
 } from "../services/chain-policy.js";
-import {
-	addIssue,
-	addressSchema,
-	envAllowlist,
-	optionalPositiveBigint,
-} from "./env-helpers.js";
+import { addIssue, optionalPositiveBigint } from "./env-helpers.js";
 
 /**
- * Which chains the deployment serves: the env vars that say so (GIANO_CHAINS, or the single-chain
- * shorthand), the checks across them, and the resolved chain list the registry is built from.
+ * Which chains the deployment serves: the env var that says so (GIANO_CHAINS), the checks on it, the
+ * refusal of the variables it replaced, and the resolved chain list the registry is built from.
  */
 
 /**
@@ -59,8 +53,8 @@ export type ResolvedChain = {
 	 * from the same GIANO_CHAINS document. A configured `default` or `op-stack` is the answer for both
 	 * services. With `auto`, each service checks the GasPriceOracle code through its own RPC:
 	 * wallet-api through `rpcUrl`, giano-bundler through `bundler.rpcUrl` when it is set. Set
-	 * `chainType` explicitly when the two URLs differ. Unset (the single-chain shorthand, or a chain
-	 * with no `bundler` section) means `auto`.
+	 * `chainType` explicitly when the two URLs differ. Unset (a chain with no `bundler` section)
+	 * means `auto`.
 	 */
 	chainType?: ChainType | "auto";
 	/**
@@ -84,15 +78,56 @@ function unresolvedConfig(message: string): never {
 	);
 }
 
+/**
+ * The variables that named one chain without GIANO_CHAINS, and the field of a GIANO_CHAINS entry
+ * each one became. They are no longer read. The env schema drops a variable it does not declare, so
+ * a deployment that still set one would start with a chain list that silently differs from what its
+ * environment says: each is declared here only so that {@link checkChainEnv} can refuse it by name.
+ */
+export const REMOVED_CHAIN_ENV = {
+	CHAIN_ID: "set `chainId` in the `GIANO_CHAINS` entry",
+	RPC_URL: "set `rpcUrl` in the `GIANO_CHAINS` entry",
+	BUNDLER_URL:
+		"set `walletApi.bundlerUrl` in the `GIANO_CHAINS` entry, or `BUNDLER_BASE_URL` for a giano-bundler that serves every chain",
+	ENTRYPOINT_ADDRESS: "set `entryPoint` in the `GIANO_CHAINS` entry",
+	FACTORY_ADDRESS: "set `walletApi.factory` in the `GIANO_CHAINS` entry",
+	IMPLEMENTATION_ADDRESS:
+		"set `walletApi.implementation` in the `GIANO_CHAINS` entry",
+	SPONSORSHIP_PAYMASTER_ADDRESS:
+		"set `sponsorshipPaymaster` in the `GIANO_CHAINS` entry",
+	USEROP_ALLOWED_TARGETS:
+		"set `walletApi.policy.allowedTargets` in the `GIANO_CHAINS` entry",
+	USEROP_ALLOWED_PAYMASTERS:
+		"set `walletApi.policy.allowedPaymasters` in the `GIANO_CHAINS` entry",
+} as const;
+
+export type RemovedChainEnv = keyof typeof REMOVED_CHAIN_ENV;
+
+const REMOVED_CHAIN_ENV_NAMES = Object.keys(
+	REMOVED_CHAIN_ENV,
+) as RemovedChainEnv[];
+
+/** Declared as plain strings, whatever they hold: the value is never read, only its presence. */
+const removedChainEnvFields = Object.fromEntries(
+	REMOVED_CHAIN_ENV_NAMES.map((name) => [name, z.string().optional()]),
+) as Record<RemovedChainEnv, z.ZodOptional<z.ZodString>>;
+
+/** The parsed environment without the removed variables: they are checked, then dropped. */
+export function withoutRemovedChainEnv<Env extends object>(
+	env: Env,
+): Omit<Env, RemovedChainEnv> {
+	const kept = { ...env } as Record<string, unknown>;
+	for (const name of REMOVED_CHAIN_ENV_NAMES) delete kept[name];
+	return kept as Omit<Env, RemovedChainEnv>;
+}
+
 /** The env vars that name the chains, in the order the env schema lists them. */
 export const chainEnvFields = {
 	/**
 	 * The chains this deployment serves (MC-46): the backend chain document giano-bundler reads
 	 * too, one entry per chain — `[{ "chainId": 8453, "name": "Base", "rpcUrl": "…",
-	 * "walletApi": { … }, "bundler": { … } }, …]` (packages/contracts/chains.ts).
-	 * Mutually exclusive with the single-chain scalar shorthand below: supplying both is a
-	 * configuration ERROR, not a merge — silent precedence between two ways of saying the
-	 * same thing is how a deployment ends up on a chain nobody chose (§3.4).
+	 * "walletApi": { … }, "bundler": { … } }, …]` (packages/contracts/chains.ts). Required, and
+	 * the only way to name a chain: a deployment that serves one chain lists one entry (MC-47).
 	 */
 	GIANO_CHAINS: z
 		.string()
@@ -126,30 +161,16 @@ export const chainEnvFields = {
 		}),
 
 	/**
-	 * Single-chain shorthand (MC-47, MC-88): the complete configuration for the self-hosted
-	 * profile, normalised internally into a one-entry chain list. A platform admin serving one
-	 * chain never needs to know the multi-chain shape exists.
-	 */
-	CHAIN_ID: z.coerce.number().int().positive().optional(),
-	/**
-	 * With GIANO_CHAINS: the giano-bundler serving them, e.g. `http://bundler:4337`. Each chain
-	 * submits to `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another.
+	 * The giano-bundler serving the chains, e.g. `http://bundler:4337`. Each chain submits to
+	 * `<BUNDLER_BASE_URL>/<chainId>` unless its `walletApi.bundlerUrl` names another.
 	 */
 	BUNDLER_BASE_URL: z
 		.string()
 		.url()
 		.optional()
 		.transform((v) => v?.replace(/\/+$/, "")),
-	RPC_URL: z.string().url().optional(),
-	BUNDLER_URL: z.string().url().optional(),
-	/** Single-chain shorthand only; defaulted from the contracts address registry for CHAIN_ID. */
-	ENTRYPOINT_ADDRESS: addressSchema.optional(),
-	FACTORY_ADDRESS: addressSchema.optional(),
-	/**
-	 * The wallet implementation FACTORY_ADDRESS must clone. Needed for a chain outside the
-	 * registry (a local chain); otherwise the registry's.
-	 */
-	IMPLEMENTATION_ADDRESS: addressSchema.optional(),
+
+	...removedChainEnvFields,
 };
 
 /** The env vars that override every chain's Relay Policy, in the order the env schema lists them. */
@@ -177,152 +198,91 @@ export const relayPolicyEnvFields = {
 	),
 	USEROP_MAX_FEE_PER_GAS: optionalPositiveBigint,
 	USEROP_MAX_PRIORITY_FEE_PER_GAS: optionalPositiveBigint,
-	/** Single-chain shorthand only: `any`, or comma-separated addresses. Overrides the stored allowlist. */
-	USEROP_ALLOWED_TARGETS: envAllowlist,
-	/** Single-chain shorthand only: `any`, or comma-separated addresses. Overrides the stored allowlist. */
-	USEROP_ALLOWED_PAYMASTERS: envAllowlist,
 };
 
 /** What the chain checks and the chain list read from the parsed environment. */
 export type ChainEnv = z.output<z.ZodObject<typeof chainEnvFields>> &
-	z.output<z.ZodObject<typeof relayPolicyEnvFields>> & {
-		SPONSORSHIP_PAYMASTER_ADDRESS?: string;
-	};
+	z.output<z.ZodObject<typeof relayPolicyEnvFields>>;
 
 /**
  * The cross-field checks on the chain configuration. Returns false when the configuration is too
  * incomplete for the checks that follow it in the env schema, which are then skipped.
  */
 export function checkChainEnv(env: ChainEnv, ctx: z.RefinementCtx): boolean {
-	const scalarsPresent =
-		env.CHAIN_ID !== undefined ||
-		env.RPC_URL !== undefined ||
-		env.BUNDLER_URL !== undefined;
+	// An empty value is a variable a compose file or a chart left blank: it says nothing, so it is
+	// not refused.
+	let removed = false;
+	for (const name of REMOVED_CHAIN_ENV_NAMES) {
+		if (!env[name]?.trim()) continue;
+		removed = true;
+		addIssue(
+			ctx,
+			name,
+			`\`${name}\` is no longer read: ${REMOVED_CHAIN_ENV[name]}`,
+		);
+	}
 
-	if (env.GIANO_CHAINS && scalarsPresent) {
+	if (!env.GIANO_CHAINS) {
 		addIssue(
 			ctx,
 			"GIANO_CHAINS",
-			"GIANO_CHAINS and the CHAIN_ID/RPC_URL/BUNDLER_URL shorthand are mutually exclusive — supply one, not both. " +
-				"Silent precedence between two ways of saying the same thing is how a deployment ends up on a chain nobody chose.",
+			"GIANO_CHAINS must be set: a JSON list with one entry per chain the deployment serves",
 		);
 		return false;
 	}
-	if (!env.GIANO_CHAINS && !scalarsPresent) {
-		addIssue(
-			ctx,
-			"GIANO_CHAINS",
-			"either GIANO_CHAINS (a JSON list of chains) or CHAIN_ID + RPC_URL + BUNDLER_URL must be set",
-		);
-		return false;
+	if (removed) return false;
+
+	const { errors } = validateChainList(env.GIANO_CHAINS);
+	for (const message of errors) {
+		addIssue(ctx, "GIANO_CHAINS", message);
 	}
-
-	if (!env.GIANO_CHAINS && env.BUNDLER_BASE_URL !== undefined) {
-		addIssue(
-			ctx,
-			"BUNDLER_BASE_URL",
-			"BUNDLER_BASE_URL goes with GIANO_CHAINS — the single-chain shorthand names its bundler with BUNDLER_URL",
-		);
-	}
-
-	if (env.GIANO_CHAINS) {
-		// Address-valued scalars cannot be chain-agnostic (MC-61): in multi-chain mode they
-		// belong inside each descriptor, never as deployment-wide environment variables.
-		for (const [key, present] of [
-			["ENTRYPOINT_ADDRESS", env.ENTRYPOINT_ADDRESS !== undefined],
-			["FACTORY_ADDRESS", env.FACTORY_ADDRESS !== undefined],
-			["IMPLEMENTATION_ADDRESS", env.IMPLEMENTATION_ADDRESS !== undefined],
-			[
-				"SPONSORSHIP_PAYMASTER_ADDRESS",
-				env.SPONSORSHIP_PAYMASTER_ADDRESS !== undefined,
-			],
-			["USEROP_ALLOWED_TARGETS", env.USEROP_ALLOWED_TARGETS !== undefined],
-			[
-				"USEROP_ALLOWED_PAYMASTERS",
-				env.USEROP_ALLOWED_PAYMASTERS !== undefined,
-			],
-		] as const) {
-			if (present) {
-				addIssue(
-					ctx,
-					key,
-					`${key} is single-chain shorthand — with GIANO_CHAINS, set the equivalent field inside each chain descriptor`,
-				);
-			}
+	for (const descriptor of env.GIANO_CHAINS) {
+		const registry = gianoAddresses[descriptor.chainId];
+		if (!descriptor.entryPoint && !registry) {
+			addIssue(
+				ctx,
+				"GIANO_CHAINS",
+				`chain ${descriptor.chainId}: entryPoint required — the chain is not in the giano-contracts address registry`,
+			);
 		}
-
-		const { errors } = validateChainList(env.GIANO_CHAINS);
-		for (const message of errors) {
-			addIssue(ctx, "GIANO_CHAINS", message);
+		if (!descriptor.walletApi.factory && !registry) {
+			addIssue(
+				ctx,
+				"GIANO_CHAINS",
+				`chain ${descriptor.chainId}: walletApi.factory required — the chain is not in the giano-contracts address registry`,
+			);
 		}
-		for (const descriptor of env.GIANO_CHAINS) {
-			const registry = gianoAddresses[descriptor.chainId];
-			if (!descriptor.entryPoint && !registry) {
+		if (!descriptor.walletApi.bundlerUrl) {
+			if (descriptor.bundler?.enabled === false) {
 				addIssue(
 					ctx,
 					"GIANO_CHAINS",
-					`chain ${descriptor.chainId}: entryPoint required — the chain is not in the giano-contracts address registry`,
+					`chain ${descriptor.chainId}: bundler.enabled is false, so walletApi.bundlerUrl must name the bundler that serves it`,
 				);
-			}
-			if (!descriptor.walletApi.factory && !registry) {
+			} else if (!env.BUNDLER_BASE_URL) {
 				addIssue(
 					ctx,
-					"GIANO_CHAINS",
-					`chain ${descriptor.chainId}: walletApi.factory required — the chain is not in the giano-contracts address registry`,
+					"BUNDLER_BASE_URL",
+					`required: chain ${descriptor.chainId} names no walletApi.bundlerUrl`,
 				);
 			}
-			if (!descriptor.walletApi.bundlerUrl) {
-				if (descriptor.bundler?.enabled === false) {
-					addIssue(
-						ctx,
-						"GIANO_CHAINS",
-						`chain ${descriptor.chainId}: bundler.enabled is false, so walletApi.bundlerUrl must name the bundler that serves it`,
-					);
-				} else if (!env.BUNDLER_BASE_URL) {
-					addIssue(
-						ctx,
-						"BUNDLER_BASE_URL",
-						`required: chain ${descriptor.chainId} names no walletApi.bundlerUrl`,
-					);
-				}
-			}
-		}
-	} else {
-		if (env.CHAIN_ID === undefined || !env.RPC_URL || !env.BUNDLER_URL) {
-			addIssue(
-				ctx,
-				"CHAIN_ID",
-				"the single-chain shorthand needs all of CHAIN_ID, RPC_URL and BUNDLER_URL",
-			);
-			return false;
-		}
-		const deployment = gianoAddresses[env.CHAIN_ID];
-		if (!env.ENTRYPOINT_ADDRESS && !deployment) {
-			addIssue(
-				ctx,
-				"ENTRYPOINT_ADDRESS",
-				`required: chain ${env.CHAIN_ID} is not in the giano-contracts address registry`,
-			);
-		}
-		if (!env.FACTORY_ADDRESS && !deployment) {
-			addIssue(
-				ctx,
-				"FACTORY_ADDRESS",
-				`required: chain ${env.CHAIN_ID} is not in the giano-contracts address registry`,
-			);
 		}
 	}
 	return true;
 }
 
 /**
- * The chain list. Single-chain scalars normalise into a one-entry list (MC-132): single-chain is
- * the degenerate case of N, not a separate mode. Runs only on an environment {@link checkChainEnv}
+ * The chain list, one entry per GIANO_CHAINS descriptor (MC-132): a deployment that serves one
+ * chain is the case N = 1, not a separate mode. Runs only on an environment {@link checkChainEnv}
  * accepted.
  */
 export function resolveChains(env: ChainEnv): ResolvedChain[] {
-	// Field by field: the descriptor's `walletApi.policy`, else the env var when set. An empty list in a
-	// descriptor has always meant "any address" and still does (G6).
+	const descriptors =
+		env.GIANO_CHAINS ?? unresolvedConfig("GIANO_CHAINS is not set");
+
+	// Field by field: the descriptor's `walletApi.policy`, else the env var when set (the caps only:
+	// an address list is per chain, MC-61). An empty list in a descriptor has always meant "any
+	// address" and still does (G6).
 	const resolvePolicy = (
 		policy: ChainPolicy | undefined,
 	): ChainPolicyOverrides => {
@@ -344,97 +304,47 @@ export function resolveChains(env: ChainEnv): ResolvedChain[] {
 					own === "any" || own.length === 0
 						? "any"
 						: own.map((a) => a.toLowerCase()),
-				source: env.GIANO_CHAINS ? "GIANO_CHAINS" : CHAIN_POLICY_ENV[field],
+				source: "GIANO_CHAINS",
 			};
 		}
 		return overrides;
 	};
 
-	// The single-chain shorthand as one chain. The validation above guarantees every field it reads.
-	const singleChain = (): ResolvedChain => {
-		const { CHAIN_ID, RPC_URL, BUNDLER_URL } = env;
-		if (
-			CHAIN_ID === undefined ||
-			RPC_URL === undefined ||
-			BUNDLER_URL === undefined
-		) {
-			return unresolvedConfig(
-				"the single-chain shorthand needs all of CHAIN_ID, RPC_URL and BUNDLER_URL",
-			);
-		}
-		const deployment = gianoAddresses[CHAIN_ID];
+	return descriptors.map((descriptor) => {
+		const registry = gianoAddresses[descriptor.chainId];
+		const { walletApi } = descriptor;
 		return {
-			chainId: CHAIN_ID,
-			name: defaultChainName(CHAIN_ID),
-			rpcUrl: RPC_URL,
-			bundlerUrl: BUNDLER_URL,
-			entryPoint: (env.ENTRYPOINT_ADDRESS ??
-				deployment?.entryPoint ??
+			chainId: descriptor.chainId,
+			name: descriptor.name,
+			rpcUrl: descriptor.rpcUrl,
+			bundlerUrl:
+				walletApi.bundlerUrl ?? `${env.BUNDLER_BASE_URL}/${descriptor.chainId}`,
+			entryPoint: (descriptor.entryPoint ??
+				registry?.entryPoint ??
 				unresolvedConfig(
-					`chain ${CHAIN_ID} has no entryPoint`,
+					`chain ${descriptor.chainId} has no entryPoint`,
 				)) as `0x${string}`,
-			factory: (env.FACTORY_ADDRESS ??
-				deployment?.factory ??
-				unresolvedConfig(`chain ${CHAIN_ID} has no factory`)) as `0x${string}`,
-			implementation: (env.IMPLEMENTATION_ADDRESS ??
-				(env.FACTORY_ADDRESS ? undefined : deployment?.implementation)) as
+			factory: (walletApi.factory ??
+				registry?.factory ??
+				unresolvedConfig(
+					`chain ${descriptor.chainId} has no factory`,
+				)) as `0x${string}`,
+			// The registry's implementation pairs with the registry's factory only. A custom
+			// factory without an explicit implementation is checked against the one it reports.
+			implementation: (walletApi.implementation ??
+				(walletApi.factory ? undefined : registry?.implementation)) as
 				| `0x${string}`
 				| undefined,
-			sponsorshipPaymaster: (env.SPONSORSHIP_PAYMASTER_ADDRESS ??
-				deployment?.sponsorshipPaymaster) as `0x${string}` | undefined,
+			sponsorshipPaymaster: (descriptor.sponsorshipPaymaster ??
+				registry?.sponsorshipPaymaster) as `0x${string}` | undefined,
 			sponsorshipPaymasterDeployBlock: registryDeployBlock(
-				env.SPONSORSHIP_PAYMASTER_ADDRESS as `0x${string}` | undefined,
-				deployment,
+				descriptor.sponsorshipPaymaster,
+				registry,
 			),
-			policy: resolvePolicy({
-				allowedTargets: env.USEROP_ALLOWED_TARGETS,
-				allowedPaymasters: env.USEROP_ALLOWED_PAYMASTERS,
-			}),
+			chainType: bundlerChainType(descriptor.bundler),
+			policy: resolvePolicy(walletApi.policy),
 		};
-	};
-
-	// Single-chain scalars normalise into a one-entry list (MC-132): single-chain is the
-	// degenerate case of N, not a separate mode.
-	const CHAINS: ResolvedChain[] = env.GIANO_CHAINS
-		? env.GIANO_CHAINS.map((descriptor) => {
-				const registry = gianoAddresses[descriptor.chainId];
-				const { walletApi } = descriptor;
-				return {
-					chainId: descriptor.chainId,
-					name: descriptor.name,
-					rpcUrl: descriptor.rpcUrl,
-					bundlerUrl:
-						walletApi.bundlerUrl ??
-						`${env.BUNDLER_BASE_URL}/${descriptor.chainId}`,
-					entryPoint: (descriptor.entryPoint ??
-						registry?.entryPoint ??
-						unresolvedConfig(
-							`chain ${descriptor.chainId} has no entryPoint`,
-						)) as `0x${string}`,
-					factory: (walletApi.factory ??
-						registry?.factory ??
-						unresolvedConfig(
-							`chain ${descriptor.chainId} has no factory`,
-						)) as `0x${string}`,
-					// The registry's implementation pairs with the registry's factory only. A custom
-					// factory without an explicit implementation is checked against the one it reports.
-					implementation: (walletApi.implementation ??
-						(walletApi.factory ? undefined : registry?.implementation)) as
-						| `0x${string}`
-						| undefined,
-					sponsorshipPaymaster: (descriptor.sponsorshipPaymaster ??
-						registry?.sponsorshipPaymaster) as `0x${string}` | undefined,
-					sponsorshipPaymasterDeployBlock: registryDeployBlock(
-						descriptor.sponsorshipPaymaster,
-						registry,
-					),
-					chainType: bundlerChainType(descriptor.bundler),
-					policy: resolvePolicy(walletApi.policy),
-				};
-			})
-		: [singleChain()];
-
-	return CHAINS;
+	});
 }
 
 /**

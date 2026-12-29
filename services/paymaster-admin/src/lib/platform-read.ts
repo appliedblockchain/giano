@@ -46,17 +46,16 @@ export function readOutcome<T>(
 	return { kind: "read", value: result.value };
 }
 
-/** One page of a cursor-paged history, newest first. `next` is the cursor of the page after it. */
-export type HistoryPage<E> = { entries: E[]; next: string | null };
+export type { HistoryPage } from "./platform-api";
 
 /**
- * The entries shown once a page is read: the first page (no `before` cursor) replaces them, an older
- * page goes after them.
+ * The entries shown once a page is read: the first page (no cursor) replaces them, an older page
+ * goes after them.
  */
 export function mergeHistoryPage<E>(
 	shown: E[] | undefined,
 	page: E[],
-	before: string | undefined,
+	cursor: string | undefined,
 ): E[] {
-	return before ? [...(shown ?? []), ...page] : page;
+	return cursor ? [...(shown ?? []), ...page] : page;
 }

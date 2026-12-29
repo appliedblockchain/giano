@@ -11,7 +11,7 @@ import { InlineError, QueuedMarker } from "../components/status";
 import { Fact } from "../components/ui";
 import { AddressLabel } from "../components/values";
 import { useHasCode } from "../hooks/useHasCode";
-import { useImplementation } from "../hooks/useImplementation";
+import { shownImplementation } from "../hooks/useImplementation";
 import { queuedKeys } from "../lib/queued";
 import { useConsole } from "../shell/ConsoleContext";
 import { Card, Facts } from "./shared";
@@ -24,8 +24,9 @@ function describeCall(calldata: `0x${string}`): string {
 }
 
 export function UpgradeCard({ client }: { client: GianoPaymasterClient }) {
-	const { block } = useConsole();
-	const { implementation, error, read } = useImplementation(client, block);
+	const { implementation: shared } = useConsole();
+	const { read } = shared;
+	const { implementation, error } = shownImplementation(shared, client.address);
 	const next = useAddressInput();
 	const data = useCalldataInput();
 	const address = next.value;

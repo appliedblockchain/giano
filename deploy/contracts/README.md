@@ -38,7 +38,10 @@ requested in a prompt, printed, or saved. Before execution, load the Canonical D
 profile's class from its 1Password item (`docs/key-ceremony.md`) into `CANONICAL_DEPLOYER_PRIVATE_KEY`
 in the deploying shell only: never into a file in the repository, a dotenv file or a client's
 configuration. A testnet run takes the testnet deployer's key, never the mainnet one.
-`DEPLOYER_PRIVATE_KEY` remains the **operator** key used by provisioning; these are separate accounts.
+The **operator** key used by provisioning, the timelock and the hand-off is `ROLE_ADMIN_PRIVATE_KEY`,
+a separate account. Each key has one name in every tool: `CANONICAL_DEPLOYER_PRIVATE_KEY`,
+`ROLE_ADMIN_PRIVATE_KEY` and `UPGRADER_PRIVATE_KEY`. `DEPLOYER_PRIVATE_KEY` is no longer read: a
+tool that finds it set stops before sending anything and names the variable to use.
 
 For a read-only preflight, no deployment key is required:
 
@@ -74,7 +77,7 @@ Public RPCs are defaults, not availability guarantees; prefer a reliable provide
 Network-specific data lives in `deploy/chains/base-sepolia.json` and
 `deploy/chains/ethereum-sepolia.json`, not in executable scripts. The tool discovers profiles from
 that directory. Add another chain by adding JSON with the same validated shape, or select an
-external profile with `--config <file>`. No new TypeScript branch or shell wrapper is needed.
+external profile with `--chain-config <file>`. No new TypeScript branch or shell wrapper is needed.
 
 A profile persists chain ID/name, its **network class** (`"network": "mainnet"` or `"testnet"`), a
 public RPC fallback and its credential environment-variable name, committed release, public
@@ -115,7 +118,8 @@ pnpm contracts:sponsorship --chain base-sepolia --env-file deploy/contracts/base
 pnpm contracts:doctor --chain base-sepolia --env-file deploy/contracts/base-sepolia.local.env
 ```
 
-All commands accept `--config <file>` in place of `--chain`. Operator commands support `--plan` to
+All commands accept `--chain-config <file>` in place of `--chain`, and so do `deploy:cli`, the
+doctor and the rehearsal. The former `--config`, `--profile` and `GIANO_PROFILE` are refused. Operator commands support `--plan` to
 verify the selected target without invoking their underlying workflow. For `contracts:provision`
 and `contracts:sponsorship`, `--plan` runs the checks a real run makes before it sends anything, and
 shows what the run would send: the provisioning transactions with the ETH they carry, or the
@@ -135,7 +139,7 @@ operator dotenv file. No secret values are added to deployment records or genera
 On an RPC that replaces `from` on unsigned calls (Silent Data), add `--signed-rpc` to
 `contracts:deploy`, `contracts:provision`, `contracts:timelock` and `contracts:handoff`. Each then
 signs every request with the key it sends from: `CANONICAL_DEPLOYER_PRIVATE_KEY` for the deploy,
-`DEPLOYER_PRIVATE_KEY` for provisioning, and the ROLE_ADMIN key for the timelock and the hand-off.
+`ROLE_ADMIN_PRIVATE_KEY` for provisioning, the timelock and the hand-off.
 Each refuses to start without its key. The commands that send no transaction (`contracts:funding`,
 `contracts:sponsorship`, `contracts:doctor`) refuse the flag. See `specs/CHAIN-ADOPTION.md`.
 
@@ -306,7 +310,7 @@ instead: a testnet shortcut, which a mainnet refuses, as it refuses a defaulted 
 address. A mainnet also needs all six `ROLE_HOLDER_*`, each a different address and none of them
 the operator key, and an unstake delay of at least a day. `provision:paymaster` checks the same
 mainnet rules when run directly. The low-level equivalent, after exporting the **operator's**
-`DEPLOYER_PRIVATE_KEY` and the selected network's `RPC_URL` (not just DEPLOY_RPC_URL), with real
+`ROLE_ADMIN_PRIVATE_KEY` and the selected network's `RPC_URL` (not just DEPLOY_RPC_URL), with real
 tenant IDs and withdrawal destinations:
 
 ```sh

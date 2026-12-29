@@ -4,9 +4,14 @@ import {
 	toGianoSmartAccount,
 } from "@appliedblockchain/giano-wallet-core";
 import { decodeFunctionData, defineChain, type Hex } from "viem";
-import { toWebAuthnAccount } from "viem/account-abstraction";
+import {
+	createBundlerClient,
+	entryPoint09Address,
+	toWebAuthnAccount,
+} from "viem/account-abstraction";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WalletChainConfig, WalletConfig } from "../src/config";
+import { failureCode } from "../src/failure-code";
 import {
 	bundlerOptions,
 	createWalletRuntimes,
@@ -64,8 +69,25 @@ describe("createWalletRuntimes (WK-01…WK-03)", () => {
 		const runtimes = createWalletRuntimes(config);
 		const { injection } = runtimes.runtimeFor(31337);
 		expect(await injection.getNameForCredential()).toBe("Test Wallet");
-		// Without it, the provider never calls the Signal API.
-		expect(injection.getNameForWallet).toBeUndefined();
+		// The provider has no hook that renames a passkey after its wallet.
+		expect(injection).not.toHaveProperty("getNameForWallet");
+	});
+
+	it("builds each runtime's provider on its own chain, with no submission hook on the injection", async () => {
+		const runtimes = createWalletRuntimes(config);
+		const a = runtimes.runtimeFor(31337);
+		const b = runtimes.runtimeFor(31338);
+		expect(await a.provider.request({ method: "eth_chainId" })).toBe("0x7a69");
+		expect(await b.provider.request({ method: "eth_chainId" })).toBe("0x7a6a");
+		// One chain per provider: it cannot be switched to another chain's bundler (MC-43).
+		await expect(
+			a.provider.request({
+				method: "wallet_switchEthereumChain",
+				params: [{ chainId: "0x7a6a" }],
+			}),
+		).rejects.toThrow(/Unknown chain: 31338/);
+		// Operations go through the bundler client, which is pointed at wallet-api's relay.
+		expect(a.injection).not.toHaveProperty("submitUserOperation");
 	});
 
 	it("hands over a registration once, then forgets it", async () => {
@@ -354,6 +376,68 @@ describe("fee-before-paymaster is held by construction (WK-04, WK-27)", () => {
 				plainFetch,
 			),
 		).toThrow(/no testPaymasterAddress/);
+	});
+});
+
+describe("a refusal of the bundler relay keeps its failure code (design D9)", () => {
+	const signed = {
+		sender: "0x2222222222222222222222222222222222222222",
+		nonce: 0n,
+		callData: "0x",
+		callGasLimit: 1n,
+		verificationGasLimit: 1n,
+		preVerificationGas: 1n,
+		maxFeePerGas: 1n,
+		maxPriorityFeePerGas: 1n,
+		signature: "0x",
+	} as const;
+
+	/** Sends through a bundler client built as a runtime builds it, against a relay that refuses. */
+	const refusedWith = async (code: number, message: string) => {
+		const relay = vi.fn(
+			async (_input: RequestInfo | URL, init?: RequestInit) => {
+				const { id } = JSON.parse(String(init?.body)) as { id: number };
+				// The relay answers a refusal with HTTP 200 and a JSON-RPC error.
+				return new Response(
+					JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			},
+		);
+		const descriptor = chain(31337);
+		const bundler = createBundlerClient({
+			...bundlerOptions(
+				descriptor,
+				defineChain({
+					id: 31337,
+					name: "Chain 31337",
+					nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+					rpcUrls: { default: { http: [descriptor.rpcUrl] } },
+				}),
+				async () => ({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }),
+				undefined,
+				relay as never,
+			),
+		});
+		const error = await bundler
+			.sendUserOperation({ ...signed, entryPointAddress: entryPoint09Address })
+			.then(
+				() => null,
+				(caught: unknown) => caught,
+			);
+		expect(relay).toHaveBeenCalledOnce();
+		return error;
+	};
+
+	it.each([
+		[-32020, "policy-rejected"],
+		[-32021, "rate-limited"],
+		[-32022, "duplicate"],
+		[-32023, "unavailable"],
+	])("reads %i through viem's own errors as %s", async (code, expected) => {
+		const error = await refusedWith(code, "refused by the relay");
+		expect(error).toBeInstanceOf(Error);
+		expect(failureCode(error)).toBe(expected);
 	});
 });
 

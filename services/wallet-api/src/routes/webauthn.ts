@@ -142,16 +142,16 @@ export default async function webauthnRoutes(
 				},
 			},
 		},
-		async (request, reply) => {
+		async (request) => {
 			const tenant = requireTenantOf(request);
 			if (!tenant.openRegistration) {
 				const admin = await app.resolveAdminTenant(request);
 				if (!admin || admin.id !== tenant.id) {
-					return reply.code(401).send({
-						error: "unauthorized",
-						message:
-							"registration options require the tenant's admin API key (open_registration is false)",
-					});
+					throw new ApiError(
+						401,
+						"unauthorized",
+						"registration options require the tenant's admin API key (open_registration is false)",
+					);
 				}
 			}
 			const { externalUserId, kind, discoverable } = request.body;

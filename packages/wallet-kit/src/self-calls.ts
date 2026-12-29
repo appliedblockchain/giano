@@ -85,7 +85,7 @@ function operationCalls(method: string, params: unknown): OperationCall[] {
 		return viemCalls(calls);
 	}
 
-	if (method === "eth_prepareUserOperation") {
+	if (method === "giano_prepareUserOperation") {
 		// The provider passes `{ calls, ...options }` to viem, so options can override the calls
 		// or supply raw callData. Every source of calls is checked.
 		const options = optionalObject(params[1]);
@@ -96,7 +96,7 @@ function operationCalls(method: string, params: unknown): OperationCall[] {
 		return calls;
 	}
 
-	// eth_signUserOperation, eth_sendSignedUserOperation: the operation's callData is what the
+	// giano_signUserOperation, giano_sendSignedUserOperation: the operation's callData is what the
 	// account executes.
 	return decodeAccountCallData(object(params[0]).callData);
 }
@@ -185,7 +185,7 @@ function object(value: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-/** Optional fields, such as the options of eth_prepareUserOperation: absent counts as empty. */
+/** Optional fields, such as the options of giano_prepareUserOperation: absent counts as empty. */
 function optionalObject(value: unknown): Record<string, unknown> {
 	return value === undefined || value === null ? {} : object(value);
 }

@@ -2,7 +2,6 @@ import {
 	getGianoDeployment,
 	gianoPaymasterAbi,
 	iEntryPointAbi,
-	type UpgradedLogWalkOptions,
 } from "@appliedblockchain/giano-contracts";
 import type { Account, Address, Hex } from "viem";
 import {
@@ -47,12 +46,13 @@ import {
 } from "./history";
 import {
 	IMPLEMENTATION_LOG_REQUESTS_PER_READ,
-	implementationCode,
+	type ImplementationReadOptions,
+	type PaymasterImplementation,
 	readProxyImplementation,
-	requireImplementation,
 } from "./implementation";
 import {
 	listTenantViews,
+	readRosterSize,
 	readTenantView,
 	slugsOf,
 	type TenantRegisteredLog,
@@ -206,57 +206,25 @@ export class GianoPaymasterClient {
 	 * The implementation behind the proxy, read from the ERC-1967 implementation slot rather than
 	 * from the contract: the slot is what the proxy actually delegates to, whatever the
 	 * implementation says about itself.
-	 */
-	async getImplementation(): Promise<Address> {
-		return requireImplementation(
-			this.address,
-			await this.readImplementationSlot(),
-		);
-	}
-
-	/**
-	 * The implementation's address, its runtime code and where the address came from, for
-	 * `assessHealth` to match to a release. Unlike {@link getImplementation} it does not throw on an
-	 * empty slot: health reports that as a failed check (the zero address, no code) rather than
-	 * failing as a whole.
-	 */
-	async getImplementationCode(): Promise<{
-		address: Address;
-		code: Hex | undefined;
-		source: "slot" | "logs";
-	}> {
-		return implementationCode(
-			this.publicClient,
-			await this.readImplementationWithSource(),
-		);
-	}
-
-	/**
-	 * The ERC-1967 implementation slot as it is: the zero address when it is empty, where
-	 * {@link getImplementation} throws. For a caller that re-reads the address often and fetches the
-	 * code, the size of a contract, only when it changes.
-	 */
-	async readImplementationSlot(): Promise<Address> {
-		return (await this.readImplementationWithSource()).address;
-	}
-
-	/**
-	 * {@link readImplementationSlot}, and where the address came from: `"slot"` when it was read from
-	 * the implementation slot, `"logs"` when the RPC refuses `eth_getStorageAt` and it was read from
-	 * the proxy's latest `Upgraded` event. A `"logs"` address is not verified against the slot: the
-	 * code the proxy delegates to can emit an `Upgraded` event that names another address.
+	 *
+	 * An empty slot is returned as the zero address, not thrown: the address is then not a UUPS
+	 * proxy, which health reports as a failed check. `source` is `"slot"` when the address was read
+	 * from the slot, and `"logs"` when the RPC refuses `eth_getStorageAt` and it was read from the
+	 * proxy's latest `Upgraded` event. A `"logs"` address is not verified against the slot: the code
+	 * the proxy delegates to can emit an `Upgraded` event that names another address.
+	 *
+	 * With `code: true` the runtime code at the implementation is read too, for `assessHealth` to
+	 * match to a release. A caller that re-reads the address often leaves it out, and fetches the
+	 * code, the size of a contract, only when the address changes.
 	 *
 	 * The log search starts at the configured `deployBlock` (default 0) and sends at most
-	 * {@link IMPLEMENTATION_LOG_REQUESTS_PER_READ} requests; `options` overrides either. A read that
-	 * stops at the limit, or at a failed request, throws, and the next read through the same public
-	 * client continues from where it stopped.
+	 * {@link IMPLEMENTATION_LOG_REQUESTS_PER_READ} requests; `fromBlock` and `maxChunks` override
+	 * either. A read that stops at the limit, or at a failed request, throws, and the next read
+	 * through the same public client continues from where it stopped.
 	 */
-	async readImplementationWithSource(
-		options: UpgradedLogWalkOptions = {},
-	): Promise<{
-		address: Address;
-		source: "slot" | "logs";
-	}> {
+	async getImplementation(
+		options: ImplementationReadOptions = {},
+	): Promise<PaymasterImplementation> {
 		return readProxyImplementation(
 			this.publicClient,
 			this.address,
@@ -337,19 +305,13 @@ export class GianoPaymasterClient {
 	 * `TenantRegistered` logs — which {@link listTenants} does automatically, but which is slower,
 	 * needs log history the node may have pruned, and cannot see a tenant whose registration log is
 	 * out of range. Worth surfacing rather than hiding, because the fix is an upgrade.
+	 *
+	 * False only when the contract answers that the function does not exist (a revert, or no return
+	 * data). Any other failure of the read, such as an unreachable RPC, is thrown: it says nothing
+	 * about the roster.
 	 */
 	async hasOnChainRoster(): Promise<boolean> {
-		try {
-			await this.getTenantCount();
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
-	/** Every registered tenant id, straight from the on-chain roster. */
-	getTenantIds(): Promise<readonly Hex[]> {
-		return this.read("getTenantIds");
+		return (await readRosterSize(() => this.getTenantCount())) !== undefined;
 	}
 
 	/** The fee in force for a tenant: its override if set, otherwise the deployment default. */
@@ -367,6 +329,10 @@ export class GianoPaymasterClient {
 	 * Paged rather than one call, because `getTenants` returns an array whose size grows with the
 	 * roster and an unbounded read eventually exceeds the node's response limit. The paging is an
 	 * implementation detail — callers get the complete list.
+	 *
+	 * On a proxy that predates the on-chain roster ({@link hasOnChainRoster} is false) the roster is
+	 * rebuilt from `TenantRegistered` logs. Any other failure of the roster read is thrown, so a
+	 * caller never takes the part of the roster the logs happen to hold for the whole of it.
 	 */
 	async listTenants(
 		options: TenantListOptions = {},
@@ -543,11 +509,14 @@ export class GianoPaymasterClient {
 	async getHealth(
 		context: Omit<HealthContext, "implementation"> = {},
 	): Promise<HealthReport> {
-		const [overview, implementation] = await Promise.all([
+		const [overview, { address, source, code }] = await Promise.all([
 			this.getOverview(),
-			this.getImplementationCode(),
+			this.getImplementation({ code: true }),
 		]);
-		return assessHealth(overview, { ...context, implementation });
+		return assessHealth(overview, {
+			...context,
+			implementation: { address, code, source },
+		});
 	}
 
 	// -------------------------------------------------------------------------------------------

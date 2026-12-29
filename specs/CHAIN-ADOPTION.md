@@ -54,9 +54,9 @@ no code change:
   (step 4), `pnpm contracts:provision` (step 7) and `pnpm contracts:timelock` and
   `pnpm contracts:handoff` (step 7a). Each request is then signed with the key the command sends
   from, so the RPC keeps the operator as `from`: `CANONICAL_DEPLOYER_PRIVATE_KEY` for step 4,
-  `DEPLOYER_PRIVATE_KEY` for step 7, and the ROLE_ADMIN key for step 7a. Each command refuses to
+  `ROLE_ADMIN_PRIVATE_KEY` for steps 7 and 7a. Each command refuses to
   start without its key. The low-level `deploy:cli` and `provision:paymaster` take the same flag. A
-  later `deploy:cli upgrade --execute --signed-rpc` signs with `DEPLOYER_PRIVATE_KEY`, and the
+  later `deploy:cli upgrade --execute --signed-rpc` signs with `CANONICAL_DEPLOYER_PRIVATE_KEY`, and the
   upgrader's own requests with `UPGRADER_PRIVATE_KEY`. Without the flag, role-gated calls fail
   with `AccessControlUnauthorizedAccount`, and the CreateX simulation runs from a random address.
   A command that sends no transaction (a `--plan`, `contracts:doctor`) needs no signature.
@@ -136,7 +136,7 @@ no code change:
       that sponsors here funds a balance HERE, and configures its rules HERE — nothing is
       inherited from another chain (MC-67).
       Where the RPC rewrites `from` on unsigned calls, add --signed-rpc: provisioning then signs
-      every request with DEPLOYER_PRIVATE_KEY.
+      every request with ROLE_ADMIN_PRIVATE_KEY.
       On a gas-charging chain with bundler.stateOverride: false, every operation carries the
       bundler's fixed limits: verification 1,000,000, call 300,000 (unless the wallet sends its
       own), paymaster verification 200,000 and post-op 100,000. Giano's wallet sends 800,000
@@ -160,18 +160,19 @@ no code change:
       contracts:provision refuses (ROLE_ADMIN is the timelock's); role changes are timelock
       proposals.
       Where the RPC rewrites `from` on unsigned calls, add --signed-rpc to both. They then sign every
-      request with the ROLE_ADMIN key (ROLE_ADMIN_PRIVATE_KEY, or DEPLOYER_PRIVATE_KEY), and refuse
+      request with the ROLE_ADMIN key (ROLE_ADMIN_PRIVATE_KEY), and refuse
       to start without it. Where ROLE_ADMIN is a Safe, plan the hand-off without --execute and send
       the Safe batch it writes. The plan only reads, so it needs no key and no --signed-rpc:
         pnpm --filter @appliedblockchain/giano-contracts deploy:cli handoff --rpc <url> \
           --chain <profile> --timelock <0x…> --role-admin <Safe> --safe-json <file>
 
-8.  giano-doctor chain --rpc <url> --chain-id <id> …  → must be green.
+8.  giano-doctor chain --rpc <url> --chain <profile> …  → must be green.
       The same checks the wallet-api runs at boot: endpoint identity, EntryPoint, factory +
       implementation (release code, the factory clones the chain's implementation, and
       implementation.entryPoint() is the configured EntryPoint), P-256,
       paymaster stake/deposit (MC-100). It also reports whether each address is deterministic
-      for the class; with --profile it fails on an undeclared mainnet deviation.
+      for the class; with the profile (--chain, or --chain-config <file>) it takes the chain id
+      from it and fails on an undeclared mainnet deviation.
 
 9.  Add the entry to GIANO_CHAINS; roll the deployment.
       The backend chain document (packages/contracts/chains.ts) is shared by wallet-api, the
@@ -200,12 +201,15 @@ pass; only the code checks catch it: step 5 (`code-not-release` at wallet-api bo
 no release's, and step 8's `implementation.entryPoint()` check (`implementation-entrypoint-mismatch`
 at boot) when it is an older release built for EntryPoint v0.7.
 
-## The single-chain (self-hosted) profile
+## The one-chain (self-hosted) profile
 
-A Self-Hosted Deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It
-never supplies `GIANO_CHAINS`, never sees a chain picker, never supplies a `chainId` on a backend
-request, and its operator needs no knowledge of the multi-chain shape (MC-90). Single-chain is
-the degenerate case of N, not a separate build or mode (MC-86, MC-87).
+A Self-Hosted Deployment with one chain configures a `GIANO_CHAINS` list of one entry (`chainId`,
+`name`, `rpcUrl`, and `walletApi.bundlerUrl` or `BUNDLER_BASE_URL`), and the same one-entry lists
+for wallet-web (`GIANO_CHAINS`) and the console (`GIANO_DEPLOYMENTS`). The scalar shorthand
+(`CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, wallet-web's `GIANO_CHAIN_ID`, the Helm scalars) was removed
+in 10.0.0: every component refuses to start while one of those variables is set, naming the field
+that replaces it. It never sees a chain picker. One chain is the degenerate case of N, not a
+separate build or mode (MC-86, MC-87).
 
 The things it **does** need, and which are easy to miss: **EntryPoint v0.9 and CreateX at their
 canonical addresses** (steps 1 and 2). A private chain will have neither; without EntryPoint the

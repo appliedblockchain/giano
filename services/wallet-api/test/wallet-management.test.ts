@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
 	credentials,
 	pendingAdditions,
+	tenants,
 	users,
 	walletManagementLog,
 } from "../src/db/schema.js";
@@ -12,6 +13,7 @@ import {
 	generateClaimCode,
 	normaliseClaimCode,
 } from "../src/services/pending-additions.js";
+import { createTenantSlugLookup } from "../src/services/tenant-slug.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
 import { sessionHeaders } from "./helpers/http.js";
 import {
@@ -1405,5 +1407,52 @@ describe("audit (WM-50)", () => {
 		expect(rows).toHaveLength(1);
 		expect(rows[0].action).toBe("owner-added");
 		expect((rows[0].detail as { ownerKind: string }).ownerKind).toBe("address");
+	});
+
+	it("counts wallet-management events under the tenant slug, never the tenant id (B4)", async () => {
+		const { session } = await register(
+			"audit-metric-user",
+			createAuthenticator(),
+		);
+		const logged = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/wallet/owner-events",
+			headers: authed(session.token),
+			payload: {
+				action: "owner-added",
+				ownerKind: "address",
+				owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+				chainIds: [31337],
+			},
+		});
+		expect(logged.statusCode).toBe(200);
+
+		const [tenant] = await ctx.db
+			.select({ id: tenants.id })
+			.from(tenants)
+			.where(eq(tenants.slug, TENANT_A.slug));
+		const metrics = (await ctx.app.inject({ method: "GET", url: "/metrics" }))
+			.body;
+		const lines = metrics
+			.split("\n")
+			.filter((line) =>
+				line.startsWith("giano_wallet_management_events_total{"),
+			);
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines)
+			expect(line).toContain(`tenant="${TENANT_A.slug}"`);
+		expect(metrics).not.toContain(tenant.id);
+	});
+
+	it("resolves a tenant id to its slug, and an unknown id to nothing", async () => {
+		const [tenant] = await ctx.db
+			.select({ id: tenants.id })
+			.from(tenants)
+			.where(eq(tenants.slug, TENANT_A.slug));
+		const slugOf = createTenantSlugLookup(ctx.db);
+		expect(await slugOf(tenant.id)).toBe(TENANT_A.slug);
+		expect(
+			await slugOf("00000000-0000-4000-8000-000000000000"),
+		).toBeUndefined();
 	});
 });

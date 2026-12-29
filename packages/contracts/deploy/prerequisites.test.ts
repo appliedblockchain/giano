@@ -65,7 +65,10 @@ test("a profile declaring a mainnet-list chain testnet is refused when it loads"
 			file,
 			JSON.stringify({ ...shipped, chainId: 1, name: "Ethereum" }),
 		);
-		assert.throws(() => loadProfile({ config: file }), /chain 1 is a mainnet/);
+		assert.throws(
+			() => loadProfile({ chainConfig: file }),
+			/chain 1 is a mainnet/,
+		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

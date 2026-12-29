@@ -1,7 +1,7 @@
 {
-  "rev": "main",
-  "exit": 5,
-  "stderr": "jq: parse error: Unfinished JSON term at EOF at line 1, column 9\n",
+  "rev": "worktree: refactoring-breaking-changes (B16)",
+  "exit": 1,
+  "stderr": "jq: parse error: Unfinished JSON term at EOF at line 1, column 9\nFATAL: GIANO_DEPLOYMENTS must be a JSON array of deployment descriptors\n",
   "config": null,
   "conf": null
 }

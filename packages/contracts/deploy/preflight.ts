@@ -554,9 +554,8 @@ export function testingProblem(
 /**
  * Why `deploy:cli test-token` must not run, or undefined when it may. Never on a mainnet (the token is
  * a test fixture, R-29). Only from the class's canonical deployer on a public chain, so the token lands
- * at the address the profiles and allowlists expect: the operator files use `DEPLOYER_PRIVATE_KEY`
- * for the bootstrap admin, and a run with one loaded would otherwise deploy from that key elsewhere
- * (testnet rollout finding F12). Without a key the run only verifies.
+ * at the address the profiles and allowlists expect: a run signed by another key, such as the
+ * bootstrap admin's, would otherwise deploy from that key elsewhere (testnet rollout finding F12). Without a key the run only verifies.
  */
 export function testTokenProblem(options: {
 	chainId: number;
@@ -570,7 +569,7 @@ export function testTokenProblem(options: {
 		return `chain ${chainId} is a mainnet; the test ERC-20 is a test fixture and never goes there (R-29)`;
 	if (local || !signer) return undefined;
 	if (!canonical || getAddress(signer) !== getAddress(canonical))
-		return `signer ${getAddress(signer)} is not the ${network} canonical deployer ${canonical ?? "(not configured)"}: the test ERC-20 would land at another address. Load the canonical deployer key as DEPLOYER_PRIVATE_KEY for this command only, without an operator file`;
+		return `signer ${getAddress(signer)} is not the ${network} canonical deployer ${canonical ?? "(not configured)"}: the test ERC-20 would land at another address. Load the canonical deployer key as CANONICAL_DEPLOYER_PRIVATE_KEY for this command only, without an operator file`;
 	return undefined;
 }
 
@@ -598,7 +597,7 @@ export function privateTestTokenProblem(options: {
 		return `chain ${chainId}'s profile does not set "privateTestErc20": true. Set it only where the RPC enforces private reads (Silent Data): elsewhere anyone can read the token's storage`;
 	if (local || !signer) return undefined;
 	if (!canonical || getAddress(signer) !== getAddress(canonical))
-		return `signer ${getAddress(signer)} is not the ${network} canonical deployer ${canonical ?? "(not configured)"}: the private test token would land at another address. Load the canonical deployer key as DEPLOYER_PRIVATE_KEY for this command only, without an operator file`;
+		return `signer ${getAddress(signer)} is not the ${network} canonical deployer ${canonical ?? "(not configured)"}: the private test token would land at another address. Load the canonical deployer key as CANONICAL_DEPLOYER_PRIVATE_KEY for this command only, without an operator file`;
 	return undefined;
 }
 
@@ -617,7 +616,7 @@ export function selfHostedProblem(options: {
 	if (options.local)
 		return `--self-hosted is for a testnet or mainnet chain; a local chain (${LOCAL_CHAIN_IDS.join(", ")}) has its own fixed deployer`;
 	if (!options.signer)
-		return "--self-hosted needs DEPLOYER_PRIVATE_KEY: that key becomes this chain's deployer";
+		return "--self-hosted needs CANONICAL_DEPLOYER_PRIVATE_KEY: that key becomes this chain's deployer";
 	return undefined;
 }
 

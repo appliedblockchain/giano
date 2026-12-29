@@ -286,15 +286,15 @@ function ChainHistory({
 	chainId: number;
 	version: number;
 }) {
-	const { entries, next, loadingMore, error, loadMore } =
+	const { entries, nextCursor, loadingMore, error, loadMore } =
 		usePlatformHistory<ChainPolicyHistoryEntry>(
-			(api, before) => api.chainPolicyHistory(chainId, before),
+			(api, cursor) => api.chainPolicyHistory(chainId, cursor),
 			{
 				key: chainId,
 				// version is the reload trigger
 				trigger: version,
-				onRead: ({ before, count }) =>
-					log("history read", { chainId, before, count }),
+				onRead: ({ cursor, count }) =>
+					log("history read", { chainId, cursor, count }),
 				onFailed: (detail) =>
 					console.error(
 						"[paymaster-admin] relay policy: could not read the history",
@@ -323,7 +323,7 @@ function ChainHistory({
 					</Text>
 				</Stack>
 			))}
-			{next && (
+			{nextCursor && (
 				<Button
 					size="xs"
 					variant="ghost"

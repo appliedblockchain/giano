@@ -81,7 +81,7 @@ Each closes an option that would have changed the architecture.
 | # | Decision | Consequence in this document |
 |---|---|---|
 | S1 | **The chain is a property of the transport session, not of the wallet-api session.** It is negotiated in the handshake and held by the wallet origin for the life of that popup connection | §5.2. Backend sessions stay chain-agnostic (MC-76), so one sign-in serves every chain and nothing has to invalidate a session when a dApp addresses a different chain |
-| S2 | **On the backend the chain travels per request, in the body**, resolved against a closed registry before any work happens | §9.3. Answers requirements [Q2](./MULTICHAIN_REQUIREMENTS.md#7-open-questions) in favour of the body: ERC-7677's fixed JSON-RPC shape already carries it there, and a path-based scheme would need two conventions |
+| S2 | **On the backend the chain travels per request, in the URL**, resolved against a closed registry before any work happens | §9.3. Answers requirements [Q2](./MULTICHAIN_REQUIREMENTS.md#7-open-questions) in favour of the URL: a path segment on the JSON-RPC relays, the `chainId` query parameter everywhere else, never the body and never optional. ERC-7677's fixed JSON-RPC shape, which carries the chain in its params, is the one exception |
 | S3 | **Address identity is an admission gate at boot**, checked against the chains themselves, not against a committed file | §4.2. A chain that cannot offer a factory running release code prevents start-up rather than failing a user's first transaction (MC-19, MC-20) |
 | S4 | **`credentials.wallet_address` stays a single column.** The schema is deliberately incapable of expressing a per-chain address | §12.2. Makes MC-24 structural: a broken invariant cannot be quietly absorbed into a mapping table |
 | S5 | **Owner-set convergence is a durable backend job, not browser best-effort** | §11.3. An ephemeral popup cannot guarantee delivery to N chains; a table plus a worker can, and it is what makes MC-36 and MC-37 answerable |
@@ -91,7 +91,7 @@ Each closes an option that would have changed the architecture.
 | S13 | **Canonical code is an explicitly frozen release fingerprint**, exported by `packages/contracts` (`releaseOf`), not "whatever a reference chain holds"; addresses are per chain (`getGianoDeployment(chainId)`) *(amended: per-chain-contract-addresses — no address constant)* | §4.2. A fleet could otherwise agree unanimously on the wrong build (MC-19). Requirements Q1 |
 | S7 | **Structural misconfiguration refuses start-up; unavailability does not** | §3.5, §9.6. The two failures have different fixes and different urgencies, so they must not share a code path (MC-92) |
 | S8 | **`wallet_switchEthereumChain` is refused with `4200`, and the wagmi adapter's `switchChain` throws a typed error** | §6.3, §7.3. Closes an advertised-but-unimplemented capability rather than leaving it to fail obscurely (MC-14, MC-15) |
-| S9 | **Single-chain is the degenerate case, not a mode.** The scalar environment variables map to a one-entry registry, and every multi-chain surface is driven by `chains.length > 1` | §3.4. One artefact serves both profiles (MC-86–MC-90) |
+| S9 | **Single-chain is the degenerate case, not a mode.** One chain is a one-entry chain list, with no scalar shorthand beside it, and every multi-chain surface a user sees is driven by `chains.length > 1` | §3.4. One artefact serves both profiles (MC-86–MC-90) |
 | S10 | **The e2e stack runs two local networks, chain ids `31337` and `31338`**, from the same pre-baked state generator run twice | §14.1. Distinct ids that cannot be confused, no external dependency, and both start by default (MC-116–MC-118) |
 
 ### 1.3 Items closed since the requirements were agreed
@@ -180,7 +180,7 @@ sequenceDiagram
         RT->>Rev: render consent, chain named (MC-80)
         User-->>Rev: Approve
         Rev->>RT: build + sign op (passkey)
-        RT->>API: POST /v1/userops { chainId: 10, userOperation }
+        RT->>API: POST /v1/bundler/10 eth_sendUserOperation [userOperation, entryPoint]
         API->>Reg: get(10) → bundler + entryPoint
         API->>API: hash against resolved chain (MC-57)
         API->>API: policy, chain-qualified allowlists (MC-61)
@@ -224,7 +224,7 @@ type ChainDescriptor = {
   /** Read path. */
   rpcUrl: string;
   /* No `default` field: there is no default chain. A dApp always names the chain it wants
-     (S11), and a backend request omits it only when a single chain is configured (§9.3). */
+     (S11), and a backend request always names its chain (§9.3). */
 };
 
 /**
@@ -291,7 +291,8 @@ error naming the chain and the field, not a warning (MC-42). Rules:
 - `name` is required and need not be unique, but a duplicate name is a warning — operators read
   names, and two chains called "Testnet" is an incident waiting to happen.
 - No entry is privileged. There is no default chain: a connection names its chain or is refused
-  (MC-11), and a backend request may omit it only when the list has exactly one entry (MC-53).
+  (MC-11), and a backend request that names none is refused, also when the list has exactly one
+  entry (MC-53).
 - `entryPoint`, `walletApi.factory` and `sponsorshipPaymaster` default from `gianoAddresses[chainId]`.
   A chain absent from the registry must supply `entryPoint` and `walletApi.factory` explicitly.
 
@@ -323,20 +324,34 @@ The `allowTestPaymaster` production guard becomes per chain: a production build 
 **any** descriptor selects the permissive test paymaster without the explicit override. One
 misconfigured chain in a list is exactly the case the guard exists for.
 
-### 3.4 Single-chain shorthand, and profile collapse
+### 3.4 One chain is a one-entry list, and profile collapse
 
-`CHAIN_ID` / `RPC_URL` / `BUNDLER_URL` (and their `GIANO_*` equivalents in the wallet origin)
-continue to be accepted and are normalised into a one-entry list (MC-47, MC-88):
+A deployment that serves one chain sets the same `GIANO_CHAINS` document as any other, with one
+entry (MC-47, MC-88, MC-132):
 
 ```
-CHAIN_ID=8453  RPC_URL=…  BUNDLER_URL=…
-   ↓ normalise
-[{ chainId: 8453, name: <registry name or "chain 8453">, rpcUrl: …, bundlerUrl: … }]
+GIANO_CHAINS=[{ "chainId": 8453, "name": "Base", "rpcUrl": "…", "walletApi": { "bundlerUrl": "…" } }]
 ```
 
-Supplying both the scalars and `GIANO_CHAINS` is a configuration error, not a merge. Silent
-precedence between two ways of saying the same thing is how a deployment ends up on a chain nobody
-chose.
+There is no scalar shorthand. wallet-api's environment schema drops a variable it does not declare,
+so a deployment that still set one would start on a chain list that differs from what its
+environment says; instead `config/chains.ts` refuses to start while one is set, by name:
+
+| Variable | Refusal names |
+|---|---|
+| `CHAIN_ID` | `chainId` |
+| `RPC_URL` | `rpcUrl` |
+| `BUNDLER_URL` | `walletApi.bundlerUrl`, or `BUNDLER_BASE_URL` |
+| `ENTRYPOINT_ADDRESS` | `entryPoint` |
+| `FACTORY_ADDRESS` | `walletApi.factory` |
+| `IMPLEMENTATION_ADDRESS` | `walletApi.implementation` |
+| `SPONSORSHIP_PAYMASTER_ADDRESS` | `sponsorshipPaymaster` |
+| `USEROP_ALLOWED_TARGETS` | `walletApi.policy.allowedTargets` |
+| `USEROP_ALLOWED_PAYMASTERS` | `walletApi.policy.allowedPaymasters` |
+
+The message is "`RPC_URL` is no longer read: set `rpcUrl` in the `GIANO_CHAINS` entry". An empty
+value counts as unset. The one-shot `provision-sponsorship` and `verify-authorisation` scripts take
+their own `CHAIN_ID` (and paymaster address) as inputs; those are not wallet-api's configuration.
 
 **Profile collapse.** Every multi-chain surface is driven by one predicate, `chains.length > 1`
 (MC-89):
@@ -344,8 +359,7 @@ chose.
 | Surface | `length === 1` | `length > 1` |
 |---|---|---|
 | Handshake | `chainId` **required**; must match the one served chain | `chainId` **required**; must match a served chain |
-| `POST /v1/userops` | `chainId` optional, defaults to the one chain | `chainId` required; omission is a `400` (MC-53) |
-| Admin sponsorship routes | `chainId` optional | `chainId` required |
+| Backend requests | chain **required**, in the path or as `?chainId=`; omission is `400 chain-required` (MC-53) | the same |
 | Wallet Origin app | No picker; chain still named on consent screens (MC-80) | Chain named; no picker either — the dApp chose it (D1) |
 | custom-example | No chain selector | Chain selector (§14.3) |
 | Metrics | `chain` label present, one value | `chain` label present, N values |
@@ -559,8 +573,8 @@ and is deployed on each one by its first operation there (MC-29).
 - The first operation on any other chain carries `initCode` and deploys as part of itself. This is
   the standard ERC-4337 path and needs no new code — only per-chain `isSmartAccountDeployed`, which
   is already per-client and therefore already correct.
-- `signed_eth_call` already falls back to a plain call when the account is not deployed; that
-  fallback becomes per chain automatically.
+- `giano_signedCall` (`signed_eth_call` before release 10) already falls back to a plain call when
+  the account is not deployed; that fallback becomes per chain automatically.
 - The wallet reports deployment state per chain and does not present "not deployed here" as an error
   (MC-30).
 
@@ -574,22 +588,20 @@ one not carrying it are different operations. §11.1 makes this an explicit prec
 
 ### 5.1 Wire changes
 
-Two optional fields and one new message type. The envelope, the version and the origin pinning are
+Two fields and one new message type. The envelope, the version and the origin pinning are
 untouched.
 
 ```ts
 // dApp → wallet. `chainId` is NEW and REQUIRED (S11). This is a breaking protocol change,
 // affordable only because nothing is deployed (MC-148).
 handshakeMessageSchema.payload = {
-  sdkVersion: string;
-  capabilities: string[];            // default []
+  sdkVersion: string;                // the connector's own package version
   chainId: number;                   // NEW, REQUIRED — the chain the dApp will transact on
 }
 
 // wallet → dApp. Both NEW and REQUIRED.
 handshakeAckMessageSchema.payload = {
-  walletVersion: string;
-  capabilities: string[];
+  walletVersion: string;             // the wallet UI's own version
   chainId: number;                   // NEW — the chain granted; always equals the request
   supportedChainIds: number[];       // NEW — every chain this origin serves
 }
@@ -615,6 +627,20 @@ Adding a member to the discriminated union is safe in both directions: `parseTra
 returns `null` for anything it does not recognise, and an SDK that does not recognise `handshake:nack`
 simply times out its connect — a failure, which is the correct outcome, rather than a false success.
 
+Neither payload has a `capabilities` field. It was sent as an empty list by every release and read by
+none, so it was removed with release 10; a payload that still carries it is accepted and the field is
+dropped.
+
+**A handshake of another protocol version** (the envelope's `giano` field) is answered, not ignored:
+the wallet sends `handshake:nack { reason: 'protocol-version' }` with a message that names both
+versions. That nack alone is stamped with the sender's version, so that the sender can parse it. It
+goes only to the origin the session is pinned to or, before pinning, to an origin on the allowlist.
+The connector fails the connect with the message instead of timing out.
+
+`sdkVersion` and `walletVersion` are the real versions of the two sides: the connector sends its own
+package version, set at build, and a wallet UI passes its own (`createWalletHost({ walletVersion })`).
+Neither has a default.
+
 ### 5.2 Negotiation
 
 On the wallet origin, chain selection happens **once per transport session**, at handshake, and the
@@ -634,7 +660,7 @@ TransportHost.onHandshake(message, origin):
          send handshake:nack { reason: 'unsupported-chain', supportedChainIds }
          do not establish the session; do not process any rpc message
   4. session.chainId = granted.chainId
-  5. send handshake:ack { walletVersion, capabilities, chainId: granted.chainId, supportedChainIds }
+  5. send handshake:ack { walletVersion, chainId: granted.chainId, supportedChainIds }
 ```
 
 Every subsequent `rpc` message on that session is served by `runtimeFor(session.chainId)` (§8.2).
@@ -646,6 +672,7 @@ There is no path by which a request on a session reaches a different chain's run
 |---|---|---|
 | Requested chain not served | `handshake:nack{ unsupported-chain, supportedChainIds }` | `UnsupportedChainError`, code `4902`, with `supportedChainIds` (MC-04) |
 | Origin not allow-listed | `handshake:nack{ origin-not-allowed }` | Existing behaviour, now with a reason instead of silence |
+| The handshake's protocol version is not the wallet's | `handshake:nack{ protocol-version }`, stamped with the sender's version | The connect fails with the wallet's message, which names both versions |
 | `wallet_switchEthereumChain` / `wallet_addEthereumChain` | `rpc:response` error `4200` | `TransportRpcError`, unsupported method (MC-14) |
 | Chain served but its endpoint is down | Session established; the failing request returns `4901` | Retryable, and distinct from `4902`, which never will be (MC-55) |
 
@@ -689,8 +716,7 @@ type CreateGianoWalletProviderParams = {
   transport?: Transport;
   walletApiPath?: string;
   storage?: …;
-  sdkVersion?: string;
-};
+};                                 // no sdkVersion: the connector reports its own package version
 
 type GianoWalletProvider = {
   request: …;  on: …;  removeListener: …;  isConnected: …;  disconnect: …;
@@ -762,32 +788,46 @@ continues to answer from `eth_chainId`, which is now the granted chain.
 
 ### 7.1 Parameters
 
-`createGianoProvider` already accepts `chains: readonly Chain[]` and
-`transports: Record<number, Transport>`. Two singular parameters become per-chain, which is the whole
-change:
+`createGianoProvider` takes one list with everything the provider needs for a chain. Until release 10
+it took three maps keyed by chain id (`transports`, `bundlers`, `factoryAddresses`) beside a `chains`
+list, and nothing checked that the four agreed until a chain was used.
 
 ```ts
+type GianoProviderChain = {
+  chain: Chain;
+  transport: Transport;             // the read transport of this chain's node
+  bundler: BundlerClient;           // every user operation of this chain is submitted through it
+  factoryAddress: Address;
+};
+
 type CreateGianoProviderParams = {
-  initialChainId: number;
-  chains: readonly Chain[];
-  transports: Record<number, Transport> | undefined;
-
-  // WAS: bundler: BundlerClient
-  bundlers: Record<number, BundlerClient>;                 // one per chain
-  // WAS: gianoSmartWalletFactoryAddress: Address
-  factoryAddresses: Record<number, Address>;               // one per chain
-
-  injection: GianoProviderInjection;                        // unchanged, chain-agnostic
+  initialChainId: number;           // must be one of `chains`
+  chains: readonly GianoProviderChain[];
+  injection: GianoProviderInjection;                        // chain-agnostic
   logger?: GianoLogger;
-  // WAS: () => Promise<FeeValues>
+  passkeyDevicePreference?: PasskeyDevicePreference;
   estimateFeesPerGas?: (chainId: number) => Promise<FeeValues>;
 };
+
+const provider = createGianoProvider(params);   // the provider itself, not { provider, … }
 ```
 
-`factoryAddresses` is a map even though §4 guarantees the values are identical. Passing one address
-would encode the invariant in the type where nothing checks it; passing a map keeps the provider
-honest about what it is doing, and means a deployment that is *not* address-identical — a
+The list is checked when the provider is created, not at the first use of a chain. An empty list, a
+chain listed twice, an entry that lacks a field, an `initialChainId` that is not listed, or a chain
+with no fee estimation (neither `estimateFeesPerGas` nor the bundler client's own
+`userOperation.estimateFeesPerGas`) throws there, with the chain id and the field in the message.
+
+`factoryAddress` is per chain even though §4 guarantees the values are identical. Passing one address
+would encode the invariant in the type where nothing checks it; an address per entry keeps the
+provider honest about what it is doing, and means a deployment that is *not* address-identical — a
 single-chain 381185 deployment beside a canonical one — is still expressible.
+
+**The injection** carries only the hooks the provider calls: `getNameForCredential`,
+`getCredentialInfo`, `onCredentialCreated` (it returns nothing: the address is always derived from the
+passkey's own key), `encodeUserId`, `onCredentialSignedIn`, `getPublicKeyByCredentialId` and the
+optional `snapshotSession`. `getNameForWallet`, `decodeUserId`, `onCredentialKey` and
+`submitUserOperation` were removed: the provider submits every operation through the chain's bundler
+client.
 
 ### 7.2 Chain-bound state
 
@@ -816,19 +856,18 @@ never switches after bootstrap (D1):
 ```
 wallet_switchEthereumChain([{ chainId }]):
   1. if chainId === current: return null
-  2. newChain = chains.find(id) or throw
-  3. newTransport = transports[id] or throw
-  4. newBundler  = bundlers[id]  or throw          ← NEW
-  5. newFactory  = factoryAddresses[id] or throw   ← NEW
-  6. smartAccount = null
+  2. entry = chains.find(id) or throw              (transport, bundler and factory come with it:
+                                                    an incomplete entry was refused at construction)
+  3. smartAccount = null
      staticSignature = null; staticSignatureSignedAt = 0; staticSignatureLifetime = 0n   ← NEW
-  7. swap chain, transport, client, bundler, factory
-  8. emit chainChanged
+  4. swap chain, transport, client, bundler, factory
+  5. emit chainChanged
 ```
 
-Steps 4 and 5 throwing rather than falling back is deliberate: a chain configured for reads but not
-for submission is a misconfiguration, and silently keeping the old bundler is exactly the failure
-this fixes.
+Refusing an entry without a bundler or a factory, rather than falling back, is deliberate: a chain
+configured for reads but not for submission is a misconfiguration, and silently keeping the old
+bundler is exactly the failure this fixes. Since release 10 that refusal happens when the provider is
+created.
 
 The cached authenticated-read signature must be cleared because it is produced against a specific
 account on a specific chain and has a bounded lifetime read from that account. Carrying it across a
@@ -875,6 +914,9 @@ later, since the handle is written into the authenticator at registration and ca
 ### 8.1 Configuration
 
 `loadWalletConfig` returns `chains: WalletChainDescriptor[]` plus the deployment-wide keys (§3.3).
+The wallet's config file has the `chains` list and nothing else for a chain: the single-chain shape,
+with a chain's fields at the top level, was removed in release 10 and is refused with a message that
+names the shape to use. A wallet that serves one chain lists one.
 Validation, all fatal (MC-42):
 
 - at least one descriptor;
@@ -954,7 +996,7 @@ runtime takes the same `runtimeFor` shape (MC-45). Its configuration shape is ef
 ### 9.1 Configuration to registry
 
 ```
-GIANO_CHAINS (or the scalar shorthand, §3.4)
+GIANO_CHAINS (one entry per chain, §3.4)
    → zod validation
    → normalisation (registry defaults for entryPoint / factory / sponsorshipPaymaster)
    → verifyChain per entry (§3.5)
@@ -979,8 +1021,8 @@ type ChainServices = {
 type ChainRegistry = {
   get: (chainId: number) => ChainServices;         // throws UnknownChainError
   tryGet: (chainId: number) => ChainServices | undefined;
-  /** The only chain, when exactly one is configured. Throws otherwise — it is a single-chain
-   *  affordance (MC-53), NOT a default chain: nothing resolves to it when several are served. */
+  /** The only chain, when exactly one is configured. Throws otherwise. For reporting only
+   *  (`/v1/version`'s `chainId`): it is NOT a default chain, and no request resolves to it (MC-53). */
   sole: ChainServices;
   all: readonly ChainServices[];
   size: number;
@@ -988,9 +1030,8 @@ type ChainRegistry = {
 ```
 
 Built once in `buildApp`, replacing the module-level `bundler`, `publicClient`, `paymaster` and
-`sponsorship` singletons. Every existing read of `config.CHAIN_ID`, `config.BUNDLER_URL`,
-`config.RPC_URL`, `config.ENTRYPOINT_ADDRESS` and `config.FACTORY_ADDRESS` is replaced by a lookup on
-this registry (MC-50).
+`sponsorship` singletons. Every chain-bound value (chain id, node, bundler, EntryPoint, factory) is
+read by a lookup on this registry (MC-50); the configuration holds none outside the chain list.
 
 `buildApp`'s existing design constraint — *never read the tenants table at boot* — is preserved. The
 registry reads chains, not tenants.
@@ -1008,27 +1049,32 @@ declare module 'fastify' {
 }
 
 // preHandler, after requireSession where a session is needed
-app.requireChain = async (request, reply) => {
-  const named = extractChainId(request);              // body.chainId | params[2] for ERC-7677 | query.chainId
-  if (named === undefined) {
-    if (registry.size === 1) { request.chain = registry.sole; return; }      // MC-53
-    return reply.code(400).send({ error: 'chain-required',
-      message: 'chainId is required: this deployment serves several chains',
-      servedChainIds: registry.all.map(c => c.chainId) });
-  }
+app.requireChain = async (request) => {
+  const named = extractChainId(request);              // params.chainId (the path), else query.chainId
+  if (named === undefined)                                                    // MC-53
+    throw new ApiError(400, 'chain-required',
+      'chainId is required: name the chain this request acts on',
+      { servedChainIds: registry.all.map(c => c.chainId) });
   const chain = registry.tryGet(named);
-  if (!chain) return reply.code(400).send({ error: 'unsupported-chain',      // MC-52
-      message: `this deployment does not serve chain ${named}`,
-      servedChainIds: registry.all.map(c => c.chainId) });
-  if (chain.status !== 'ready') return reply.code(503).send({ error: 'chain-unavailable',  // MC-55
-      message: `chain ${named} is temporarily unavailable` });
+  if (!chain) throw new ApiError(400, 'unsupported-chain',                    // MC-52
+      `this deployment does not serve chain ${named}`,
+      { servedChainIds: registry.all.map(c => c.chainId) });
+  if (chain.status !== 'ready') throw new ApiError(503, 'chain-unavailable',  // MC-55
+      `chain ${named} is temporarily unavailable`);
   request.chain = chain;
 };
 ```
 
+The chain is read from the URL alone: the path segment of a JSON-RPC relay
+(`/v1/bundler/:chainId`, `/v1/rpc/:chainId`, `/v1/platform/rpc/:chainId`) or the `chainId` query
+parameter of any other route. A `chainId` in a request body is not read. `/v1/paymaster` does not
+use the plugin: ERC-7677 carries the chain in `params[2]`, and that route resolves it itself
+(§10.1).
+
 `400` for unsupported and `503` for unavailable, mirroring the transport's `4902`/`4901` split
-(§5.3). Never guessing when the chain is omitted and several are served (MC-53) is what keeps a
-mistyped or absent field from silently reaching some arbitrary chain.
+(§5.3). Refusing a request that names no chain, on a deployment that serves one chain as on any
+other (MC-53), is what keeps a mistyped or absent field from silently reaching a chain nobody
+named, and what lets a deployment gain a second chain without changing what any request means.
 
 **Endpoints that do not need it.** `GET /v1/userops/:hash` and `/:hash/receipt` resolve the chain
 from the logged row, because the operation hash commits to the chain and `userop_log` now records it
@@ -1037,11 +1083,12 @@ because that path is used by every dApp.
 
 ### 9.4 The relay path
 
-`POST /v1/userops` body gains `chainId: number` — required when the deployment serves more than one
-chain, optional otherwise (§3.4). Within the handler:
+A signed operation is submitted in one way: `eth_sendUserOperation` on the JSON-RPC relay
+`POST /v1/bundler/:chainId`. There is no REST submission route and no relay URL without a chain.
+Within the handler:
 
 ```
-chain = request.chain                                  ← resolved and validated, never body-trusted
+chain = request.chain                                  ← resolved from the path, never body-trusted
 useropHash = getUserOperationHash({ chainId: chain.chainId,
                                     entryPointAddress: chain.entryPoint, … })    ← MC-57
 policy     = evaluatePolicy(op, session.walletAddress, tenantPolicyFor(request, chain.chainId))  ← §9.5
@@ -1106,8 +1153,7 @@ and denies by default (MC-67). The Relay Policy and the Sponsorship Rules protec
 now have the same shape.
 
 There is no migration: nothing is in production (Q4). A tenant configuring its first chain writes one
-`perChain` entry, and when the deployment serves a single chain the admin API supplies the chain id
-for them (MC-53), so a self-hosted tenant never encounters the dimension.
+`perChain` entry, and names the chain on each admin request as on any other (MC-53).
 
 An allowlist is `"any"` or a non-empty list of addresses (openspec change `userop-policy-defaults`,
 G6). `"any"` records the choice to allow any address. An empty list is refused on write; one
@@ -1138,10 +1184,10 @@ alert and a page (MC-104), not a silent transition to `unavailable`.
 
 | Endpoint | Change |
 |---|---|
-| `POST /v1/userops` | `chainId` in the body — required when several chains are served |
+| `POST /v1/bundler/:chainId`, `POST /v1/rpc/:chainId` | The chain is the path segment. Submission is `eth_sendUserOperation` on the first and nowhere else; neither relay has a URL without a chain |
 | `GET /v1/userops/:hash`, `/:hash/receipt` | None; chain resolved from the logged row |
 | `POST /v1/paymaster` (ERC-7677) | Routes on the chain already in `params[2]` instead of rejecting all but one (§10.1) |
-| `GET/PUT /v1/admin/sponsorship*` | `chainId` query parameter — required when several chains are served (§10.2) |
+| `GET/PUT /v1/admin/sponsorship*`, `/v1/admin/tx-mappings*`, `GET /v1/tx-mappings` | `chainId` query parameter, always required (§10.2) |
 | `GET /v1/admin/sponsorship/balance`, `/settlements`, `/decisions` | Same |
 | `GET /v1/version` | `chains[]` added; `chainId` retained |
 | WebAuthn, credentials, sessions, well-known, admin ROR | **No change** (MC-76) |
@@ -1182,8 +1228,7 @@ configuration" contains.
 
 `tenant_sponsorship` is keyed `(tenant_id, chain_id)`, so a tenant's rules are already per chain and
 already deny by default when no row exists (MC-67). The admin routes stop reading `config.CHAIN_ID`
-and take `chainId` as a query parameter, required when several chains are served and supplied
-automatically when one is (MC-53).
+and take `chainId` as a query parameter, required on every request (MC-53).
 
 | Route | Change |
 |---|---|
@@ -1600,11 +1645,11 @@ parameter, so a test that used the wrong one fails rather than passes.
 | Variable | Component | Notes |
 |---|---|---|
 | `GIANO_CHAINS` | wallet-api, giano-bundler, wallet-web, paymaster-admin (as `GIANO_DEPLOYMENTS`) | JSON array of chain descriptors (§3). One core shape across all (MC-95); wallet-api, the bundler and paymaster-admin read the same backend document, each validating its own section |
-| `BUNDLER_BASE_URL` | wallet-api | With `GIANO_CHAINS` only: each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set |
+| `BUNDLER_BASE_URL` | wallet-api | Each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | giano-bundler | Never in the document. One key serves every chain (nonces are per chain), funded on each |
-| `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` | wallet-api | Single-chain shorthand, normalised to a one-entry list (§3.4). Supplying both these and `GIANO_CHAINS` is a configuration **error**, not a merge |
-| `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | wallet-api | Move **into** the chain descriptor's `walletApi.policy`. Address-valued deployment defaults cannot be chain-agnostic (MC-61) |
-| `SPONSORSHIP_PAYMASTER_ADDRESS` | wallet-api | Moves into the descriptor; the deployment-wide `SPONSORSHIP_ENABLED` master switch stays |
+| `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL`, `ENTRYPOINT_ADDRESS`, `FACTORY_ADDRESS`, `IMPLEMENTATION_ADDRESS` | wallet-api | Not read: each is a field of the chain's descriptor. Setting one is a start-up **error** that names the field (§3.4) |
+| `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | wallet-api | Not read, refused the same way: they are the descriptor's `walletApi.policy`. Address-valued deployment defaults cannot be chain-agnostic (MC-61) |
+| `SPONSORSHIP_PAYMASTER_ADDRESS` | wallet-api | Not read, refused the same way: it is the descriptor's `sponsorshipPaymaster`; the deployment-wide `SPONSORSHIP_ENABLED` master switch stays |
 | `PAYMASTER_WATCHER_*` | wallet-api | Stay deployment-wide; one watcher per chain uses them |
 
 Both container composition and the Helm chart express the chain list the same way — a JSON document
@@ -1613,9 +1658,9 @@ list (MC-94, MC-124 of the requirements).
 
 ### 15.2 The single-chain profile
 
-A Self-Hosted Deployment sets `CHAIN_ID`, `RPC_URL` and `BUNDLER_URL` and is done (MC-88). It never
-supplies `GIANO_CHAINS`, never sees a chain picker, never supplies a `chainId` on a backend request,
-and its operator needs no knowledge of the multi-chain shape (MC-90).
+A Self-Hosted Deployment sets `GIANO_CHAINS` with its one entry and is done (MC-88). It never sees
+a chain picker, and its operator learns no second configuration shape (MC-90). Its backend requests
+name the one chain, as every request does (MC-53).
 
 The one thing it **does** need, and which is easy to miss: **EntryPoint v0.9 at
 `0x433709009B8330FD…`** (MC-141). A private chain will not have it. The account implementation
@@ -1752,7 +1797,7 @@ breaks MC-33 and the divergence trap returns, so it should be flagged early rath
 | MC-39–MC-42 | §3.3 wallet-web config · §8.1 validation |
 | MC-43, MC-44 | §8.2 runtime map |
 | MC-45 | §8.5 BYO reference |
-| MC-46, MC-47 | §9.1 · §3.4 shorthand |
+| MC-46, MC-47 | §9.1 · §3.4 one-entry list |
 | MC-48, MC-49 | §3.5 `verifyChain` · §9.6 |
 | MC-50 | §9.2 registry |
 | MC-51, MC-52, MC-53 | §9.3 chain plugin |
@@ -1809,7 +1854,7 @@ breaks MC-33 and the divergence trap returns, so it should be flagged early rath
 | MC-129 | §8.5 · §14.4 |
 | MC-130 | §14.4 helpers |
 | MC-131 | §15.1 · §18 docs |
-| MC-132 | §3.4 shorthand · §15.2 |
+| MC-132 | §3.4 one-entry list · §15.2 |
 | MC-133, MC-134, MC-135 | *(removed — §5.4)* |
 | MC-136–MC-140 | Phase 11, §17 |
 | MC-141 | §4.5 · §15.2 · §15.3 step 2 |

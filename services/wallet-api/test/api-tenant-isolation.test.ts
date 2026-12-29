@@ -7,6 +7,7 @@ import {
 	parseTenantFixtures,
 } from "../src/services/tenant-fixtures.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { RELAY, sendUserOperation } from "./helpers/relay.js";
 import {
 	ADMIN_KEY,
 	startTestStack,
@@ -283,33 +284,22 @@ describe("tenant isolation", () => {
 			signature: "0x1234",
 		};
 
-		const first = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${onA.session.token}` },
-			payload: { userOperation: op },
-		});
-		expect(first.statusCode).toBe(200);
+		const first = await sendUserOperation(ctx.app, onA.session.token, op);
+		expect(first.hash).toMatch(/^0x[0-9a-f]{64}$/);
 
-		// byte-identical op via tenant B's session: same hash, different tenant → generic 409
-		const fromB = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${onB.session.token}` },
-			payload: { userOperation: op },
+		// byte-identical op via tenant B's session: same hash, different tenant → the generic
+		// duplicate refusal, which says nothing of the other tenant's submission
+		const fromB = await sendUserOperation(ctx.app, onB.session.token, op);
+		expect(fromB.error).toEqual({
+			code: RELAY.duplicate,
+			message: "user operation was already submitted",
 		});
-		expect(fromB.statusCode).toBe(409);
-		expect(fromB.body).not.toContain('duplicate": true');
+		expect(fromB.hash).toBeUndefined();
 
-		// while the original submitter still gets the idempotent answer
-		const fromAAgain = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${onA.session.token}` },
-			payload: { userOperation: op },
-		});
-		expect(fromAAgain.statusCode).toBe(200);
-		expect((fromAAgain.json() as { duplicate?: boolean }).duplicate).toBe(true);
+		// while the original submitter still gets the idempotent answer: its own hash
+		const fromAAgain = await sendUserOperation(ctx.app, onA.session.token, op);
+		expect(fromAAgain.error).toBeUndefined();
+		expect(fromAAgain.hash).toBe(first.hash);
 	});
 
 	it("V11 (write path): a fixture naming an existing tenant never rewrites its rp_id", async () => {

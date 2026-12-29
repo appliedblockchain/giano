@@ -2,7 +2,7 @@ import type {
 	AccountSelection,
 	ConnectOffer,
 	ConsentDecision,
-	PendingRequest,
+	PendingConnect,
 } from "@appliedblockchain/giano-wallet-kit";
 import { AccountLabel } from "./account-label";
 
@@ -103,9 +103,9 @@ function heading(
  * device that stores it, and creating an account. What the application asked for changes the order,
  * the emphasis and the words, never the actions.
  */
-export function Connect({ request }: { request: PendingRequest }) {
-	const state = request.connect?.primary ?? "default";
-	const selection = request.connect?.selection;
+export function Connect({ request }: { request: PendingConnect }) {
+	const state = request.offer.primary;
+	const selection = request.offer.selection;
 	const { title, explanation } = heading(state, selection);
 	const lead = selection ? selection.lead : "primary";
 	const actions: Record<ConsentDecision, (() => void) | undefined> = {
@@ -153,7 +153,7 @@ export function Connect({ request }: { request: PendingRequest }) {
 					</span>
 				</div>
 				{/* The name the app gave for its user, after the wallet's brand: seen before it is used. */}
-				{request.connect?.newPasskeyName ? (
+				{request.offer.newPasskeyName ? (
 					<div className="kv">
 						<span className="k">New passkey name</span>
 						{/* Breaks inside a long word too, such as an email: the whole name must be readable. */}
@@ -162,7 +162,7 @@ export function Connect({ request }: { request: PendingRequest }) {
 							style={{ overflowWrap: "anywhere" }}
 							data-testid="connect-new-passkey-name"
 						>
-							{request.connect.newPasskeyName}
+							{request.offer.newPasskeyName}
 						</span>
 					</div>
 				) : null}

@@ -20,7 +20,7 @@ import { UsageCard, useUsage } from "../components/usage";
 import { AddressLabel, Amount } from "../components/values";
 import { getAdminConfig } from "../config";
 import { useChains } from "../hooks/useChains";
-import { useImplementation } from "../hooks/useImplementation";
+import { shownImplementation } from "../hooks/useImplementation";
 import {
 	type AttentionItem,
 	type AttentionSources,
@@ -371,8 +371,9 @@ function ConfigurationCard({
 	client: GianoPaymasterClient;
 	overview: PaymasterOverview;
 }) {
-	const { block, deployment } = useConsole();
-	const { implementation, error, read } = useImplementation(client, block);
+	const { implementation: shared, deployment } = useConsole();
+	const { read } = shared;
+	const { implementation, error } = shownImplementation(shared, client.address);
 	const { config } = overview;
 	return (
 		<SectionCard

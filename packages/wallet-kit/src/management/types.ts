@@ -171,6 +171,11 @@ export type ManagementState = {
 	 * Cleared on the next sign-in.
 	 */
 	notice: ManagementNotice | null;
+	/**
+	 * The current step of the current flow, or null when none is open: `view` is "flow" exactly
+	 * when it is set. A new object at every change of step, like the state itself.
+	 */
+	flow: ManagementFlow | null;
 };
 
 export type ManagementNotice =
@@ -184,7 +189,61 @@ export type AddressInputError =
 	| "own-wallet"
 	| "already-owner";
 
-export type ManagementFlow =
+/**
+ * The `error` step of every flow: a wallet can render it from these fields without knowing which
+ * flow failed.
+ */
+export type FlowError = {
+	step: "error";
+	/**
+	 * What failed. With `KIT_MESSAGE_CODE`, the kit wrote `message` for the user and a wallet can
+	 * show it as it is. With any other code, `message` is, or contains, raw text from a service, a
+	 * network or the browser: the code is wallet-api's own, a sponsorship refusal's reason, or the
+	 * kind of failure ("cancelled", "rate-limited", "unavailable", "network", see `failureCode`), and
+	 * a wallet words the failure itself.
+	 */
+	code: string;
+	message: string;
+	/** Tries again from the step that failed. Present only where trying again can change the answer. */
+	retry?: () => void;
+};
+
+/**
+ * The code of an `error` step that no service, network or browser failure caused: the kit stopped
+ * the flow itself and wrote the step's `message` for the user.
+ */
+export const KIT_MESSAGE_CODE: string = "kit-message";
+
+/** The `done` step of every flow that applied an owner change. */
+export type FlowDone = {
+	step: "done";
+	/** True when the change reached every network it was meant for (and, for a new passkey, was saved). */
+	ok: boolean;
+	/** One row per network the change was tried on, as it ended. */
+	chains: ChainProgress[];
+	/** The networks where the change is confirmed. */
+	appliedChainIds: number[];
+	/** Set when sponsorship refused the change on a network. */
+	refusal?: SponsorshipRefusal;
+};
+
+/**
+ * What the `done` step of a flow that adds a passkey says about saving it. The owner can be added
+ * on-chain while wallet-api did not record the passkey, so the new device cannot sign in yet:
+ * `saveFailed` is then true and `retrySave` tries again. `retrySave` is absent once saved, and does
+ * nothing while a retry is running, which `retrying` reports.
+ */
+export type FlowSave = {
+	saveFailed?: boolean;
+	retrySave?: () => void;
+	retrying?: boolean;
+};
+
+/**
+ * A step of a flow as the flow's own code describes it. The controller adds `dismiss` when the step
+ * becomes the current flow, so it is the same action on every step.
+ */
+export type ManagementFlowStep =
 	// add on this device / from a second device
 	| { type: "add"; step: "preparing" }
 	| {
@@ -197,7 +256,6 @@ export type ManagementFlow =
 			 */
 			pairingUrl: string | null;
 			expiresAt: string;
-			cancel: () => void;
 	  } // show on device A
 	| {
 			type: "add";
@@ -208,41 +266,19 @@ export type ManagementFlow =
 			name: string;
 			setName: (name: string) => void;
 			approve: () => void;
-			/** The fingerprints differ: declined, counted and alertable (WM-52). */
-			decline: () => void;
 			/**
-			 * Second device only: the user does not want this addition after all (not theirs, started
-			 * by mistake). Declines the slot as "cancelled", which is not counted as a mismatch, and
-			 * returns to the list. Absent on the same-device flow, where `decline` already cancels.
+			 * The fingerprints differ: declined, counted and alertable (WM-52). Not the same as
+			 * `dismiss`, which is the user not wanting this addition after all (not theirs, started by
+			 * mistake): that cancels the slot and is not counted as a mismatch. On the same-device flow
+			 * there is no second screen to differ from, so `decline` cancels as well.
 			 */
-			cancel?: () => void;
+			decline: () => void;
 	  }
 	| { type: "add"; step: "applying"; chains: ChainProgress[] } // per-chain progress (WM-44)
-	| {
-			type: "add";
-			step: "done";
-			ok: boolean;
-			/**
-			 * The owner was added on-chain but wallet-api did not record the passkey, so the new
-			 * device cannot sign in yet. `retrySave` tries again; it is absent once saved, and does
-			 * nothing while a retry is running, which `retrying` reports.
-			 */
-			saveFailed?: boolean;
-			retrySave?: () => void;
-			retrying?: boolean;
-			chains: ChainProgress[];
-			appliedChainIds: number[];
-			refusal?: SponsorshipRefusal;
-	  }
+	| ({ type: "add" } & FlowDone & FlowSave)
 	| { type: "add"; step: "declined" }
 	| { type: "add"; step: "expired" }
-	| {
-			type: "add";
-			step: "error";
-			message: string;
-			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
-			code?: string;
-	  }
+	| ({ type: "add" } & FlowError)
 
 	// add an externally-owned account
 	| { type: "address"; step: "preparing" }
@@ -262,24 +298,12 @@ export type ManagementFlow =
 			acknowledged: boolean;
 			acknowledge: (value: boolean) => void;
 			approve: () => void;
+			/** Returns to the `input` step with the address as typed. Leaving the flow is `dismiss`. */
 			back: () => void;
 	  }
 	| { type: "address"; step: "applying"; chains: ChainProgress[] }
-	| {
-			type: "address";
-			step: "done";
-			ok: boolean;
-			chains: ChainProgress[];
-			appliedChainIds: number[];
-			refusal?: SponsorshipRefusal;
-	  }
-	| {
-			type: "address";
-			step: "error";
-			message: string;
-			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
-			code?: string;
-	  }
+	| ({ type: "address" } & FlowDone)
+	| ({ type: "address" } & FlowError)
 
 	// remove
 	| {
@@ -288,25 +312,14 @@ export type ManagementFlow =
 			owner: OwnerRow;
 			endsThisSession: boolean;
 			approve: () => void;
-			cancel: () => void;
 	  }
 	| { type: "remove"; step: "applying"; chains: ChainProgress[] }
-	| {
+	| ({
 			type: "remove";
-			step: "done";
-			ok: boolean;
+			/** True when the removed passkey was the one in use: dismissing the step signs out. */
 			endedSession: boolean;
-			chains: ChainProgress[];
-			appliedChainIds: number[];
-			refusal?: SponsorshipRefusal;
-	  }
-	| {
-			type: "remove";
-			step: "error";
-			message: string;
-			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
-			code?: string;
-	  }
+	  } & FlowDone)
+	| ({ type: "remove" } & FlowError)
 
 	// the new device claiming a code (needs no session — the code routes, WM-19)
 	| {
@@ -334,13 +347,8 @@ export type ManagementFlow =
 	 * `CLAIM_EXPIRED_GRACE_MS` and turns to `approved` if it does.
 	 */
 	| { type: "claim"; step: "expired"; walletAddress: Hex | null }
-	| {
-			type: "claim";
-			step: "error";
-			code: string;
-			message: string;
-			retry: () => void;
-	  } // actionable, distinct from a network error
+	/** Actionable, distinct from a network error: `retry` is always there, back to the code input. */
+	| ({ type: "claim" } & FlowError)
 
 	// approving a member invite (openspec member-invites)
 	| {
@@ -356,33 +364,18 @@ export type ManagementFlow =
 			/** INVITE_APPROVAL_WARNING, or the tenant's own wording. */
 			warning: string;
 			approve: () => void;
-			/** Refuses the member's passkey: the invite closes and nothing is added. */
+			/**
+			 * Refuses the member's passkey, as a fingerprint that does not match: the invite closes and
+			 * nothing is added. `dismiss` leaves the invite waiting.
+			 */
 			decline: () => void;
-			back: () => void;
 	  }
 	/** Reading the tenant's setting before the review; or, after Approve or Decline, checking before anything is signed, or declining. */
 	| { type: "invite"; step: "preparing" }
 	| { type: "invite"; step: "applying"; chains: ChainProgress[] }
-	| {
-			type: "invite";
-			step: "done";
-			ok: boolean;
-			/** As the add flow's: one retry at a time, which `retrying` reports. */
-			saveFailed?: boolean;
-			retrySave?: () => void;
-			retrying?: boolean;
-			chains: ChainProgress[];
-			appliedChainIds: number[];
-			refusal?: SponsorshipRefusal;
-	  }
+	| ({ type: "invite" } & FlowDone & FlowSave)
 	| { type: "invite"; step: "declined" }
-	| {
-			type: "invite";
-			step: "error";
-			message: string;
-			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
-			code?: string;
-	  }
+	| ({ type: "invite" } & FlowError)
 
 	// a member joining from an invite link (needs no session — the token routes)
 	| { type: "join"; step: "checking" }
@@ -414,28 +407,21 @@ export type ManagementFlow =
 	  }
 	| { type: "join"; step: "declined" }
 	| { type: "join"; step: "expired" }
-	| {
-			type: "join";
-			step: "error";
-			code: string;
-			message: string;
-			/**
-			 * Checks the invite again. Absent when the answer is final and a retry could only repeat
-			 * it (`FINAL_JOIN_CODES`): a link that is not valid or unknown, one someone else used, an
-			 * invite declined, expired or already approved, or invites turned off. A wallet can show
-			 * "Try again" exactly when it is present.
-			 */
-			retry?: () => void;
-	  }
+	/**
+	 * `retry` checks the invite again. It is absent when the answer is final and a retry could only
+	 * repeat it (`FINAL_JOIN_CODES`): a link that is not valid or unknown, one someone else used, an
+	 * invite declined, expired or already approved, or invites turned off.
+	 */
+	| ({ type: "join" } & FlowError)
 
 	// a sponsorship refusal met before any passkey prompt (WM-48, WM-49, WK-13)
 	| {
 			type: "refused";
+			step: "refused";
 			reason: SponsorshipRefusalReason;
 			message: string;
 			/** The rules wallet-api evaluated; a failed `paymaster-tenant` narrows the copy. */
 			ruleResults: SponsorshipRefusal["ruleResults"];
-			back: () => void;
 	  }
 
 	// adding owners where they are missing (QA-1 bug 5): never removes one
@@ -451,7 +437,6 @@ export type ManagementFlow =
 			acknowledge: (value: boolean) => void;
 			/** A no-op until acknowledged. */
 			approve: () => void;
-			back: () => void;
 	  }
 	| {
 			type: "repair";
@@ -464,21 +449,26 @@ export type ManagementFlow =
 			/** The owners already handled. */
 			results: RepairResult[];
 	  }
-	| {
-			type: "repair";
-			step: "done";
-			/** True when every owner was added on every network planned for it. */
-			ok: boolean;
-			results: RepairResult[];
-			refusal?: SponsorshipRefusal;
-	  }
-	| {
-			type: "repair";
-			step: "error";
-			message: string;
-			/** Present when `message` is, or contains, raw text from a service, a network or the browser. */
-			code?: string;
-	  };
+	/**
+	 * `ok` is true when every owner was added on every network planned for it. `chains` holds the
+	 * rows of every owner in turn, so a network is there once per owner added on it; `results` has
+	 * the same rows by owner.
+	 */
+	| ({ type: "repair"; results: RepairResult[] } & FlowDone)
+	| ({ type: "repair" } & FlowError);
+
+/**
+ * The current step of the current flow. Every step has `type`, `step` and `dismiss`.
+ *
+ * `dismiss` leaves the flow, from any step: it cancels a pending addition that is not settled, so
+ * its code cannot be used later (a cancel, not a fingerprint mismatch: no WM-52 alert), stops what
+ * the flow was waiting for, reads the owner set again when the flow changed it, and signs out when
+ * the flow removed the passkey in use. A wallet with no view for a flow can still offer a working
+ * way out from it.
+ */
+export type ManagementFlow = ManagementFlowStep & {
+	dismiss: () => void;
+};
 
 /** One owner of a repair, as it ended. */
 export type RepairResult = {
@@ -493,8 +483,8 @@ export type RepairResult = {
 };
 
 export type ManagementController = {
+	/** The state last emitted. Its `flow` is the current step of the current flow. */
 	readonly state: ManagementState;
-	readonly flow: ManagementFlow | null;
 	subscribe: (listener: (state: ManagementState) => void) => () => void;
 	load: () => Promise<void>;
 
@@ -505,8 +495,6 @@ export type ManagementController = {
 	 * kit creates is discoverable (WK-20), so the browser can always list it.
 	 */
 	signIn: () => Promise<void>;
-	/** @deprecated The same as {@link signIn}, which is now discoverable. Kept for existing callers. */
-	signInWithExistingPasskey: () => Promise<void>;
 	/**
 	 * Creates a passkey and a new wallet on this device. `signIn` only signs in with a passkey the
 	 * device already holds, so a user with no wallet yet needs this.
@@ -526,7 +514,7 @@ export type ManagementController = {
 	 */
 	saveUnsaved: (row: OwnerRow, name?: string | null) => Promise<boolean>;
 
-	// ── start a flow (each drives its own sub-state through `flow`) ──
+	// ── start a flow (each drives its own sub-state through `state.flow`; leave one with its `dismiss`) ──
 	startAddThisDevice: () => void; // WM-14
 	startAddSecondDevice: () => void; // WM-18…WM-23
 	startAddAddress: () => void; // WM-24…WM-26
@@ -563,8 +551,6 @@ export type ManagementController = {
 	 */
 	joinFromInvite: (inviteToken: string) => void;
 
-	/** Leaves the active flow: declines an abandoned slot, reloads when the flow changed the set. */
-	dismissFlow: () => void;
 	/** Stops timers and drops listeners (idempotent — a remount may subscribe again). */
 	destroy: () => void;
 };
@@ -574,7 +560,11 @@ export type CreateManagementControllerOptions = {
 	config: Pick<WalletConfig, "walletApiUrl" | "branding">;
 	/** How often the authorising device polls an open handoff slot (D8 phase 5). */
 	pollIntervalMs?: number;
-	/** The origin invite links point at. Defaults to this page's origin, the wallet origin. */
+	/**
+	 * The wallet origin: where every link the controller hands out points, the invite links and the
+	 * pairing links alike. Defaults to this page's origin, which is the wallet origin when the
+	 * controller runs in the wallet's own page.
+	 */
 	walletOrigin?: string;
 	/** Testing seams only — never set in production code. */
 	internals?: {

@@ -9,7 +9,12 @@
 
 // ── the state scripts ────────────────────────────────────────────────────────
 
-// `PINNED_ANVIL_VERSION` stays in each state script: scripts/check-stale-pins.mjs reads it there.
+/**
+ * The anvil version `deploy/docker-compose.devnet.yml` and `services/devnet/Dockerfile` run, and the
+ * one the state scripts require. Keep the three in step: a state written with any other version
+ * may not load there. scripts/check-stale-pins.mjs reads the pin from this line.
+ */
+export const PINNED_ANVIL_VERSION = "1.7.1";
 
 /** The state file of a devnet chain: `state.json` for 31337 (chain A), `state-<id>.json` otherwise. */
 export function stateFileFor(chainId) {

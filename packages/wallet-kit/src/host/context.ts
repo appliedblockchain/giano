@@ -1,12 +1,14 @@
 import {
+	isWalletMethod,
 	type RpcError,
 	WALLET_ACCOUNT_METHODS,
+	WALLET_CHAIN_READ_METHODS,
 	WALLET_CONSENT_METHODS,
 	WALLET_INTERNAL_METHODS,
 	WALLET_TRANSACTION_METHODS,
 } from "@appliedblockchain/giano-wallet-transport";
 import type { ConnectionGrants } from "../grants";
-import type { RequestStore } from "../requests";
+import type { RequestStore, ScreenKind } from "../requests";
 import type { WalletRuntime, WalletRuntimes } from "../runtimes";
 import type {
 	HostAccounts,
@@ -28,6 +30,47 @@ export const ACCOUNT_METHODS: ReadonlySet<string> = WALLET_ACCOUNT_METHODS;
  * learn the address without connecting; `giano_clearAccount` is the wallet's own bookkeeping.
  */
 export const INTERNAL_METHODS: ReadonlySet<string> = WALLET_INTERNAL_METHODS;
+
+/**
+ * The standard methods the wallet's provider answers itself, with no screen and no entry in the
+ * method table. The two chain methods are refused by the host before this is asked.
+ */
+const PROVIDER_STANDARD_METHODS: ReadonlySet<string> = new Set([
+	"eth_accounts",
+	"eth_chainId",
+	"wallet_revokePermissions",
+]);
+
+/**
+ * Whether the host serves `method`: a method of the table, a standard method the provider answers,
+ * or a chain read it forwards to the node. Any other name is refused with 4200 and reaches neither
+ * the provider nor the node: a name the wallet does not know must not skip its checks by being
+ * passed on. Given the name AFTER `canonicalWalletMethod`.
+ */
+export function isServedMethod(method: string): boolean {
+	return (
+		isWalletMethod(method) ||
+		PROVIDER_STANDARD_METHODS.has(method) ||
+		WALLET_CHAIN_READ_METHODS.has(method)
+	);
+}
+
+/**
+ * The screen a method needs before it does anything: the kind of the pending request it raises
+ * first. Null for a method that raises none of its own (a read, a method with no consent). The
+ * notices a connect can end on (`refusal`, `created`, `account-mismatch`) are not here: without
+ * their screen the connect skips them, it is not refused. Given the name AFTER
+ * `canonicalWalletMethod`.
+ */
+export function screenOfMethod(method: string): ScreenKind | null {
+	if (method === "eth_requestAccounts") return "connect";
+	if (method === "giano_openWalletManagement") return "manage";
+	if (method === "giano_reviewPendingMembers") return "pending-members";
+	if (method === "giano_inviteMember") return "invite";
+	if (TRANSACTION_METHODS.has(method)) return "transaction";
+	if (CONSENT_METHODS.has(method)) return "sign";
+	return null;
+}
 
 /** What the transport gives with each request. */
 export type RequestContext = {
@@ -60,8 +103,12 @@ export type HostContext = {
 	 * Without this either, any stored session is offered. Not used with `accounts`, which tells.
 	 */
 	readonly sessionRefused?: HostSessionRefused;
-	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
-	readonly pendingMembers: boolean;
+	/**
+	 * The request kinds the wallet UI renders. A pending request is raised for these only: a method
+	 * whose screen is missing is refused (4200) before anything else, and a notice whose screen is
+	 * missing is skipped.
+	 */
+	readonly screens: ReadonlySet<ScreenKind>;
 
 	/**
 	 * True while a connect reads who is signed in, before its screen. The screen is already the

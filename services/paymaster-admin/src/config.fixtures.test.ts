@@ -191,3 +191,37 @@ describe("the /config.json each start-up fixture renders", () => {
 		});
 	}
 });
+
+// The single-deployment shape (chainId, rpcUrl, … at the top level) was removed in 10.0.0: a
+// console for one chain declares a list of one.
+describe("a /config.json without a deployments list", () => {
+	it("is refused when it spells one deployment flat", async () => {
+		await expect(
+			load({
+				chainId: 8453,
+				rpcUrl: "/rpc/8453",
+				environmentLabel: "Base",
+				refreshSeconds: 15,
+			}),
+		).rejects.toThrow(/no deployments.*GIANO_DEPLOYMENTS/);
+	});
+
+	it("is refused when the list is empty or missing", async () => {
+		await expect(load({ deployments: [] })).rejects.toThrow(/no deployments/);
+		await expect(load({ platformApi: true })).rejects.toThrow(/no deployments/);
+	});
+
+	it("loads a list of one", async () => {
+		const config = await load({
+			deployments: [{ chainId: 8453, rpcUrl: "/rpc/8453" }],
+		});
+		expect(config.deployments).toEqual([
+			expect.objectContaining({
+				name: "chain 8453",
+				chainId: 8453,
+				rpcUrl: "/rpc/8453",
+				refreshSeconds: 15,
+			}),
+		]);
+	});
+});

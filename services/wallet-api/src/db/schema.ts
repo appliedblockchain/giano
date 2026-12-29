@@ -546,9 +546,8 @@ export const tenantSponsorship = pgTable(
  *
  * A row per rule, not an array in the settings, so a tenant that deploys a contract for every
  * payment can add one rule without reading or rewriting the others, and the unique keys hold under
- * concurrent writes. `config.allowlist` in `tenant_sponsorship` mirrors the legacy rules, those
- * with neither a client reference nor an expiry, for the deprecated field and for a rollback;
- * evaluation never reads it.
+ * concurrent writes. A `tenant_sponsorship.config` an earlier release wrote may still hold an
+ * `allowlist` key, which nothing reads.
  */
 export const tenantSponsorshipRules = pgTable(
 	"tenant_sponsorship_rules",

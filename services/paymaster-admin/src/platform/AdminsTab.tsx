@@ -10,7 +10,7 @@ import {
 	Table,
 	Text,
 } from "@chakra-ui/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { LuLogOut, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { AddressInput, useAddressInput } from "../components/inputs";
 import { InlineError, StatusText } from "../components/status";
@@ -28,6 +28,7 @@ import type {
 	PlatformAdminSession,
 } from "../lib/platform-api";
 import { usePlatform } from "../lib/platform-session";
+import { mergeFirstPage } from "../lib/tenants";
 import { ActionDialog, usePlatformAction } from "./LifecycleDialogs";
 import { actorLabel, issuesByField } from "./shared";
 
@@ -40,8 +41,14 @@ const ID_PATTERN = /^[a-z0-9-]{1,64}$/;
  * last platform admin, so the deployment always has someone who can administer it.
  */
 export function AdminsTab() {
-	const { session } = usePlatform();
+	const { session, run } = usePlatform();
 	const [history, setHistory] = useState<PlatformAdminHistoryEntry[]>([]);
+	// The cursor of the next older page of the changes (wallet-api's `nextCursor`), null at the end.
+	const [historyNext, setHistoryNext] = useState<string | null>(null);
+	const [loadingOlder, setLoadingOlder] = useState(false);
+	const [olderError, setOlderError] = useState<string>();
+	const loadedHistory = useRef<PlatformAdminHistoryEntry[]>([]);
+	loadedHistory.current = history;
 	const [adding, setAdding] = useState(false);
 	const [removing, setRemoving] = useState<PlatformAdminRow>();
 	// Bumped by every load: Your sessions reloads with the admins, so one refresh updates both.
@@ -65,17 +72,56 @@ export function AdminsTab() {
 				value: {
 					admins: list.value.admins,
 					// A refused history read keeps the entries already shown.
-					changes: changes.ok ? changes.value.entries : undefined,
+					changes: changes.ok ? changes.value : undefined,
 				},
 			};
 		},
 		{
 			onStart: () => setRevision((current) => current + 1),
 			onRead: (read) => {
-				if (read.changes) setHistory(read.changes);
+				if (!read.changes) return;
+				// A refresh reads the first page: its new entries go on top of the older pages already
+				// loaded, which keep their cursor.
+				const merged = mergeFirstPage(
+					loadedHistory.current,
+					read.changes.entries,
+				);
+				setHistory(merged.entries);
+				if (!merged.keepCursor) setHistoryNext(read.changes.nextCursor);
 			},
 		},
 	);
+
+	const loadOlder = async () => {
+		if (!historyNext) return;
+		setLoadingOlder(true);
+		try {
+			const page = await run((api) => api.platformAdminHistory(historyNext));
+			if (!page) return; // the session ended; the area is back on sign-in
+			if (!page.ok) {
+				console.error("[admins] older changes refused", page.error);
+				return setOlderError(page.error.message);
+			}
+			console.info("[admins] older changes read", {
+				count: page.value.entries.length,
+				more: page.value.nextCursor !== null,
+			});
+			setHistory((entries) => {
+				const known = new Set(entries.map((entry) => entry.id));
+				return [
+					...entries,
+					...page.value.entries.filter((entry) => !known.has(entry.id)),
+				];
+			});
+			setHistoryNext(page.value.nextCursor);
+			setOlderError(undefined);
+		} catch (cause) {
+			console.error("[admins] older changes could not be read", cause);
+			setOlderError(describeError(cause));
+		} finally {
+			setLoadingOlder(false);
+		}
+	};
 	const admins = value?.admins;
 
 	const me = session?.admin.address.toLowerCase();
@@ -251,6 +297,23 @@ export function AdminsTab() {
 								</Box>
 							</HStack>
 						))}
+						{historyNext && (
+							<Button
+								size="xs"
+								variant="ghost"
+								alignSelf="start"
+								loading={loadingOlder}
+								onClick={() => void loadOlder()}
+								data-testid="admin-history-older"
+							>
+								Load older entries
+							</Button>
+						)}
+						{olderError && (
+							<Text fontSize="sm" color="red.fg">
+								Could not read older changes: {olderError}
+							</Text>
+						)}
 					</Stack>
 				)}
 			</SectionCard>

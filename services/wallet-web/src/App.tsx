@@ -1,8 +1,12 @@
 import type {
 	PendingRequest,
+	ScreenKind,
 	WalletConfig,
 } from "@appliedblockchain/giano-wallet-kit";
-import { walletLinkFromUrl } from "@appliedblockchain/giano-wallet-kit";
+import {
+	SCREEN_KINDS,
+	walletLinkFromUrl,
+} from "@appliedblockchain/giano-wallet-kit";
 import {
 	usePendingRequest,
 	useWalletKit,
@@ -20,7 +24,18 @@ import { ReviewPendingMembers } from "./views/ReviewPendingMembers";
 import { ReviewTransaction } from "./views/ReviewTransaction";
 import { SignMessage } from "./views/SignMessage";
 
-const WALLET_VERSION = import.meta.env.VITE_WALLET_VERSION ?? "0.1.0";
+// This package's own version, set by Vite at build (vite.config.ts); it goes into the handshake.
+const WALLET_VERSION = __WALLET_VERSION__;
+
+/**
+ * The request kinds this UI renders, which is all of them: the host raises no other. The naming
+ * step after a new wallet ('created'), account selection ('account-mismatch') and the pending
+ * members screen are on because their views are below.
+ */
+const SCREENS: readonly ScreenKind[] = SCREEN_KINDS;
+
+/** A request the user approves or rejects: every kind but the notices, which only close. */
+type ConsentRequest = Extract<PendingRequest, { approve: () => void }>;
 
 /**
  * The stock wallet origin: the kit's runtimes and host behind Giano's own pixels. All of
@@ -32,10 +47,8 @@ export function App({ config }: { config: WalletConfig }) {
 		<WalletHostProvider
 			config={config}
 			walletVersion={WALLET_VERSION}
-			nameNewPasskeys
+			screens={SCREENS}
 			appPasskeyNames
-			accountSelection
-			pendingMembers
 		>
 			<Popup config={config} />
 		</WalletHostProvider>
@@ -46,9 +59,7 @@ function Popup({ config }: { config: WalletConfig }) {
 	const { host } = useWalletKit();
 	const pending = usePendingRequest();
 	// What the approved request was: an invite needs no passkey, so it says so instead.
-	const [processing, setProcessing] = useState<PendingRequest["kind"] | null>(
-		null,
-	);
+	const [processing, setProcessing] = useState<ScreenKind | null>(null);
 
 	// A window an application opened is a popup, unless it was opened on an invite or pairing link:
 	// that page is the member's or the new device's, whatever opened it. Read once, before Manage
@@ -64,26 +75,31 @@ function Popup({ config }: { config: WalletConfig }) {
 		if (pending) setProcessing(null);
 	}, [pending]);
 
-	const withProcessing = (request: PendingRequest): PendingRequest => ({
+	/** The same action, which first records what was approved for the status shown meanwhile. */
+	const processingThen = (kind: ScreenKind, action: () => void) => () => {
+		setProcessing(kind);
+		action();
+	};
+	/** A request for consent whose approving actions record what was approved. */
+	const withProcessing = <Request extends ConsentRequest>(
+		request: Request,
+	): Request => ({
 		...request,
-		approve: () => {
-			setProcessing(request.kind);
-			request.approve();
-		},
-		...(request.approveAlternative
+		approve: processingThen(request.kind, request.approve),
+		...("approveAlternative" in request && request.approveAlternative
 			? {
-					approveAlternative: () => {
-						setProcessing(request.kind);
-						request.approveAlternative?.();
-					},
+					approveAlternative: processingThen(
+						request.kind,
+						request.approveAlternative,
+					),
 				}
 			: {}),
-		...(request.approveNewAccount
+		...("approveNewAccount" in request && request.approveNewAccount
 			? {
-					approveNewAccount: () => {
-						setProcessing(request.kind);
-						request.approveNewAccount?.();
-					},
+					approveNewAccount: processingThen(
+						request.kind,
+						request.approveNewAccount,
+					),
 				}
 			: {}),
 	});
@@ -126,10 +142,10 @@ function Popup({ config }: { config: WalletConfig }) {
 			{/* The management interface, opened by the application (WM-54). Closing it resolves
           the transport request with nothing (WM-40); the same view serves the standalone
           entry below, so the two entry points share one set of capabilities (WM-56). */}
-			{pending?.kind === "manage" ? <Manage onClose={pending.approve} /> : null}
+			{pending?.kind === "manage" ? <Manage onClose={pending.close} /> : null}
 			{/* Only the members waiting for approval, opened by the application the same way. */}
 			{pending?.kind === "pending-members" ? (
-				<ReviewPendingMembers onClose={pending.approve} />
+				<ReviewPendingMembers onClose={pending.close} />
 			) : null}
 			{/* A member invite asked for by the application (openspec member-invites). */}
 			{pending?.kind === "invite" ? (

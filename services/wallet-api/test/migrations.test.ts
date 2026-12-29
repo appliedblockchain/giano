@@ -2,16 +2,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/index.js";
 import { runMigrations } from "../src/migrate.js";
 import { pruneExpiredChallenges } from "../src/services/housekeeping.js";
-import { stopPostgres } from "./postgres.js";
+import {
+	createEmptyTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 const MIGRATIONS_DIR = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -36,11 +36,11 @@ function upTo(prefix: string): string {
  * running deployment's tenants on upgrade.
  */
 describe("migration 0007_tenant_lifecycle", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let client: pg.Client;
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
+		database = await createEmptyTestDatabase();
 		// apply everything before 0007, as an upgraded deployment would have it
 		const before = fs.mkdtempSync(path.join(os.tmpdir(), "giano-migrations-"));
 		for (const file of fs
@@ -48,8 +48,8 @@ describe("migration 0007_tenant_lifecycle", () => {
 			.filter((f) => f.endsWith(".sql") && f < "0007")) {
 			fs.copyFileSync(path.join(MIGRATIONS_DIR, file), path.join(before, file));
 		}
-		await runMigrations(container.getConnectionUri(), before);
-		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await runMigrations(database.getConnectionUri(), before);
+		client = new pg.Client({ connectionString: database.getConnectionUri() });
 		await client.connect();
 		const { rows } = await client.query(
 			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
@@ -64,12 +64,12 @@ describe("migration 0007_tenant_lifecycle", () => {
 
 	afterAll(async () => {
 		await client?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	it("backfills existing tenants as active, seed-managed, version 1, and their keys as seed-created", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0007")),
+			await runMigrations(database.getConnectionUri(), upTo("0007")),
 		).toEqual(["0007_tenant_lifecycle.sql"]);
 		const tenant = await client.query(
 			`SELECT status, managed_by, version, status_changed_at FROM tenants WHERE slug = 'acme'`,
@@ -107,7 +107,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 
 	it("is a no-op on a second run", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0007")),
+			await runMigrations(database.getConnectionUri(), upTo("0007")),
 		).toEqual([]);
 	});
 
@@ -120,7 +120,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 			[tenant.id],
 		);
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0008")),
+			await runMigrations(database.getConnectionUri(), upTo("0008")),
 		).toEqual(["0008_platform_admins.sql"]);
 
 		const tables = await client.query(
@@ -178,7 +178,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 				[challenge, age],
 			);
 		}
-		const { db, pool } = createDb(container.getConnectionUri());
+		const { db, pool } = createDb(database.getConnectionUri());
 		try {
 			await pruneExpiredChallenges(db);
 		} finally {
@@ -201,7 +201,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 			`UPDATE tenants SET managed_by = 'operator', version = 2 WHERE slug = 'acme'`,
 		);
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0009")),
+			await runMigrations(database.getConnectionUri(), upTo("0009")),
 		).toEqual(["0009_drop_tenant_managed_by.sql"]);
 		const { rows } = await client.query(
 			`SELECT column_name FROM information_schema.columns WHERE table_name = 'tenants' AND column_name = 'managed_by'`,
@@ -216,7 +216,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 	});
 	it("0010 adds the usage indexes, leading with the chain and the time", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0010")),
+			await runMigrations(database.getConnectionUri(), upTo("0010")),
 		).toEqual([
 			"0010_usage_decisions_index.sql",
 			"0010_usage_settlements_index.sql",
@@ -256,7 +256,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 		);
 
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0011")),
+			await runMigrations(database.getConnectionUri(), upTo("0011")),
 		).toEqual(["0011_session_lifecycle.sql"]);
 
 		expect(
@@ -326,7 +326,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 		}
 
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0012")),
+			await runMigrations(database.getConnectionUri(), upTo("0012")),
 		).toEqual(["0012_pending_addition_challenge_kind.sql"]);
 		expect(
 			(
@@ -357,7 +357,7 @@ describe("migration 0007_tenant_lifecycle", () => {
 	it("0013 adds external_id and consumes every outstanding registration challenge", async () => {
 		// 'new-user-registration' (user_id NULL) and 'bound-authentication' are still outstanding after 0012
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0013")),
+			await runMigrations(database.getConnectionUri(), upTo("0013")),
 		).toEqual(["0013_challenge_external_id.sql"]);
 		expect(
 			(
@@ -380,15 +380,15 @@ describe("migration 0007_tenant_lifecycle", () => {
  * code and an invite token.
  */
 describe("migration 0016_member_invites", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let client: pg.Client;
 	let tenantId: string;
 	let userId: string;
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri(), upTo("0015"));
-		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		database = await createEmptyTestDatabase();
+		await runMigrations(database.getConnectionUri(), upTo("0015"));
+		client = new pg.Client({ connectionString: database.getConnectionUri() });
 		await client.connect();
 		const { rows } = await client.query(
 			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
@@ -410,12 +410,12 @@ describe("migration 0016_member_invites", () => {
 
 	afterAll(async () => {
 		await client?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	it("keeps existing slots as device slots, and turns invites off for every tenant", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0016")),
+			await runMigrations(database.getConnectionUri(), upTo("0016")),
 		).toEqual(["0016_member_invites.sql"]);
 		const slot = await client.query(
 			`SELECT kind, label, invite_token_hash, claim_code FROM pending_additions`,
@@ -453,14 +453,14 @@ describe("migration 0016_member_invites", () => {
  * allowlist as the mirror a rollback reads.
  */
 describe("migration 0017_sponsorship_rules", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let client: pg.Client;
 	let tenantId: string;
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri(), upTo("0016"));
-		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		database = await createEmptyTestDatabase();
+		await runMigrations(database.getConnectionUri(), upTo("0016"));
+		client = new pg.Client({ connectionString: database.getConnectionUri() });
 		await client.connect();
 		const { rows } = await client.query(
 			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
@@ -494,12 +494,12 @@ describe("migration 0017_sponsorship_rules", () => {
 
 	afterAll(async () => {
 		await client?.end();
-		await stopPostgres(container);
+		await stopPostgres(database);
 	});
 
 	it("turns every stored allowlist entry into a rule, with a created event, and keeps the mirror", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0017")),
+			await runMigrations(database.getConnectionUri(), upTo("0017")),
 		).toEqual(["0017_sponsorship_rules.sql"]);
 
 		const rules = await client.query(
@@ -576,18 +576,18 @@ describe("migration 0017_sponsorship_rules", () => {
  * could hold a private key or name a key for a local signer.
  */
 describe("migration 0019_sponsorship_signer", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let client: pg.Client;
-	let empty: StartedPostgreSqlContainer;
+	let empty: TestDatabase;
 
 	beforeAll(async () => {
-		[container, empty] = await Promise.all([
-			new PostgreSqlContainer("postgres:17-alpine").start(),
-			new PostgreSqlContainer("postgres:17-alpine").start(),
+		[database, empty] = await Promise.all([
+			createEmptyTestDatabase(),
+			createEmptyTestDatabase(),
 		]);
 		// A deployment at the release before: every migration up to 0018, with a tenant and a relay policy.
-		await runMigrations(container.getConnectionUri(), upTo("0018"));
-		client = new pg.Client({ connectionString: container.getConnectionUri() });
+		await runMigrations(database.getConnectionUri(), upTo("0018"));
+		client = new pg.Client({ connectionString: database.getConnectionUri() });
 		await client.connect();
 		await client.query(
 			`INSERT INTO tenants (slug, wallet_origin, rp_id, rp_name, expected_origins)
@@ -600,7 +600,7 @@ describe("migration 0019_sponsorship_signer", () => {
 
 	afterAll(async () => {
 		await client?.end();
-		await Promise.all([stopPostgres(container), stopPostgres(empty)]);
+		await Promise.all([stopPostgres(database), stopPostgres(empty)]);
 	});
 
 	it("applies on an empty database", async () => {
@@ -610,7 +610,7 @@ describe("migration 0019_sponsorship_signer", () => {
 
 	it("applies on a database at the release before, and leaves its data as it was, with no signer", async () => {
 		expect(
-			await runMigrations(container.getConnectionUri(), upTo("0019")),
+			await runMigrations(database.getConnectionUri(), upTo("0019")),
 		).toEqual(["0019_sponsorship_signer.sql"]);
 		const tenants = await client.query("SELECT slug FROM tenants");
 		expect(tenants.rows).toEqual([{ slug: "acme" }]);

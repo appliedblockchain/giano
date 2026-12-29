@@ -13,8 +13,7 @@ export function createRemoveFlow(
 	ctx: FlowContext,
 	shared: SharedSteps,
 ): { startRemove: (owner: OwnerRow) => void } {
-	const { runtimes, runtime, api, notify, setFlow, setFlowIf, dismissFlow } =
-		ctx;
+	const { runtimes, runtime, api, notify, setFlow, setFlowIf } = ctx;
 	const { progressTo } = shared;
 
 	function startRemove(owner: OwnerRow) {
@@ -38,7 +37,6 @@ export function createRemoveFlow(
 			owner,
 			endsThisSession: owner.isCurrent,
 			approve: () => void approveRemove(generation, owner),
-			cancel: () => dismissFlow(),
 		});
 	}
 

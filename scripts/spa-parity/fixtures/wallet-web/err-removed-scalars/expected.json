@@ -1,0 +1,7 @@
+{
+  "rev": "worktree: refactoring-breaking-changes (B16)",
+  "exit": 1,
+  "stderr": "FATAL: GIANO_CHAIN_ID is no longer read: set chainId in the GIANO_CHAINS entry\nFATAL: GIANO_RPC_URL is no longer read: set rpcUrl in the GIANO_CHAINS entry\nFATAL: GIANO_BUNDLER_URL is no longer read: set bundlerUrl in the GIANO_CHAINS entry\nFATAL: GIANO_FACTORY_ADDRESS is no longer read: set factoryAddress in the GIANO_CHAINS entry\nFATAL: GIANO_PAYMASTER_ADDRESS is no longer read: set testPaymasterAddress in the GIANO_CHAINS entry\nFATAL: GIANO_SPONSORSHIP_MODE is no longer read: set sponsorship in the GIANO_CHAINS entry\nFATAL: GIANO_PAYMASTER_SERVICE_URL is no longer read: set paymasterServiceUrl in the GIANO_CHAINS entry\nFATAL: GIANO_NATIVE_CURRENCY_SYMBOL is no longer read: set nativeCurrency.symbol in the GIANO_CHAINS entry\nFATAL: GIANO_NATIVE_CURRENCY_DECIMALS is no longer read: set nativeCurrency.decimals in the GIANO_CHAINS entry\n",
+  "config": null,
+  "conf": null
+}

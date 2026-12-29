@@ -1,5 +1,5 @@
 /** The timelock in front of the paymaster (G9): its code, delays, proposers and the roles it holds. */
-import { Contract, getAddress, type JsonRpcProvider } from "ethers";
+import type { Address, PublicClient } from "viem";
 import { isMainnetChain } from "../../deploy/config";
 import { isContractAccount } from "../../deploy/preflight";
 import type { ChainProfile } from "../../deploy/profiles";
@@ -15,7 +15,8 @@ import {
 	type TimelockDelays,
 	timelockedRoleProblems,
 } from "../../timelock";
-import { hasCode } from "./contracts";
+import { errorLine, getAddress } from "../format";
+import { codeAt, hasCode } from "./contracts";
 import { report, section } from "./report";
 import { requireAddress } from "./resolve";
 
@@ -26,8 +27,8 @@ import { requireAddress } from "./resolve";
  * `--require-timelock`, GIANO_REQUIRE_TIMELOCK=true, or a mainnet chain.
  */
 export async function checkTimelock(
-	provider: JsonRpcProvider,
-	paymasterAddress: `0x${string}`,
+	client: PublicClient,
+	paymasterAddress: Address,
 	flags: Record<string, string>,
 	chainId: number,
 	profile: ChainProfile | undefined,
@@ -40,7 +41,10 @@ export async function checkTimelock(
 	const timelockFlag = flags.timelock ?? process.env.PAYMASTER_TIMELOCK;
 	const delaysFlag =
 		flags["timelock-delays"] ?? process.env.PAYMASTER_TIMELOCK_DELAYS;
-	const paymaster = new Contract(paymasterAddress, gianoPaymasterAbi, provider);
+	const paymaster = {
+		address: paymasterAddress,
+		abi: gianoPaymasterAbi,
+	} as const;
 
 	try {
 		const timelock = timelockFlag
@@ -50,16 +54,29 @@ export async function checkTimelock(
 			Record<(typeof TIMELOCKED_ROLES)[number], `0x${string}`[]>
 		> = {};
 		for (const name of TIMELOCKED_ROLES) {
-			const role: string = await paymaster[name]();
-			const count: bigint = await paymaster.getRoleMemberCount(role);
-			const holders: string[] = [];
+			const role = await client.readContract({
+				...paymaster,
+				functionName: name,
+			});
+			const count = await client.readContract({
+				...paymaster,
+				functionName: "getRoleMemberCount",
+				args: [role],
+			});
+			const holders: Address[] = [];
 			for (let i = 0n; i < count; i++)
-				holders.push(getAddress(await paymaster.getRoleMember(role, i)));
-			held[name] = holders as `0x${string}`[];
+				holders.push(
+					getAddress(
+						await client.readContract({
+							...paymaster,
+							functionName: "getRoleMember",
+							args: [role, i],
+						}),
+					),
+				);
+			held[name] = holders;
 		}
-		const roleProblems = timelock
-			? timelockedRoleProblems(held, timelock as `0x${string}`)
-			: [];
+		const roleProblems = timelock ? timelockedRoleProblems(held, timelock) : [];
 		for (const name of TIMELOCKED_ROLES) {
 			const holders = held[name] ?? [];
 			if (timelock) {
@@ -75,7 +92,7 @@ export async function checkTimelock(
 			}
 			const keys: string[] = [];
 			for (const holder of holders)
-				if (!(await hasCode(provider, holder))) keys.push(holder);
+				if (!(await hasCode(client, holder))) keys.push(holder);
 			report(
 				keys.length ? (required ? "fail" : "warn") : "info",
 				`${name} holders`,
@@ -93,15 +110,22 @@ export async function checkTimelock(
 			return;
 		}
 
-		if (!(await hasCode(provider, timelock))) {
+		if (!(await hasCode(client, timelock))) {
 			report("fail", "timelock deployed", `no code at ${timelock}`);
 			return;
 		}
-		const tl = new Contract(timelock, gianoTimelockAbi, provider);
+		const tl = { address: timelock, abi: gianoTimelockAbi } as const;
 		let minDelay: bigint;
 		try {
-			minDelay = await tl.getMinDelay();
-			await tl.getEffectiveDelay(paymasterAddress, "0x00000000");
+			minDelay = await client.readContract({
+				...tl,
+				functionName: "getMinDelay",
+			});
+			await client.readContract({
+				...tl,
+				functionName: "getEffectiveDelay",
+				args: [paymasterAddress, "0x00000000"],
+			});
 		} catch {
 			report(
 				"fail",
@@ -116,7 +140,11 @@ export async function checkTimelock(
 		const actual = { minDelay: Number(minDelay) } as TimelockDelays;
 		for (const name of TIMELOCKED_FUNCTION_NAMES)
 			actual[name] = Number(
-				await tl.getEffectiveDelay(paymasterAddress, paymasterSelector(name)),
+				await client.readContract({
+					...tl,
+					functionName: "getEffectiveDelay",
+					args: [paymasterAddress, paymasterSelector(name)],
+				}),
 			);
 
 		const published: Partial<TimelockDelays> | undefined = delaysFlag
@@ -153,28 +181,40 @@ export async function checkTimelock(
 			.split(",")
 			.map((p) => p.trim())
 			.filter(Boolean);
-		const proposerRole: string = await tl.PROPOSER_ROLE();
-		for (const proposer of proposers) {
-			const isProposer: boolean = await tl.hasRole(proposerRole, proposer);
+		const proposerRole = await client.readContract({
+			...tl,
+			functionName: "PROPOSER_ROLE",
+		});
+		for (const given of proposers) {
+			const proposer = getAddress(given);
+			const isProposer = await client.readContract({
+				...tl,
+				functionName: "hasRole",
+				args: [proposerRole, proposer],
+			});
 			// A key, not a Safe, when it has no code or only an EIP-7702 delegation designator.
-			const isContract = isContractAccount(await provider.getCode(proposer));
+			const isContract = isContractAccount(await codeAt(client, proposer));
 			report(
 				!isProposer ? "fail" : isContract ? "ok" : "warn",
 				"timelock proposer",
-				`${getAddress(proposer)}${!isProposer ? " does not hold PROPOSER_ROLE" : isContract ? " (contract account, e.g. a Safe)" : " is a key (no code, or only an EIP-7702 delegation), not a Safe — one key can queue anything"}`,
+				`${proposer}${!isProposer ? " does not hold PROPOSER_ROLE" : isContract ? " (contract account, e.g. a Safe)" : " is a key (no code, or only an EIP-7702 delegation), not a Safe — one key can queue anything"}`,
 			);
 		}
 		// Upstream grants DEFAULT_ADMIN_ROLE to the timelock itself; GianoTimelock passes no other admin.
-		const selfAdmin: boolean = await tl.hasRole(
-			"0x0000000000000000000000000000000000000000000000000000000000000000",
-			timelock,
-		);
+		const selfAdmin = await client.readContract({
+			...tl,
+			functionName: "hasRole",
+			args: [
+				"0x0000000000000000000000000000000000000000000000000000000000000000",
+				timelock,
+			],
+		});
 		report(
 			selfAdmin ? "ok" : "fail",
 			"timelock administers itself",
 			selfAdmin ? undefined : "the timelock is not its own admin",
 		);
 	} catch (error) {
-		report("fail", "read the timelock topology", (error as Error).message);
+		report("fail", "read the timelock topology", errorLine(error));
 	}
 }

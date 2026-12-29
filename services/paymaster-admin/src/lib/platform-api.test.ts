@@ -138,6 +138,30 @@ describe("platformApi sponsorship signer", () => {
 		).rejects.toBeInstanceOf(PlatformUnauthorized);
 	});
 
+	it("pages every history with the cursor, never with before", async () => {
+		const sent = answer(200, { entries: [], nextCursor: null });
+		const api = platformApi("token");
+		await api.history("acme");
+		await api.history("acme", "c1");
+		await api.platformAdminHistory();
+		await api.platformAdminHistory("c2");
+		await api.chainPolicyHistory(31337);
+		await api.chainPolicyHistory(31337, "c 3");
+		expect(sent.map(({ method, url }) => `${method} ${url}`)).toEqual([
+			"GET /api/v1/platform/tenants/acme/history",
+			"GET /api/v1/platform/tenants/acme/history?cursor=c1",
+			"GET /api/v1/platform/admins/history",
+			"GET /api/v1/platform/admins/history?cursor=c2",
+			"GET /api/v1/platform/chain-policies/31337/history",
+			"GET /api/v1/platform/chain-policies/31337/history?cursor=c%203",
+		]);
+		const page = await api.platformAdminHistory();
+		expect(page).toEqual({
+			ok: true,
+			value: { entries: [], nextCursor: null },
+		});
+	});
+
 	it("reads the view, checks a key and pages the history on their own paths", async () => {
 		const sent = answer(200, {});
 		const api = platformApi("token");
@@ -150,7 +174,7 @@ describe("platformApi sponsorship signer", () => {
 			"GET /api/v1/platform/sponsorship-signer",
 			"POST /api/v1/platform/sponsorship-signer/check",
 			"GET /api/v1/platform/sponsorship-signer/history",
-			"GET /api/v1/platform/sponsorship-signer/history?before=0f0e0d0c-0b0a-4908-8706-050403020100",
+			"GET /api/v1/platform/sponsorship-signer/history?cursor=0f0e0d0c-0b0a-4908-8706-050403020100",
 		]);
 		expect(sent[1].body).toEqual({ kind: "hsm", keyRef: KEY_ARN });
 		expect(sent[1].headers.get("if-match")).toBeNull();

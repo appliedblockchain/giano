@@ -60,7 +60,7 @@ const showNewPasskey = async (
 	await requests
 		.requestConsent({
 			kind: "created",
-			params: notice,
+			notice,
 			method,
 			...screenOf(runtime, dappOrigin),
 		})
@@ -98,7 +98,7 @@ const askAboutAccount = async (
 	return requests.requestConsent({
 		kind: "account-mismatch",
 		method,
-		params: notice,
+		notice,
 		...screenOf(runtime, dappOrigin),
 	});
 };
@@ -127,6 +127,7 @@ export async function handleConnect(
 		appPasskeyBrand,
 		accounts,
 		sessionRefused: isSessionRefused,
+		screens,
 		refuseWhileConnectOpens,
 		acquireConnect,
 	} = host;
@@ -161,9 +162,8 @@ export async function handleConnect(
 	const decision = await requests.requestConsent({
 		kind: "connect",
 		method,
-		params,
 		...screenOf(runtime, context.dappOrigin),
-		connect,
+		offer: connect,
 	});
 	const releaseConnect = await acquireConnect();
 	try {
@@ -232,9 +232,12 @@ export async function handleConnect(
 			// an owner on this chain. The popup closes as soon as the application hears back, so the
 			// user is told why first, on the wallet's own screen, and the application then gets the
 			// typed refusal to record.
+			// A wallet UI without the 'refusal' screen shows nothing: the application gets the
+			// refusal directly.
 			if (
+				screens.has("refusal") &&
 				(rpcError.data as { reason?: unknown } | undefined)?.reason ===
-				NOT_AN_OWNER_REASON
+					NOT_AN_OWNER_REASON
 			) {
 				const notice: RefusalNotice = {
 					reason: NOT_AN_OWNER_REASON,
@@ -251,7 +254,7 @@ export async function handleConnect(
 					.requestConsent({
 						kind: "refusal",
 						method,
-						params: notice,
+						notice,
 						...screenOf(runtime, context.dappOrigin),
 					})
 					.catch(() => undefined);

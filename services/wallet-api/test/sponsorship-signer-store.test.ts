@@ -1,7 +1,3 @@
-import {
-	PostgreSqlContainer,
-	type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
 import { eq } from "drizzle-orm";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -13,7 +9,6 @@ import {
 	sponsorshipSigner,
 	sponsorshipSignerHistory,
 } from "../src/db/schema.js";
-import { runMigrations } from "../src/migrate.js";
 import { createKmsSignerAdapter } from "../src/services/kms-signer-adapter.js";
 import type { EnvironmentSigner } from "../src/services/signer-key-ref.js";
 import {
@@ -27,7 +22,12 @@ import {
 	KEY_ARN,
 	OTHER_KEY,
 } from "./fake-kms.js";
-import { stopPostgres } from "./postgres.js";
+import { oneChainEnv } from "./helpers/chains.js";
+import {
+	createTestDatabase,
+	stopPostgres,
+	type TestDatabase,
+} from "./postgres.js";
 
 /**
  * The stored sponsorship signer (openspec hsm-signing-keys, design D3, spec sponsorship-signer): the
@@ -60,7 +60,7 @@ function fakeLog() {
 }
 
 describe("the stored sponsorship signer", () => {
-	let container: StartedPostgreSqlContainer;
+	let database: TestDatabase;
 	let db: Db;
 	let pool: { end: () => Promise<void> };
 	let sessionId: string;
@@ -68,9 +68,8 @@ describe("the stored sponsorship signer", () => {
 	const kms: Record<string, FakeKmsOptions> = {};
 
 	beforeAll(async () => {
-		container = await new PostgreSqlContainer("postgres:17-alpine").start();
-		await runMigrations(container.getConnectionUri());
-		({ db, pool } = createDb(container.getConnectionUri()));
+		database = await createTestDatabase();
+		({ db, pool } = createDb(database.getConnectionUri()));
 		const [session] = await db
 			.insert(platformAdminSessions)
 			.values({
@@ -86,7 +85,7 @@ describe("the stored sponsorship signer", () => {
 
 	afterAll(async () => {
 		await pool?.end();
-		if (container) await stopPostgres(container);
+		if (database) await stopPostgres(database);
 	});
 
 	beforeEach(async () => {
@@ -513,14 +512,10 @@ describe("the stored sponsorship signer", () => {
 				GIANO_KEY_CUSTODY: "tee",
 				LOG_LEVEL: "error",
 				DATABASE_URL: "postgres://u:p@localhost:5432/db",
-				CHAIN_ID: "31337",
-				RPC_URL: "http://localhost:8545",
-				BUNDLER_URL: "http://localhost:4337",
-				ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-				FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+				...oneChainEnv({
+					sponsorshipPaymaster: "0x15a2075f2407427C5dd0BDe9d1966c48BD70E2f2",
+				}),
 				SPONSORSHIP_ENABLED: "true",
-				SPONSORSHIP_PAYMASTER_ADDRESS:
-					"0x15a2075f2407427C5dd0BDe9d1966c48BD70E2f2",
 				SPONSORSHIP_SIGNER_KEY_REF: LOCAL_KEY,
 				METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
 			} as NodeJS.ProcessEnv);
@@ -680,7 +675,7 @@ describe("the stored sponsorship signer", () => {
 		it("reports a failed read of the stored signer as unavailable, and never throws", async () => {
 			await storeRow({ kind: "hsm", keyRef: KEY_ARN, address: address(KEY) });
 			// A database that does not answer: its pool is closed, so every query rejects.
-			const down = createDb(container.getConnectionUri());
+			const down = createDb(database.getConnectionUri());
 			await down.pool.end();
 			const { lines, log } = fakeLog();
 			const replica = createSponsorshipSignerStore({

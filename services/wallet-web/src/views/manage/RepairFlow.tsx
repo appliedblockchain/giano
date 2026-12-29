@@ -1,5 +1,4 @@
 import type {
-	ManagementController,
 	ManagementFlow,
 	OwnerPresence,
 	RepairResult,
@@ -23,10 +22,8 @@ export function presenceLabel(owner: OwnerPresence): string {
 
 export function RepairFlow({
 	flow,
-	actions,
 }: {
 	flow: Extract<ManagementFlow, { type: "repair" }>;
-	actions: ManagementController;
 }) {
 	if (flow.step === "preparing") {
 		return (
@@ -86,7 +83,7 @@ export function RepairFlow({
 					<span>Every owner listed should own this account.</span>
 				</label>
 				<div className="actions">
-					<button type="button" onClick={flow.back}>
+					<button type="button" onClick={flow.dismiss}>
 						Back
 					</button>
 					<button
@@ -143,7 +140,7 @@ export function RepairFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Back to the list
@@ -162,7 +159,7 @@ export function RepairFlow({
 				testId="manage-flow-error"
 			/>
 			<div className="actions">
-				<button type="button" onClick={() => actions.dismissFlow()}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 			</div>

@@ -38,7 +38,7 @@ jobs:
         # Read-only: fails on any formatting difference, lint error or lint warning. `pnpm format` fixes formatting
         # locally. services/custom-example has its own config and is checked by its own build.
         run: pnpm exec biome ci --error-on-warnings .
-      - name: BYO wallet fixture chain list (CHAINS and the CHAIN_ID / CHAIN_B_ID pair)
+      - name: BYO wallet fixture chain list (CHAINS, and the refusal of the removed CHAIN_ID / CHAIN_B_ID pair)
         # Needs no build, so it runs before the builds and fails early.
         run: node --test services/wallet-byo/chains.test.mjs
       - name: E2E tenant allowlists (DAPP_ORIGINS and TENANT_FIXTURES)
@@ -302,6 +302,21 @@ jobs:
         working-directory: services/custom-example
         run: pnpm test
 
+  spa-parity:
+    # openspec: spa-container-runtime. Renders every recorded environment fixture
+    # (scripts/spa-parity/fixtures) through the three SPA entrypoints, in a container that has only
+    # the tools of the hardened runtime, and compares the browser configuration and the nginx server
+    # block with the recorded ones. Uses node and Docker only, so it needs no install.
+    name: SPA entrypoint parity
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Every fixture renders as recorded
+        run: node --test scripts/spa-parity/parity.test.mjs
+
   generated-drift:
     name: generated.ts drift check (solc)
     runs-on: ubuntu-26.04
@@ -563,6 +578,7 @@ jobs:
       - wallet-api
       - bundler
       - custom-example
+      - spa-parity
       - generated-drift
       - forge
       - forge-coverage

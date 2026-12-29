@@ -11,6 +11,7 @@ import { passkeyName } from "../../passkey-name";
 import { applyOwnerChange } from "../apply-owner-change";
 import { type FlowContext, log } from "../flow-context";
 import { preflightManagementOnAnyChain } from "../preflight";
+import { KIT_MESSAGE_CODE } from "../types";
 import type { SharedSteps } from "./shared";
 /** Adding a passkey, on this device or from a second one (WM-14, WM-18…WM-23). */
 export function createAddFlow(
@@ -23,6 +24,7 @@ export function createAddFlow(
 		deposit,
 		config,
 		pollIntervalMs,
+		walletOrigin,
 		poller,
 		unsavedNames,
 		setFlow,
@@ -36,6 +38,12 @@ export function createAddFlow(
 		bindAdded,
 		doneWithSave,
 	} = shared;
+
+	/** The link the new device opens, or null when there is no origin to point it at. */
+	function pairingLink(claimCode: string): string | null {
+		const origin = walletOrigin ?? globalThis.location.origin;
+		return !origin || origin === "null" ? null : pairingUrl(origin, claimCode);
+	}
 
 	function startAdd(mode: "this-device" | "second-device") {
 		if (!ctx.me || ctx.flow) return;
@@ -100,14 +108,11 @@ export function createAddFlow(
 						type: "add",
 						step: "claim-code",
 						claimCode: slot.claimCode,
-						// This controller runs on the wallet origin, which is what the new device opens.
-						// None on an opaque origin ("null"): typing the code still works.
-						pairingUrl:
-							globalThis.location.origin === "null"
-								? null
-								: pairingUrl(globalThis.location.origin, slot.claimCode),
+						// The new device opens the wallet origin: the configured one, else this page's, as
+						// this controller runs there. None on an opaque origin ("null"): typing the code
+						// still works.
+						pairingUrl: pairingLink(slot.claimCode),
 						expiresAt: slot.expiresAt,
-						cancel: () => void declineAdd(generation, slot.id, "cancelled"),
 					});
 					startPolling(generation, slot.id);
 				}
@@ -166,6 +171,7 @@ export function createAddFlow(
 							setFlowIf(generation, {
 								type: "add",
 								step: "error",
+								code: KIT_MESSAGE_CODE,
 								message:
 									slot.status === "declined"
 										? "This pending addition was declined. Start again for a new code."
@@ -213,11 +219,6 @@ export function createAddFlow(
 						slotId,
 						mode === "second-device" ? "fingerprint-mismatch" : "cancelled",
 					),
-				...(mode === "second-device"
-					? {
-							cancel: () => void declineAdd(generation, slotId, "cancelled"),
-						}
-					: {}),
 			});
 		emit();
 	}

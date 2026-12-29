@@ -3,8 +3,11 @@
  * either side of the popup (the dApp-side provider's "goes to the wallet" list, the wallet host's
  * consent, account and internal lists) is derived from it, so a method is described once.
  *
- * A method that is not in the table is not a wallet method: the dApp-side provider sends it to the
- * chain's RPC node, and the wallet host passes it to its provider without consent.
+ * Every method Giano adds to the standard wallet interface is named `giano_*` and has an entry
+ * here. A method that is not in the table is not a wallet method. The dApp-side provider sends it
+ * to the chain's RPC node. The wallet answers the few standard methods it serves itself, forwards
+ * to the chain's node only the reads in {@link WALLET_CHAIN_READ_METHODS}, and refuses every other
+ * name with 4200: an unknown name never reaches the node from the wallet.
  */
 export type WalletMethodTraits = {
 	/**
@@ -34,10 +37,12 @@ export type WalletMethodName =
 	| "personal_sign"
 	| "eth_sign"
 	| "eth_signTypedData_v4"
-	| "eth_prepareUserOperation"
-	| "eth_signUserOperation"
-	| "eth_sendSignedUserOperation"
-	| "signed_eth_call"
+	| "giano_prepareUserOperation"
+	| "giano_signUserOperation"
+	| "giano_sendSignedUserOperation"
+	| "giano_signedCall"
+	| "giano_waitForUserOperationReceipt"
+	| "giano_getSignOutHandle"
 	| "giano_openWalletManagement"
 	| "giano_reviewPendingMembers"
 	| "giano_inviteMember"
@@ -79,31 +84,37 @@ export const WALLET_METHOD_TABLE: Readonly<
 		consent: "signature",
 		account: true,
 	},
-	eth_prepareUserOperation: {
+	giano_prepareUserOperation: {
 		...NONE,
 		popup: true,
 		account: true,
 		operation: true,
 	},
-	eth_signUserOperation: {
+	giano_signUserOperation: {
 		...NONE,
 		popup: true,
 		consent: "signature",
 		account: true,
 		operation: true,
 	},
-	eth_sendSignedUserOperation: {
+	giano_sendSignedUserOperation: {
 		...NONE,
 		popup: true,
 		account: true,
 		operation: true,
 	},
-	signed_eth_call: {
+	giano_signedCall: {
 		...NONE,
 		popup: true,
 		consent: "signature",
 		account: true,
 	},
+	// Waits for a user operation's receipt. The dApp-side provider answers it from wallet-api's
+	// public receipt route; a wallet answers it from its bundler. No consent, account or popup.
+	giano_waitForUserOperationReceipt: { ...NONE },
+	// The session's sign-out handle (openspec app-sign-out). The dApp-side provider asks for it over
+	// a popup that is already open, and never opens one for it; the wallet checks the grant itself.
+	giano_getSignOutHandle: { ...NONE },
 	// Opens the management view on the wallet origin (WM-54). Follows the giano_ namespace
 	// convention (WM-55): no standard EIP-1193 method changes shape.
 	giano_openWalletManagement: { ...NONE, popup: true },
@@ -162,3 +173,60 @@ export const WALLET_OPERATION_METHODS: ReadonlySet<string> = walletMethodsWhere(
 export const WALLET_INTERNAL_METHODS: ReadonlySet<string> = walletMethodsWhere(
 	(traits) => traits.internal,
 );
+
+/**
+ * The names Giano's custom methods had before they moved to the `giano_` namespace, each with the
+ * name it has now. A wallet accepts the former names for this major release, so a dApp built on a
+ * connector of the previous major keeps working against a newer wallet. The connector sends the new
+ * names only.
+ */
+export const WALLET_METHOD_ALIASES: Readonly<Record<string, WalletMethodName>> =
+	{
+		signed_eth_call: "giano_signedCall",
+		eth_prepareUserOperation: "giano_prepareUserOperation",
+		eth_signUserOperation: "giano_signUserOperation",
+		eth_sendSignedUserOperation: "giano_sendSignedUserOperation",
+		waitForUserOperationReceipt: "giano_waitForUserOperationReceipt",
+	};
+
+/**
+ * The name a wallet knows `method` by: the `giano_*` name of a former name, and `method` itself
+ * otherwise. A wallet calls this on every incoming method name BEFORE any check, so a former name
+ * gets the same grant, consent and parameter checks as the name it stands for.
+ */
+export function canonicalWalletMethod(method: string): string {
+	// Own keys only: `constructor` and the like are not aliases.
+	return Object.hasOwn(WALLET_METHOD_ALIASES, method)
+		? WALLET_METHOD_ALIASES[method]
+		: method;
+}
+
+/** Whether `method` is in {@link WALLET_METHOD_TABLE}, under its current name. */
+export function isWalletMethod(method: string): method is WalletMethodName {
+	return Object.hasOwn(WALLET_METHOD_TABLE, method);
+}
+
+/**
+ * The read-only methods of the chain's node that a wallet forwards to it as they come: what viem's
+ * public client and a wallet's own reads call, and nothing that spends or changes state. It is the
+ * list wallet-api's read relay serves. A wallet forwards no other method to the node: a name it
+ * does not know is refused with 4200.
+ */
+export const WALLET_CHAIN_READ_METHODS: ReadonlySet<string> = new Set([
+	"eth_call",
+	"eth_getCode",
+	"eth_getBalance",
+	"eth_getStorageAt",
+	"eth_getTransactionCount",
+	"eth_estimateGas",
+	"eth_gasPrice",
+	"eth_maxPriorityFeePerGas",
+	"eth_feeHistory",
+	"eth_blockNumber",
+	"eth_getBlockByNumber",
+	"eth_getBlockByHash",
+	"eth_getTransactionByHash",
+	"eth_getTransactionReceipt",
+	"eth_getLogs",
+	"net_version",
+]);

@@ -15,7 +15,8 @@
  * Flags (all optional, each falling back to an env var):
  *   --rpc <url>           RPC_URL, default http://localhost:8545
  *   --paymaster <0x..>    SPONSORSHIP_PAYMASTER_ADDRESS, else the contracts registry for the chain
- *   --private-key <0x..>  DEPLOYER_PRIVATE_KEY, else anvil's first account on chain 31337
+ *   --private-key <0x..>  PAYMASTER_PRIVATE_KEY, else anvil's first account on chain 31337
+ *   --step <name>         run one step; --list prints the names
  *   --write               send transactions on a non-local chain (local chains write by default)
  *   --read-only           never send a transaction; write steps explain themselves instead
  *
@@ -25,8 +26,15 @@
  */
 
 import { type Address, type Hex, parseEther } from "viem";
-import { parseArgs } from "../cli/args";
-import { ANVIL_KEY, connect, paymasterAt, signerFor } from "../cli/connect";
+import { type FlagTable, parseArgs } from "../cli/args";
+import {
+	ANVIL_KEY,
+	connect,
+	paymasterAt,
+	refuseFormerEnv,
+	signerFor,
+} from "../cli/connect";
+import { PRIVATE_KEY_ENV } from "../cli/flags";
 import { bad, eth, ok, warn } from "../cli/output";
 import {
 	type GianoPaymasterClient,
@@ -805,11 +813,27 @@ async function ensureRoles(
 
 // --- entry point -----------------------------------------------------------------------------
 
+/** Every flag the walkthrough takes. It shares the operator CLI's parser, not its flags. */
+const DEMO_FLAGS: FlagTable = {
+	rpc: "value",
+	paymaster: "value",
+	"private-key": "value",
+	step: "value",
+	list: "boolean",
+	write: "boolean",
+	"read-only": "boolean",
+};
+
 async function main(): Promise<void> {
 	// The operator CLI's parser; the walkthrough takes flags only, so positionals are dropped.
+	// The walkthrough's own flags: the parser refuses any other, the operator CLI's included.
 	const { flags } = parseArgs(
 		process.argv.slice(2).filter((token) => token !== "--"),
+		DEMO_FLAGS,
+		". The walkthrough takes --rpc, --paymaster, --private-key, --step, --list, --write and --read-only.",
 	);
+	// Before any request: a key under the former name is not passed over for anvil's.
+	refuseFormerEnv();
 
 	if (flags.list) {
 		log("Steps:");
@@ -822,11 +846,11 @@ async function main(): Promise<void> {
 	const { rpcUrl, chainId } = connection;
 
 	const key = (flags["private-key"] ??
-		process.env.DEPLOYER_PRIVATE_KEY ??
+		process.env[PRIVATE_KEY_ENV] ??
 		(chainId === 31337 ? ANVIL_KEY : undefined)) as Hex | undefined;
 	if (!key)
 		throw new PaymasterSdkError(
-			"a private key is required outside a local devnet: pass --private-key or set DEPLOYER_PRIVATE_KEY",
+			`a private key is required outside a local devnet: pass --private-key or set ${PRIVATE_KEY_ENV}`,
 		);
 
 	// The key is turned into a signer *here*, by the demo. The SDK receives the wallet client and

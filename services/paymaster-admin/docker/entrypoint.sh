@@ -7,50 +7,33 @@ set -eu
 # Runtime config injection: one published image serves every deployment, so nothing about which
 # chains or which paymasters this console administers is baked in at build time.
 #
-# Two ways to say it. `GIANO_DEPLOYMENTS` is a JSON array and is the general form — several
-# environments in one console, which is what the deployment picker switches between. Its entries
-# are chain descriptors, spelled as `packages/contracts/chains.ts` spells them, so a deployment
-# that also runs wallet-api passes that service's own `GIANO_CHAINS` value straight through and
-# the chain list is authored once. The `GIANO_CHAIN_ID` / `GIANO_RPC_URL` / … variables are the
-# single-deployment shorthand, kept because most deployments administer one chain and because it is
-# what a simple compose block or Helm values file naturally produces.
+# `GIANO_DEPLOYMENTS` is a JSON array: one entry per environment, which is what the deployment
+# picker switches between. A console for one chain passes a list of one entry. Its entries are chain
+# descriptors, spelled as `packages/contracts/chains.ts` spells them, so a deployment that also runs
+# wallet-api passes that service's own `GIANO_CHAINS` value straight through and the chain list is
+# authored once.
 
-if [ -z "${GIANO_DEPLOYMENTS:-}" ]; then
-  : "${GIANO_CHAIN_ID:?set GIANO_DEPLOYMENTS (a JSON array) or GIANO_CHAIN_ID + GIANO_RPC_URL}"
-  : "${GIANO_RPC_URL:?set GIANO_DEPLOYMENTS (a JSON array) or GIANO_CHAIN_ID + GIANO_RPC_URL}"
+# The single-deployment variables were removed in 10.0.0. One that is still set stops the
+# container, naming the field of a GIANO_DEPLOYMENTS entry that replaces it: starting anyway would
+# serve a console that differs from what the environment says.
+GIANO_REMOVED=""
+removed() {
+  echo "FATAL: $1 is no longer read: set $2 in the GIANO_DEPLOYMENTS entry" >&2
+  GIANO_REMOVED=1
+}
+[ -z "${GIANO_CHAIN_ID:-}" ] || removed GIANO_CHAIN_ID chainId
+[ -z "${GIANO_RPC_URL:-}" ] || removed GIANO_RPC_URL rpcUrl
+[ -z "${GIANO_PAYMASTER_ADDRESS:-}" ] || removed GIANO_PAYMASTER_ADDRESS sponsorshipPaymaster
+[ -z "${GIANO_ENVIRONMENT_LABEL:-}" ] || removed GIANO_ENVIRONMENT_LABEL name
+[ -z "${GIANO_WALLET_RPC_URL:-}" ] || removed GIANO_WALLET_RPC_URL paymasterAdmin.walletRpcUrl
+[ -z "${GIANO_TIMELOCK_ADDRESS:-}" ] || removed GIANO_TIMELOCK_ADDRESS paymasterAdmin.timelockAddress
+[ -z "${GIANO_TIMELOCK_DELAYS:-}" ] || removed GIANO_TIMELOCK_DELAYS paymasterAdmin.timelockDelays
+[ -z "${GIANO_EXPLORER_URL:-}" ] || removed GIANO_EXPLORER_URL paymasterAdmin.explorerUrl
+[ -z "${GIANO_WRITE_GAS_LIMIT:-}" ] || removed GIANO_WRITE_GAS_LIMIT paymasterAdmin.writeGasLimit
+[ -z "${GIANO_REFRESH_SECONDS:-}" ] || removed GIANO_REFRESH_SECONDS paymasterAdmin.refreshSeconds
+[ -z "$GIANO_REMOVED" ] || exit 1
 
-  # Optional. An empty address asks the SDK to resolve it from the contracts registry — which no
-  # chain currently populates, so in practice this should be set.
-  GIANO_PAYMASTER_ADDRESS="${GIANO_PAYMASTER_ADDRESS:-}"
-  GIANO_ENVIRONMENT_LABEL="${GIANO_ENVIRONMENT_LABEL:-chain ${GIANO_CHAIN_ID}}"
-  GIANO_REFRESH_SECONDS="${GIANO_REFRESH_SECONDS:-15}"
-
-  # Optional. The address a wallet should dial when it has to add this network itself, for the
-  # common case where GIANO_RPC_URL is keyed or otherwise not for publication.
-  GIANO_WALLET_RPC_URL="${GIANO_WALLET_RPC_URL:-}"
-
-  # Optional. The paymaster's GianoTimelock (G9); empty on a deployment that has not been handed off.
-  GIANO_TIMELOCK_ADDRESS="${GIANO_TIMELOCK_ADDRESS:-}"
-
-  # Optional. A block explorer to link transactions and addresses to; empty on a devnet.
-  GIANO_EXPLORER_URL="${GIANO_EXPLORER_URL:-}"
-
-  # Optional. The timelock delays the chain publishes, as a JSON object in seconds: its profile's
-  # `timelock.delays` (deploy/chains/*.json), every name. Health compares the timelock against them.
-  GIANO_TIMELOCK_DELAYS="${GIANO_TIMELOCK_DELAYS:-null}"
-  if ! printf '%s' "$GIANO_TIMELOCK_DELAYS" | jq -e 'type == "object" or type == "null"' > /dev/null; then
-    echo "FATAL: GIANO_TIMELOCK_DELAYS must be a JSON object of delays in seconds" >&2
-    exit 1
-  fi
-
-  GIANO_DEPLOYMENTS=$(printf '[{"name":"%s","chainId":%s,"rpcUrl":"%s","walletRpcUrl":"%s","sponsorshipPaymaster":"%s","timelockAddress":"%s","timelockDelays":%s,"explorerUrl":"%s","refreshSeconds":%s}]' \
-    "$GIANO_ENVIRONMENT_LABEL" "$GIANO_CHAIN_ID" "$GIANO_RPC_URL" "$GIANO_WALLET_RPC_URL" "$GIANO_PAYMASTER_ADDRESS" "$GIANO_TIMELOCK_ADDRESS" "$GIANO_TIMELOCK_DELAYS" "$GIANO_EXPLORER_URL" "$GIANO_REFRESH_SECONDS")
-
-  # Optional. Silent Data only (README, `writeGasLimit`).
-  if [ -n "${GIANO_WRITE_GAS_LIMIT:-}" ]; then
-    GIANO_DEPLOYMENTS=$(printf '%s' "$GIANO_DEPLOYMENTS" | jq -c --arg limit "$GIANO_WRITE_GAS_LIMIT" '.[0].writeGasLimit = $limit')
-  fi
-fi
+: "${GIANO_DEPLOYMENTS:?GIANO_DEPLOYMENTS is required: a JSON array of deployment descriptors, one entry per chain}"
 
 # Keep the fields the console reads and drop the rest.
 #

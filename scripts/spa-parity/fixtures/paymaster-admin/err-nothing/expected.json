@@ -1,7 +1,7 @@
 {
-  "rev": "main",
+  "rev": "worktree: refactoring-breaking-changes (B16)",
   "exit": 2,
-  "stderr": "/entrypoint.sh: line 16: GIANO_CHAIN_ID: set GIANO_DEPLOYMENTS (a JSON array) or GIANO_CHAIN_ID + GIANO_RPC_URL\n",
+  "stderr": "/entrypoint.sh: line 36: GIANO_DEPLOYMENTS: GIANO_DEPLOYMENTS is required: a JSON array of deployment descriptors, one entry per chain\n",
   "config": null,
   "conf": null
 }

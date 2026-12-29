@@ -16,6 +16,11 @@ import { dockerAvailable, namedVariables, render } from "./render.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const skip = dockerAvailable() ? false : "docker is not available";
 
+// A developer without Docker skips the suite. In CI a skip would pass the job with nothing checked.
+it("runs in CI", () => {
+	assert.ok(!process.env.CI || !skip, "CI must have Docker for this suite");
+});
+
 // Malformed JSON must stop the container with a message naming the variable (spa-container-runtime,
 // "Malformed JSON input"). The previous scripts either left that to a bare jq parse error
 // (paymaster-admin) or let bracketed non-JSON through to a config.js that does not parse

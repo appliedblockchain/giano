@@ -6,8 +6,15 @@ import {
 	PaymasterSdkError,
 	toTenantId,
 } from "../../src/index";
-import { count, requireAddress, requireArg, requireEth } from "../args";
+import {
+	count,
+	requireAddress,
+	requireArg,
+	requireEth,
+	requireSubcommand,
+} from "../args";
 import { type Command, submit } from "../context";
+import { WINDOWS_FLAG } from "../flags";
 import { bullet, emit, eth, heading, out, pad, warn } from "../output";
 import { timelocked } from "../timelock";
 
@@ -33,6 +40,13 @@ async function findSlug(
 	}
 	return page.slugs.get(tenantId);
 }
+
+/** The fee a subcommand names: the deployment's default, one tenant's override, or none for it. */
+const SET_FEE_FORMS = [
+	"default <eth>",
+	"tenant <tenant-id> <eth>",
+	"clear <tenant-id>",
+];
 
 export const tenantsCommands: Record<string, Command> = {
 	tenants: {
@@ -61,6 +75,7 @@ export const tenantsCommands: Record<string, Command> = {
 	tenant: {
 		usage: "tenant <id> [--windows <n>]",
 		summary: "show one tenant in full",
+		flags: [WINDOWS_FLAG],
 		run: async ({ paymaster, args }) => {
 			const id = args.positional[0];
 			if (!id)
@@ -178,21 +193,17 @@ export const tenantsCommands: Record<string, Command> = {
 	},
 
 	"set-fee": {
-		usage: "set-fee [<tenant-id>] <eth> | <tenant-id> --clear",
+		usage: `set-fee ${SET_FEE_FORMS.join(" | ")}`,
 		summary:
-			"set the default fee, or a per-tenant override (FEE_ADMIN_ROLE, timelocked)",
+			"set the default fee, or set or clear a tenant's override (FEE_ADMIN_ROLE, timelocked)",
 		writes: true,
 		timelocked: true,
+		formerFlags: { clear: "run `set-fee clear <tenant-id>`." },
 		run: async (context) => {
-			const [first, second] = context.args.positional;
-			if (!first)
-				throw new PaymasterSdkError(
-					"missing argument. See `giano-paymaster help`.",
-				);
+			const form = requireSubcommand(context, "set-fee", SET_FEE_FORMS);
 
-			// One positional means the deployment-wide default; two means a tenant override.
-			if (!second && context.args.flags.clear !== "true") {
-				const amount = requireEth(context, 0, "eth");
+			if (form === "default") {
+				const amount = requireEth(context, 1, "eth");
 				await timelocked(
 					context,
 					"setDefaultFee",
@@ -202,25 +213,26 @@ export const tenantsCommands: Record<string, Command> = {
 				);
 				return;
 			}
-			if (context.args.flags.clear === "true") {
+			const id = requireArg(context, 1, "tenant-id");
+			if (form === "clear") {
 				await timelocked(
 					context,
 					"setTenantFee",
-					`clear the fee override on ${first}`,
-					() => context.paymaster.setTenantFee(first, false, 0n),
+					`clear the fee override on ${id}`,
+					() => context.paymaster.setTenantFee(id, false, 0n),
 					(timelock, options) =>
-						timelock.proposeSetTenantFee(first, false, 0n, options),
+						timelock.proposeSetTenantFee(id, false, 0n, options),
 				);
 				return;
 			}
-			const amount = requireEth(context, 1, "eth");
+			const amount = requireEth(context, 2, "eth");
 			await timelocked(
 				context,
 				"setTenantFee",
-				`set ${first}'s fee to ${eth(amount)}`,
-				() => context.paymaster.setTenantFee(first, true, amount),
+				`set ${id}'s fee to ${eth(amount)}`,
+				() => context.paymaster.setTenantFee(id, true, amount),
 				(timelock, options) =>
-					timelock.proposeSetTenantFee(first, true, amount, options),
+					timelock.proposeSetTenantFee(id, true, amount, options),
 			);
 		},
 	},

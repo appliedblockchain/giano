@@ -75,8 +75,12 @@ export {
 	type CreateManagementControllerOptions,
 	createManagementController,
 	FINAL_JOIN_CODES,
+	type FlowDone,
+	type FlowError,
+	type FlowSave,
 	INVITE_APPROVAL_WARNING,
 	INVITE_APPROVAL_WARNING_NO_FINGERPRINT,
+	KIT_MESSAGE_CODE,
 	type ManagementChainStatus,
 	type ManagementController,
 	type ManagementFlow,
@@ -120,9 +124,22 @@ export type {
 	SignedInAccount,
 } from "./requests";
 export {
+	type PendingAccountMismatch,
+	type PendingConnect,
+	type PendingCreated,
+	type PendingInvite,
+	type PendingManage,
+	type PendingMembersReview,
+	type PendingRefusal,
 	type PendingRequest,
+	type PendingRequestBase,
+	type PendingRequestOf,
+	type PendingSign,
+	type PendingTransaction,
 	type RequestCall,
 	type RequestStore,
+	SCREEN_KINDS,
+	type ScreenKind,
 	toRpcError,
 } from "./requests";
 // ── runtimes (WK-01…WK-05) ──
@@ -148,6 +165,7 @@ export {
 // described and the sponsorship pre-flight has answered (WK-13…WK-15) ──
 export {
 	createTransactionReview,
+	type ReviewableRequest,
 	type TransactionReview,
 	type TransactionReviewOptions,
 	type TransactionReviewState,

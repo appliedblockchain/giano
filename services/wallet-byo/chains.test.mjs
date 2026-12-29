@@ -53,10 +53,8 @@ describe("CHAINS", () => {
 		);
 	});
 
-	it("is ignored when empty, so the pair applies", () => {
-		assert.deepEqual(resolveChains({ CHAINS: "", CHAIN_ID: "84532" }, null), [
-			{ chainId: 84532, name: "chain 84532" },
-		]);
+	it("is required when empty, outside a devnet checkout", () => {
+		refuses({ CHAINS: "" }, null, "CHAINS is required");
 	});
 
 	it("refuses an empty list", () => {
@@ -102,148 +100,151 @@ describe("CHAINS", () => {
 		);
 		refuses({ CHAINS: '[{"chainId":1}]' }, null, "CHAINS\\[0\\]\\.name");
 	});
+});
+
+// The pair was removed in 10.0.0 (openspec local-silent-data-chain, "Legacy pair" and "Both forms
+// set"): a leftover variable stops start-up, naming it and the CHAINS field that replaces it.
+describe("the removed CHAIN_ID / CHAIN_B_ID pair", () => {
+	const LIST = '[{"chainId":1,"name":"a"}]';
 
 	it("refuses CHAINS set together with CHAIN_ID", () => {
 		refuses(
-			{ CHAINS: '[{"chainId":1,"name":"a"}]', CHAIN_ID: "1" },
+			{ CHAINS: LIST, CHAIN_ID: "1" },
 			null,
+			"CHAIN_ID is no longer read",
+			"chainId",
 			"CHAINS",
-			"CHAIN_ID",
 		);
 	});
 
 	it("refuses CHAINS set together with CHAIN_B_ID", () => {
 		refuses(
-			{ CHAINS: '[{"chainId":1,"name":"a"}]', CHAIN_B_ID: "2" },
+			{ CHAINS: LIST, CHAIN_B_ID: "2" },
 			null,
+			"CHAIN_B_ID is no longer read",
 			"CHAINS",
-			"CHAIN_B_ID",
 		);
 	});
 
 	it("refuses CHAINS with both, and names all three variables", () => {
 		refuses(
-			{ CHAINS: '[{"chainId":1,"name":"a"}]', CHAIN_ID: "1", CHAIN_B_ID: "2" },
+			{ CHAINS: LIST, CHAIN_ID: "1", CHAIN_B_ID: "2" },
 			DEVNET,
 			"CHAINS",
-			"CHAIN_ID",
-			"CHAIN_B_ID",
+			"CHAIN_ID is no longer read",
+			"CHAIN_B_ID is no longer read",
 		);
 	});
 
 	it("refuses CHAINS set together with a leftover name", () => {
 		for (const name of ["CHAIN_NAME", "CHAIN_B_NAME"]) {
 			refuses(
-				{ CHAINS: '[{"chainId":1,"name":"a"}]', [name]: "Base Sepolia" },
+				{ CHAINS: LIST, [name]: "Base Sepolia" },
 				null,
-				"CHAINS is set together with",
-				name,
+				`${name} is no longer read`,
+				"name",
 			);
 		}
 	});
 
-	it("refuses CHAINS set together with CHAIN_B_ID=0, which CHAINS would ignore", () => {
+	it("refuses CHAINS set together with CHAIN_B_ID=0", () => {
 		refuses(
-			{ CHAINS: '[{"chainId":1,"name":"a"}]', CHAIN_B_ID: "0" },
+			{ CHAINS: LIST, CHAIN_B_ID: "0" },
 			null,
-			"CHAINS is set together with CHAIN_B_ID",
-		);
-	});
-});
-
-describe("the CHAIN_ID / CHAIN_B_ID pair", () => {
-	it("serves two named chains", () => {
-		assert.deepEqual(
-			resolveChains(
-				{
-					CHAIN_ID: "84532",
-					CHAIN_NAME: "Base Sepolia",
-					CHAIN_B_ID: "11155111",
-					CHAIN_B_NAME: "Ethereum Sepolia",
-				},
-				null,
-			),
-			[
-				{ chainId: 84532, name: "Base Sepolia" },
-				{ chainId: 11155111, name: "Ethereum Sepolia" },
-			],
+			"CHAIN_B_ID is no longer read",
 		);
 	});
 
-	it("names an unnamed chain 'chain <id>' outside a devnet checkout (the AWS dev environment)", () => {
-		assert.deepEqual(
-			resolveChains({ CHAIN_ID: "84532", CHAIN_B_ID: "11155111" }, null),
-			[
-				{ chainId: 84532, name: "chain 84532" },
-				{ chainId: 11155111, name: "chain 11155111" },
-			],
+	it("refuses the pair alone: two named chains", () => {
+		refuses(
+			{
+				CHAIN_ID: "84532",
+				CHAIN_NAME: "Base Sepolia",
+				CHAIN_B_ID: "11155111",
+				CHAIN_B_NAME: "Ethereum Sepolia",
+			},
+			null,
+			"CHAIN_ID is no longer read: set chainId",
+			"CHAIN_NAME is no longer read: set name",
+			"CHAIN_B_ID is no longer read: set chainId, in a second entry",
+			"CHAIN_B_NAME is no longer read: set name, in a second entry",
+			"CHAINS",
 		);
 	});
 
-	it("serves one chain when CHAIN_B_ID is unset, empty or 0", () => {
+	it("refuses the ids alone (what the AWS dev environment used to set)", () => {
+		refuses(
+			{ CHAIN_ID: "84532", CHAIN_B_ID: "11155111" },
+			null,
+			"CHAIN_ID is no longer read",
+			"CHAIN_B_ID is no longer read",
+			"CHAINS",
+		);
+	});
+
+	it("refuses CHAIN_ID alone, whatever CHAIN_B_ID is", () => {
 		for (const CHAIN_B_ID of [undefined, "", "0", " ", "0\n"]) {
-			assert.deepEqual(resolveChains({ CHAIN_ID: "84532", CHAIN_B_ID }, null), [
-				{ chainId: 84532, name: "chain 84532" },
-			]);
+			refuses(
+				{ CHAIN_ID: "84532", CHAIN_B_ID },
+				null,
+				"CHAIN_ID is no longer read",
+				"CHAINS",
+			);
 		}
 	});
 
-	it("ignores spaces and a newline around an id (an env file or a secret)", () => {
-		assert.deepEqual(
-			resolveChains({ CHAIN_ID: " 84532\n", CHAIN_B_ID: "11155111 " }, null),
-			[
-				{ chainId: 84532, name: "chain 84532" },
-				{ chainId: 11155111, name: "chain 11155111" },
-			],
+	it("refuses an id with spaces or a newline around it like any other", () => {
+		refuses(
+			{ CHAIN_ID: " 84532\n", CHAIN_B_ID: "11155111 " },
+			null,
+			"CHAIN_ID is no longer read",
+			"CHAIN_B_ID is no longer read",
 		);
 	});
 
-	it("requires CHAIN_ID outside a devnet checkout, and names CHAINS as the other form", () => {
-		refuses({}, null, "CHAIN_ID is required", "CHAINS");
-		refuses({ CHAIN_ID: "" }, null, "CHAIN_ID is required");
-		refuses({ CHAIN_B_ID: "2" }, null, "CHAIN_ID is required");
+	it("requires CHAINS outside a devnet checkout", () => {
+		refuses({}, null, "CHAINS is required");
+		// an empty leftover says nothing, so it is CHAINS that is missing
+		refuses({ CHAIN_ID: "" }, null, "CHAINS is required");
+		refuses({ CHAIN_B_ID: "2" }, null, "CHAIN_B_ID is no longer read");
 	});
 
-	it("refuses an id that is not a positive integer", () => {
-		refuses({ CHAIN_ID: "abc" }, null, "CHAIN_ID", "positive integer");
-		refuses({ CHAIN_ID: "-5" }, null, "CHAIN_ID", "positive integer");
+	it("refuses the pair before it looks at the values", () => {
+		refuses({ CHAIN_ID: "abc" }, null, "CHAIN_ID is no longer read");
+		refuses({ CHAIN_ID: "-5" }, null, "CHAIN_ID is no longer read");
 		refuses(
 			{ CHAIN_ID: "1", CHAIN_B_ID: "1.5" },
 			null,
-			"CHAIN_B_ID",
-			"positive integer",
+			"CHAIN_B_ID is no longer read",
 		);
 	});
 
-	it("refuses ids that serve.mjs used to pass to Number() without a word", () => {
-		// Hex: Number() read it as 84532.
-		refuses({ CHAIN_ID: "0x14a34" }, null, "CHAIN_ID", "positive integer");
-		// These used to drop the second chain. Now they stop the service.
+	it("refuses the ids serve.mjs once passed to Number()", () => {
+		refuses({ CHAIN_ID: "0x14a34" }, null, "CHAIN_ID is no longer read");
 		for (const CHAIN_B_ID of ["00", "-1"]) {
 			refuses(
 				{ CHAIN_ID: "84532", CHAIN_B_ID },
 				null,
-				"CHAIN_B_ID",
-				"positive integer",
+				"CHAIN_B_ID is no longer read",
 			);
 		}
 	});
 
-	it("refuses the same id twice", () => {
+	it("refuses the same id twice in the pair as a leftover, not as a duplicate", () => {
 		refuses(
 			{ CHAIN_ID: "84532", CHAIN_B_ID: "84532" },
 			null,
-			"Chain 84532 appears twice",
-			"CHAIN_B_ID",
+			"CHAIN_ID is no longer read",
+			"CHAIN_B_ID is no longer read",
 		);
 	});
 
-	it("refuses an empty name", () => {
-		refuses({ CHAIN_ID: "1", CHAIN_NAME: "" }, null, "CHAIN_NAME");
+	it("refuses a leftover name", () => {
+		refuses({ CHAINS: LIST, CHAIN_NAME: " " }, null, "CHAIN_NAME");
 		refuses(
 			{ CHAIN_ID: "1", CHAIN_B_ID: "2", CHAIN_B_NAME: " " },
 			null,
-			"CHAIN_B_NAME",
+			"CHAIN_B_NAME is no longer read",
 		);
 	});
 });
@@ -287,44 +288,50 @@ describe("devnet checkout", () => {
 		);
 	});
 
-	it("uses the pair without the local chains, as outside a checkout", () => {
-		assert.deepEqual(resolveChains({}, DEVNET, null), [
-			{ chainId: 31337, name: "Devnet A" },
-			{ chainId: 31338, name: "Devnet B" },
-		]);
+	it("requires CHAINS without the local chains, as outside a checkout", () => {
+		refusesWith(() => resolveChains({}, DEVNET, null), "CHAINS is required");
 	});
 
 	it("defaults to every devnet chain when CHAINS is empty", () => {
 		assert.equal(resolveChains({ CHAINS: "" }, DEVNET, LOCAL_CHAINS).length, 3);
 	});
 
-	it("uses the pair, not the default, when any pair variable is set", () => {
-		assert.deepEqual(
-			resolveChains({ CHAIN_ID: "31337" }, DEVNET, LOCAL_CHAINS),
-			[
-				{ chainId: 31337, name: "Devnet A" },
-				{ chainId: 31338, name: "Devnet B" },
-			],
+	it("refuses a pair variable in a devnet checkout too", () => {
+		refusesWith(
+			() => resolveChains({ CHAIN_ID: "31337" }, DEVNET, LOCAL_CHAINS),
+			"CHAIN_ID is no longer read",
+			"CHAINS",
 		);
-		assert.deepEqual(resolveChains({ CHAIN_NAME: "A" }, DEVNET, LOCAL_CHAINS), [
-			{ chainId: 31337, name: "A" },
-			{ chainId: 31338, name: "Devnet B" },
-		]);
-	});
-
-	it("keeps the devnet names when only the ids are overridden, as before", () => {
-		assert.deepEqual(
-			resolveChains({ CHAIN_ID: "1", CHAIN_B_ID: "2" }, DEVNET, LOCAL_CHAINS),
-			[
-				{ chainId: 1, name: "Devnet A" },
-				{ chainId: 2, name: "Devnet B" },
-			],
+		refusesWith(
+			() => resolveChains({ CHAIN_NAME: "A" }, DEVNET, LOCAL_CHAINS),
+			"CHAIN_NAME is no longer read",
 		);
 	});
 
-	it("drops Devnet B when CHAIN_B_ID is empty", () => {
-		assert.deepEqual(resolveChains({ CHAIN_B_ID: "" }, DEVNET, LOCAL_CHAINS), [
-			{ chainId: 31337, name: "Devnet A" },
-		]);
+	it("refuses overridden ids in a devnet checkout", () => {
+		refusesWith(
+			() =>
+				resolveChains({ CHAIN_ID: "1", CHAIN_B_ID: "2" }, DEVNET, LOCAL_CHAINS),
+			"CHAIN_ID is no longer read",
+			"CHAIN_B_ID is no longer read",
+		);
+	});
+
+	it("keeps every devnet chain when CHAIN_B_ID is empty", () => {
+		assert.equal(
+			resolveChains({ CHAIN_B_ID: "" }, DEVNET, LOCAL_CHAINS).length,
+			3,
+		);
+	});
+
+	it("serves one devnet chain from a one-entry CHAINS", () => {
+		assert.deepEqual(
+			resolveChains(
+				{ CHAINS: '[{"chainId":31337,"name":"Devnet A"}]' },
+				DEVNET,
+				LOCAL_CHAINS,
+			),
+			[{ chainId: 31337, name: "Devnet A" }],
+		);
 	});
 });

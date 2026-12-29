@@ -1,4 +1,4 @@
-import { type Hex, keccak256, toBytes, toHex } from "viem";
+import { type Hex, keccak256, toBytes, toHex, zeroAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import {
 	ERC1967_IMPLEMENTATION_SLOT,
@@ -29,31 +29,64 @@ describe("getImplementation", () => {
 			},
 		} as unknown as PaymasterPublicClient;
 		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
-		expect(await client.getImplementation()).toBe(IMPLEMENTATION);
+		// From the slot: verified.
+		expect(await client.getImplementation()).toEqual({
+			address: IMPLEMENTATION,
+			source: "slot",
+		});
 		expect(reads).toEqual([
 			{ address: PROXY, slot: ERC1967_IMPLEMENTATION_SLOT },
 		]);
-		// From the slot: verified.
-		expect(await client.readImplementationWithSource()).toEqual({
+	});
+
+	it("reads the code only when asked, and reports no code as none", async () => {
+		const codeReads: string[] = [];
+		let code: Hex | undefined = "0x6000";
+		const publicClient = {
+			getStorageAt: async () =>
+				`0x${"0".repeat(24)}${IMPLEMENTATION.slice(2).toLowerCase()}` as Hex,
+			getCode: async ({ address }: { address: string }) => {
+				codeReads.push(address);
+				return code;
+			},
+		} as unknown as PaymasterPublicClient;
+		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
+		expect(await client.getImplementation()).not.toHaveProperty("code");
+		expect(codeReads).toEqual([]);
+		expect(await client.getImplementation({ code: true })).toEqual({
 			address: IMPLEMENTATION,
+			source: "slot",
+			code: "0x6000",
+		});
+		expect(codeReads).toEqual([IMPLEMENTATION]);
+		code = undefined;
+		expect(
+			(await client.getImplementation({ code: true })).code,
+		).toBeUndefined();
+	});
+});
+
+describe("getImplementation on an empty slot", () => {
+	it("returns the zero address, not an error, and reads no code there", async () => {
+		const publicClient = {
+			getStorageAt: async () => `0x${"0".repeat(64)}` as Hex,
+			getCode: async () => {
+				throw new Error("no code read for an empty slot");
+			},
+		} as unknown as PaymasterPublicClient;
+		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
+		expect(await client.getImplementation()).toEqual({
+			address: zeroAddress,
+			source: "slot",
+		});
+		expect(await client.getImplementation({ code: true })).toEqual({
+			address: zeroAddress,
 			source: "slot",
 		});
 	});
 });
 
-describe("getImplementation on an empty slot", () => {
-	it("says the address is not a proxy, rather than report the zero address", async () => {
-		const publicClient = {
-			getStorageAt: async () => `0x${"0".repeat(64)}` as Hex,
-		} as unknown as PaymasterPublicClient;
-		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
-		await expect(client.getImplementation()).rejects.toThrow(
-			/has no ERC-1967 implementation/,
-		);
-	});
-});
-
-describe("readImplementationSlot on an RPC that refuses eth_getStorageAt", () => {
+describe("getImplementation on an RPC that refuses eth_getStorageAt", () => {
 	it("reads the latest Upgraded event, in spans the platform read relay accepts", async () => {
 		const UPGRADED_TOPIC =
 			"0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b";
@@ -101,7 +134,7 @@ describe("readImplementationSlot on an RPC that refuses eth_getStorageAt", () =>
 		} as unknown as PaymasterPublicClient;
 		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
 
-		expect(await client.readImplementationSlot()).toBe(IMPLEMENTATION);
+		expect((await client.getImplementation()).address).toBe(IMPLEMENTATION);
 		// newest span first, and the walk stops at the span that holds the event
 		expect(spans).toEqual([
 			{ from: 16_001n, to: 25_000n },
@@ -114,15 +147,15 @@ describe("readImplementationSlot on an RPC that refuses eth_getStorageAt", () =>
 
 		// A read on every block (the console's health check) does not repeat the walk: it reads only
 		// the blocks after the checkpoint, 64 blocks behind the head, in one request.
-		expect(await client.readImplementationSlot()).toBe(IMPLEMENTATION);
+		expect((await client.getImplementation()).address).toBe(IMPLEMENTATION);
 		expect(spans.slice(2)).toEqual([{ from: 24_937n, to: 25_000n }]);
 		head = 25_002n;
-		expect(await client.readImplementationSlot()).toBe(IMPLEMENTATION);
+		expect((await client.getImplementation()).address).toBe(IMPLEMENTATION);
 		expect(spans.slice(3)).toEqual([{ from: 24_937n, to: 25_002n }]);
 	});
 });
 
-describe("readImplementationWithSource bounds each read", () => {
+describe("getImplementation bounds each read", () => {
 	/** Refuses eth_getStorageAt; no Upgraded event below `upgradedAt` is ever returned. */
 	function refusing(head: bigint, upgradedAt: bigint) {
 		const spans: { from: bigint; to: bigint }[] = [];
@@ -159,11 +192,11 @@ describe("readImplementationWithSource bounds each read", () => {
 		// The only upgrade is 150 spans back from the head.
 		const { publicClient, spans } = refusing(10_000_000n, 8_650_000n);
 		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
-		await expect(client.readImplementationWithSource()).rejects.toThrow(
+		await expect(client.getImplementation()).rejects.toThrow(
 			/no Upgraded event/,
 		);
 		expect(spans).toHaveLength(IMPLEMENTATION_LOG_REQUESTS_PER_READ);
-		expect(await client.readImplementationWithSource()).toEqual({
+		expect(await client.getImplementation()).toEqual({
 			address: IMPLEMENTATION,
 			source: "logs",
 		});
@@ -176,8 +209,38 @@ describe("readImplementationWithSource bounds each read", () => {
 			publicClient,
 			deployBlock: 9_999_000n,
 		}).withWallet({} as PaymasterWalletClient);
-		expect(await client.readImplementationSlot()).toBe(IMPLEMENTATION);
+		expect((await client.getImplementation()).address).toBe(IMPLEMENTATION);
 		expect(spans).toEqual([{ from: 9_999_000n, to: 10_000_000n }]);
+	});
+});
+
+describe("getImplementation with explicit bounds", () => {
+	it("lets the caller override where the log search starts and how many requests it sends", async () => {
+		const spans: { from: bigint; to: bigint }[] = [];
+		const publicClient = {
+			getStorageAt: async () => {
+				throw new Error("JSON RPC method not whitelisted");
+			},
+			getBlockNumber: async () => 10_000_000n,
+			request: async ({
+				params: [filter],
+			}: {
+				params: [{ fromBlock: Hex; toBlock: Hex }];
+			}) => {
+				spans.push({
+					from: BigInt(filter.fromBlock),
+					to: BigInt(filter.toBlock),
+				});
+				return [];
+			},
+		} as unknown as PaymasterPublicClient;
+		const client = new GianoPaymasterClient({ address: PROXY, publicClient });
+		await expect(
+			client.getImplementation({ fromBlock: 9_000_000n, maxChunks: 2 }),
+		).rejects.toThrow(/no Upgraded event/);
+		expect(spans).toHaveLength(2);
+		for (const { from } of spans)
+			expect(from).toBeGreaterThanOrEqual(9_000_000n);
 	});
 });
 

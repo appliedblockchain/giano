@@ -1,6 +1,5 @@
 import type {
 	AddressInputError,
-	ManagementController,
 	ManagementFlow,
 	ManagementState,
 } from "@appliedblockchain/giano-wallet-kit";
@@ -31,11 +30,9 @@ const INPUT_ERROR_COPY: Record<AddressInputError, string> = {
 export function AddressFlow({
 	flow,
 	state,
-	actions,
 }: {
 	flow: Extract<ManagementFlow, { type: "address" }>;
 	state: ManagementState;
-	actions: ManagementController;
 }) {
 	if (flow.step === "preparing") {
 		return (
@@ -75,7 +72,7 @@ export function AddressFlow({
 					</div>
 				) : null}
 				<div className="actions">
-					<button type="button" onClick={() => actions.dismissFlow()}>
+					<button type="button" onClick={flow.dismiss}>
 						Cancel
 					</button>
 					<button
@@ -182,7 +179,7 @@ export function AddressFlow({
 					<button
 						type="button"
 						className="primary"
-						onClick={() => actions.dismissFlow()}
+						onClick={flow.dismiss}
 						data-testid="manage-flow-done"
 					>
 						Back to the list
@@ -201,7 +198,7 @@ export function AddressFlow({
 				testId="manage-flow-error"
 			/>
 			<div className="actions">
-				<button type="button" onClick={() => actions.dismissFlow()}>
+				<button type="button" onClick={flow.dismiss}>
 					Back
 				</button>
 			</div>

@@ -1,6 +1,5 @@
 /** `doctor chain`: every check of one deployment, in the order an operator reads them. */
-import { Contract, formatEther, getAddress, keccak256 } from "ethers";
-import { createPublicClient, http, type PublicClient } from "viem";
+import { type Hex, keccak256 } from "viem";
 import { forbidsPermissivePaymaster } from "../../deploy/config";
 import { p256Report } from "../../deploy/p256";
 import { chainPrerequisites } from "../../deploy/preflight";
@@ -12,7 +11,14 @@ import {
 	iEntryPointAbi,
 } from "../../generated";
 import { PAYMASTER_LOW_DEPOSIT_WEI as LOW_DEPOSIT_WEI } from "../../paymaster";
-import { checkP256, hasCode, inUse, reportReleaseCode } from "./contracts";
+import { errorLine, formatEther, getAddress } from "../format";
+import {
+	checkP256,
+	codeAt,
+	hasCode,
+	inUse,
+	reportReleaseCode,
+} from "./contracts";
 import { checkDrift } from "./drift";
 import { checkSponsorshipPaymaster } from "./paymaster";
 import { reportPlacement } from "./placement";
@@ -26,8 +32,8 @@ import {
 import { checkTimelock } from "./timelock";
 
 export async function doctorChain(flags: Record<string, string>) {
-	const { provider, chainId } = await connect(flags);
-	const profile = selectedProfile(flags, chainId);
+	const profile = selectedProfile(flags);
+	const { client, chainId } = await connect(flags, profile);
 	// A chain whose record `core --self-hosted` marked: its own deployer stands in for the class's
 	// canonical deployer, so reportPlacement compares with it (records.ts activateRecordedSelfHosted).
 	// After connect, which turns a rehearsal on: a marked record is refused during one.
@@ -42,13 +48,13 @@ export async function doctorChain(flags: Record<string, string>) {
 
 	section("Contracts");
 	const entryPoint = requireAddress(deployment.entryPoint, "entryPoint");
-	const entryPointCode = await provider.getCode(entryPoint);
+	const entryPointCode = await codeAt(client, entryPoint);
 	report(
-		entryPointCode && entryPointCode !== "0x" ? "ok" : "fail",
+		entryPointCode !== "0x" ? "ok" : "fail",
 		"EntryPoint v0.9 deployed",
 		entryPoint,
 	);
-	if (entryPointCode && entryPointCode !== "0x") {
+	if (entryPointCode !== "0x") {
 		const hash = keccak256(entryPointCode);
 		const expectedCodehash = keccak256(entryPointRuntimeCode(chainId));
 		report(
@@ -68,7 +74,7 @@ export async function doctorChain(flags: Record<string, string>) {
 		);
 	} else {
 		const factoryAddr = requireAddress(deployment.factory, "factory");
-		const factoryHasCode = await hasCode(provider, factoryAddr);
+		const factoryHasCode = await hasCode(client, factoryAddr);
 		report(
 			factoryHasCode ? "ok" : "fail",
 			"GianoSmartWalletFactory deployed",
@@ -78,7 +84,7 @@ export async function doctorChain(flags: Record<string, string>) {
 		if (factoryHasCode) {
 			inUse.factory = factoryAddr;
 			await reportReleaseCode(
-				provider,
+				client,
 				factoryAddr,
 				"GianoSmartWalletFactory",
 				"factory",
@@ -87,19 +93,21 @@ export async function doctorChain(flags: Record<string, string>) {
 
 		if (factoryHasCode) {
 			try {
-				const factory = new Contract(
-					factoryAddr,
-					gianoSmartWalletFactoryAbi,
-					provider,
-				);
-				const impl: string = await factory.implementation();
-				const implHasCode = await hasCode(provider, impl);
+				const factory = {
+					address: factoryAddr,
+					abi: gianoSmartWalletFactoryAbi,
+				} as const;
+				const impl = await client.readContract({
+					...factory,
+					functionName: "implementation",
+				});
+				const implHasCode = await hasCode(client, impl);
 				report(
 					implHasCode ? "ok" : "fail",
 					"GianoSmartWallet implementation deployed",
 					impl,
 				);
-				inUse.walletImplementation = getAddress(impl) as `0x${string}`;
+				inUse.walletImplementation = getAddress(impl);
 				// The factory's implementation is an immutable the fingerprint masks: it must be the
 				// chain's registered wallet implementation, where the registry has one.
 				if (deployment.implementation)
@@ -113,7 +121,7 @@ export async function doctorChain(flags: Record<string, string>) {
 							: `${impl}, registered ${deployment.implementation}`,
 					);
 				await reportReleaseCode(
-					provider,
+					client,
 					impl,
 					"GianoSmartWallet",
 					"implementation",
@@ -121,11 +129,11 @@ export async function doctorChain(flags: Record<string, string>) {
 
 				// Each release hardcodes its own EntryPoint: an earlier release is release code and
 				// still rejects every v0.9 op.
-				const boundEntryPoint: string = await new Contract(
-					impl,
-					gianoSmartWalletAbi,
-					provider,
-				).entryPoint();
+				const boundEntryPoint = await client.readContract({
+					address: impl,
+					abi: gianoSmartWalletAbi,
+					functionName: "entryPoint",
+				});
 				report(
 					getAddress(boundEntryPoint) === getAddress(entryPoint)
 						? "ok"
@@ -141,11 +149,12 @@ export async function doctorChain(flags: Record<string, string>) {
 				// fixed probe owner is what catches that. The probe owner is a well-known 64-byte
 				// value that is never a real credential; the expected address is the same on every
 				// served chain because the derivation has no chain-dependent term (MC-18).
-				const probeOwner = `0x${"11".repeat(64)}`;
-				const probeAddress: string = await factory.getFunction("getAddress")(
-					[probeOwner],
-					0,
-				);
+				const probeOwner: Hex = `0x${"11".repeat(64)}`;
+				const probeAddress = await client.readContract({
+					...factory,
+					functionName: "getAddress",
+					args: [[probeOwner], 0n],
+				});
 				report(
 					"info",
 					"probe account address (factory.getAddress, nonce 0)",
@@ -157,11 +166,7 @@ export async function doctorChain(flags: Record<string, string>) {
 					"run this against every served chain — the probe address must be identical on all of them (MC-22)",
 				);
 			} catch (error) {
-				report(
-					"fail",
-					"read factory.implementation()",
-					(error as Error).message,
-				);
+				report("fail", "read factory.implementation()", errorLine(error));
 			}
 		}
 	}
@@ -170,9 +175,9 @@ export async function doctorChain(flags: Record<string, string>) {
 	if (testPaymaster) {
 		section("Permissive test paymaster (development only)");
 		const addr = requireAddress(testPaymaster, "test-paymaster");
-		const pmHasCode = await hasCode(provider, addr);
+		const pmHasCode = await hasCode(client, addr);
 		report(pmHasCode ? "ok" : "fail", "test paymaster deployed", addr);
-		// R-29: the fixed list, a served Silent Data testnet, or a chain whose --profile declares mainnet.
+		// R-29: the fixed list, a served Silent Data testnet, or a chain whose profile declares mainnet.
 		if (forbidsPermissivePaymaster(chainId, profile?.network)) {
 			report(
 				"fail",
@@ -182,15 +187,19 @@ export async function doctorChain(flags: Record<string, string>) {
 		}
 		if (pmHasCode) {
 			try {
-				const ep = new Contract(entryPoint, iEntryPointAbi, provider);
-				const deposit: bigint = await ep.balanceOf(addr);
+				const deposit = await client.readContract({
+					address: entryPoint,
+					abi: iEntryPointAbi,
+					functionName: "balanceOf",
+					args: [addr],
+				});
 				report(
 					deposit >= LOW_DEPOSIT_WEI ? "ok" : "warn",
 					"test paymaster EntryPoint deposit",
 					`${formatEther(deposit)} ETH`,
 				);
 			} catch (error) {
-				report("warn", "read test paymaster deposit", (error as Error).message);
+				report("warn", "read test paymaster deposit", errorLine(error));
 			}
 		}
 	}
@@ -199,7 +208,7 @@ export async function doctorChain(flags: Record<string, string>) {
 		? requireAddress(deployment.sponsorshipPaymaster, "sponsorship-paymaster")
 		: undefined;
 	await checkSponsorshipPaymaster(
-		provider,
+		client,
 		sponsorshipPaymaster,
 		deployment,
 		entryPoint,
@@ -208,23 +217,20 @@ export async function doctorChain(flags: Record<string, string>) {
 	);
 	reportPlacement(chainId, profile);
 	if (sponsorshipPaymaster)
-		await checkTimelock(
-			provider,
-			sponsorshipPaymaster,
-			flags,
-			chainId,
-			profile,
-		);
+		await checkTimelock(client, sponsorshipPaymaster, flags, chainId, profile);
 	if (sponsorshipPaymaster) await checkDrift(flags, chainId);
 
-	const executor =
-		flags.executor ??
-		process.env.BUNDLER_EXECUTOR_ADDRESS ??
-		process.env.ALTO_EXECUTOR_ADDRESS;
-	if (executor) {
-		section("Bundler executor");
+	const executor = flags.executor ?? process.env.BUNDLER_EXECUTOR_ADDRESS;
+	section("Bundler executor");
+	if (!executor)
+		report(
+			"info",
+			"no executor address",
+			"pass --executor 0x.. (or set BUNDLER_EXECUTOR_ADDRESS); the executor's balance was not checked",
+		);
+	else {
 		const executorAddr = requireAddress(executor, "executor");
-		const balance = await provider.getBalance(executorAddr);
+		const balance = await client.getBalance({ address: executorAddr });
 		const eth = formatEther(balance);
 		report(
 			balance >= 10_000_000_000_000_000n ? "ok" : "warn",
@@ -241,30 +247,24 @@ export async function doctorChain(flags: Record<string, string>) {
 	}
 
 	section("Passkey (P-256) verification support");
-	const p256 = p256Report(await checkP256(provider));
+	const p256 = p256Report(await checkP256(client));
 	report(p256.level, p256.name, p256.detail);
 	// The chain prerequisites, checked exactly as the deploy tooling checks them before signing:
 	// CreateX places every CREATE3 address, and the contracts need Cancun's opcodes.
 	section("Chain prerequisites");
-	const rpc = flags.rpc ?? process.env.RPC_URL;
-	if (rpc) {
-		try {
-			for (const p of await chainPrerequisites(
-				createPublicClient({ transport: http(rpc) }) as PublicClient,
-				chainId,
-			))
-				report(
-					p.ok ? "ok" : "fail",
-					p.name,
-					`${p.detail} (adoption checklist step 1)`,
-				);
-		} catch (error) {
-			// Through report(), which redacts: viem quotes the request URL, provider key and all.
+	try {
+		for (const p of await chainPrerequisites(client, chainId))
 			report(
-				"fail",
-				"Chain prerequisites could not be read",
-				(error as Error).message,
+				p.ok ? "ok" : "fail",
+				p.name,
+				`${p.detail} (adoption checklist step 1)`,
 			);
-		}
+	} catch (error) {
+		// Through report(), which redacts: viem quotes the request URL, provider key and all.
+		report(
+			"fail",
+			"Chain prerequisites could not be read",
+			(error as Error).message,
+		);
 	}
 }

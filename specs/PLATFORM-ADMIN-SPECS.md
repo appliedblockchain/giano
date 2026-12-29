@@ -223,7 +223,7 @@ routes (`src/routes/platform-admins.ts`, `src/services/platform-admins.ts`):
 | `GET /v1/platform/admins` | the platform admins, oldest first, each with `lastSignInAt` (the newest session's start, or `null`) and `activeSessions` (neither expired nor revoked) |
 | `POST /v1/platform/admins` | `{ id, address }`; the new platform admin can sign in at once. `201` |
 | `DELETE /v1/platform/admins/:id` | removes the platform admin and revokes their open sessions. `409 self-removal` for your own row, `409 last-admin` for the only one. `204` |
-| `GET /v1/platform/admins/history` | the latest 100 entries of `platform_admin_history` (`bootstrap`, `add`, `remove`), newest first |
+| `GET /v1/platform/admins/history?cursor=&limit=` | `platform_admin_history` (`bootstrap`, `add`, `remove`), newest first, 100 per page (at most 200): `{ entries, nextCursor }` |
 | `GET /v1/platform/admins/:id/sessions` | that admin's sessions from the last 30 days, newest first: start, end, revocation, chain, and `current` for the caller's own; the user agent only for the caller's own sessions (`null` for another admin's), and no IP, which is the proxy's (§3). Never a token or its hash. `404` for an unknown admin |
 | `DELETE /v1/platform/sessions/:sessionId` | ends one of the caller's **own** open sessions; its next request is `401`. Another admin's session is `404`, as it is not one of yours: removing the admin is the recorded way to end all of theirs. `204`, also for one already ended or expired, which stays as it is |
 
@@ -623,15 +623,19 @@ because that is what platform admins type; responses always include the id.
 | `DELETE /v1/platform/tenants/:slug` | `suspended → deleted`, under §5.3 | `204`, the `409`s in §5.3 |
 | `POST /v1/platform/tenants/:slug/admin-keys` | Issue a key. Body `{ label }`. Active tenants only | `201 { id, label, key }` — plaintext once. `409 invalid-transition` |
 | `DELETE /v1/platform/tenants/:slug/admin-keys/:keyId` | Revoke. Refused if it is the last key and `openRegistration` is false | `204`, `409 last-admin-key` |
-| `GET /v1/platform/tenants/:slug/history?before=` | `tenant_history`, newest first, 50 per page | `200 { entries, next }` |
+| `GET /v1/platform/tenants/:slug/history?cursor=&limit=` | `tenant_history`, newest first, 50 per page (at most 200) | `200 { entries, nextCursor }` |
 | `POST /v1/platform/tenants/:slug/sessions/revoke` | Revoke the live sessions of one of the tenant's users. Body `{ externalUserId }` or `{ walletAddress }`; suspended tenants allowed (G5) | `200 { revoked }` |
 | `GET /v1/platform/chain-policies` | Every served chain's relay policy: stored, overrides, effective, problems (G6) | `200 { chains }` |
 | `PUT /v1/platform/chain-policies/:chainId` | Replace a chain's stored relay policy. Requires `If-Match: "<version>"` (`0` when it has none); recorded in `chain_relay_policy_history` | `200`, `404 unknown-chain`, `412 version-mismatch`, `428 precondition-required` |
-| `GET /v1/platform/chain-policies/:chainId/history?before=` | Every write to the chain's relay policy, newest first, 50 per page | `200 { entries, next }` |
+| `GET /v1/platform/chain-policies/:chainId/history?cursor=&limit=` | Every write to the chain's relay policy, newest first, 50 per page (at most 200) | `200 { entries, nextCursor }` |
 | `GET /v1/platform/chains` | Blockchain status (§10.2), every served chain probed in parallel, 3 seconds per part | `200` |
 | `GET /v1/platform/drift` | Where the registry and ledger disagree with each sponsoring chain's paymaster (§10.3) | `200`, `502` when a paymaster cannot be read |
 | `GET /v1/platform/usage?chainId=&since=&until=` | One chain's sponsorship decisions and settlements, in total and per tenant (§10.4); at most 90 days | `200`, `400 range-too-long`, `404` |
 | `POST /v1/platform/rpc/:chainId` | Chain read relay for the console (G10, openspec `platform-chain-reads`): the `/v1/rpc` read allowlist behind a platform admin session, bodies ≤ 16 KiB, `eth_getLogs` bounded to `PLATFORM_RPC_MAX_LOG_BLOCKS`, `PLATFORM_RPC_RATE_LIMIT_PER_MINUTE` per session (separate from the routes above) | `200` JSON-RPC (`-32601`, `-32602`, `-32021`, `-32023` as errors), `400`, `401`, `403`, `413` |
+
+Every history pages the same way as the tenant admin API's lists: `?cursor=&limit=`, answered with
+`{ entries, nextCursor }`, where `nextCursor` is `null` on the last page and is sent back as it
+came. Any other query parameter, `before` included, is `400`.
 
 ### 7.2 Concurrency
 

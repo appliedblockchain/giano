@@ -22,6 +22,10 @@ import {
 	paymasterReleaseVerifiesAuthorisation,
 	toTypedDataMessage,
 } from "../src/services/sponsorship-signer.js";
+import { oneChainEnv, type TestChain } from "./helpers/chains.js";
+
+/** A relay policy that states its address lists: any target, any paymaster. */
+const ANY_ADDRESS = { allowedTargets: "any", allowedPaymasters: "any" };
 
 const KEY =
 	"0x0000000000000000000000000000000000000000000000000000000000005160" as Hex;
@@ -196,19 +200,20 @@ describe("packUints", () => {
 });
 
 describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-ceremony.md)", () => {
-	const env = (extra: Record<string, string>) =>
+	const env = (extra: Record<string, string>, chain: TestChain = {}) =>
 		({
 			NODE_ENV: "test",
 			GIANO_ENVIRONMENT: "test",
 			LOG_LEVEL: "error",
 			DATABASE_URL: "postgres://u:p@localhost:5432/x",
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				entryPoint: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+				sponsorshipPaymaster: PAYMASTER,
+				...chain,
+			}),
 			SPONSORSHIP_ENABLED: "true",
-			SPONSORSHIP_PAYMASTER_ADDRESS: PAYMASTER,
 			SPONSORSHIP_SIGNER_KEY_REF: KEY,
 			METRICS_BEARER_TOKEN: "test-metrics-token-0123456789",
 			...extra,
@@ -224,16 +229,17 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 
 	it("accepts an in-process key in a self-hosted production install that runs in a TEE", () => {
 		const config = loadConfig(
-			env({
-				GIANO_ENVIRONMENT: "reference",
-				GIANO_DEPLOYMENT_CLASS: "production",
-				GIANO_KEY_CUSTODY: "tee",
-				// production requires a stated relay policy (G6); this test is about the key only
-				USEROP_ALLOWED_TARGETS: "any",
-				USEROP_ALLOWED_PAYMASTERS: "any",
-				USEROP_MAX_FEE_PER_GAS: "100000000000",
-				USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
-			}),
+			env(
+				{
+					GIANO_ENVIRONMENT: "reference",
+					GIANO_DEPLOYMENT_CLASS: "production",
+					GIANO_KEY_CUSTODY: "tee",
+					// production requires a stated relay policy (G6); this test is about the key only
+					USEROP_MAX_FEE_PER_GAS: "100000000000",
+					USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+				},
+				{ policy: ANY_ADDRESS },
+			),
 		);
 		expect(config.SPONSORSHIP_SIGNER_KEY_REF).toBe(KEY);
 		expect(config.GIANO_KEY_CUSTODY).toBe("tee");
@@ -388,16 +394,17 @@ describe("config: where the sponsorship signer key lives (ABIP-8, docs/key-cerem
 				for (const GIANO_ENVIRONMENT of ["test", "reference"])
 					expect(() =>
 						loadConfig(
-							env({
-								GIANO_ENVIRONMENT,
-								GIANO_DEPLOYMENT_CLASS,
-								SPONSORSHIP_SIGNER_KEY_REF: "",
-								// production in `reference` requires a stated relay policy (G6)
-								USEROP_ALLOWED_TARGETS: "any",
-								USEROP_ALLOWED_PAYMASTERS: "any",
-								USEROP_MAX_FEE_PER_GAS: "100000000000",
-								USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
-							}),
+							env(
+								{
+									GIANO_ENVIRONMENT,
+									GIANO_DEPLOYMENT_CLASS,
+									SPONSORSHIP_SIGNER_KEY_REF: "",
+									// production in `reference` requires a stated relay policy (G6)
+									USEROP_MAX_FEE_PER_GAS: "100000000000",
+									USEROP_MAX_PRIORITY_FEE_PER_GAS: "10000000000",
+								},
+								{ policy: ANY_ADDRESS },
+							),
 						),
 					).not.toThrow();
 			// In a TEE the environment chooses the signer, so nothing else could ever set the key.
@@ -478,11 +485,11 @@ describe("config: the /metrics bearer token", () => {
 			GIANO_ENVIRONMENT: "test",
 			LOG_LEVEL: "error",
 			DATABASE_URL: "postgres://u:p@localhost:5432/x",
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				entryPoint: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+			}),
 			...extra,
 		}) as NodeJS.ProcessEnv;
 

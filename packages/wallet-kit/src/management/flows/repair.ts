@@ -18,7 +18,7 @@ export function createRepairFlow(
 	ctx: FlowContext,
 	shared: SharedSteps,
 ): { startRepairOwners: () => void } {
-	const { runtimes, api, setFlow, setFlowIf, dismissFlow } = ctx;
+	const { runtimes, api, setFlow, setFlowIf } = ctx;
 	const { passPreflight, progressTo } = shared;
 
 	function startRepairOwners() {
@@ -58,9 +58,6 @@ export function createRepairFlow(
 					if (ctx.flow?.type !== "repair" || ctx.flow.step !== "confirm")
 						return;
 					void approveRepair(generation, plan);
-				},
-				back: () => {
-					if (generation === ctx.flowGeneration) dismissFlow();
 				},
 			});
 		emit();
@@ -194,6 +191,10 @@ export function createRepairFlow(
 			step: "done",
 			ok: results.every((result) => result.ok),
 			results,
+			chains: results.flatMap((result) => result.chains),
+			appliedChainIds: [
+				...new Set(results.flatMap((result) => result.appliedChainIds)),
+			],
 			refusal,
 		});
 	}

@@ -25,15 +25,21 @@ export type HostInvites = {
 	walletOrigin: () => string;
 };
 
-/** The default {@link HostInvites}: wallet-api's management API with each runtime's session. */
-export function createHostInvites(walletApiUrl: string): HostInvites {
+/**
+ * The default {@link HostInvites}: wallet-api's management API with each runtime's session. Invite
+ * links point at `walletOrigin` when given, else at this page's origin.
+ */
+export function createHostInvites(
+	walletApiUrl: string,
+	walletOrigin?: string,
+): HostInvites {
 	const apiFor = (runtime: WalletRuntime) =>
 		managementApiFor(walletApiUrl, runtime);
 	return {
 		policy: async (runtime) =>
 			(await apiFor(runtime).me()).tenant?.memberInvites ?? null,
 		open: (runtime, label) => apiFor(runtime).openInvite(label),
-		walletOrigin: () => globalThis.location.origin,
+		walletOrigin: () => walletOrigin ?? globalThis.location.origin,
 	};
 }
 

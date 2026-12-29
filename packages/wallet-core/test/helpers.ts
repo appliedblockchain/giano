@@ -15,11 +15,16 @@ import {
 	toFunctionSelector,
 } from "viem";
 import type { WebAuthnAccount } from "viem/account-abstraction";
-import { toWebAuthnAccount } from "viem/account-abstraction";
+import {
+	type BundlerClientConfig,
+	createBundlerClient,
+	toWebAuthnAccount,
+} from "viem/account-abstraction";
 import {
 	type ToGianoSmartAccountReturnType,
 	toGianoSmartAccount,
 } from "../src/account";
+import type { GianoProviderChain } from "../src/provider";
 import type { GianoProviderInjection } from "../src/provider-injection";
 import type { MockAuthenticator } from "./webauthn-mock";
 
@@ -47,6 +52,7 @@ const WALLET_SIGNATURE_LIFETIME = selectorOf(
 	gianoSmartWalletAbi,
 	"getSignatureLifetime",
 );
+const ENTRY_POINT_GET_NONCE = "0x35567e1a";
 const WALLET_SIGNED_STATIC_CALL = selectorOf(
 	gianoSmartWalletAbi,
 	"signedStaticCall",
@@ -172,6 +178,9 @@ export function createMockTransport(options: MockClientOptions = {}) {
 						result: staticCallResult,
 					});
 				}
+				// The EntryPoint's getNonce(address,uint192), which viem reads when it prepares an
+				// operation: a fresh account, nonce 0.
+				if (selector === ENTRY_POINT_GET_NONCE) return `0x${"00".repeat(32)}`;
 				return "0x";
 			}
 			default:
@@ -205,7 +214,19 @@ export type MockBundlerOptions = {
 	userOpHash?: Hex;
 	onSend?: (userOp: unknown) => void;
 	receiptSuccess?: boolean;
+	/**
+	 * Whether the client estimates fees itself, as one created with viem's
+	 * `userOperation.estimateFeesPerGas` does. True by default: `createGianoProvider` refuses a
+	 * chain whose bundler does not, unless the provider is given `estimateFeesPerGas`.
+	 */
+	estimatesFees?: boolean;
 };
+
+/** The fees the mock bundler's own estimate answers. */
+export const MOCK_BUNDLER_FEES = {
+	maxFeePerGas: 2_000_000_000n,
+	maxPriorityFeePerGas: 1_000_000_000n,
+} as const;
 
 /** A minimal ERC-4337 bundler client stub covering the calls the provider makes. */
 export function createMockBundler(options: MockBundlerOptions = {}) {
@@ -213,6 +234,7 @@ export function createMockBundler(options: MockBundlerOptions = {}) {
 		userOpHash = `0x${"11".repeat(32)}` as Hex,
 		onSend,
 		receiptSuccess = true,
+		estimatesFees = true,
 	} = options;
 	const gas = {
 		callGasLimit: 100_000n,
@@ -222,6 +244,9 @@ export function createMockBundler(options: MockBundlerOptions = {}) {
 	const sent: unknown[] = [];
 
 	const bundler = {
+		...(estimatesFees
+			? { userOperation: { estimateFeesPerGas: async () => MOCK_BUNDLER_FEES } }
+			: {}),
 		async request({
 			method,
 			params,
@@ -274,6 +299,55 @@ export function createMockBundler(options: MockBundlerOptions = {}) {
 	return { bundler: bundler as never, sentUserOps: sent };
 }
 
+/**
+ * A real viem bundler client over a recording transport, for the tests that need what viem itself
+ * does with an operation (prepare once, sign once, send). `sentUserOps` holds the operations as
+ * they went out in `eth_sendUserOperation`.
+ */
+export function createRpcBundler(
+	options: {
+		userOpHash?: Hex;
+		/** viem's paymaster hooks, which run while the operation is prepared. */
+		paymaster?: BundlerClientConfig["paymaster"];
+	} = {},
+) {
+	const userOpHash = options.userOpHash ?? (`0x${"11".repeat(32)}` as Hex);
+	const sentUserOps: Record<string, unknown>[] = [];
+	const methods: string[] = [];
+	const bundler = createBundlerClient({
+		chain: testChain,
+		transport: custom(
+			{
+				async request({
+					method,
+					params,
+				}: {
+					method: string;
+					params: [Record<string, unknown>, unknown];
+				}) {
+					methods.push(method);
+					if (method === "eth_estimateUserOperationGas") {
+						return {
+							callGasLimit: "0x186a0",
+							verificationGasLimit: "0xdbba0",
+							preVerificationGas: "0xc350",
+						};
+					}
+					if (method === "eth_sendUserOperation") {
+						sentUserOps.push(params[0]);
+						return userOpHash;
+					}
+					throw new Error(`rpc bundler: unhandled method ${method}`);
+				},
+			},
+			{ retryCount: 0 },
+		),
+		userOperation: { estimateFeesPerGas: async () => MOCK_BUNDLER_FEES },
+		...(options.paymaster ? { paymaster: options.paymaster } : {}),
+	});
+	return { bundler, sentUserOps, methods };
+}
+
 /** Builds a WebAuthn owner (real-crypto keypair) via the mock authenticator, ready for toGianoSmartAccount. */
 export async function createWebAuthnOwner(
 	authenticator: MockAuthenticator,
@@ -315,6 +389,19 @@ export async function createTestGianoAccount(
 	return { account, client };
 }
 
+/** One entry of `createGianoProvider`'s `chains`, for the test chain unless overridden. */
+export function providerChain(
+	overrides: Partial<GianoProviderChain> = {},
+): GianoProviderChain {
+	return {
+		chain: testChain,
+		transport: createMockTransport({ code: "0xabcd" }).transport,
+		bundler: createMockBundler().bundler,
+		factoryAddress: FACTORY_ADDRESS,
+		...overrides,
+	};
+}
+
 /**
  * A reference `GianoProviderInjection` backed by the WebAuthn mock authenticator:
  * public keys come from the real mock keypairs, so sign-in/registration are genuine.
@@ -332,17 +419,11 @@ export function createMockInjection(
 			credentialId: overrides.credentialId ?? null,
 			challenge,
 		}),
-		onCredentialCreated: async () => null,
+		onCredentialCreated: async () => {},
 		encodeUserId: (id: string) => new TextEncoder().encode(id.padEnd(37, "0")),
-		decodeUserId: () => ({
-			userId: "x",
-			walletFactoryAddress: FACTORY_ADDRESS,
-			chainType: 0,
-		}),
 		onCredentialSignedIn: async () => true,
 		getPublicKeyByCredentialId: async (rawId: ArrayBuffer) =>
 			authenticator.getPublicKeyXY(rawId),
-		onCredentialKey: async () => {},
 		...overrides,
 	};
 }

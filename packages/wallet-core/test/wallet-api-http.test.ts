@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { SessionEndedError } from "../src";
+import {
+	createWalletManagementApi,
+	GianoError,
+	SessionEndedError,
+	SponsorshipRefusedError,
+	WalletApiError,
+	WalletManagementApiError,
+} from "../src";
 import {
 	createWalletApiHttp,
 	endSessionIfRefused,
@@ -224,5 +231,71 @@ describe("createWalletApiHttp.sendWithToken", () => {
 				headers: { authorization: "Bearer old-token" },
 			},
 		);
+	});
+});
+
+describe("WalletApiError (SDK-3)", () => {
+	it("carries a code, and the status when there was a response", () => {
+		const answered = new WalletApiError("refused", {
+			code: "pending-expired",
+			status: 410,
+		});
+		expect(answered).toBeInstanceOf(GianoError);
+		expect(answered).toMatchObject({
+			name: "WalletApiError",
+			message: "refused",
+			code: "pending-expired",
+			status: 410,
+		});
+		const unsent = new WalletApiError("no answer", { code: "no-session" });
+		expect(unsent.status).toBeUndefined();
+	});
+
+	it("is the base of the management API's error and of a sponsorship refusal", () => {
+		const management = new WalletManagementApiError("gone", "expired", 410);
+		expect(management).toBeInstanceOf(WalletApiError);
+		expect(management).toMatchObject({
+			name: "WalletManagementApiError",
+			code: "gone",
+			message: "expired",
+			status: 410,
+		});
+		const refusal = new SponsorshipRefusedError("no", {
+			reason: "cost-exceeds-cap",
+			code: -32006,
+		});
+		expect(refusal).toBeInstanceOf(WalletApiError);
+		expect(refusal).toMatchObject({
+			name: "SponsorshipRefusedError",
+			code: -32006,
+			reason: "cost-exceeds-cap",
+			retryable: false,
+		});
+	});
+
+	it("a refused current session is still a SessionEndedError, not a WalletApiError", async () => {
+		const api = createWalletManagementApi({
+			apiUrl: "https://wallet.test/api",
+			getSessionToken: () => "tok",
+			fetch: (async () => json({ error: "unauthorized" }, 401)) as never,
+		});
+		const error = await api
+			.listCredentials()
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(SessionEndedError);
+		expect(error).not.toBeInstanceOf(WalletApiError);
+	});
+
+	it("the management API reports a missing session with the code no-session", async () => {
+		const api = createWalletManagementApi({
+			apiUrl: "https://wallet.test/api",
+			getSessionToken: () => null,
+			fetch: (async () => json({})) as never,
+		});
+		const error = await api
+			.listCredentials()
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WalletApiError);
+		expect(error).toMatchObject({ code: "no-session", status: 401 });
 	});
 });

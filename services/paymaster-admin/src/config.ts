@@ -136,10 +136,8 @@ type RawDeployment = {
 	addresses?: Record<string, { label?: string; kind?: string }>;
 };
 
-type RawAdminConfig = RawDeployment & {
+type RawAdminConfig = {
 	deployments?: RawDeployment[];
-	/** Accepted at the top level for the single-deployment shape. */
-	environmentLabel?: string;
 	platformApi?: boolean;
 };
 
@@ -348,15 +346,13 @@ export async function loadAdminConfig(): Promise<AdminConfig> {
 		throw new Error(`failed to load /config.json: ${response.status}`);
 	const raw = (await response.json()) as RawAdminConfig;
 
-	// Two accepted shapes. The single-deployment one is kept because it is what a container
-	// rendering one set of environment variables produces, and because most deployments really do
-	// administer one chain — making them declare a one-element array would be ceremony.
-	const rawDeployments =
-		raw.deployments && raw.deployments.length > 0
-			? raw.deployments
-			: [{ ...raw, name: raw.name ?? raw.environmentLabel }];
+	// One shape: a list of deployments. A console for one chain declares a list of one.
+	if (!Array.isArray(raw.deployments) || raw.deployments.length === 0)
+		throw new Error(
+			"/config.json has no deployments: it needs a `deployments` list with one entry per chain (GIANO_DEPLOYMENTS in the container)",
+		);
 
-	const deployments = rawDeployments.map((entry, index) =>
+	const deployments = raw.deployments.map((entry, index) =>
 		toDeployment(entry, entry.name ?? "", index),
 	);
 

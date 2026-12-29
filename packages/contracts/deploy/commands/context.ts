@@ -48,6 +48,7 @@ import {
 	type UpgradeOf,
 	upgradeTargetLabel,
 } from "../deploy";
+import { KEY_ENV } from "../keys";
 import { impersonate } from "../local";
 import {
 	deviationGate,
@@ -154,7 +155,7 @@ export function createCli(values: CliValues, command: string) {
 			);
 			return createWalletClient({ chain, transport, account: admin });
 		}
-		const key = process.env.ROLE_ADMIN_PRIVATE_KEY;
+		const key = process.env[KEY_ENV.roleAdmin];
 		if (!key)
 			throw new Error(
 				"set ROLE_ADMIN_PRIVATE_KEY (the paymaster's current ROLE_ADMIN), or pass --impersonate --role-admin <0x…> on a local chain",
@@ -210,7 +211,7 @@ export function createCli(values: CliValues, command: string) {
 		const selected = values.chain
 			? loadProfile({ chain: values.chain })
 			: values["chain-config"]
-				? loadProfile({ config: values["chain-config"] })
+				? loadProfile({ chainConfig: values["chain-config"] })
 				: profileForChain(chainId);
 		if (selected) {
 			if (selected.profile.chainId !== chainId)
@@ -315,7 +316,7 @@ export function createCli(values: CliValues, command: string) {
 	 * malformed key stops the run before the upgrade target is deployed.
 	 */
 	function upgraderPrivateKey(): `0x${string}` {
-		const key = process.env.UPGRADER_PRIVATE_KEY;
+		const key = process.env[KEY_ENV.upgrader];
 		if (!key)
 			throw new Error(
 				"--execute needs UPGRADER_PRIVATE_KEY (an account holding UPGRADER_ROLE)",
@@ -367,7 +368,7 @@ export function createCli(values: CliValues, command: string) {
 		}
 	> {
 		const { chainId, chain, transport, publicClient, local } = await connect(
-			rpcSigner("DEPLOYER_PRIVATE_KEY"),
+			rpcSigner(KEY_ENV.canonicalDeployer),
 		);
 		const target = resolveNetwork(chainId, local);
 		// Before anything else: a record of another class means this run resolved the class wrongly.
@@ -395,7 +396,7 @@ export function createCli(values: CliValues, command: string) {
 				account: DEPLOYERS.local,
 			});
 		} else {
-			const key = process.env.DEPLOYER_PRIVATE_KEY;
+			const key = process.env[KEY_ENV.canonicalDeployer];
 			if (key)
 				walletClient = createWalletClient({
 					chain,
@@ -405,8 +406,8 @@ export function createCli(values: CliValues, command: string) {
 			else if (!verifyOnly)
 				throw new Error(
 					recorded
-						? `set DEPLOYER_PRIVATE_KEY to the key of ${recorded}, this chain's self-hosted deployer, which the deployment record names`
-						: `set DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
+						? `set CANONICAL_DEPLOYER_PRIVATE_KEY to the key of ${recorded}, this chain's self-hosted deployer, which the deployment record names`
+						: `set CANONICAL_DEPLOYER_PRIVATE_KEY (the ${target.network} canonical deployer, from its 1Password item), or pass --impersonate on a local chain`,
 				);
 		}
 		// A marked record names the chain's own deployer. `core` signed by any other key would record that
@@ -419,7 +420,7 @@ export function createCli(values: CliValues, command: string) {
 			getAddress(walletClient.account.address) !== getAddress(recorded)
 		)
 			throw new Error(
-				`${recordPath(chainId, values["record-dir"] ?? deploymentsDir())} is marked self-hosted for deployer ${getAddress(recorded)}, not ${getAddress(walletClient.account.address)}. \`core\` signs on a self-hosted chain only with that key: set DEPLOYER_PRIVATE_KEY to it, or unset it to verify only`,
+				`${recordPath(chainId, values["record-dir"] ?? deploymentsDir())} is marked self-hosted for deployer ${getAddress(recorded)}, not ${getAddress(walletClient.account.address)}. \`core\` signs on a self-hosted chain only with that key: set CANONICAL_DEPLOYER_PRIVATE_KEY to it, or unset it to verify only`,
 			);
 		if (values["self-hosted"]) {
 			const problem = selfHostedProblem({

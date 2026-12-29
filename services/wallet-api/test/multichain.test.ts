@@ -11,8 +11,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import connectorPackage from "../../../packages/connector/package.json" with {
 	type: "json",
 };
+import { REMOVED_CHAIN_ENV } from "../src/config/chains.js";
 import { loadConfig } from "../src/config.js";
 import chainPlugin from "../src/plugins/chain.js";
+import errorHandlerPlugin from "../src/plugins/error-handler.js";
 import {
 	describeFailure,
 	isFatalFailure,
@@ -29,6 +31,8 @@ import {
 	chainTypeOnce,
 } from "../src/services/chains.js";
 import { ceremonyHelpers } from "./helpers/ceremony.js";
+import { oneChainEnv } from "./helpers/chains.js";
+import { sendUserOperation } from "./helpers/relay.js";
 import {
 	startTestStack,
 	stopTestStack,
@@ -50,15 +54,16 @@ const BASE_ENV = {
 } as NodeJS.ProcessEnv;
 
 describe("config: the chain list", () => {
-	it("normalises the single-chain scalar shorthand into a one-entry list (MC-47, MC-132)", () => {
+	it("serves one chain from a one-entry GIANO_CHAINS: N = 1, not a separate mode (MC-47, MC-132)", () => {
 		const config = loadConfig({
 			...BASE_ENV,
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
-			USEROP_ALLOWED_PAYMASTERS: "0x1000000000000000000000000000000000000001",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				policy: {
+					allowedPaymasters: ["0x1000000000000000000000000000000000000001"],
+				},
+			}),
 		});
 		expect(config.CHAINS).toHaveLength(1);
 		expect(config.CHAINS[0]).toMatchObject({
@@ -67,23 +72,25 @@ describe("config: the chain list", () => {
 			bundlerUrl: "http://a:4337",
 			factory: "0x2222222222222222222222222222222222222222",
 		});
-		// address-valued env defaults fold into the sole chain's policy (MC-61)
+		// an address list is the chain entry's own, never the deployment's (MC-61)
 		expect(config.CHAINS[0].policy.allowedPaymasters).toEqual({
 			value: ["0x1000000000000000000000000000000000000001"],
-			source: "USEROP_ALLOWED_PAYMASTERS",
+			source: "GIANO_CHAINS",
 		});
+		// and none of the variables that named a chain before is part of the configuration
+		for (const name of Object.keys(REMOVED_CHAIN_ENV))
+			expect(config).not.toHaveProperty(name);
 		expect(config.CHAINS[0].name).not.toMatch(/^\d+$/); // never a bare number (MC-81)
 	});
 
-	it("IMPLEMENTATION_ADDRESS gives a single-chain shorthand outside the registry its implementation", () => {
+	it("walletApi.implementation gives a chain outside the registry its implementation", () => {
 		const config = loadConfig({
 			...BASE_ENV,
-			CHAIN_ID: "31337",
-			RPC_URL: "http://a:8545",
-			BUNDLER_URL: "http://a:4337",
-			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-			FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
-			IMPLEMENTATION_ADDRESS: "0x3333333333333333333333333333333333333333",
+			...oneChainEnv({
+				rpcUrl: "http://a:8545",
+				bundlerUrl: "http://a:4337",
+				implementation: "0x3333333333333333333333333333333333333333",
+			}),
 		});
 		expect(config.CHAINS[0].implementation).toBe(
 			"0x3333333333333333333333333333333333333333",
@@ -155,15 +162,6 @@ describe("config: the chain list", () => {
 			// verifyChain compares the factory's own clone target, not the registry's implementation
 			expect(config.CHAINS[0].factory).toBe(custom);
 			expect(config.CHAINS[0].implementation).toBeUndefined();
-			// the single-chain shorthand: FACTORY_ADDRESS without IMPLEMENTATION_ADDRESS
-			const single = loadConfig({
-				...BASE_ENV,
-				CHAIN_ID: "8453",
-				RPC_URL: "http://a:8545",
-				BUNDLER_URL: "http://a:4337",
-				FACTORY_ADDRESS: custom,
-			});
-			expect(single.CHAINS[0].implementation).toBeUndefined();
 		} finally {
 			delete gianoAddresses[8453];
 		}
@@ -394,34 +392,107 @@ describe("config: the chain list", () => {
 			).toThrow(/bundlerUrl|factory/);
 		});
 
-		it("keeps BUNDLER_BASE_URL to GIANO_CHAINS", () => {
+		it("does not take BUNDLER_BASE_URL as a way to name a chain", () => {
 			expect(() =>
-				loadConfig({
-					...BASE_ENV,
-					CHAIN_ID: "31337",
-					RPC_URL: "http://a:8545",
-					BUNDLER_URL: "http://a:4337",
-					BUNDLER_BASE_URL: "http://b:4337",
-				}),
-			).toThrow(/BUNDLER_BASE_URL goes with GIANO_CHAINS/);
+				loadConfig({ ...BASE_ENV, BUNDLER_BASE_URL: "http://b:4337" }),
+			).toThrow(/GIANO_CHAINS must be set/);
 		});
 	});
 
-	it("refuses BOTH the shorthand and GIANO_CHAINS — never a merge (§3.4)", () => {
-		expect(() =>
-			loadConfig({
+	describe("the variables that named one chain before (design D2)", () => {
+		const SET: Record<keyof typeof REMOVED_CHAIN_ENV, string> = {
+			CHAIN_ID: "31337",
+			RPC_URL: "http://a:8545",
+			BUNDLER_URL: "http://a:4337",
+			ENTRYPOINT_ADDRESS: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
+			FACTORY_ADDRESS: FACTORY,
+			IMPLEMENTATION_ADDRESS: IMPLEMENTATION,
+			SPONSORSHIP_PAYMASTER_ADDRESS:
+				"0x1000000000000000000000000000000000000001",
+			USEROP_ALLOWED_TARGETS: "any",
+			USEROP_ALLOWED_PAYMASTERS: "0x1000000000000000000000000000000000000001",
+		};
+		const failure = (env: NodeJS.ProcessEnv): string => {
+			try {
+				loadConfig(env);
+			} catch (error) {
+				return (error as Error).message;
+			}
+			return "";
+		};
+
+		it.each([
+			["CHAIN_ID", "`chainId`"],
+			["RPC_URL", "`rpcUrl`"],
+			["BUNDLER_URL", "`walletApi.bundlerUrl`"],
+			["ENTRYPOINT_ADDRESS", "`entryPoint`"],
+			["FACTORY_ADDRESS", "`walletApi.factory`"],
+			["IMPLEMENTATION_ADDRESS", "`walletApi.implementation`"],
+			["SPONSORSHIP_PAYMASTER_ADDRESS", "`sponsorshipPaymaster`"],
+			["USEROP_ALLOWED_TARGETS", "`walletApi.policy.allowedTargets`"],
+			["USEROP_ALLOWED_PAYMASTERS", "`walletApi.policy.allowedPaymasters`"],
+		] as const)(
+			"refuses %s by name beside a valid GIANO_CHAINS, naming %s",
+			(name, replacement) => {
+				const message = failure({
+					...BASE_ENV,
+					...oneChainEnv(),
+					[name]: SET[name],
+				});
+				expect(message).toContain(
+					`${name}: \`${name}\` is no longer read: set ${replacement} in the \`GIANO_CHAINS\` entry`,
+				);
+				// Only the variable that is set is named.
+				for (const other of Object.keys(SET))
+					if (other !== name) expect(message).not.toContain(`\`${other}\``);
+			},
+		);
+
+		it("covers every removed variable", () => {
+			expect(Object.keys(SET).sort()).toEqual(
+				Object.keys(REMOVED_CHAIN_ENV).sort(),
+			);
+		});
+
+		it("refuses the whole former shorthand, naming each variable and that GIANO_CHAINS is missing", () => {
+			const message = failure({
 				...BASE_ENV,
 				CHAIN_ID: "31337",
 				RPC_URL: "http://a:8545",
 				BUNDLER_URL: "http://a:4337",
-				GIANO_CHAINS: "[]",
-			}),
-		).toThrow(/mutually exclusive/);
+			});
+			expect(message).toContain("GIANO_CHAINS must be set");
+			expect(message).toContain(
+				"`RPC_URL` is no longer read: set `rpcUrl` in the `GIANO_CHAINS` entry",
+			);
+			expect(message).toContain("`CHAIN_ID` is no longer read");
+			expect(message).toContain("`BUNDLER_URL` is no longer read");
+		});
+
+		it("refuses a removed variable whatever it holds: its value is never parsed", () => {
+			expect(
+				failure({ ...BASE_ENV, ...oneChainEnv(), RPC_URL: "not a url" }),
+			).toContain("`RPC_URL` is no longer read");
+		});
+
+		it("accepts a removed variable left empty, as a compose file or a chart leaves it", () => {
+			const config = loadConfig({
+				...BASE_ENV,
+				...oneChainEnv(),
+				CHAIN_ID: "",
+				RPC_URL: " ",
+				USEROP_ALLOWED_TARGETS: "",
+			});
+			expect(config.CHAINS.map((chain) => chain.chainId)).toEqual([31337]);
+		});
 	});
 
 	it("refuses a configuration that names no chain at all", () => {
 		expect(() => loadConfig({ ...BASE_ENV })).toThrow(
-			/GIANO_CHAINS.*or CHAIN_ID/s,
+			/GIANO_CHAINS must be set/,
+		);
+		expect(() => loadConfig({ ...BASE_ENV, GIANO_CHAINS: "" })).toThrow(
+			/GIANO_CHAINS must be set/,
 		);
 	});
 
@@ -438,7 +509,7 @@ describe("config: the chain list", () => {
 		).toThrow(/duplicate chainId/);
 	});
 
-	it("refuses chain-agnostic address-valued env vars alongside GIANO_CHAINS (MC-61)", () => {
+	it("refuses a chain-agnostic address-valued env var (MC-61)", () => {
 		expect(() =>
 			loadConfig({
 				...BASE_ENV,
@@ -456,7 +527,7 @@ describe("config: the chain list", () => {
 				]),
 				USEROP_ALLOWED_TARGETS: "0x1000000000000000000000000000000000000001",
 			}),
-		).toThrow(/USEROP_ALLOWED_TARGETS is single-chain shorthand/);
+		).toThrow(/`USEROP_ALLOWED_TARGETS` is no longer read/);
 	});
 });
 
@@ -504,36 +575,55 @@ function fakeRegistry(chains: ChainServices[]): ChainRegistry {
 
 async function appWithChains(chains: ChainServices[]) {
 	const app = Fastify({ logger: false });
+	// requireChain throws its refusals; the error handler answers them, as in the real app.
+	await app.register(errorHandlerPlugin);
 	await app.register(chainPlugin, { registry: fakeRegistry(chains) });
-	app.post("/probe", { preHandler: app.requireChain }, async (request) => {
+	const resolved = async (request: { chain: ChainServices | null }) => {
 		assert(request.chain, "expected requireChain to set request.chain");
 		return { resolved: request.chain.chainId };
-	});
+	};
+	// The two places a route names its chain: the query, and the path.
+	app.post("/probe", { preHandler: app.requireChain }, resolved);
+	app.post("/probe/:chainId", { preHandler: app.requireChain }, resolved);
 	return app;
 }
 
 describe("requireChain", () => {
-	it("resolves a named, served chain", async () => {
+	it("resolves a served chain named in the query", async () => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
 		const response = await app.inject({
 			method: "POST",
-			url: "/probe",
-			payload: { chainId: 31338 },
+			url: "/probe?chainId=31338",
+			payload: {},
 		});
 		expect(response.json()).toEqual({ resolved: 31338 });
 	});
 
-	it("applies an omitted chain to the sole configured chain (MC-53)", async () => {
+	it("resolves a served chain named in the path", async () => {
+		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
+		const response = await app.inject({
+			method: "POST",
+			url: "/probe/31338",
+			payload: {},
+		});
+		expect(response.json()).toEqual({ resolved: 31338 });
+	});
+
+	it("refuses omission on a deployment that serves one chain: the chain is never implied (MC-53)", async () => {
 		const app = await appWithChains([fakeChain(31337)]);
 		const response = await app.inject({
 			method: "POST",
 			url: "/probe",
 			payload: {},
 		});
-		expect(response.json()).toEqual({ resolved: 31337 });
+		expect(response.statusCode).toBe(400);
+		expect(response.json()).toMatchObject({
+			error: "chain-required",
+			servedChainIds: [31337],
+		});
 	});
 
-	it("refuses omission as ambiguous when several chains are served — never guesses (MC-53)", async () => {
+	it("refuses omission when several chains are served — never guesses (MC-53)", async () => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
 		const response = await app.inject({
 			method: "POST",
@@ -549,16 +639,14 @@ describe("requireChain", () => {
 
 	it("refuses an unserved chain with a distinct, machine-readable reason (MC-52)", async () => {
 		const app = await appWithChains([fakeChain(31337)]);
-		const response = await app.inject({
-			method: "POST",
-			url: "/probe",
-			payload: { chainId: 10 },
-		});
-		expect(response.statusCode).toBe(400);
-		expect(response.json()).toMatchObject({
-			error: "unsupported-chain",
-			servedChainIds: [31337],
-		});
+		for (const url of ["/probe?chainId=10", "/probe/10"]) {
+			const response = await app.inject({ method: "POST", url, payload: {} });
+			expect(response.statusCode).toBe(400);
+			expect(response.json()).toMatchObject({
+				error: "unsupported-chain",
+				servedChainIds: [31337],
+			});
+		}
 	});
 
 	it('distinguishes "not served" (permanent) from "temporarily unavailable" (retryable) (MC-55)', async () => {
@@ -568,21 +656,32 @@ describe("requireChain", () => {
 		]);
 		const response = await app.inject({
 			method: "POST",
-			url: "/probe",
-			payload: { chainId: 31338 },
+			url: "/probe?chainId=31338",
+			payload: {},
 		});
 		expect(response.statusCode).toBe(503);
 		expect(response.json()).toMatchObject({ error: "chain-unavailable" });
 	});
 
-	it("reads the ERC-7677 chain from params[2]", async () => {
+	it.each([
+		["a chainId field", { chainId: 31338 }],
+		["an ERC-7677 params[2]", { params: [{}, "0x", "0x7a6a"] }],
+	])("does not read the chain from a body: %s", async (_name, payload) => {
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
-		const response = await app.inject({
+		const unnamed = await app.inject({
 			method: "POST",
 			url: "/probe",
-			payload: { params: [{}, "0x", "0x7a6a"] },
+			payload,
 		});
-		expect(response.json()).toEqual({ resolved: 31338 });
+		expect(unnamed.statusCode).toBe(400);
+		expect(unnamed.json()).toMatchObject({ error: "chain-required" });
+		// And a body cannot override the chain the route names.
+		const named = await app.inject({
+			method: "POST",
+			url: "/probe/31337",
+			payload,
+		});
+		expect(named.json()).toEqual({ resolved: 31337 });
 	});
 });
 
@@ -1224,20 +1323,14 @@ describe("two-chain relay", () => {
 	});
 
 	it("routes each operation to ITS chain's bundler, and changing the chain changes the endpoint (MC-113, MC-58)", async () => {
-		const onA = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 31337, userOperation: makeOp(1) },
+		const onA = await sendUserOperation(ctx.app, sessionToken, makeOp(1), {
+			chainId: 31337,
 		});
-		expect(onA.statusCode).toBe(200);
-		const onB = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 31338, userOperation: makeOp(1) },
+		expect(onA.error).toBeUndefined();
+		const onB = await sendUserOperation(ctx.app, sessionToken, makeOp(1), {
+			chainId: 31338,
 		});
-		expect(onB.statusCode).toBe(200);
+		expect(onB.error).toBeUndefined();
 
 		const sends = ctx.bundlerCalls.filter(
 			(call) => call.method === "eth_sendUserOperation",
@@ -1249,10 +1342,10 @@ describe("two-chain relay", () => {
 
 		// The SAME operation on two chains has two different hashes: the hash commits to the
 		// resolved chain (MC-57), so a submission cannot be replayed across chains.
-		const hashA = (onA.json() as { userOperationHash: string })
-			.userOperationHash;
-		const hashB = (onB.json() as { userOperationHash: string })
-			.userOperationHash;
+		const hashA = onA.hash;
+		const hashB = onB.hash;
+		expect(hashA).toMatch(/^0x[0-9a-f]{64}$/);
+		expect(hashB).toMatch(/^0x[0-9a-f]{64}$/);
 		expect(hashA).not.toBe(hashB);
 
 		// The audit trail answers "which chain did this go to" directly (MC-59).
@@ -1264,12 +1357,11 @@ describe("two-chain relay", () => {
 		expect((rowB.json() as { chainId: number }).chainId).toBe(31338);
 	});
 
-	it("refuses an omitted chainId as ambiguous when several chains are served (MC-53)", async () => {
+	it("refuses a request that names no chain, with the served list (MC-53)", async () => {
 		const res = await ctx.app.inject({
-			method: "POST",
-			url: "/v1/userops",
-			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { userOperation: makeOp(2) },
+			method: "GET",
+			url: "/v1/tx-mappings",
+			headers: { origin: TENANT_A.walletOrigin },
 		});
 		expect(res.statusCode).toBe(400);
 		expect(res.json()).toMatchObject({
@@ -1278,15 +1370,29 @@ describe("two-chain relay", () => {
 		});
 	});
 
-	it("refuses an unserved chain with the served list (MC-52)", async () => {
+	it("does not read the chain from a body: the path alone names it", async () => {
+		// `chainId` in the body and an ERC-7677-style `params[2]` both name chain B; the path names A.
 		const res = await ctx.app.inject({
 			method: "POST",
-			url: "/v1/userops",
+			url: "/v1/bundler/31337",
 			headers: { authorization: `Bearer ${sessionToken}` },
-			payload: { chainId: 10, userOperation: makeOp(3) },
+			payload: {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "eth_chainId",
+				params: [{}, "0x0", "0x7a6a"],
+				chainId: 31338,
+			},
 		});
-		expect(res.statusCode).toBe(400);
-		expect(res.json()).toMatchObject({
+		expect(res.json()).toMatchObject({ result: "0x7a69" });
+	});
+
+	it("refuses an unserved chain with the served list (MC-52)", async () => {
+		const res = await sendUserOperation(ctx.app, sessionToken, makeOp(3), {
+			chainId: 10,
+		});
+		expect(res.status).toBe(400);
+		expect(res.body).toMatchObject({
 			error: "unsupported-chain",
 			servedChainIds: [31337, 31338],
 		});
@@ -1328,13 +1434,8 @@ describe("two-chain relay", () => {
 			(await relay("/v1/bundler/31338", "eth_chainId")).json(),
 		).toMatchObject({ result: "0x7a6a" });
 
-		// and a relay URL naming no chain is ambiguous here, exactly like an omitted chainId (MC-53)
-		const bare = await relay("/v1/bundler", "eth_chainId");
-		expect(bare.statusCode).toBe(400);
-		expect(bare.json()).toMatchObject({
-			error: "chain-required",
-			servedChainIds: [31337, 31338],
-		});
+		// and there is no relay URL that names no chain (MC-53)
+		expect((await relay("/v1/bundler", "eth_chainId")).statusCode).toBe(404);
 
 		// the read relay routes the same way, tenant-bound by Origin
 		const read = await ctx.app.inject({

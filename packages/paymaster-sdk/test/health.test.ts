@@ -520,7 +520,7 @@ describe("assessHealth and the implementation (B2)", () => {
 		});
 		vi.spyOn(client, "getOverview").mockResolvedValue(overview());
 
-		expect(await client.readImplementationWithSource()).toEqual({
+		expect(await client.getImplementation()).toEqual({
 			address: IMPLEMENTATION,
 			source: "logs",
 		});

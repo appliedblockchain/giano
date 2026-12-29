@@ -31,31 +31,31 @@ describe("how the host hands a request to the handler of its family", () => {
 
 	it("calls the provider in the same turn as the grant check, for a method with no consent", () => {
 		const { handler, calls, context } = harness();
-		const call = handler("eth_prepareUserOperation", DAPP_CALL, context);
+		const call = handler("giano_prepareUserOperation", DAPP_CALL, context);
 		// Nothing was awaited: the request has already reached the provider.
 		expect(calls.map((entry) => entry.method)).toEqual([
-			"eth_prepareUserOperation",
+			"giano_prepareUserOperation",
 		]);
-		return expect(call).resolves.toBe("result:eth_prepareUserOperation");
+		return expect(call).resolves.toBe("result:giano_prepareUserOperation");
 	});
 
 	it("calls the provider one step after the approval, with the checks made again in between", async () => {
 		const { handler, requests, calls, context } = harness();
-		const call = handler("eth_signUserOperation", [dappUserOp()], context);
+		const call = handler("giano_signUserOperation", [dappUserOp()], context);
 		expect(requests.current).toMatchObject({ kind: "sign" });
 		expect(calls).toEqual([]);
 		pendingOf(requests).approve();
 		// One step for the approval to reach the handler; the provider call follows with no other.
 		await Promise.resolve();
 		expect(calls.map((entry) => entry.method)).toEqual([
-			"eth_signUserOperation",
+			"giano_signUserOperation",
 		]);
-		await expect(call).resolves.toBe("result:eth_signUserOperation");
+		await expect(call).resolves.toBe("result:giano_signUserOperation");
 	});
 
 	it("sees a revoke made while the user decides, at the moment of the approval", async () => {
 		const { handler, requests, calls, context, grants } = harness();
-		const call = handler("eth_signUserOperation", [dappUserOp()], context);
+		const call = handler("giano_signUserOperation", [dappUserOp()], context);
 		grants.revoke(DAPP);
 		pendingOf(requests).approve();
 		await expect(call).rejects.toMatchObject({

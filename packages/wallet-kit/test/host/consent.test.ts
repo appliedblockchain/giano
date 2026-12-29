@@ -61,14 +61,14 @@ describe("the host request handler (WK-08…WK-12)", () => {
 		await expect(call).resolves.toBe("result:personal_sign");
 	});
 
-	it.each(["eth_signUserOperation", "signed_eth_call"])(
+	it.each(["giano_signUserOperation", "giano_signedCall"])(
 		"restores and asks consent for %s",
 		async (method) => {
 			const { handler, requests, calls, context } = harness(31337, {
 				account: false,
 			});
 			const params =
-				method === "signed_eth_call"
+				method === "giano_signedCall"
 					? [{ to: DAPP_CONTRACT, data: "0x12" }]
 					: [dappUserOp()];
 			const call = handler(method, params, context);
@@ -83,14 +83,14 @@ describe("the host request handler (WK-08…WK-12)", () => {
 		},
 	);
 
-	it.each(["eth_prepareUserOperation", "eth_sendSignedUserOperation"])(
+	it.each(["giano_prepareUserOperation", "giano_sendSignedUserOperation"])(
 		"restores the account for %s without asking for another signature",
 		async (method) => {
 			const { handler, requests, calls, context } = harness(31337, {
 				account: false,
 			});
 			const params =
-				method === "eth_prepareUserOperation"
+				method === "giano_prepareUserOperation"
 					? [[{ to: DAPP_CONTRACT, data: "0x" }]]
 					: [dappUserOp()];
 			await expect(handler(method, params, context)).resolves.toBe(

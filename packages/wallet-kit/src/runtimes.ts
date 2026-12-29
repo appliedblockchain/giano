@@ -409,14 +409,18 @@ function buildRuntime(
 		),
 	);
 
-	const { gianoProvider } = createGianoProvider({
+	const gianoProvider = createGianoProvider({
 		initialChainId: chainConfig.chainId,
 		passkeyDevicePreference,
-		bundlers: { [chainConfig.chainId]: bundler },
-		chains: [chain],
-		transports: { [chainConfig.chainId]: http(chainConfig.rpcUrl) },
+		chains: [
+			{
+				chain,
+				transport: http(chainConfig.rpcUrl),
+				bundler,
+				factoryAddress: chainConfig.factoryAddress,
+			},
+		],
 		injection,
-		factoryAddresses: { [chainConfig.chainId]: chainConfig.factoryAddress },
 		estimateFeesPerGas,
 	});
 

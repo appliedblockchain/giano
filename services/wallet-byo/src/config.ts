@@ -15,9 +15,9 @@ const SPONSORSHIP = (process.env.SPONSORSHIP_MODE ||
 	| "off";
 
 /**
- * The chains this wallet serves, ids and names only. serve.mjs builds the list from `CHAINS` or
- * the older `CHAIN_ID` / `CHAIN_B_ID` pair (chains.mjs), checks it, and defines it here as JSON.
- * A single-chain deployment lists one chain, so no second chain is advertised as a fiction (§16.5).
+ * The chains this wallet serves, ids and names only. serve.mjs builds the list from `CHAINS`
+ * (chains.mjs), checks it, and defines it here as JSON. A deployment with one chain lists one
+ * chain, so no second chain is advertised as a fiction (§16.5).
  */
 const CHAINS = JSON.parse(process.env.CHAINS as string) as {
 	chainId: number;

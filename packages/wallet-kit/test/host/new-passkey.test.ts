@@ -8,10 +8,7 @@ import {
 	createHostRequestHandler,
 	type HostNewPasskeys,
 } from "../../src/host";
-import {
-	createRequestStore,
-	type PasskeyCreatedNotice,
-} from "../../src/requests";
+import { createRequestStore } from "../../src/requests";
 import type { NewPasskeyRegistration } from "../../src/runtimes";
 import { pendingOf } from "../helpers";
 import {
@@ -114,7 +111,7 @@ describe("the 'created' screen", () => {
 
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
 		expect(settled).toBe(false);
-		const notice = pendingOf(requests).params as PasskeyCreatedNotice;
+		const notice = pendingOf(requests, "created").notice;
 		expect(notice).toMatchObject({
 			walletAddress: WALLET,
 			credentialId: "cred-1",
@@ -127,11 +124,11 @@ describe("the 'created' screen", () => {
 			"Work laptop",
 		);
 
-		pendingOf(requests).approve();
+		pendingOf(requests, "created").close();
 		await expect(result).resolves.toEqual([WALLET]);
 	});
 
-	it("still returns the accounts when the user closes it with reject", async () => {
+	it("cannot be refused: closing is its only action, and the connect still returns the accounts", async () => {
 		const { connect, requests } = harness({
 			registers: true,
 			newPasskeys: newPasskeys(),
@@ -140,7 +137,10 @@ describe("the 'created' screen", () => {
 		await approveConnect(requests);
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
 
-		pendingOf(requests).reject();
+		const created = pendingOf(requests, "created");
+		expect(created).not.toHaveProperty("approve");
+		expect(created).not.toHaveProperty("reject");
+		created.close();
 
 		await expect(result).resolves.toEqual([WALLET]);
 	});
@@ -154,8 +154,10 @@ describe("the 'created' screen", () => {
 		await approveConnect(requests);
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
 
-		expect(pendingOf(requests).approveAlternative).toBeUndefined();
-		pendingOf(requests).approve();
+		expect(Object.keys(pendingOf(requests, "created"))).not.toContain(
+			"approveAlternative",
+		);
+		pendingOf(requests, "created").close();
 
 		await expect(result).resolves.toEqual([WALLET]);
 		expect(requests.current).toBeNull();
@@ -170,10 +172,8 @@ describe("the 'created' screen", () => {
 		await approveConnect(requests);
 
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
-		expect(
-			(pendingOf(requests).params as PasskeyCreatedNotice).credential,
-		).toBeNull();
-		pendingOf(requests).approve();
+		expect(pendingOf(requests, "created").notice.credential).toBeNull();
+		pendingOf(requests, "created").close();
 		await result;
 	});
 
@@ -208,10 +208,8 @@ describe("the 'created' screen", () => {
 
 		open();
 		await vi.waitFor(() => expect(requests.current?.kind).toBe("created"));
-		expect(
-			(pendingOf(requests).params as PasskeyCreatedNotice).credentialId,
-		).toBe("cred-1");
-		pendingOf(requests).approve();
+		expect(pendingOf(requests, "created").notice.credentialId).toBe("cred-1");
+		pendingOf(requests, "created").close();
 
 		await expect(first).resolves.toEqual([WALLET]);
 		await expect(second).resolves.toEqual([WALLET]);
