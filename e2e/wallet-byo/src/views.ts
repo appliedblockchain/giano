@@ -1,8 +1,13 @@
 import {
+	type DescriptionField,
 	describePersonalMessage,
+	describeSignInMessage,
+	describeTypedData,
 	type PendingRequest,
 	type RefusalNotice,
 	type RequestCall,
+	type RequestOperation,
+	type SignInMessageDifference,
 	type SponsorshipPreflight,
 	type SponsorshipRefusalReason,
 	type TransactionDescription,
@@ -44,29 +49,28 @@ const chainBadge = (chainName: string) =>
 		`Network: ${chainName}`,
 	);
 
-function describeSignPayload(
-	method: string,
-	params: unknown,
-): { body: string; rawHex: boolean } {
-	const list = Array.isArray(params) ? params : [];
-	// personal_sign: [message, address]; eth_sign and eth_signTypedData_v4: [address, payload]
-	const raw = method === "personal_sign" ? list[0] : list[1];
-	if (
-		(method === "personal_sign" || method === "eth_sign") &&
-		typeof raw === "string"
-	)
-		return describePersonalMessage(raw);
-	if (method === "eth_signTypedData_v4" && typeof raw === "string") {
-		try {
-			return { body: JSON.stringify(JSON.parse(raw), null, 2), rawHex: false };
-		} catch {
-			return { body: raw, rawHex: false };
-		}
-	}
-	return {
-		body: typeof raw === "string" ? raw : JSON.stringify(raw),
-		rawHex: false,
-	};
+const shortAddress = (address: string) =>
+	`${address.slice(0, 6)}…${address.slice(-4)}`;
+
+/**
+ * A token amount shown with the token's own symbol. An unresolved one already reads
+ * "<raw amount> (token 0x1234…abcd)" and has no name to qualify.
+ */
+const isNamedTokenAmount = (field: DescriptionField): boolean =>
+	field.kind === "token-amount" &&
+	field.address !== undefined &&
+	!field.value.includes(shortAddress(field.address));
+
+/**
+ * What a field shows. An address is shown in full (this UI's choice). A token amount is the
+ * amount first, never the token's address in its place, and then the token's address: the symbol
+ * is whatever the token contract calls itself, so the amount does not stand without it.
+ */
+function fieldText(field: DescriptionField): string {
+	if (field.kind !== "token-amount") return field.address ?? field.value;
+	return field.address && isNamedTokenAmount(field)
+		? `${field.value} (token ${shortAddress(field.address)})`
+		: field.value;
 }
 
 function rawCall(call: RequestCall | undefined): string {
@@ -128,10 +132,32 @@ function callSummary(
 		nodes.push(
 			el(
 				"div",
-				{ className: "field" },
-				`${field.label}: ${field.address ?? field.value}`,
+				{ className: "field", dataset: { kind: field.kind } },
+				`${field.label}: ${fieldText(field)}`,
 			),
 		);
+	// A token nobody vouched for: another contract than the one the app's mapping describes, or any
+	// token when the call was only recognised by its shape.
+	const generic = description.source === "generic";
+	if (
+		description.fields.some(
+			(field) =>
+				isNamedTokenAmount(field) &&
+				(generic ||
+					field.address?.toLowerCase() !== description.contract.toLowerCase()),
+		)
+	) {
+		nodes.push(
+			el(
+				"div",
+				{
+					className: "notice",
+					dataset: { testid: `byo-tx-token-note${suffix}` },
+				},
+				"The token name is what the token contract calls itself, and any contract can use any name. Check the token address.",
+			),
+		);
+	}
 	if (description.source === "generic") {
 		nodes.push(
 			el(
@@ -338,140 +364,499 @@ export function render(
 			}),
 		);
 
-	// Not a request for consent: the wallet already refused what the user approved, and says why
-	// before the app hears of it. Without this branch it would fall through to the signature screen.
-	if (pending.kind === "refusal") {
-		const notice = pending.params as RefusalNotice;
+	const declineOnly = (label = "Decline") =>
+		el(
+			"div",
+			{ className: "row" },
+			el("button", {
+				className: "secondary",
+				textContent: label,
+				dataset: { testid: "byo-decline" },
+				onclick: () => pending.reject(),
+			}),
+		);
+
+	/**
+	 * Fail closed: a request this view has no screen for is never given an approve control. A new
+	 * kind or method in a later kit lands here, not on a screen written for something else.
+	 */
+	const unsupported = (why: string) => {
 		root.append(
-			el("h2", { dataset: { testid: "byo-refusal" } }, "Could not connect"),
+			el(
+				"h2",
+				{ dataset: { testid: "byo-unsupported" } },
+				"This wallet cannot show this request",
+			),
 			originBadge(pending.dappOrigin),
 			chainBadge(pending.chainName),
-			el(
-				"div",
-				{ className: "notice", dataset: { reason: notice.reason } },
-				`This passkey is not an owner of the wallet on ${pending.chainName}, so it cannot use it there. ` +
-					"Connect with a passkey that owns the wallet on this network, or add this one from a device that does.",
-			),
-			el(
-				"div",
-				{ className: "row" },
-				el("button", {
-					textContent: "Close",
-					dataset: { testid: "byo-refusal-close" },
-					onclick: () => pending.approve(),
-				}),
-			),
+			el("div", { className: "notice" }, `${why} It cannot be approved here.`),
+			declineOnly(),
 		);
-		return;
+	};
+
+	switch (pending.kind) {
+		// Not a request for consent: the wallet already refused what the user approved, and says why
+		// before the app hears of it. Without this branch it would fall through to the signature screen.
+		case "refusal": {
+			const notice = pending.params as RefusalNotice;
+			root.append(
+				el("h2", { dataset: { testid: "byo-refusal" } }, "Could not connect"),
+				originBadge(pending.dappOrigin),
+				chainBadge(pending.chainName),
+				el(
+					"div",
+					{ className: "notice", dataset: { reason: notice.reason } },
+					`This passkey is not an owner of the wallet on ${pending.chainName}, so it cannot use it there. ` +
+						"Connect with a passkey that owns the wallet on this network, or add this one from a device that does.",
+				),
+				el(
+					"div",
+					{ className: "row" },
+					el("button", {
+						textContent: "Close",
+						dataset: { testid: "byo-refusal-close" },
+						onclick: () => pending.approve(),
+					}),
+				),
+			);
+			return;
+		}
+
+		case "connect": {
+			const offer = pending.connect?.primary;
+			root.append(
+				el("h2", {}, "Connection request"),
+				originBadge(pending.dappOrigin),
+				chainBadge(pending.chainName),
+				el(
+					"div",
+					{ className: "idle" },
+					offer === "session"
+						? "Continue with the BYO wallet this device is signed in to."
+						: offer === "held-passkey"
+							? "Unlock your BYO wallet with a passkey this device holds."
+							: "Unlock your BYO wallet (or create one) with a passkey.",
+				),
+				buttons("Unlock with passkey", "byo-connect"),
+				// The kit offers the other choice; a tenant's own UI words it as it likes.
+				pending.approveAlternative
+					? el("button", {
+							className: "secondary",
+							textContent:
+								offer === "session"
+									? "Use another passkey (signs out of this wallet)"
+									: offer === "held-passkey"
+										? "Start a new wallet instead"
+										: "I already have a passkey",
+							dataset: { testid: "byo-connect-alternative" },
+							onclick: () => pending.approveAlternative?.(),
+						})
+					: "",
+			);
+			return;
+		}
+
+		case "transaction": {
+			root.append(
+				el("h2", { dataset: { testid: "byo-tx" } }, "Confirm transaction"),
+				originBadge(pending.dappOrigin),
+				chainBadge(pending.chainName),
+				...transactionSummary(pending, descriptions),
+			);
+
+			// Nothing is approvable until the user has been shown what this is (or told that the wallet
+			// cannot say), for every call, AND the pre-flight has answered for the whole request.
+			if (preflight === null || descriptions === null) {
+				if (preflight === null)
+					root.append(
+						el(
+							"div",
+							{
+								className: "idle",
+								dataset: { testid: "byo-sponsorship-checking" },
+							},
+							"Checking fee coverage…",
+						),
+					);
+				root.append(
+					el(
+						"div",
+						{ className: "row" },
+						el("button", {
+							className: "secondary",
+							textContent: "Decline",
+							onclick: () => pending.reject(),
+						}),
+					),
+				);
+				return;
+			}
+
+			const notice = sponsorshipNotice(preflight, descriptions.length > 1);
+			if (notice) root.append(notice);
+
+			if (preflight.state === "refused" || preflight.state === "unavailable") {
+				// No confirm button, and therefore no passkey prompt.
+				root.append(
+					el(
+						"div",
+						{ className: "row" },
+						el("button", {
+							className: "secondary",
+							textContent: "Close",
+							onclick: () => pending.reject(),
+						}),
+					),
+				);
+				return;
+			}
+
+			root.append(buttons("Confirm", "byo-confirm"));
+			return;
+		}
+
+		case "sign":
+			renderSign(root, pending, descriptions, {
+				buttons,
+				declineOnly,
+				unsupported,
+			});
+			return;
+
+		case "invite": {
+			// The host only raises this with `{ label }`, a checked display name; anything else is
+			// not a request this screen can state.
+			const label = (pending.params as { label?: unknown } | null)?.label;
+			if (
+				pending.method !== "giano_inviteMember" ||
+				typeof label !== "string"
+			) {
+				unsupported("The invite request is not in a form this wallet knows.");
+				return;
+			}
+			root.append(
+				el("h2", { dataset: { testid: "byo-invite" } }, "Invite a member"),
+				originBadge(pending.dappOrigin),
+				chainBadge(pending.chainName),
+				el(
+					"div",
+					{ className: "field", dataset: { testid: "byo-invite-label" } },
+					`Member: ${label}`,
+				),
+				el(
+					"div",
+					{
+						className: "notice",
+						dataset: { testid: "byo-invite-explanation" },
+					},
+					"The app gets a link to hand to this member. Whoever opens it can set up a passkey for your wallet. " +
+						"It does nothing until you approve that passkey in your wallet's settings, and once approved it controls the wallet as fully as yours does.",
+				),
+				buttons("Invite", "byo-invite-approve"),
+			);
+			return;
+		}
+
+		// main.ts mounts the management view for 'manage' and never passes it here. The others are
+		// raised only by host options this wallet does not enable. None has a screen in this view.
+		case "manage":
+		case "created":
+		case "account-mismatch":
+		case "pending-members":
+			unsupported("This kind of request has no screen in this wallet.");
+			return;
+
+		default: {
+			// A kind added to the kit after this view was written fails the type check here, and
+			// fails closed at run time.
+			const unknownKind: never = pending.kind;
+			void unknownKind;
+			unsupported("This kind of request is not known to this wallet.");
+		}
 	}
+}
 
-	if (pending.kind === "connect") {
-		const offer = pending.connect?.primary;
-		root.append(
-			el("h2", {}, "Connection request"),
-			originBadge(pending.dappOrigin),
-			chainBadge(pending.chainName),
+type SignControls = {
+	buttons: (approveLabel: string, approveTestId: string) => HTMLElement;
+	declineOnly: (label?: string) => HTMLElement;
+	unsupported: (why: string) => void;
+};
+
+/** A typed-data domain's chain id, however the application wrote it; undefined when it has none. */
+function domainChainId(typedData: unknown): number | undefined {
+	const parsed = (
+		typeof typedData === "string" ? JSON.parse(typedData) : typedData
+	) as { domain?: { chainId?: unknown } } | null;
+	const value = parsed?.domain?.chainId;
+	if (typeof value === "number") return value;
+	if (typeof value === "bigint") return Number(value);
+	if (typeof value === "string" && /^(0x[0-9a-fA-F]+|[0-9]+)$/.test(value))
+		return Number(value);
+	return undefined;
+}
+
+/** The warning for one way in which a sign-in message does not match the request. */
+function signInWarning(
+	{ field, message, request }: SignInMessageDifference,
+	chainName: string,
+): string {
+	switch (field) {
+		case "domain":
+			return `This message signs you in to ${message}, but ${request} is asking. Another site may be trying to sign in as you.`;
+		case "address":
+			return `This message is for the wallet ${message}, but you are connected with ${request}.`;
+		case "chain":
+			return `This message is for chain ${message}, but you are on ${chainName} (chain ${request}).`;
+	}
+}
+
+/** Wei as a decimal amount of the chain's currency, with no rounding. */
+function formatAmount(wei: bigint, decimals: number): string {
+	const base = 10n ** BigInt(decimals);
+	const fraction = (wei % base).toString().padStart(decimals, "0");
+	const trimmed = fraction.replace(/0+$/, "");
+	return trimmed ? `${wei / base}.${trimmed}` : `${wei / base}`;
+}
+
+/** What signing the user operation can cost, and who pays. The kit has already bounded the fee. */
+function operationFee(
+	pending: PendingRequest,
+	operation: RequestOperation,
+): HTMLElement[] {
+	const currency = pending.runtime.nativeCurrency ?? {
+		symbol: "ETH",
+		decimals: 18,
+	};
+	const amount = `${formatAmount(operation.maxCostWei, currency.decimals)} ${currency.symbol}`;
+	const nodes = [
+		el(
+			"div",
+			{
+				className:
+					operation.payer === "account" && operation.maxCostWei > 0n
+						? "notice"
+						: "field",
+				dataset: { testid: "byo-userop-fee", payer: operation.payer },
+			},
+			operation.payer === "account"
+				? `Network fee: up to ${amount}, taken from your wallet. Whoever submits this operation receives it.`
+				: `Network fee: up to ${amount}, paid by ${operation.paymaster ?? "a paymaster"}, not from your wallet.`,
+		),
+	];
+	if (operation.factory)
+		nodes.push(
 			el(
 				"div",
-				{ className: "idle" },
-				offer === "session"
-					? "Continue with the BYO wallet this device is signed in to."
-					: offer === "held-passkey"
-						? "Unlock your BYO wallet with a passkey this device holds."
-						: "Unlock your BYO wallet (or create one) with a passkey.",
+				{ className: "field", dataset: { testid: "byo-userop-factory" } },
+				`Creates your wallet with: ${operation.factory}`,
 			),
-			buttons("Unlock with passkey", "byo-connect"),
-			// The kit offers the other choice; a tenant's own UI words it as it likes.
-			pending.approveAlternative
-				? el("button", {
-						className: "secondary",
-						textContent:
-							offer === "session"
-								? "Use another passkey (signs out of this wallet)"
-								: offer === "held-passkey"
-									? "Start a new wallet instead"
-									: "I already have a passkey",
-						dataset: { testid: "byo-connect-alternative" },
-						onclick: () => pending.approveAlternative?.(),
-					})
-				: "",
 		);
-		return;
-	}
+	return nodes;
+}
 
-	if (pending.kind === "transaction") {
-		root.append(
-			el("h2", { dataset: { testid: "byo-tx" } }, "Confirm transaction"),
-			originBadge(pending.dappOrigin),
-			chainBadge(pending.chainName),
-			...transactionSummary(pending, descriptions),
-		);
+/**
+ * The 'sign' requests, one screen per method the kit raises: a message (personal_sign, eth_sign),
+ * typed data, a user operation, an authenticated read. Each shows what the signature covers, in
+ * this UI's own words, and any other method fails closed.
+ */
+function renderSign(
+	root: HTMLElement,
+	pending: PendingRequest,
+	descriptions: TransactionDescription[] | null,
+	{ buttons, declineOnly, unsupported }: SignControls,
+): void {
+	const params: unknown[] = Array.isArray(pending.params) ? pending.params : [];
+	const heading = (text: string, testid: string) => [
+		el("h2", { dataset: { testid } }, text),
+		originBadge(pending.dappOrigin),
+		chainBadge(pending.chainName),
+	];
 
-		// Nothing is approvable until the user has been shown what this is (or told that the wallet
-		// cannot say), for every call, AND the pre-flight has answered for the whole request.
-		if (preflight === null || descriptions === null) {
-			if (preflight === null)
+	if (pending.method === "personal_sign" || pending.method === "eth_sign") {
+		// personal_sign: [message, address]; eth_sign: [address, message]
+		const raw = pending.method === "personal_sign" ? params[0] : params[1];
+		if (typeof raw !== "string") {
+			unsupported("The message to sign is not text or bytes.");
+			return;
+		}
+		const { body, rawHex } = describePersonalMessage(raw);
+		const signIn = describeSignInMessage({
+			message: body,
+			origin: pending.dappOrigin,
+			address: pending.runtime.provider.getSmartAccount()?.address,
+			chainId: pending.chainId,
+		});
+		root.append(...heading("Signature requested", "byo-sign-message"));
+		if (signIn.kind === "mismatch")
+			for (const difference of signIn.differences)
 				root.append(
 					el(
 						"div",
 						{
-							className: "idle",
-							dataset: { testid: "byo-sponsorship-checking" },
+							className: "notice",
+							dataset: { testid: `byo-sign-in-${difference.field}-warning` },
 						},
-						"Checking fee coverage…",
+						`${signInWarning(difference, pending.chainName)} Only sign if you expected that.`,
 					),
 				);
+		if (signIn.kind === "match")
 			root.append(
 				el(
 					"div",
-					{ className: "row" },
-					el("button", {
-						className: "secondary",
-						textContent: "Decline",
-						onclick: () => pending.reject(),
-					}),
+					{ className: "intent", dataset: { testid: "byo-sign-in-statement" } },
+					signIn.mainText,
 				),
 			);
-			return;
-		}
-
-		const notice = sponsorshipNotice(preflight, descriptions.length > 1);
-		if (notice) root.append(notice);
-
-		if (preflight.state === "refused" || preflight.state === "unavailable") {
-			// No confirm button, and therefore no passkey prompt.
+		root.append(
+			el(
+				"pre",
+				{ className: "payload", dataset: { testid: "byo-sign-payload" } },
+				body,
+			),
+		);
+		if (rawHex)
 			root.append(
 				el(
 					"div",
-					{ className: "row" },
-					el("button", {
-						className: "secondary",
-						textContent: "Close",
-						onclick: () => pending.reject(),
-					}),
+					{ className: "notice", dataset: { testid: "byo-raw-hex-warning" } },
+					"Shown as hex: it is not safe to show as text. You sign exactly these bytes.",
 				),
 			);
-			return;
-		}
-
-		root.append(buttons("Confirm", "byo-confirm"));
+		root.append(buttons("Sign it", "byo-sign"));
 		return;
 	}
 
-	const { body, rawHex } = describeSignPayload(pending.method, pending.params);
-	root.append(
-		el("h2", {}, "Signature requested"),
-		originBadge(pending.dappOrigin),
-		chainBadge(pending.chainName),
-		el("pre", { className: "payload" }, body),
-	);
-	if (rawHex)
+	if (pending.method === "eth_signTypedData_v4") {
+		let shown: ReturnType<typeof describeTypedData>;
+		let declaredChain: number | undefined;
+		try {
+			// Only what the signature covers, with BigInts and hidden characters made visible.
+			shown = describeTypedData(params[1]);
+			declaredChain = domainChainId(params[1]);
+		} catch {
+			unsupported("This typed data is malformed and cannot be shown in full.");
+			return;
+		}
+		root.append(...heading("Typed data to sign", "byo-sign-typed"));
+		if (shown.permitLike)
+			root.append(
+				el(
+					"div",
+					{ className: "notice", dataset: { testid: "byo-permit-warning" } },
+					"Signing this lets the spender below move your tokens with no further confirmation. Check the spender, the amount and the deadline.",
+				),
+			);
+		if (shown.hiddenCharacters)
+			root.append(
+				el(
+					"div",
+					{
+						className: "notice",
+						dataset: { testid: "byo-hidden-character-warning" },
+					},
+					"This data holds hidden or reordering characters, written out below as \\u escapes.",
+				),
+			);
+		if (declaredChain !== undefined && declaredChain !== pending.chainId)
+			root.append(
+				el(
+					"div",
+					{
+						className: "notice",
+						dataset: { testid: "byo-chain-mismatch-warning" },
+					},
+					`This data is for chain ${declaredChain}, but you are on ${pending.chainName} (chain ${pending.chainId}). Only sign if you meant the other chain.`,
+				),
+			);
 		root.append(
 			el(
-				"div",
-				{ className: "notice", dataset: { testid: "byo-raw-hex-warning" } },
-				"Shown as hex: it is not safe to show as text. You sign exactly these bytes.",
+				"pre",
+				{ className: "payload", dataset: { testid: "byo-sign-payload" } },
+				shown.body,
 			),
+			buttons("Sign it", "byo-sign"),
 		);
-	root.append(buttons("Sign it", "byo-sign"));
+		return;
+	}
+
+	if (pending.method === "eth_signUserOperation") {
+		const { calls, operation } = pending;
+		// Without the decoded calls and the fee there is nothing true to put on the screen.
+		if (!calls || !operation) {
+			unsupported(
+				"This user operation came without its calls or its fee, so it cannot be shown.",
+			);
+			return;
+		}
+		root.append(
+			...heading("Sign a user operation", "byo-sign-userop"),
+			el(
+				"div",
+				{ className: "notice", dataset: { testid: "byo-userop-warning" } },
+				calls.length === 0
+					? "The app gets this signature and can submit the operation itself."
+					: `Signing lets your wallet make ${calls.length === 1 ? "the call" : `the ${calls.length} calls`} below. The app gets the signature and can submit it itself.`,
+			),
+			...operationFee(pending, operation),
+		);
+		if (calls.length === 0) {
+			root.append(
+				el(
+					"div",
+					{ className: "field", dataset: { testid: "byo-userop-no-calls" } },
+					operation.payer === "account" && operation.maxCostWei > 0n
+						? "This operation makes no calls. It can still cost your wallet up to the network fee above."
+						: "This operation makes no calls.",
+				),
+				buttons("Sign it", "byo-sign"),
+			);
+			return;
+		}
+		root.append(...transactionSummary(pending, descriptions));
+		// As for a transaction: nothing to approve until every call has been described.
+		root.append(
+			descriptions === null ? declineOnly() : buttons("Sign it", "byo-sign"),
+		);
+		return;
+	}
+
+	if (pending.method === "signed_eth_call") {
+		const call = params[0] as
+			| { to?: unknown; data?: unknown; value?: unknown }
+			| null
+			| undefined;
+		if (
+			typeof call !== "object" ||
+			call === null ||
+			typeof call.to !== "string" ||
+			typeof call.data !== "string"
+		) {
+			unsupported("This read request names no contract or no data.");
+			return;
+		}
+		const block = params[1];
+		const lines = [`contract: ${call.to}`, `data:     ${call.data}`];
+		if (typeof call.value === "string" || typeof call.value === "bigint")
+			lines.push(`value:    ${call.value}`);
+		lines.push(
+			`block:    ${typeof block === "string" || typeof block === "number" ? block : "latest"}`,
+		);
+		root.append(
+			...heading("Authorise a private read", "byo-sign-read"),
+			el(
+				"div",
+				{ className: "idle" },
+				"The app asks to read from this contract as your wallet. Your signature proves the read is yours; it moves nothing.",
+			),
+			el(
+				"pre",
+				{ className: "payload", dataset: { testid: "byo-sign-payload" } },
+				lines.join("\n"),
+			),
+			buttons("Sign it", "byo-sign"),
+		);
+		return;
+	}
+
+	unsupported(`This wallet has no screen for ${pending.method}.`);
 }
