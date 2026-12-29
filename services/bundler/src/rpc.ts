@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
 	createServer,
 	type IncomingMessage,
@@ -28,11 +29,17 @@ import {
  * executor lanes for wallet-api's chain status (B7). Anything else is method-not-found. One endpoint per chain, `POST /<chainId>`: a bundler client is configured with
  * one URL and names no chain in its calls. Errors are HTTP 200 with a JSON-RPC error object; a
  * request for a chain this process does not serve, or cannot serve yet, gets an HTTP error.
+ *
+ * Access control is the network the port is published on and, when BUNDLER_AUTH_TOKEN is set, a
+ * bearer token on every request but `GET /health` and `GET /metrics`. Nothing here traces
+ * validation (ERC-7562): a caller that can submit can make an executor pay for a revert.
  */
 
 export type RpcContext = {
 	chainId: number;
 	entryPoint: Address;
+	/** The only factories an operation may name on this chain (the deployment's own). */
+	trustedFactories: readonly Address[];
 	estimator: Estimator;
 	submitter: Submitter;
 	lookup: Lookup;
@@ -79,6 +86,9 @@ function params<T extends z.ZodTypeAny>(
 
 export function createMethods(context: RpcContext) {
 	const { chainId, entryPoint, estimator, submitter, lookup } = context;
+	const factories = new Set(
+		context.trustedFactories.map((address) => address.toLowerCase()),
+	);
 
 	const checkEntryPoint = (requested: Address) => {
 		if (requested.toLowerCase() !== entryPoint.toLowerCase()) {
@@ -166,7 +176,18 @@ export function createMethods(context: RpcContext) {
 				"[userOperation, entryPoint]",
 			);
 			checkEntryPoint(requested);
-			return submitter.send(toUserOp(op));
+			const userOp = toUserOp(op);
+			// initCode runs during validation, on the executor's gas, before anything else about the
+			// operation is known. Only the chain's own factory may be named: wallet-api's
+			// `factory-binding` rule, kept here too for a caller that did not come through wallet-api.
+			// With no factory configured for the chain, every deploying operation is refused, as there.
+			if (userOp.factory && !factories.has(userOp.factory.toLowerCase())) {
+				throw new RpcError(
+					ERROR_CODES.invalidParams,
+					`factory ${userOp.factory} is not this chain's wallet factory`,
+				);
+			}
+			return submitter.send(userOp);
 		},
 
 		eth_getUserOperationReceipt: async (raw: unknown[]) => {
@@ -292,6 +313,25 @@ function reply(
 
 const CHAIN_PATH = /^\/(\d+)\/?$/;
 
+const BEARER = /^Bearer +(\S+)$/i;
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/**
+ * Whether a request carries the configured token as `Authorization: Bearer <token>`. Both sides
+ * are hashed first, so the comparison takes the same time whatever was presented, its length
+ * included.
+ */
+function createBearerCheck(token: string) {
+	const expected = digest(token);
+	return (request: IncomingMessage): boolean => {
+		const presented = BEARER.exec(request.headers.authorization ?? "")?.[1];
+		return timingSafeEqual(digest(presented ?? ""), expected);
+	};
+}
+
+/** At most one log line a minute for refused callers, with how many there were: a probe must not fill the log. */
+const UNAUTHORIZED_LOG_INTERVAL_MS = 60_000;
+
 function rpcFailure(
 	response: ServerResponse,
 	status: number,
@@ -309,8 +349,37 @@ export function createRpcServer(options: {
 	registry: ChainRegistry;
 	metrics: Metrics;
 	log: Logger;
+	/**
+	 * BUNDLER_AUTH_TOKEN. When set, every request except `GET /health` and `GET /metrics` must carry
+	 * it as a bearer token. Absent: any caller that can reach the port is served.
+	 */
+	authToken?: string;
 }): Server {
 	const { registry, metrics, log } = options;
+	const authorized =
+		options.authToken === undefined
+			? undefined
+			: createBearerCheck(options.authToken);
+	let unauthorizedSinceLog = 0;
+	let unauthorizedLoggedAt = 0;
+	/** Counted and logged without the header, the token or anything else the caller sent. */
+	const refuseUnauthorized = (response: ServerResponse) => {
+		metrics.unauthorizedRequests.inc();
+		unauthorizedSinceLog++;
+		if (Date.now() - unauthorizedLoggedAt >= UNAUTHORIZED_LOG_INTERVAL_MS) {
+			log.warn(
+				{ refused: unauthorizedSinceLog },
+				"requests refused: missing or wrong bearer token",
+			);
+			unauthorizedSinceLog = 0;
+			unauthorizedLoggedAt = Date.now();
+		}
+		response.writeHead(401, {
+			"content-type": "application/json",
+			"www-authenticate": "Bearer",
+		});
+		response.end('{"error":"unauthorized"}');
+	};
 	const methodsByChain = new Map<number, ReturnType<typeof createMethods>>();
 
 	/** The chain a request is for: `/<chainId>`, or `/` when exactly one chain is served (MC-53). */
@@ -360,6 +429,7 @@ export function createRpcServer(options: {
 		return {
 			chainId,
 			entryPoint: services.entryPoint,
+			trustedFactories: entry.config.trustedFactories ?? [],
 			estimator: services.estimator,
 			submitter: services.submitter,
 			lookup: services.lookup,
@@ -405,6 +475,9 @@ export function createRpcServer(options: {
 					metrics.registry.contentType,
 				);
 			}
+			// Before the method, the path and the body: a caller without the token learns nothing else.
+			if (authorized && !authorized(request))
+				return refuseUnauthorized(response);
 			if (request.method !== "POST")
 				return reply(response, 405, { error: "method not allowed" });
 

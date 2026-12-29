@@ -13,6 +13,11 @@ export function createMetrics() {
 			labelNames: ["chain", "method", "outcome"] as const,
 			registers: [registry],
 		}),
+		unauthorizedRequests: new Counter({
+			name: "giano_bundler_unauthorized_requests_total",
+			help: "Requests refused with 401 for a missing or wrong bearer token (BUNDLER_AUTH_TOKEN)",
+			registers: [registry],
+		}),
 		userOperations: new Counter({
 			name: "giano_bundler_user_operations_total",
 			help: "User operations by lifecycle outcome: submitted, included, reverted, dropped, rejected",

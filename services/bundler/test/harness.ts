@@ -167,6 +167,8 @@ export async function startBundler(
 		extraChains?: ChainConfig[];
 		/** `bundler.lookupRpcUrl` for every devnet chain. Absent: the lookups read the devnet itself. */
 		lookupRpcUrl?: string;
+		/** BUNDLER_AUTH_TOKEN. Absent: the JSON-RPC surface is open, as when the variable is unset. */
+		authToken?: string;
 	} = {},
 ): Promise<Bundler> {
 	const list = Array.isArray(devnets) ? devnets : [devnets];
@@ -182,6 +184,8 @@ export async function startBundler(
 				chainType: "default" as const,
 				maxBlockRange: 2000n,
 				lookupRpcUrl: options.lookupRpcUrl,
+				// As a deployment's chain document resolves it: the chain's own factory, and no other.
+				trustedFactories: [devnet.factory],
 			})),
 			...(options.extraChains ?? []),
 		],
@@ -202,7 +206,12 @@ export async function startBundler(
 			await new Promise((resolve) => setTimeout(resolve, 25));
 		}
 	}
-	const server: Server = createRpcServer({ registry, metrics, log });
+	const server: Server = createRpcServer({
+		registry,
+		metrics,
+		log,
+		authToken: options.authToken,
+	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const { port } = server.address() as AddressInfo;
 	const base = `http://127.0.0.1:${port}`;
@@ -226,10 +235,11 @@ export async function rpc<T = unknown>(
 	url: string,
 	method: string,
 	params: unknown[] = [],
+	headers: Record<string, string> = {},
 ): Promise<{ result?: T; error?: { code: number; message: string } }> {
 	const response = await fetch(url, {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: { "content-type": "application/json", ...headers },
 		body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
 	});
 	return response.json() as never;

@@ -21,6 +21,11 @@ const log = pino({
 	serializers: logSerializers,
 });
 for (const warning of config.warnings) log.warn(warning);
+if (config.authToken === undefined)
+	log.warn(
+		"BUNDLER_AUTH_TOKEN is not set: JSON-RPC serves any caller that can reach the port, so network isolation is the only access control",
+	);
+else log.info("JSON-RPC requires the BUNDLER_AUTH_TOKEN bearer token");
 
 const metrics = createMetrics();
 const registry = createChainRegistry({
@@ -35,7 +40,12 @@ const registry = createChainRegistry({
 });
 registry.start();
 
-const server = createRpcServer({ registry, metrics, log });
+const server = createRpcServer({
+	registry,
+	metrics,
+	log,
+	authToken: config.authToken,
+});
 server.listen(config.port, config.host, () => {
 	log.info(
 		{

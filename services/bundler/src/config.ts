@@ -34,6 +34,42 @@ export const WELL_KNOWN_DEV_ADDRESSES: ReadonlySet<Address> = new Set(
 );
 export const DEFAULT_ENTRYPOINT: Address = ENTRY_POINT_ADDRESS;
 
+/** The shortest BUNDLER_AUTH_TOKEN accepted: 32 characters of a random value is at least 128 bits. */
+export const AUTH_TOKEN_MIN_LENGTH = 32;
+/** Words a copied example leaves in a value. A random token of any encoding holds none of them. */
+const AUTH_TOKEN_PLACEHOLDERS = [
+	"changeme",
+	"change-me",
+	"change_me",
+	"placeholder",
+	"example",
+	"password",
+	"your-token",
+	"your_token",
+	"bundler-auth-token",
+	"bundler_auth_token",
+];
+
+/**
+ * Why a BUNDLER_AUTH_TOKEN is refused, or undefined when it is acceptable. The messages never
+ * quote the value. A token that is short, a repeated character or a copied placeholder would be
+ * the only thing between a caller inside the network and the executor keys' balance, so it is
+ * refused at boot, as a well-known Anvil key is.
+ */
+export function authTokenProblem(token: string): string | undefined {
+	if (token.length < AUTH_TOKEN_MIN_LENGTH)
+		return `must be at least ${AUTH_TOKEN_MIN_LENGTH} characters`;
+	// It travels in an Authorization header: visible ASCII, no spaces.
+	if (!/^[\x21-\x7e]+$/.test(token))
+		return "must be printable ASCII without spaces (it is sent in an Authorization header)";
+	if (new Set(token).size < 8)
+		return "is too repetitive to be a secret: generate a random value";
+	const lower = token.toLowerCase();
+	if (AUTH_TOKEN_PLACEHOLDERS.some((word) => lower.includes(word)))
+		return "looks like a placeholder: generate a random value";
+	return undefined;
+}
+
 export class ConfigError extends Error {}
 
 /** Decided in giano-contracts, the one place wallet-api decides it too. */
@@ -60,8 +96,10 @@ export type ChainConfig = {
 	 */
 	trustedPaymasters?: Address[];
 	/**
-	 * The deployment's own account factory, never banned for an on-chain revert: the entry's
-	 * `walletApi.factory`, else the registry's for the chain. Absent means none.
+	 * The deployment's own account factory: the entry's `walletApi.factory`, else the registry's for
+	 * the chain. It is the only factory an operation may name (`eth_sendUserOperation` refuses any
+	 * other, as wallet-api's `factory-binding` rule does), and it is never banned for an on-chain
+	 * revert. Absent means none: every operation that names a factory is then refused.
 	 */
 	trustedFactories?: Address[];
 };
@@ -72,6 +110,11 @@ export type BundlerConfig = {
 	executors: PrivateKeyAccount[];
 	port: number;
 	host: string;
+	/**
+	 * BUNDLER_AUTH_TOKEN: when set, every JSON-RPC request must carry it as a bearer token. Absent
+	 * means the JSON-RPC surface accepts any caller that can reach the port.
+	 */
+	authToken?: string;
 	/** How long a submission may sit unmined before it is sent again. */
 	resubmitTimeoutMs: number;
 	/** Re-sends before the nonce is cancelled and the operation given up. */
@@ -125,6 +168,7 @@ const schema = z.object({
 	}),
 	BUNDLER_PORT: positiveInt("BUNDLER_PORT").default(4337),
 	BUNDLER_HOST: z.string().default("0.0.0.0"),
+	BUNDLER_AUTH_TOKEN: z.string().optional(),
 	BUNDLER_RESUBMIT_TIMEOUT_SECONDS: positiveInt(
 		"BUNDLER_RESUBMIT_TIMEOUT_SECONDS",
 	).default(30),
@@ -202,11 +246,17 @@ export function loadConfig(
 		);
 	}
 
+	if (values.BUNDLER_AUTH_TOKEN !== undefined) {
+		const problem = authTokenProblem(values.BUNDLER_AUTH_TOKEN);
+		if (problem) throw new ConfigError(`FATAL: BUNDLER_AUTH_TOKEN ${problem}`);
+	}
+
 	return {
 		chains: parseChains(values.GIANO_CHAINS),
 		executors,
 		port: values.BUNDLER_PORT,
 		host: values.BUNDLER_HOST,
+		authToken: values.BUNDLER_AUTH_TOKEN,
 		resubmitTimeoutMs: values.BUNDLER_RESUBMIT_TIMEOUT_SECONDS * 1000,
 		maxReplacements: values.BUNDLER_MAX_REPLACEMENTS,
 		minPriorityFeePercent: values.BUNDLER_MIN_PRIORITY_FEE_PERCENT,
@@ -218,7 +268,9 @@ export function loadConfig(
 
 /**
  * The factory the deployment's wallets come from. `walletApi` is wallet-api's section, which this
- * service does not validate, so a value that is not an address is passed over, not refused.
+ * service does not validate, so a value that is not an address is passed over, not refused. Any
+ * letter case is taken, as wallet-api takes it: the two must name the same factory, or this
+ * service would refuse the wallet deployments wallet-api relays.
  */
 function ownFactory(entry: {
 	chainId: number;
@@ -226,7 +278,7 @@ function ownFactory(entry: {
 }): Address | undefined {
 	const configured = entry.walletApi?.factory;
 	const factory =
-		typeof configured === "string" && isAddress(configured)
+		typeof configured === "string" && isAddress(configured, { strict: false })
 			? configured
 			: gianoAddresses[entry.chainId]?.factory;
 	return factory === undefined ? undefined : getAddress(factory);

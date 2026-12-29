@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { gianoAddresses } from "@appliedblockchain/giano-contracts";
 import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
@@ -147,6 +148,56 @@ describe("loadConfig", () => {
 			[gianoAddresses[84532]?.factory],
 			[gianoAddresses[11155111]?.factory].filter(Boolean),
 		]);
+	});
+
+	it("takes walletApi.factory in any letter case, as wallet-api does", () => {
+		// Mixed case with a wrong checksum: wallet-api accepts it, so the bundler must name the same
+		// factory, not fall back to the registry's and refuse the deployments wallet-api relays.
+		const own = "0x9C01925d07527a7920031196396a9c37421715a2";
+		const config = loadConfig(
+			env([chain({ chainId: 84532, walletApi: { factory: own } })]),
+		);
+		expect(config.chains[0].trustedFactories).toEqual([
+			getAddress(own.toLowerCase()),
+		]);
+	});
+
+	it("reads an optional BUNDLER_AUTH_TOKEN, and treats an empty one as unset", () => {
+		expect(loadConfig(env()).authToken).toBeUndefined();
+		expect(
+			loadConfig(env([chain()], { BUNDLER_AUTH_TOKEN: "" })).authToken,
+		).toBeUndefined();
+		// Made at run time: a literal here reads as a committed secret to the secret scan.
+		const token = `Tk-${randomBytes(24).toString("hex")}`;
+		expect(
+			loadConfig(env([chain()], { BUNDLER_AUTH_TOKEN: token })).authToken,
+		).toBe(token);
+	});
+
+	it("refuses a BUNDLER_AUTH_TOKEN that is short, repetitive, a placeholder or not header-safe, without quoting it", () => {
+		const good = `Tk-${randomBytes(24).toString("hex")}`;
+		const [head, tail] = [good.slice(0, 16), good.slice(16)];
+		for (const [token, reason] of [
+			[good.slice(0, 31), /at least 32 characters/],
+			["a".repeat(64), /too repetitive/],
+			["abababababababababababababababababab", /too repetitive/],
+			["changeme-changeme-changeme-0123456789", /placeholder/],
+			["REPLACE-with-your-token-0123456789abcdef", /placeholder/],
+			[`${head} ${tail}`, /printable ASCII/],
+			[`${head}\n${tail}`, /printable ASCII/],
+			[`${head}é${tail}`, /printable ASCII/],
+		] as const) {
+			let message = "";
+			try {
+				loadConfig(env([chain()], { BUNDLER_AUTH_TOKEN: token }));
+			} catch (error) {
+				expect(error).toBeInstanceOf(ConfigError);
+				message = (error as Error).message;
+			}
+			expect(message).toMatch(/^FATAL: BUNDLER_AUTH_TOKEN /);
+			expect(message).toMatch(reason);
+			expect(message).not.toContain(token);
+		}
 	});
 
 	it("trusts the chain's sponsorship paymaster and any listed in bundler.trustedPaymasters", () => {
