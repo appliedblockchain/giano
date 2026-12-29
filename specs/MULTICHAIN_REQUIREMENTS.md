@@ -332,7 +332,7 @@ Both the wallet origin and the backend hold an explicit list of chains they serv
 it is refused. There is no path by which a chain id arriving in a request, a handshake or a
 configuration file's free text causes the system to reach an endpoint nobody chose.
 
-This follows the pattern paymaster-admin already uses: it is configured with a list
+This follows the pattern admin-app already uses: it is configured with a list
 of deployments it may administer, and the list is the whole of what it can reach, precisely so that
 switching between known environments is routine while reaching an unknown one by accident is
 impossible.
@@ -407,7 +407,7 @@ Giano ships in two shapes, and they differ only in configuration.
 A **Self-Hosted Deployment** runs inside a client's own infrastructure and serves exactly one chain.
 The **Hosted Deployment** — the one Giano operates — serves several, adopted on client demand
 rather than from a fixed list (Q7). Both run the same published artefacts: the same connector, the same
-Wallet Origin app, the same backend, the same paymaster-admin.
+Wallet Origin app, the same backend, the same admin-app.
 
 So the set of chains a deployment serves is **configuration**, applied at deployment time and read at
 runtime. It is not a build-time constant, not a compile flag, and not a code branch. There is no
@@ -817,7 +817,7 @@ because its chain is not served. The refusal MUST come first.
 and read at runtime. It MUST NOT be a build-time constant, a compiled-in list, or selected by a code
 branch.
 
-**MC-87** — One published set of artefacts — connector, Wallet Origin app, backend, paymaster-admin — MUST
+**MC-87** — One published set of artefacts — connector, Wallet Origin app, backend, admin-app — MUST
 serve both the self-hosted and the hosted profile. There MUST NOT be a separate single-chain
 build.
 
@@ -855,7 +855,7 @@ from the other.
 ### 4.11 Configuration, deployment and operations
 
 **MC-95** — Chain configuration MUST follow one shape across the wallet origin, the backend and
-paymaster-admin, rather than each introducing its own.
+admin-app, rather than each introducing its own.
 
 **MC-96** — A chain MUST NOT be reachable by a deployment unless it is in that deployment's configured
 list. There MUST be no path — request field, free-text configuration or fallback — by which an

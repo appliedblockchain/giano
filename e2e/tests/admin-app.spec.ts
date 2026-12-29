@@ -75,7 +75,7 @@ const configuredPaymaster = async (page: import("@playwright/test").Page) =>
 	)) as Address;
 
 /**
- * paymaster-admin's wallet path, against the real console and the real devnets.
+ * admin-app's wallet path, against the real console and the real devnets.
  *
  * Everything the console writes is signed by an injected browser wallet, which means the one part
  * no other suite reaches is also the part hardest to cover: a real extension cannot be driven, and
@@ -767,12 +767,12 @@ test.describe("access", () => {
 		page,
 	}) => {
 		await installWallet(page, { known: [CHAINS.a.chainId] });
-		await page.goto(`${ORIGINS.paymasterAdmin}/tenants/byo`);
+		await page.goto(`${ORIGINS.adminApp}/tenants/byo`);
 		await chooseDeployment(page, CHAINS.a.chainId);
 		await signIn(page);
 		await expect(page.getByTestId("tenant-header")).toContainText("byo");
 
-		await page.goto(`${ORIGINS.paymasterAdmin}/settings`);
+		await page.goto(`${ORIGINS.adminApp}/settings`);
 		await chooseDeployment(page, CHAINS.a.chainId);
 		await signIn(page);
 		await expect(page.getByText("No such page")).toBeVisible();
@@ -858,19 +858,19 @@ test.describe("access", () => {
 			params: [],
 		};
 		const relay = await request.post(
-			`${ORIGINS.paymasterAdmin}/api/v1/platform/rpc/${CHAINS.a.chainId}`,
+			`${ORIGINS.adminApp}/api/v1/platform/rpc/${CHAINS.a.chainId}`,
 			{ data: body },
 		);
 		expect(relay.status()).toBe(401);
 
 		const legacy = await request.post(
-			`${ORIGINS.paymasterAdmin}/rpc/${CHAINS.a.chainId}`,
+			`${ORIGINS.adminApp}/rpc/${CHAINS.a.chainId}`,
 			{ data: body },
 		);
 		expect(legacy.status()).toBe(405);
 
 		const config = await (
-			await request.get(`${ORIGINS.paymasterAdmin}/config.json`)
+			await request.get(`${ORIGINS.adminApp}/config.json`)
 		).json();
 		for (const deployment of config.deployments)
 			expect(deployment.rpcUrl).toBe(
@@ -881,13 +881,13 @@ test.describe("access", () => {
 	test("security headers are on every response, including config and assets", async ({
 		request,
 	}) => {
-		const index = await (await request.get(ORIGINS.paymasterAdmin)).text();
+		const index = await (await request.get(ORIGINS.adminApp)).text();
 		const asset = /\/assets\/[^"]+\.js/.exec(index)?.[0];
 		expect(asset).toBeDefined();
 
 		for (const path of ["/", "/config.json", asset as string, "/some/route"]) {
 			const headers = (
-				await request.get(`${ORIGINS.paymasterAdmin}${path}`)
+				await request.get(`${ORIGINS.adminApp}${path}`)
 			).headers();
 			expect(headers["x-frame-options"], path).toBe("DENY");
 			expect(headers["content-security-policy"], path).toContain(

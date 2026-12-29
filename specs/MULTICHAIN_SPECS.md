@@ -43,7 +43,7 @@ outside this work stream** — the paymaster change in §10.5 — and should be 
 ### 1.1 What is being built
 
 **One new concept:** the **chain descriptor** — a single configuration shape, carried identically by
-the wallet origin, the backend and paymaster-admin, naming every chain a deployment serves
+the wallet origin, the backend and admin-app, naming every chain a deployment serves
 (§3). Everything else is a consequence of it.
 
 **One new protocol exchange:** chain negotiation in the popup handshake, so the dApp names its chain
@@ -229,7 +229,7 @@ type ChainDescriptor = {
 
 /**
  * The backend chain document: one entry per chain, read by wallet-api and giano-bundler
- * (`GIANO_CHAINS`) and paymaster-admin (`GIANO_DEPLOYMENTS`). Fields more than one service reads
+ * (`GIANO_CHAINS`) and admin-app (`GIANO_DEPLOYMENTS`). Fields more than one service reads
  * sit at the top; each service's own settings sit in its section, which that service validates
  * strictly while accepting the others' as-is.
  */
@@ -263,7 +263,7 @@ type WalletChainDescriptor = ChainDescriptor & {
 };
 ```
 
-`paymaster-admin`'s existing `Deployment` type is the same core plus `paymasterAddress` and
+`admin-app`'s existing `Deployment` type is the same core plus `paymasterAddress` and
 `refreshSeconds`; its `label` field folds into `name`. That console is the in-repo precedent for
 this pattern — a runtime-fetched list that is *the whole of what the component can reach* — and this
 specification generalises it rather than inventing a second idiom.
@@ -1599,7 +1599,7 @@ parameter, so a test that used the wrong one fails rather than passes.
 
 | Variable | Component | Notes |
 |---|---|---|
-| `GIANO_CHAINS` | wallet-api, giano-bundler, wallet-web, paymaster-admin (as `GIANO_DEPLOYMENTS`) | JSON array of chain descriptors (§3). One core shape across all (MC-95); wallet-api, the bundler and paymaster-admin read the same backend document, each validating its own section |
+| `GIANO_CHAINS` | wallet-api, giano-bundler, wallet-web, admin-app (as `GIANO_DEPLOYMENTS`) | JSON array of chain descriptors (§3). One core shape across all (MC-95); wallet-api, the bundler and admin-app read the same backend document, each validating its own section |
 | `BUNDLER_BASE_URL` | wallet-api | With `GIANO_CHAINS` only: each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | giano-bundler | Never in the document. One key serves every chain (nonces are per chain), funded on each |
 | `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` | wallet-api | Single-chain shorthand, normalised to a one-entry list (§3.4). Supplying both these and `GIANO_CHAINS` is a configuration **error**, not a merge |

@@ -3,7 +3,7 @@
  * identity the image cannot know by itself. What an environment IS lives here, in code, so changing
  * it is a reviewed release rather than an edited variable (specs/PLATFORM-ADMIN-SPECS.md §4.1).
  *
- * - `siweDomain` / `siweUri`: what every platform admin sign-in message carries — paymaster-admin's
+ * - `siweDomain` / `siweUri`: what every platform admin sign-in message carries — admin-app's
  *   host, which DNS and Terraform decide. `null` means the environment runs no console, and no
  *   platform admin route is registered. Never stored in the database: a wrong value would sign every
  *   platform admin out, including whoever set it.
@@ -47,19 +47,19 @@ const ANVIL_3: PlatformAdminSeed = {
 
 export const ENVIRONMENTS = {
 	// ── Live (infra/iac workspaces) ─────────────────────────────────────────────────────────────
-	// The hosts are infra/iac's `paymaster.<dns_prefix>.<dns_zone>`; prd's zone is expected to change.
+	// The hosts are infra/iac's `admin.<dns_prefix>.<dns_zone>`; prd's zone is expected to change.
 	dev: {
-		siweDomain: "paymaster.dev.giano.appliedblockchain.dev",
+		siweDomain: "admin.dev.giano.appliedblockchain.dev",
 		bootstrapAdmins: [GIOVANNI],
 		localStack: false,
 	},
 	stg: {
-		siweDomain: "paymaster.stg.giano.appliedblockchain.dev",
+		siweDomain: "admin.stg.giano.appliedblockchain.dev",
 		bootstrapAdmins: [GIOVANNI],
 		localStack: false,
 	},
 	prd: {
-		siweDomain: "paymaster.giano.appliedblockchain.dev",
+		siweDomain: "admin.giano.appliedblockchain.dev",
 		bootstrapAdmins: [GIOVANNI],
 		localStack: false,
 	},
@@ -73,14 +73,14 @@ export const ENVIRONMENTS = {
 
 	// ── Local stacks (deploy/docker-compose.*.yml) ───────────────────────────────────────────────
 	e2e: {
-		siweDomain: "paymaster.localhost",
-		siweUri: "http://paymaster.localhost",
+		siweDomain: "admin.localhost",
+		siweUri: "http://admin.localhost",
 		bootstrapAdmins: [ANVIL_3, ANVIL_0, GIOVANNI],
 		localStack: true,
 	},
 	"local-infra": {
-		siweDomain: "paymaster.giano.localhost",
-		siweUri: "http://paymaster.giano.localhost",
+		siweDomain: "admin.giano.localhost",
+		siweUri: "http://admin.giano.localhost",
 		bootstrapAdmins: [ANVIL_0, GIOVANNI],
 		localStack: true,
 	},
@@ -97,8 +97,8 @@ export const ENVIRONMENTS = {
 	},
 	// the wallet-api test suite; its platform admins are written by the suite itself
 	test: {
-		siweDomain: "paymaster.localhost",
-		siweUri: "http://paymaster.localhost",
+		siweDomain: "admin.localhost",
+		siweUri: "http://admin.localhost",
 		bootstrapAdmins: [],
 		localStack: true,
 	},

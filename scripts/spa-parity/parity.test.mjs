@@ -18,10 +18,10 @@ const skip = dockerAvailable() ? false : "docker is not available";
 
 // Malformed JSON must stop the container with a message naming the variable (spa-container-runtime,
 // "Malformed JSON input"). The previous scripts either left that to a bare jq parse error
-// (paymaster-admin) or let bracketed non-JSON through to a config.js that does not parse
+// (admin-app) or let bracketed non-JSON through to a config.js that does not parse
 // (custom-example), so these cases are held to the spec rather than to their golden.
 const MUST_NAME = {
-	"paymaster-admin/err-malformed-json": ["GIANO_DEPLOYMENTS"],
+	"admin-app/err-malformed-json": ["GIANO_DEPLOYMENTS"],
 	"custom-example/err-not-array": ["GIANO_CHAINS"],
 	"custom-example/err-malformed-json": ["GIANO_CHAINS"],
 };
@@ -74,7 +74,7 @@ for (const image of Object.keys(IMAGES)) {
 describe("keyed upstreams stay server-side", { skip }, () => {
 	const cases = [
 		["custom-example", "quoting-and-upstreams", "SECRET"],
-		["paymaster-admin", "single-keyed-rpc", "SECRETKEY"],
+		["admin-app", "single-keyed-rpc", "SECRETKEY"],
 	];
 	for (const [image, name, key] of cases) {
 		it(`${image}/${name}`, () => {

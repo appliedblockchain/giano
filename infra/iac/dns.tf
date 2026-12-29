@@ -6,13 +6,14 @@ data "dnsimple_zone" "main" {
 }
 
 locals {
-  # Six CNAMEs to the ALB, plus one CNAME from wallet.example.* to Giano's own wallet host —
+  # Seven CNAMEs to the ALB, plus one CNAME from wallet.example.* to Giano's own wallet host —
   # §6.4. What wallet.byoui.* and wallet.example.* point AT is the entire DNS-level
   # difference between the two tenant topologies.
   dns_records = {
     (local.hosts.wallet)                = aws_lb.alb.dns_name
     (local.hosts.api)                   = aws_lb.alb.dns_name
-    (local.hosts.paymaster)             = aws_lb.alb.dns_name
+    (local.hosts.admin)                 = aws_lb.alb.dns_name
+    (local.former_admin_host)           = aws_lb.alb.dns_name
     (local.tenant_hosts.example.dapp)   = aws_lb.alb.dns_name
     (local.tenant_hosts.byoui.dapp)     = aws_lb.alb.dns_name
     (local.tenant_hosts.byoui.wallet)   = aws_lb.alb.dns_name

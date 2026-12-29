@@ -86,7 +86,7 @@ flowchart TB
         PG[("<b>Postgres 17</b><br/>every row tenant-scoped, and<br/>chain-scoped wherever<br/>it touches a chain")]
         SIGNER[/"Sponsorship signer<br/>authorises spending the operator's gas,<br/>never a user's assets<br/>HSM in production · a local key<br/>only for development and testnet"/]
         BUN["<b>giano-bundler</b><br/>one process, every served chain<br/>isolated per chain: lanes · estimator · lookup<br/>funded executor EOA, ours, funded on each chain<br/>never reached by a browser"]
-        ADMIN["<b>giano-paymaster-admin</b><br/>Platform Admins' console · no backend, no database<br/>it reads the chain, and writes are signed<br/>by the operator's own wallet"]
+        ADMIN["<b>giano-admin-app</b><br/>Platform Admins' console · no backend, no database<br/>it reads the chain, and writes are signed<br/>by the operator's own wallet"]
         SEED -.-> API
         CHAINCFG -.-> API
         CHAINCFG -.-> BUN
@@ -152,7 +152,7 @@ Removing the bundler in favour of direct `EntryPoint` submission has been analys
 |---|---|
 | `giano-wallet-api` | The only stateful service. Its init step (`dist/init.js`) runs first: migrations, then the environment's bootstrap platform admins into an empty `platform_admins` table. WebAuthn ceremonies, sessions, the credential and wallet registry, the Relay and its audit log, the ERC-7677 sponsorship service with its rules engine, ledger, signer and chain watcher, and the per-tenant admin API. Serves `/.well-known/webauthn` for related-origin passkey sharing. |
 | `giano-wallet-web` | The stock wallet origin: passkey ceremonies, the consent screens, the sponsorship refusal UI, and a same-origin nginx proxy to `/api`, `/rpc` and `/bundler`. Its RP ID comes from the browser's own hostname. |
-| `giano-paymaster-admin` | The Platform Admins' console. Its paymaster view reads the paymaster contract and nothing else — no backend, no database, no cache that could be wrong about solvency. Its Platform area manages tenants and platform admins through `wallet-api`'s `/v1/platform` routes, over a same-origin proxy. |
+| `giano-admin-app` | The Platform Admins' console. Its paymaster view reads the paymaster contract and nothing else — no backend, no database, no cache that could be wrong about solvency. Its Platform area manages tenants and platform admins through `wallet-api`'s `/v1/platform` routes, over a same-origin proxy. |
 | `giano-bundler` | In-house ERC-4337 submission service (`services/bundler`): one `handleOps` transaction per User Operation, no mempool. One instance serves every chain in the backend chain document, each at `POST /<chainId>` and isolated per chain inside the process (its own lanes, estimator and lookup); one executor account, funded on each chain. |
 | `giano-devnet`, `giano-contracts-deployer` | An instant-boot anvil with the contracts pre-baked, and the deployer that puts them on a real chain. |
 

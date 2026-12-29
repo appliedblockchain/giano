@@ -37,7 +37,7 @@ module "svc-wallet-api" {
     SPONSORSHIP_ENABLED = "true"
     # The signer before the first switch is SPONSORSHIP_SIGNER_KEY_REF, in secret_arns below (openspec
     # hsm-signing-keys D3). wallet-api signs with it until a platform admin stores a signer in
-    # paymaster-admin's Sponsorship signer tab. The stored signer then comes first, and a change to
+    # admin-app's Sponsorship signer tab. The stored signer then comes first, and a change to
     # the variable no longer switches the key. The KMS keys a platform admin can switch to are in kms.tf.
     PAYMASTER_WATCHER_ENABLED = "true"
     LOG_LEVEL                 = "info"
@@ -56,7 +56,7 @@ module "svc-wallet-api" {
     DATABASE_URL = aws_secretsmanager_secret.database-url.arn
     # Composed by hand in 1Password, not by Terraform: each entry's rpcUrl embeds a QuickNode
     # key, and an ECS secret substitutes a WHOLE variable from ONE ARN (§7.3). The backend chain
-    # document (packages/contracts/chains.ts), read by the bundler and paymaster-admin too.
+    # document (packages/contracts/chains.ts), read by the bundler and admin-app too.
     GIANO_CHAINS               = module.asm-app.secret_arns["chains"]
     SPONSORSHIP_SIGNER_KEY_REF = module.asm-app.secret_arns["sponsorship-signer-key"]
     METRICS_BEARER_TOKEN       = module.asm-app.secret_arns["metrics-bearer-token"]
@@ -346,7 +346,9 @@ module "svc-wallet-byo" {
   additional_tags = local.default_tags
 }
 
-# ── paymaster-admin — rule 30, paymaster.* — §9.2, §14.6 ────────────────────────────────────
+# ── admin-app — rule 30, admin.* — §9.2, §14.6 ──────────────────────────────────────────────
+# The app is services/admin-app; its AWS resources keep the name from before G71, because a new
+# `service` value replaces the ECS service, its roles and its log group.
 module "svc-paymaster-admin" {
   source = "./modules/aws/ecs-service"
 
@@ -400,7 +402,7 @@ module "svc-paymaster-admin" {
   alb_enabled       = true
   alb_listener_arn  = aws_lb_listener.https.arn
   alb_rule_priority = 30
-  alb_host_headers  = [local.hosts.paymaster]
+  alb_host_headers  = [local.hosts.admin, local.former_admin_host]
   health_check_path = "/"
 
   vpc_id                 = aws_vpc.vpc.id

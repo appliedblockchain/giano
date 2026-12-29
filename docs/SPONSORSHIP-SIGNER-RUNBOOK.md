@@ -5,12 +5,12 @@ signer on the paymaster of every sponsoring chain. This runbook replaces it with
 downtime and no redeploy.
 
 It is written for the `infra/iac` workspaces `dev`, `stg` and `prd` (the Hosted Deployment). A
-Self-Hosted Deployment (`GIANO_ENVIRONMENT=reference`) that runs its own paymaster-admin
+Self-Hosted Deployment (`GIANO_ENVIRONMENT=reference`) that runs its own admin-app
 (`GIANO_CONSOLE_DOMAIN`) switches in the same tab: read [Self-Hosted Deployment](#self-hosted-deployment)
 first. Two kinds of install rotate with the environment instead, as
 [`specs/DEVELOPER-GUIDE.md`](../specs/DEVELOPER-GUIDE.md) ("Rotate the signing key") says:
 
-- a Self-Hosted Deployment with no paymaster-admin and no stored signer;
+- a Self-Hosted Deployment with no admin-app and no stored signer;
 - an install in a TEE (`GIANO_KEY_CUSTODY=tee`), where the environment always chooses the signer and
   wallet-api refuses a switch in the tab.
 
@@ -22,8 +22,8 @@ The design is in the OpenSpec change `hsm-signing-keys` (D3, D5 to D7). The key 
 | Who | Holds | Does |
 |-----|-------|------|
 | **DevOps** | AWS access to the workspace | Applies the Terraform that creates the pool of KMS keys, and gives each key's ARN and address. The key policy gives DevOps no `kms:Sign`. But a key administrator can rewrite the key policy (`kms:PutKeyPolicy`) and grant itself `kms:Sign`, so key administration is as trusted as signing. CloudTrail logs each policy change. Restricting key administration to named roles is a follow-up ([`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms)). |
-| **Platform admin** | A platform admin session in paymaster-admin | Checks a key and switches the signer in the *Sponsorship signer* tab. |
-| **Signer admin** | A wallet with `SIGNER_ADMIN_ROLE` on each paymaster, also on the workspace's platform admin list | Adds and removes signing keys in the *Paymaster* tab. `SIGNER_ADMIN_ROLE` is an immediate role: the timelock does not delay it. In these workspaces paymaster-admin has the platform API, so the console reads nothing until the connected wallet signs in as a platform admin. The session belongs to the wallet that signed in. So the wallet with `SIGNER_ADMIN_ROLE` must also be on the platform admin list. The roles stay separate: one person may hold both, or a platform admin adds the signer admin's address in the *Admins* tab. That address then has a platform admin's powers too. |
+| **Platform admin** | A platform admin session in admin-app | Checks a key and switches the signer in the *Sponsorship signer* tab. |
+| **Signer admin** | A wallet with `SIGNER_ADMIN_ROLE` on each paymaster, also on the workspace's platform admin list | Adds and removes signing keys in the *Paymaster* tab. `SIGNER_ADMIN_ROLE` is an immediate role: the timelock does not delay it. In these workspaces admin-app has the platform API, so the console reads nothing until the connected wallet signs in as a platform admin. The session belongs to the wallet that signed in. So the wallet with `SIGNER_ADMIN_ROLE` must also be on the platform admin list. The roles stay separate: one person may hold both, or a platform admin adds the signer admin's address in the *Admins* tab. That address then has a platform admin's powers too. |
 
 ## What a switch is, and what it is not
 
@@ -57,12 +57,12 @@ The steps under "Rotate" and "Switch back" apply, with these differences:
 - **A stored "Local key" still needs the same local key in the environment**
   (`SPONSORSHIP_SIGNER_KEY_REF`). To replace that key, switch to a KMS key first. Otherwise wallet-api
   refuses every sponsorship from the restart until a platform admin switches to the new local key.
-- **Without paymaster-admin, the stored signer stays.** If you stored a signer and then removed
+- **Without admin-app, the stored signer stays.** If you stored a signer and then removed
   `GIANO_CONSOLE_DOMAIN`, the stored signer still signs. Set `GIANO_CONSOLE_DOMAIN` again to switch.
 - **After each rollout, check that plain `/readyz` answers 200.** With no key in the environment and
   no stored signer, wallet-api starts but refuses every sponsorship. Plain `/readyz` then answers 503.
   The Helm readiness probe does not show it, because it calls `/readyz?signer=skip`. To fix it, set a
-  key in the *Sponsorship signer* tab. Without paymaster-admin, set `SPONSORSHIP_SIGNER_KEY_REF` and
+  key in the *Sponsorship signer* tab. Without admin-app, set `SPONSORSHIP_SIGNER_KEY_REF` and
   restart wallet-api.
 - **In a TEE, set `GIANO_KEY_CUSTODY=tee`.** Without it, a platform admin can switch to a key outside
   the TEE. If a signer is already stored, read the next section before you set it.
@@ -91,7 +91,7 @@ these steps in order:
    record is the ABIP-8 Notion page of [`key-ceremony.md`](key-ceremony.md#form-2-a-key-generated-inside-kms).
    Out of scope (`dev`, `stg`), DevOps reads the address as that section says and gives it without a
    record.
-3. **Platform admin** opens paymaster-admin, signs in as a platform admin, and opens the *Sponsorship
+3. **Platform admin** opens admin-app, signs in as a platform admin, and opens the *Sponsorship
    signer* tab. Note the active signer: its kind, key ARN and address. This is the signer to switch
    back to if something goes wrong.
 

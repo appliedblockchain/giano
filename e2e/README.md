@@ -20,7 +20,7 @@ Plus the service endpoints, useful when poking at the stack by hand:
 | http://rpc-b.localhost | anvil devnet JSON-RPC (chain B, 31338) |
 | http://rpc-sd.localhost | Silent Data's gateway (`sd-gateway`) in front of chain SD, 31339 |
 | http://rpc-sd-node.localhost | the node behind the gateway (`anvil-sd`), for checks that must bypass the gateway |
-| http://paymaster.localhost | paymaster admin console — tenant balances, treasury, roles, health |
+| http://admin.localhost | admin app — tenants, platform admins, tenant balances, treasury, roles, health |
 
 ## Three chains, by default
 
@@ -52,9 +52,9 @@ chains** — the property `tests/multichain.spec.ts` exists to verify.
 To run the stack with a **single chain** (the self-hosted profile, MC-88): comment out the
 `anvil-b`, `anvil-sd` and `sd-gateway` services in `deploy/docker-compose.e2e.yml`, and remove
 the `depends_on` entries that name them: `anvil-b` and `sd-gateway` in the bundler, and
-`sd-gateway` in wallet-api and paymaster-admin. Compose refuses a dependency on a service that is
+`sd-gateway` in wallet-api and admin-app. Compose refuses a dependency on a service that is
 not defined. Drop every entry but 31337 from the shared `x-giano-chains` list (wallet-api and the
-bundler), from wallet-web's `GIANO_CHAINS` and from paymaster-admin's `GIANO_DEPLOYMENTS`, and set
+bundler), from wallet-web's `GIANO_CHAINS` and from admin-app's `GIANO_DEPLOYMENTS`, and set
 `SPONSOR_CHAIN_IDS=31337` on both the `sponsorship-provisioner` and the `tx-mapping-provisioner`.
 The BYO wallet fixture runs on the host and serves 31337, 31338 and 31339 by default, so start it
 with `CHAIN_B_ID=""` (Devnet A only) or with
@@ -85,7 +85,7 @@ in front of this third chain, and Devnet A and B stay plain anvil.
 Both compose files run it as two services: `anvil-sd`, the node, on host port 8547
 (`rpc-sd-node.localhost`), and `sd-gateway`, the gateway, on host port 8548
 (`rpc-sd.localhost`). Every component reaches 31339 through the gateway: wallet-api, the bundler
-and the paymaster console at `sd-gateway:8545`, the wallets through wallet-api's relays, and the
+and the admin app at `sd-gateway:8545`, the wallets through wallet-api's relays, and the
 demo dApp at `rpc-sd.localhost`. The chain's entry in `GIANO_CHAINS` sets
 `bundler.stateOverride: false`, because the gateway refuses `eth_call` state overrides, as the AWS
 dev environment does for iron-kestrel. The gateway also refuses `eth_getStorageAt`, so wallet-api
@@ -122,7 +122,7 @@ recipient rather than raw calldata. Like the sponsorship rules it lives in Postg
 the baked devnet state — a `down -v` drops it, and bringing the stack back up puts it back.
 `wallet-web` waits on it, so `up --wait` cannot return before the mappings are in.
 
-The paymaster console is the operator's side of the same sponsorship the dApps are using: open it
+The admin app is the operator's side of the same sponsorship the dApps are using: open it
 next to http://app.localhost and a sponsored send shows up as a falling tenant balance and a new
 row under **History**. Its Paymaster view reads everything straight from the chain, so it needs no
 login and works read-only with no wallet connected. Its **Platform** area (tenants and platform admins)

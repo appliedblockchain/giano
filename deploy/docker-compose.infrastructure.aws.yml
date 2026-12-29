@@ -269,7 +269,7 @@ services:
       RUN_MIGRATIONS: "false"
 
       # [literal] the Terraform workspace: dev | stg | prd. services/wallet-api/src/environments.ts
-      # maps it to the platform sign-in domain, paymaster.<apex>; changing that is a release.
+      # maps it to the platform sign-in domain, admin.<apex>; changing that is a release.
       GIANO_ENVIRONMENT: ${GIANO_ENVIRONMENT:-dev}
 
       # [tfvar] vpc_cidr for the workspace (dev 10.40.0.0/16, stg 10.41, prd 10.42). The ALB and
@@ -316,7 +316,7 @@ services:
 
       # ── Tenants (§14.2) ─────────────────────────────────────────────────────────────────
       # Not configured here. Tenants live in the database and are managed by Giano's platform admins
-      # in paymaster-admin's Platform area; the service boots fine with none. The
+      # in admin-app's Platform area; the service boots fine with none. The
       # environment's existing tenants (`example`, `byoui`) were written by the retired
       # TENANTS_SEED and have since been handed to the platform admins.
       #
@@ -675,7 +675,7 @@ services:
       retries: 5
 
   # ════════════════════════════════════════════════════════════════════════════════════════
-  # paymaster-admin  →  module "svc-paymaster-admin"   ALB rule 30   0.25 vCPU / 1024 MB
+  # admin-app  →  module "svc-paymaster-admin"   ALB rule 30   0.25 vCPU / 1024 MB
   #
   # The operator's view of the same paymaster the wallets sponsor through. Everything it
   # shows is read straight from the chain, so it needs neither wallet-api nor the database —
@@ -686,16 +686,16 @@ services:
   # whoever holds the paymaster's role-admin key is the only person who can change anything
   # through it. There is no server-side authorisation to configure here, and none to forget.
   # ════════════════════════════════════════════════════════════════════════════════════════
-  paymaster-admin:
-    image: ${GIANO_REGISTRY:-ghcr.io/appliedblockchain}/giano-paymaster-admin:${GIANO_IMAGE_TAG:-latest}
+  admin-app:
+    image: ${GIANO_REGISTRY:-ghcr.io/appliedblockchain}/giano-admin-app:${GIANO_IMAGE_TAG:-latest}
     build:
       context: ..
-      dockerfile: services/paymaster-admin/Dockerfile
+      dockerfile: services/admin-app/Dockerfile
     restart: unless-stopped
     networks: [tasks]
     ports:
-      # → ALB target group, rule 30, host `paymaster.<apex>`.
-      - "${PAYMASTER_ADMIN_PORT:-8083}:8080"
+      # → ALB target group, rule 30, host `admin.<apex>`.
+      - "${ADMIN_APP_PORT:-8083}:8080"
     environment:
       GIANO_CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID}
       # [ASM] giano-<env>-rpc-url. The keyed endpoint, and it stays server-side: the console
@@ -775,6 +775,6 @@ services:
       # Overridden per run — one invocation per tenant. `example` and `byoui` here.
       TENANT_SLUG: ${TENANT_SLUG:-}
       # The tenant's admin key, which is what authorises PUT /v1/admin/sponsorship. Overridden
-      # per run like TENANT_SLUG: issue one for the run in paymaster-admin and revoke it
+      # per run like TENANT_SLUG: issue one for the run in admin-app and revoke it
       # afterwards.
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}

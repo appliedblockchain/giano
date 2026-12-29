@@ -1,5 +1,5 @@
 // The chain descriptor — the ONE configuration shape naming a chain a Giano deployment
-// serves, carried identically by the wallet origin, wallet-api and paymaster-admin
+// serves, carried identically by the wallet origin, wallet-api and admin-app
 // (specs/MULTICHAIN_SPECS.md §3, MC-95). Each consumer validates the same core and extends
 // it with what only it needs.
 
@@ -226,7 +226,7 @@ export const bundlerChainSectionSchema: z.ZodObject<
 export type BundlerChainSection = z.infer<typeof bundlerChainSectionSchema>;
 
 /**
- * paymaster-admin's section of a backend chain entry, read by its container entrypoint (which
+ * admin-app's section of a backend chain entry, read by its container entrypoint (which
  * has jq, not this schema): where a wallet should dial to add the network, and how often the
  * console refreshes.
  */
@@ -253,7 +253,7 @@ const foreignSection: ForeignSection = z
 
 /**
  * One backend chain entry — the shape of the chain document wallet-api (`GIANO_CHAINS`),
- * giano-bundler (`GIANO_CHAINS`) and paymaster-admin (`GIANO_DEPLOYMENTS`) all read, from the
+ * giano-bundler (`GIANO_CHAINS`) and admin-app (`GIANO_DEPLOYMENTS`) all read, from the
  * same secret, so they cannot disagree about a chain. What more than one of them reads sits at
  * the top — `rpcUrl`, `entryPoint` (wallet-api hashes against it, the bundler submits to it) and
  * `sponsorshipPaymaster` (wallet-api sponsors through it, the console administers it); each
@@ -417,7 +417,7 @@ export function validateChainList<T extends ChainDescriptor>(
  * local (deploy/config.ts), and provision:paymaster signs with the Anvil key on them. Code that
  * cannot import this package keeps a copy that names this constant: the deployer image's entry
  * point (scripts/deployer-entrypoint.mjs, kept in step by a test), e2e/devnet/upgrade-paymaster.mjs
- * and services/paymaster-admin (LOCAL_DEVNET_CHAIN_IDS). Add a devnet chain here, in those copies,
+ * and services/admin-app (LOCAL_DEVNET_CHAIN_IDS). Add a devnet chain here, in those copies,
  * and in KNOWN_CHAIN_NAMES below.
  */
 export const LOCAL_CHAIN_IDS = [31337, 31338, 31339] as const;

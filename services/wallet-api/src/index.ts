@@ -50,7 +50,7 @@ const [{ count: tenantCount }] = (
 ).rows as [{ count: number }];
 if (tenantCount === 0) {
 	console.warn(
-		"No active tenants yet — tenant-scoped routes refuse requests until a platform admin creates one in paymaster-admin",
+		"No active tenants yet — tenant-scoped routes refuse requests until a platform admin creates one in the admin app",
 	);
 }
 

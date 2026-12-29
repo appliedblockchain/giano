@@ -123,6 +123,8 @@ jobs:
                 {service: "wallet-api",       repo: "wallet-api",       init_container: "init"},
                 {service: "wallet-web",       repo: "wallet-web",       init_container: ""},
                 {service: "custom-example",   repo: "example",          init_container: ""},
+                # admin-app (services/admin-app): the ECS service and the ECR repository keep
+                # the name from before G71, because Terraform would replace both.
                 {service: "paymaster-admin",  repo: "paymaster-admin",  init_container: ""},
                 # One bundler serving every chain in the `chains` document (§14.7).
                 {service: "bundler",          repo: "bundler",          init_container: ""}

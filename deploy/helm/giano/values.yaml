@@ -6,7 +6,7 @@ global:
 
 # --- chain / RP config shared by wallet-api and wallet-web ---
 config:
-  # an entry of services/wallet-api/src/environments.ts; `reference` has no paymaster-admin
+  # an entry of services/wallet-api/src/environments.ts; `reference` has no admin-app
   environment: reference
   # SINGLE-CHAIN profile (MC-88, the usual Self-Hosted Deployment): the scalars below are the
   # complete configuration. MULTI-CHAIN profile: set `chains` / `walletWeb.chains`
@@ -80,7 +80,7 @@ walletApi:
   # With no key, wallet-api starts (except in a TEE) and refuses sponsorship. This chart's readiness
   # probe skips the signer, so check that plain /readyz answers 200 after a rollout.
   # SPONSORSHIP_SIGNER_KEY_REF names the signer while none is stored in the database. If you run your own
-  # paymaster-admin (GIANO_CONSOLE_DOMAIN), switch the signer in its Sponsorship signer tab: the
+  # admin-app (GIANO_CONSOLE_DOMAIN), switch the signer in its Sponsorship signer tab: the
   # stored signer then comes first. A stored "Local key" still needs the same local key here. In a
   # TEE, set GIANO_KEY_CUSTODY=tee: this variable then always chooses the signer.
   existingSecret: ""

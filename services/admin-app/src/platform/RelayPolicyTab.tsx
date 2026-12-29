@@ -43,7 +43,7 @@ const FIELDS = [...CAP_FIELDS, ...LIST_FIELDS] as const;
 const LABELS: Record<string, string> = { ...CAP_LABELS, ...LIST_LABELS };
 
 const log = (message: string, data?: unknown) =>
-	console.log(`[paymaster-admin] relay policy: ${message}`, data ?? "");
+	console.log(`[admin-app] relay policy: ${message}`, data ?? "");
 
 /**
  * Each served chain's relay policy (openspec chain-relay-policy-console): the caps and allowlists the
@@ -67,17 +67,14 @@ export function RelayPolicyTab() {
 			const result = await run((api) => api.chainPolicies());
 			if (!result) return; // the session ended; the area is back on sign-in
 			if (!result.ok) {
-				console.error(
-					"[paymaster-admin] relay policy: could not read",
-					result.error,
-				);
+				console.error("[admin-app] relay policy: could not read", result.error);
 				return setLoadError(result.error.message);
 			}
 			setLoadError(undefined);
 			setChains(result.value.chains);
 			log("read", result.value.chains);
 		} catch (cause) {
-			console.error("[paymaster-admin] relay policy: could not read", cause);
+			console.error("[admin-app] relay policy: could not read", cause);
 			setLoadError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			setLoading(false);
@@ -313,7 +310,7 @@ function ChainHistory({
 			} catch (cause) {
 				// run() rethrows a network or decoding failure: show it, never leave "Reading…"
 				console.error(
-					"[paymaster-admin] relay policy: could not read the history",
+					"[admin-app] relay policy: could not read the history",
 					cause,
 				);
 				return setError(cause instanceof Error ? cause.message : String(cause));
@@ -321,7 +318,7 @@ function ChainHistory({
 			if (!result) return;
 			if (!result.ok) {
 				console.error(
-					"[paymaster-admin] relay policy: could not read the history",
+					"[admin-app] relay policy: could not read the history",
 					result.error,
 				);
 				return setError(result.error.message);
@@ -422,17 +419,14 @@ function EditChainPolicyDialog({
 			);
 		} catch (cause) {
 			// act() rethrows a network or decoding failure; the write may still have committed
-			console.error("[paymaster-admin] relay policy: save failed", cause);
+			console.error("[admin-app] relay policy: save failed", cause);
 			return setSaveFailure(
 				cause instanceof Error ? cause.message : String(cause),
 			);
 		}
 		if (!result) return; // the session ended
 		if (!result.ok) {
-			console.error(
-				"[paymaster-admin] relay policy: save refused",
-				result.error,
-			);
+			console.error("[admin-app] relay policy: save refused", result.error);
 			return;
 		}
 		log("saved", result.value);

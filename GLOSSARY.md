@@ -62,7 +62,7 @@ The package with Giano's Solidity contracts, their ABIs and the deployed address
 _Avoid_: Contracts (too vague, that is the deployed code), Contracts package
 
 **paymaster-sdk**:
-The library that reads the Paymaster's whole state and administers it on chain, `packages/paymaster-sdk`. The caller supplies the signer. paymaster-admin uses it.
+The library that reads the Paymaster's whole state and administers it on chain, `packages/paymaster-sdk`. The caller supplies the signer. admin-app uses it.
 _Avoid_: Paymaster client, Paymaster library
 
 **tx-describe**:
@@ -83,6 +83,10 @@ _Avoid_: Popup protocol, Bridge
 
 ### Services
 
+**admin-app**:
+The admin app, `services/admin-app`: where Platform Admins manage Tenants, the Paymaster, Relay Policies and the sponsorship signer. Connected to wallet-api, it needs sign-in. On its own, it works on chain only, through a connected wallet. Its deployed AWS names and its `paymasterAdmin` section in the chain document still carry the old name.
+_Avoid_: paymaster-admin (its former name), Paymaster Console, Platform console, Operator console, Admin console, Admin API (wallet-api's routes for one Tenant)
+
 **bundler**:
 Giano's own ERC-4337 submission service, `services/bundler`. Only wallet-api calls it; a Wallet Origin app whose `bundlerUrl` points straight at a bundler uses a different one.
 _Avoid_: Alto (retired), Relayer
@@ -94,10 +98,6 @@ _Avoid_: Example app, Demo (too vague), dApp Fixture (the end-to-end test page)
 **devnet**:
 Local anvil chain states with Giano's contracts already deployed at their Deterministic Addresses, one each for chains 31337, 31338 and 31339. `e2e/devnet` generates them, and `services/devnet` packages the 31337 state as an image. The E2E Stack and `deploy/docker-compose.infrastructure.yml` load them; `deploy/docker-compose.dev.yml` deploys onto an empty anvil instead.
 _Avoid_: Local chain, Anvil (the tool), dev (that is an Environment)
-
-**paymaster-admin**:
-The console where Platform Admins manage Tenants and the Paymaster, `services/paymaster-admin`. Connected to wallet-api, it needs sign-in. On its own, it works on chain only, through a connected wallet.
-_Avoid_: Paymaster Console, Platform console, Operator console, Admin console
 
 **silent-data-gateway**:
 Silent Data's RPC gateway in front of the Devnet SD chain, `services/silent-data-gateway`. It keeps the chain's private balances private. Local only.
@@ -139,7 +139,7 @@ _Avoid_: ROR origins (the code's name, `ror_origins`; not in prose), Allowed dAp
 
 **Relay Policy**:
 The limits on the User Operations the Relay accepts: gas and fee caps, allowed targets and paymasters, and a rate limit. Each Served Chain has its own caps and allowlists; deployment variables can override their fields. A Tenant's own policy replaces the chain's values field by field. The rate limit is per Tenant and shared across all chains: a deployment default (`USEROP_RATE_LIMIT_PER_MINUTE`) that a Tenant's policy can override. Platform Admins edit both. The Relay Policy applies only to User Operations sent through wallet-api. A Wallet Origin app whose `bundlerUrl` points straight at a bundler, not at wallet-api's `/v1/bundler/<chain>`, skips the Relay, and so skips the Relay Policy.
-_Avoid_: Sponsorship policy (paymaster-admin's label for a Tenant's own policy), Policy (too vague)
+_Avoid_: Sponsorship policy (admin-app's label for a Tenant's own policy), Policy (too vague)
 
 **Tenant**:
 One customer of a Giano deployment. It has exactly one Wallet Origin and one RP ID, equal to the Wallet Origin's host. These never change; a Tenant that needs a new origin is a new Tenant. It also has a Tenant Balance, and Tenant Admin Keys: at least one when Open Registration is off.
@@ -329,7 +329,7 @@ _Avoid_: Operational role, Instant role
 
 **Operator**:
 The person who runs a chain's deployment and Provisioning, with the Paymaster Operator Key.
-_Avoid_: Platform Admin (that is a paymaster-admin user), Deployer
+_Avoid_: Platform Admin (that is an admin-app user), Deployer
 
 **Paymaster Operator Key**:
 The Operator's key. It stakes the Paymaster and funds Tenant Balances. During Provisioning it is also the Bootstrap Key.
@@ -358,11 +358,11 @@ The command-line check of a chain's whole Giano deployment: contract code, Stake
 _Avoid_: Health check, Verifier
 
 **Drift**:
-A difference between wallet-api's records and the Paymaster on one chain. paymaster-admin shows it in Health as a warning. The Doctor checks it when given wallet-api's address and a Platform Admin session token; drift in the deployment's own records fails the run.
+A difference between wallet-api's records and the Paymaster on one chain. admin-app shows it in Health as a warning. The Doctor checks it when given wallet-api's address and a Platform Admin session token; drift in the deployment's own records fails the run.
 _Avoid_: Mismatch, Desync
 
 **Health**:
-The verdict on one chain's deployment: `ok`, `warn` or `fail` for each check. paymaster-admin and the Doctor give the same verdicts for the checks they share, except Drift.
+The verdict on one chain's deployment: `ok`, `warn` or `fail` for each check. admin-app and the Doctor give the same verdicts for the checks they share, except Drift.
 _Avoid_: Status (too vague), `/healthz` (that is wallet-api's liveness route)
 
 **Platform Admin**:

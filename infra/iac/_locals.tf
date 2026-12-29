@@ -24,10 +24,16 @@ locals {
 
   # Giano's own serving hostnames — never relying parties themselves (§3.4, §6.4).
   hosts = {
-    wallet    = "wallet.${local.dns_apex}"
-    api       = "api.${local.dns_apex}"
-    paymaster = "paymaster.${local.dns_apex}"
+    wallet = "wallet.${local.dns_apex}"
+    api    = "api.${local.dns_apex}"
+    admin  = "admin.${local.dns_apex}"
   }
+
+  # admin-app's host from before G71. It still resolves and still reaches the app, so that this can
+  # be applied before wallet-api is rolled: until then platform admins sign in at this host, and
+  # afterwards only at hosts.admin (services/wallet-api/src/environments.ts). Remove it from here,
+  # dns.tf and ecs_services.tf once every environment runs a wallet-api that has the new domain.
+  former_admin_host = "paymaster.${local.dns_apex}"
 
   # Per-tenant dApp and wallet hostnames, keyed by tenant slug (§2.1, §6.4, §4.7).
   tenant_hosts = {

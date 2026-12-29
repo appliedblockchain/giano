@@ -1,4 +1,4 @@
-# Giano paymaster admin
+# Giano admin app
 
 An operator's console for a Giano sponsorship paymaster: its tenants, treasury, stake, roles,
 timelock and settled sponsorships, read from the chain, and, where the deployment enables it,
@@ -304,7 +304,7 @@ An operator checking that a role holder is the timelock is comparing the whole v
 ## In the e2e stack
 
 `deploy/docker-compose.e2e.yml` publishes it on 8083, and portless serves it as
-**http://paymaster.localhost**. Open it beside http://app.localhost: a sponsored send from the
+**http://admin.localhost**. Open it beside http://app.localhost: a sponsored send from the
 sample dApp shows up as a falling tenant balance and a new row under **Activity**.
 
 It waits for the sponsorship provisioner, so it shows a provisioned deployment rather than an empty

@@ -175,7 +175,7 @@ no code change:
 
 9.  Add the entry to GIANO_CHAINS; roll the deployment.
       The backend chain document (packages/contracts/chains.ts) is shared by wallet-api, the
-      bundler and paymaster-admin, so one entry adds the chain to all three: the running
+      bundler and admin-app, so one entry adds the chain to all three: the running
       giano-bundler serves it at POST /<chainId>, and wallet-api derives that URL from
       BUNDLER_BASE_URL — no new bundler service.
       Chain Adoption is a DEPLOYMENT action, never an admin API call (MC-91). The

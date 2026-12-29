@@ -21,7 +21,7 @@
 		"@appliedblockchain/giano-wallet-api",
 		"@appliedblockchain/giano-bundler",
 		"@appliedblockchain/giano-wallet-web",
-		"@appliedblockchain/giano-paymaster-admin",
+		"@appliedblockchain/giano-admin-app",
 		"@appliedblockchain/giano-e2e",
 		"@appliedblockchain/giano-evm-hsm"
 	]

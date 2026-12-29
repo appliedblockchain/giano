@@ -3,7 +3,7 @@
 ## Purpose
 
 Lets platform admins see the active sponsorship signer and its registration on each chain, check a key, switch the
-signer and read its history, through the platform API and paymaster-admin.
+signer and read its history, through the platform API and admin-app.
 
 ## Requirements
 
@@ -162,7 +162,7 @@ switch, and the response SHALL list it as unconfirmed.
   the address is confirmed there
 
 ### Requirement: The console shows and switches the sponsorship signer
-paymaster-admin SHALL have a *Sponsorship signer* tab for platform admins. It SHALL show the active signer, its health,
+admin-app SHALL have a *Sponsorship signer* tab for platform admins. It SHALL show the active signer, its health,
 its registration on each chain with a way to the *Paymaster* tab, the previous signer with its removal time, and the
 history. A platform admin SHALL be able to check a key, see its address, and switch to it after a confirmation that
 names both addresses. Every switch SHALL report its outcome on the page and in the browser console.

@@ -171,7 +171,7 @@ export function usePendingOperations(
 		} catch (cause) {
 			if (stale()) return;
 			setError(describeError(cause));
-			console.error("[paymaster-admin] Could not read the timelock", cause);
+			console.error("[admin-app] Could not read the timelock", cause);
 		} finally {
 			done();
 			if (!stale()) {

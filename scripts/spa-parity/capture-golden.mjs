@@ -26,9 +26,23 @@ import { ROOT, render } from "./render.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const rev = process.argv[2] ?? "main";
 
+/** Where an app lived before it was renamed, for a revision from before the rename. */
+const FORMER_DIRS = { "admin-app": "services/paymaster-admin" };
+
+function sourceDir(image) {
+	const former = FORMER_DIRS[image];
+	if (!former) return IMAGES[image];
+	const found = execFileSync(
+		"git",
+		["ls-tree", "--name-only", rev, "--", IMAGES[image]],
+		{ cwd: ROOT },
+	);
+	return found.toString().trim() ? IMAGES[image] : former;
+}
+
 function checkoutDockerDir(image) {
 	const dir = mkdtempSync(join(tmpdir(), `spa-golden-${image}-`));
-	const prefix = `${IMAGES[image]}/docker/`;
+	const prefix = `${sourceDir(image)}/docker/`;
 	const files = execFileSync(
 		"git",
 		["ls-tree", "--name-only", `${rev}:${prefix}`],

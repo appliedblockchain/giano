@@ -130,7 +130,7 @@ export function useSafes(
 					return [address, { threshold, owners: owners.length }];
 				} catch (cause) {
 					console.error(
-						`[paymaster-admin] Could not read the Safe at ${address}`,
+						`[admin-app] Could not read the Safe at ${address}`,
 						cause,
 					);
 					return [address, { failed: true }];

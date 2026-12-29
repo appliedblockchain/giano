@@ -99,7 +99,7 @@ A seventh, `@appliedblockchain/giano-tx-describe`, was added after this was writ
 `fixed` group and `release.yml` builds and checks it with the others.
 
 Five workspace packages are `private: true` and must stay unpublished: `giano-wallet-api`,
-`giano-wallet-web`, `giano-paymaster-admin`, `giano-example`, `giano-e2e`.
+`giano-wallet-web`, `giano-admin-app`, `giano-example`, `giano-e2e`.
 
 **R2 — Every merge to `main` publishes a package at the correct version.** No manual publish step.
 
@@ -112,7 +112,7 @@ the same version.
 | --- | --- | --- | --- |
 | 1 | `giano-wallet-api` | `services/wallet-api/Dockerfile` | `giano-dev/wallet-api` |
 | 2 | `giano-wallet-web` | `services/wallet-web/Dockerfile` | `giano-dev/wallet-web` |
-| 3 | `giano-paymaster-admin` | `services/paymaster-admin/Dockerfile` | `giano-dev/paymaster-admin` |
+| 3 | `giano-admin-app` | `services/admin-app/Dockerfile` | `giano-dev/paymaster-admin` |
 | 4 | `giano-example` | `services/custom-example/Dockerfile` | `giano-dev/example` |
 | 5 | `giano-wallet-byo` | `e2e/wallet-byo/Dockerfile` | `giano-dev/wallet-byo` |
 | 6 | `giano-bundler` | `services/bundler/Dockerfile` | `giano-dev/bundler` |
@@ -134,7 +134,7 @@ including the two with no ECR repository. ECR does not replace it.
 | A public GitHub Packages npm package can be installed anonymously | ❌ **No** | `npm.pkg.github.com` has no anonymous read path, unlike GHCR; [§8.2](#82-a-public-package-that-still-needs-a-token) |
 | All six carry a `repository` object with `directory` — required by GitHub Packages to bind the package to the repo | ✅ | `packages/*/package.json` |
 | All six ship only `dist` (contracts also ships `.sol` sources and the generated TS) via `files` | ✅ | `packages/*/package.json` |
-| The five private packages are `private: true` | ✅ | `services/{wallet-api,wallet-web,paymaster-admin,custom-example}/package.json`, `e2e/package.json` |
+| The five private packages are `private: true` | ✅ | `services/{wallet-api,wallet-web,admin-app,custom-example}/package.json`, `e2e/package.json` |
 | `packages/*` contains exactly the six publishable packages; nothing publishable lives elsewhere | ✅ | `pnpm-workspace.yaml` (`services/*`, `packages/*`, `e2e`) — 12 workspace projects, of which 6 are `packages/*` |
 | `release.yml` runs on every push to `main` and succeeds | ✅ | 10 consecutive `success` runs, 2026-09-07 → 2026-09-11 |
 | Anything has been published to `npm.pkg.github.com` | ❌ **No** | The only publish path was `changesets/action`'s publish branch, which runs only when no changesets are pending; 11 are pending |
@@ -163,7 +163,7 @@ eleven version changes, of which six matter:
 | `giano-wallet-kit` | 0.1.0 | **1.0.0** | ⚠️ **not in the fixed group** |
 | `giano-wallet-api` | 0.1.0 | 0.2.0 | private |
 | `giano-wallet-web` | 0.1.0 | 1.0.0 | private |
-| `giano-paymaster-admin` | 0.1.0 | 0.1.1 | private |
+| `giano-admin-app` | 0.1.0 | 0.1.1 | private |
 | `giano-example` | 0.1.0 | 0.1.0 | private, and `ignore`d |
 | `giano-e2e` | 0.0.0 | 0.0.0 | private |
 
@@ -350,7 +350,7 @@ hand, which costs the project D5 — see [§5.5](#55-d5--dropped).
     "@appliedblockchain/giano-example",
     "@appliedblockchain/giano-wallet-api",
     "@appliedblockchain/giano-wallet-web",
-    "@appliedblockchain/giano-paymaster-admin",
+    "@appliedblockchain/giano-admin-app",
     "@appliedblockchain/giano-e2e"
   ]
 ```
@@ -923,7 +923,7 @@ for p in giano-contracts giano-wallet-transport giano-wallet-core \
 end
 
 # The five private packages resolve nowhere
-for p in giano-wallet-api giano-wallet-web giano-paymaster-admin giano-example giano-e2e
+for p in giano-wallet-api giano-wallet-web giano-admin-app giano-example giano-e2e
     printf '%s ' $p
     npm view "@appliedblockchain/$p" version --registry=https://npm.pkg.github.com 2>&1 | grep -q E404
       and echo 'not published — correct'
@@ -943,7 +943,7 @@ release job publishing six packages, pushing `v3.0.0`, and dispatching `docker.y
 set sha (git rev-parse HEAD)
 
 # Eight images on GHCR at this commit
-for i in giano-wallet-api giano-wallet-web giano-paymaster-admin giano-example \
+for i in giano-wallet-api giano-wallet-web giano-admin-app giano-example \
          giano-wallet-byo giano-bundler giano-devnet giano-contracts-deployer
     printf '%s ' $i
     docker buildx imagetools inspect "ghcr.io/appliedblockchain/$i:sha-"(string sub -l 7 $sha) \

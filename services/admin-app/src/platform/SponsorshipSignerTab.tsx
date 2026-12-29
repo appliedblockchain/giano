@@ -46,7 +46,7 @@ import { ActionDialog, usePlatformAction } from "./LifecycleDialogs";
 import { actorLabel } from "./shared";
 
 const log = (message: string, data?: unknown) =>
-	console.log(`[paymaster-admin] sponsorship signer: ${message}`, data ?? "");
+	console.log(`[admin-app] sponsorship signer: ${message}`, data ?? "");
 
 const failure = (cause: unknown) =>
 	cause instanceof Error ? cause.message : String(cause);
@@ -75,7 +75,7 @@ export function SponsorshipSignerTab() {
 			if (!reads.current(ticket)) return log("dropped a stale read");
 			if (!result.ok) {
 				console.error(
-					"[paymaster-admin] sponsorship signer: could not read",
+					"[admin-app] sponsorship signer: could not read",
 					result.error,
 				);
 				return setLoadError(result.error.message);
@@ -85,10 +85,7 @@ export function SponsorshipSignerTab() {
 			log("read", result.value);
 		} catch (cause) {
 			if (!reads.current(ticket)) return log("dropped a stale read", cause);
-			console.error(
-				"[paymaster-admin] sponsorship signer: could not read",
-				cause,
-			);
+			console.error("[admin-app] sponsorship signer: could not read", cause);
 			setLoadError(failure(cause));
 		} finally {
 			setLoading(false);
@@ -380,7 +377,7 @@ function SwitchCard({
 			if (!result) return; // the session ended
 			if (!result.ok) {
 				console.error(
-					"[paymaster-admin] sponsorship signer: check refused",
+					"[admin-app] sponsorship signer: check refused",
 					result.error,
 				);
 				return setCheckError(result.error.message);
@@ -388,10 +385,7 @@ function SwitchCard({
 			log("checked", result.value);
 			setChecked({ input: sent, check: result.value });
 		} catch (cause) {
-			console.error(
-				"[paymaster-admin] sponsorship signer: check failed",
-				cause,
-			);
+			console.error("[admin-app] sponsorship signer: check failed", cause);
 			setCheckError(failure(cause));
 		} finally {
 			setChecking(false);
@@ -591,10 +585,7 @@ function ConfirmSwitchDialog({
 			);
 		} catch (cause) {
 			// act() rethrows a network or decoding failure; the switch may still have committed
-			console.error(
-				"[paymaster-admin] sponsorship signer: switch failed",
-				cause,
-			);
+			console.error("[admin-app] sponsorship signer: switch failed", cause);
 			const outcome = switchUnanswered(failure(cause));
 			setUnknown(outcome);
 			return onOutcome(outcome);
@@ -602,7 +593,7 @@ function ConfirmSwitchDialog({
 		const outcome = switchOutcome(result);
 		if (!outcome.switched) {
 			console.error(
-				`[paymaster-admin] sponsorship signer: ${outcome.title}`,
+				`[admin-app] sponsorship signer: ${outcome.title}`,
 				result && !result.ok ? result.error : outcome.message,
 			);
 			if (outcome.unknown) setUnknown(outcome);
@@ -700,7 +691,7 @@ function SignerHistory() {
 			} catch (cause) {
 				// run() rethrows a network or decoding failure: show it, never leave "Reading…"
 				console.error(
-					"[paymaster-admin] sponsorship signer: could not read the history",
+					"[admin-app] sponsorship signer: could not read the history",
 					cause,
 				);
 				return setError(failure(cause));
@@ -708,7 +699,7 @@ function SignerHistory() {
 			if (!result) return;
 			if (!result.ok) {
 				console.error(
-					"[paymaster-admin] sponsorship signer: could not read the history",
+					"[admin-app] sponsorship signer: could not read the history",
 					result.error,
 				);
 				return setError(result.error.message);

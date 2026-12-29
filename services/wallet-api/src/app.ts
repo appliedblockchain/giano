@@ -169,7 +169,7 @@ export async function buildApp({
 				.catch((error) => cb(error as Error, false));
 		},
 		// @fastify/cors 11 allows only the CORS-safelisted methods by default. The wallets and the
-		// paymaster-admin also call PUT, PATCH and DELETE routes, so list the methods the API serves.
+		// admin-app also call PUT, PATCH and DELETE routes, so list the methods the API serves.
 		methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
 	});
 

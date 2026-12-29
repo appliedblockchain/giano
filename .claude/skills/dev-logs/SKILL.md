@@ -1,6 +1,6 @@
 ---
 name: dev-logs
-description: Read giano dev-environment ECS service logs from CloudWatch (wallet-api, wallet-web, bundler, paymaster-admin, custom-example, the provision-sponsorship one-shot task). Use when debugging the deployed dev environment, when a dev service misbehaves, returns errors or won't start, or when asked to "check the dev logs" / "tail wallet-api on dev".
+description: Read giano dev-environment ECS service logs from CloudWatch (wallet-api, wallet-web, bundler, admin-app, custom-example, the provision-sponsorship one-shot task). Use when debugging the deployed dev environment, when a dev service misbehaves, returns errors or won't start, or when asked to "check the dev logs" / "tail wallet-api on dev".
 ---
 
 # Reading dev-environment logs
@@ -15,7 +15,7 @@ Dev runs on ECS (cluster `giano-dev-ecs`) in `eu-west-2`, and its containers log
 | wallet-api | `/ecs/giano-dev/wallet-api` |
 | wallet-web | `/ecs/giano-dev/wallet-web` |
 | bundler | `/ecs/giano-dev/bundler` |
-| paymaster-admin | `/ecs/giano-dev/paymaster-admin` |
+| admin-app | `/ecs/giano-dev/paymaster-admin` |
 | custom-example | `/ecs/giano-dev/custom-example` |
 | custom-example-byoui, wallet-byo | `/ecs/giano-dev/<service>` (exist only when `byo_wallet_enabled` is on) |
 | provision-sponsorship (one-shot task) | `/ecs/giano-dev/provision-sponsorship` |

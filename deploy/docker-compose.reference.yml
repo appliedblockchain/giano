@@ -54,9 +54,9 @@ services:
       # the init service ran them
       RUN_MIGRATIONS: "false"
       # Which environment this is (services/wallet-api/src/environments.ts). `reference` has no
-      # paymaster-admin of Giano's, so no platform route is registered, unless you run your own:
+      # admin-app of Giano's, so no platform route is registered, unless you run your own:
       GIANO_ENVIRONMENT: reference
-      # Your own paymaster-admin: its hostname (no scheme, port or path), which becomes the
+      # Your own admin-app: its hostname (no scheme, port or path), which becomes the
       # platform admin sign-in (SIWE) domain, and the addresses of its first platform admins
       # (comma-separated). Set both here and on `init`. Unset: no console, as above. Its Sponsorship
       # signer tab can switch the sponsorship signer, except in a TEE (GIANO_KEY_CUSTODY below).
@@ -90,7 +90,7 @@ services:
 
       # --- tenants ---
       # Not configured here. Tenants live in the database and are created by platform admins in the
-      # paymaster-admin's Platform area; the service boots with none. rpId is IRREVERSIBLE per
+      # admin-app's Platform area; the service boots with none. rpId is IRREVERSIBLE per
       # tenant (passkeys bind to it).
 
       # --- userop relay policy OVERRIDES (integers; fees in wei) ---

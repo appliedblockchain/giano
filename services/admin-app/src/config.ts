@@ -391,7 +391,7 @@ export function deploymentKey(deployment: Deployment): string {
 	return `${deployment.chainId}:${deployment.sponsorshipPaymaster?.toLowerCase() ?? "registry"}`;
 }
 
-const STORAGE_KEY = "giano:paymaster-admin:deployment";
+const STORAGE_KEY = "giano:admin-app:deployment";
 
 /** The deployment to open with: the one last chosen, when it is still declared, else the first. */
 export function initialDeployment(

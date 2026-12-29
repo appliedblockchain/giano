@@ -163,8 +163,8 @@ With `GIANO_KEY_CUSTODY=tee` and `GIANO_ENVIRONMENT=reference`, a `production` w
 
 ### Requirement: The KMS sponsorship signer has a rotation runbook
 The repository SHALL hold a runbook to rotate the KMS sponsorship signer of a Hosted Deployment with no downtime:
-register the new address on every paymaster, switch the signer in paymaster-admin, then remove the old address. A switch
-SHALL change the stored key ARN in paymaster-admin. It SHALL NOT move a KMS alias, change an environment variable or
+register the new address on every paymaster, switch the signer in admin-app, then remove the old address. A switch
+SHALL change the stored key ARN in admin-app. It SHALL NOT move a KMS alias, change an environment variable or
 need a redeploy.
 
 #### Scenario: Sponsorship signer rotated
@@ -205,7 +205,7 @@ DevOps SHALL be able to read the key's public key when it records the ceremony, 
 
 #### Scenario: Key generated inside KMS adopted
 - **WHEN** the address of an in-scope key that the Terraform generated inside KMS is configured in the repository, in
-  paymaster-admin, or on a contract role
+  admin-app, or on a contract role
 - **THEN** the change links the ABIP-8 ceremony record that holds that key's ARN and an address equal to the
   configured value
 

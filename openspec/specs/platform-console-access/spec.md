@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how paymaster-admin reaches `wallet-api`'s platform tier and who may use it from there: a same-origin proxy that never forwards a browser `Origin`, a Platform area that exists only where that proxy is configured, and wallet sign-in whose session lives only as long as the page and the connected wallet do.
+Defines how admin-app reaches `wallet-api`'s platform tier and who may use it from there: a same-origin proxy that never forwards a browser `Origin`, a Platform area that exists only where that proxy is configured, and wallet sign-in whose session lives only as long as the page and the connected wallet do.
 
 ## Requirements
 

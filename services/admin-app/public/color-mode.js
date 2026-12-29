@@ -4,7 +4,7 @@
 (() => {
 	let mode;
 	try {
-		mode = localStorage.getItem("giano:paymaster-admin:color-mode");
+		mode = localStorage.getItem("giano:admin-app:color-mode");
 	} catch {
 		// Storage can be unavailable; fall through to the browser's preference.
 	}

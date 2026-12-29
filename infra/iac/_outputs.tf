@@ -18,7 +18,7 @@ output "ENDPOINTS" {
     alb_dns_name = aws_lb.alb.dns_name
     wallet       = local.hosts.wallet
     api          = local.hosts.api
-    paymaster    = local.hosts.paymaster
+    admin        = local.hosts.admin
     tenants      = local.tenant_hosts
   }
 }
@@ -43,7 +43,7 @@ output "op_item" { value = local.op_item }
 
 output "wallet_host" { value = local.hosts.wallet }
 output "api_host" { value = local.hosts.api }
-output "paymaster_host" { value = local.hosts.paymaster }
+output "admin_host" { value = local.hosts.admin }
 
 # { example = { dapp = "example.dev.giano…", wallet = "wallet.example.dev.giano…" }, byoui = {…} }
 output "tenant_hosts" {

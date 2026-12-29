@@ -77,7 +77,7 @@ Versions follow ABIP-7: every `dependencies`, `devDependencies` and `optionalDep
 
 #### Naming conventions
 
-- **PR titles:** Conventional Commits style with a scope, e.g. `feat(paymaster-admin): …`. When the work comes from a ticket on the Giano Notion page, put the ticket code in the title, e.g. `… (G10)`.
+- **PR titles:** Conventional Commits style with a scope, e.g. `feat(admin-app): …`. When the work comes from a ticket on the Giano Notion page, put the ticket code in the title, e.g. `… (G10)`.
 - **Branches:** kebab-case with a type prefix: `feat/`, `fix/`, `chore/`, `docs/`. `deploy/<env>-<sha>` is used for `infra/versions.json` bumps.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `build:`, `openspec:`), scope optional.
 - **No AI attribution:** never add a `Co-Authored-By: Claude …` trailer, or any "Generated with Claude" line, to a commit message or PR body. Attribution is disabled on purpose; commits are authored by the user alone.

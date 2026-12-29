@@ -29,7 +29,7 @@ async function nextRefresh(page: Page) {
  * answered by the node.
  */
 
-test.describe("paymaster-admin", () => {
+test.describe("admin-app", () => {
 	test.beforeEach(async ({ page }) => {
 		await installWallet(page, { known: [CHAINS.a.chainId] });
 		await openConsole(page);

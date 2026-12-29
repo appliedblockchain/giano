@@ -67,7 +67,7 @@ resource "aws_vpc_security_group_ingress_rule" "tasks-from-alb" {
 }
 
 # The SPA origins serve /api by proxying to wallet-api over service discovery — wallet-web,
-# custom-example and paymaster-admin via nginx proxy_pass, wallet-byo via its own minimal Node
+# custom-example and admin-app via nginx proxy_pass, wallet-byo via its own minimal Node
 # reverse proxy (e2e/wallet-byo/serve.mjs) — so task-to-task 8080 has to be open. Without it
 # the SYN is dropped and every /api call hangs until the proxy's own connect timeout. R31.
 resource "aws_vpc_security_group_ingress_rule" "tasks-from-tasks" {

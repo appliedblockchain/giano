@@ -57,7 +57,7 @@ jobs:
             }
           - { id: demo, name: "reference demo", test: "pnpm test:demo" }
     steps:
-      # The stack builds wallet-api, wallet-web, paymaster-admin and the bundler from their
+      # The stack builds wallet-api, wallet-web, admin-app and the bundler from their
       # Dockerfiles, which build on Docker Hardened Images (ABIP-2), and dhi.io refuses anonymous
       # pulls. Without the credential the run FAILS here, as its first step and by name — the suite
       # is never skipped and reported green. That includes fork PRs, which get no secrets. A step
@@ -92,7 +92,7 @@ jobs:
       - name: Verify the DHI base signatures
         run: |
           node scripts/verify-dhi-bases.mjs \
-            services/wallet-api/Dockerfile services/wallet-web/Dockerfile services/paymaster-admin/Dockerfile \
+            services/wallet-api/Dockerfile services/wallet-web/Dockerfile services/admin-app/Dockerfile \
             services/bundler/Dockerfile services/silent-data-gateway/Dockerfile
       # The same builder docker.yml writes main's layer cache with. The runner's built-in `docker`
       # driver imports that cache but matches none of its RUN steps, so every image rebuilt cold;

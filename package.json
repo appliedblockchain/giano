@@ -10,7 +10,7 @@
 		"demo:stock": "pnpm -C services/custom-example dev:stock",
 		"demo:workspace": "pnpm -F @appliedblockchain/giano-wallet-transport -F @appliedblockchain/giano-connector build && DEMO_SDK=workspace pnpm demo:stock",
 		"demo:byo": "pnpm -C services/custom-example dev:byo",
-		"demo:admin": "pnpm -F @appliedblockchain/giano-paymaster-admin dev",
+		"demo:admin": "pnpm -F @appliedblockchain/giano-admin-app dev",
 		"paymaster": "pnpm --filter @appliedblockchain/giano-paymaster-sdk run cli --",
 		"paymaster:demo": "pnpm --filter @appliedblockchain/giano-paymaster-sdk run demo --",
 		"build:connector": "pnpm -F @appliedblockchain/giano-connector build",
