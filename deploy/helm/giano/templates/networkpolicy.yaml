@@ -1,0 +1,83 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- /*
+Ingress only: who may open a connection to each workload. Egress is left alone (the node RPC, the
+database and KMS are outside the chart). It takes effect only on a CNI that enforces NetworkPolicy.
+The migrations and deployer Jobs listen on nothing, so they get no policy.
+*/}}
+{{- if and .Values.ingress.enabled (not .Values.networkPolicy.ingressFrom) }}
+{{- fail "networkPolicy.enabled with ingress.enabled needs networkPolicy.ingressFrom: without the ingress controller's pods as a peer, the wallet host would be unreachable" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-wallet-api
+  labels: {{- include "giano.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      giano/component: wallet-api
+  policyTypes: [Ingress]
+  ingress:
+    # wallet-web's nginx proxies /api to wallet-api
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              giano/component: wallet-web
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- with .Values.networkPolicy.ingressFrom }}
+    # the ingress controller (/api, /.well-known/webauthn) and the metrics scraper
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-wallet-web
+  labels: {{- include "giano.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      giano/component: wallet-web
+  policyTypes: [Ingress]
+  {{- if .Values.networkPolicy.ingressFrom }}
+  ingress:
+    - from: {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- if .Values.bundler.enabled }}
+---
+{{- /* The bundler's JSON-RPC is unauthenticated: wallet-api is its only client. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-bundler
+  labels: {{- include "giano.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      giano/component: bundler
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              giano/component: wallet-api
+      ports:
+        - protocol: TCP
+          port: 4337
+{{- end }}
+{{- end }}

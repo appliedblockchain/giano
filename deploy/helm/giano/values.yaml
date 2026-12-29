@@ -78,6 +78,14 @@ config:
 # Job loads no Secret; it reads at most its RPC URL from one key (deployer.rpcUrlSecret). Never
 # inline production keys, or keyed RPC URLs, in values.
 
+# --- pod hardening ---
+# Every workload has a podSecurityContext (pod level) and a securityContext (container level),
+# rendered as they are. The defaults fit the published images, which run as a numeric non-root
+# user (wallet-api, bundler and the deployer as 1000, wallet-web as 65532; docs/abip-compliance.md),
+# so runAsNonRoot needs no runAsUser. Override any key, add your own (runAsUser, fsGroup), set a
+# key to null to drop it, or set the whole block to null to render none. Setting it to {} changes
+# nothing: Helm merges maps, so the defaults stay.
+
 postgres:
   # external by default — set the DSN in walletApi.existingSecret's DATABASE_URL
   external: true
@@ -122,6 +130,17 @@ walletApi:
   # it to the ingress controller's and wallet-web's pod CIDR. Never "true".
   trustProxy: uniquelocal
   resources: {}
+  # Also applied to the migrations Job, which runs this image. wallet-api writes no file; /tmp is
+  # an emptyDir.
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
 
 walletWeb:
   replicas: 2
@@ -131,6 +150,19 @@ walletWeb:
   # wallet-api's relays for that chain.
   chains: []
   resources: {}
+  # readOnlyRootFilesystem stays false: at start the entrypoint renders config.json into the html
+  # root and the server block into /etc/nginx/conf.d, and nginx writes its pid and temp files
+  # (/run/nginx, /var/cache/nginx). To turn it on, mount a writable volume over each of those; the
+  # html root one must then be seeded with the bundle, which this chart does not do.
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: false
+    capabilities:
+      drop: [ALL]
 
 bundler:
   enabled: false
@@ -148,6 +180,16 @@ bundler:
   # the document from config.chains, or from config.chainId and config.rpcUrl. Required with
   # config.chainsFromSecret.
   chainsSecretKey: ""
+  # The bundler writes no file; /tmp is an emptyDir.
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
 
 deployer:
   # one-shot pre-install hook Job: verifies that the Giano contracts are on config.chainId's chain,
@@ -182,6 +224,16 @@ deployer:
   # then it logs a warning.
   acceptUnverifiedImplementation: false
   deployTesting: false
+  # The Job writes only its record and registry entry, under /out, which is an emptyDir.
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
 
 ingress:
   enabled: true
@@ -190,6 +242,29 @@ ingress:
   walletHost: ""
   tls: true
   annotations: {}
+
+# NetworkPolicy, ingress only. STRONGLY RECOMMENDED, and off by default only because the peers
+# below differ per cluster: the bundler's JSON-RPC (4337) is unauthenticated, and without a policy
+# every pod in the cluster can reach it and spend the executor keys' gas. It takes effect only on
+# a CNI that enforces NetworkPolicy (Calico, Cilium, the cloud providers' policy add-ons, ...); on
+# one that does not, the objects are created and nothing is restricted.
+# Enabled, the chart admits:
+#   - bundler 4337: this release's wallet-api pods, and nothing else
+#   - wallet-api 8080: this release's wallet-web pods, and the peers in ingressFrom
+#   - wallet-web 8080: the peers in ingressFrom
+# Egress is not restricted. The kubelet's probes come from the node, which CNIs do not filter.
+networkPolicy:
+  enabled: false
+  # NetworkPolicyPeer entries allowed to reach wallet-api and wallet-web: the ingress controller's
+  # pods and, for wallet-api's /metrics, the metrics scraper. Required with ingress.enabled. E.g.
+  #   ingressFrom:
+  #     - namespaceSelector:
+  #         matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+  #       podSelector:
+  #         matchLabels: { app.kubernetes.io/name: ingress-nginx }
+  #     - namespaceSelector:
+  #         matchLabels: { kubernetes.io/metadata.name: monitoring }
+  ingressFrom: []
 
 serviceMonitor:
   enabled: false # Prometheus Operator ServiceMonitor for wallet-api metrics

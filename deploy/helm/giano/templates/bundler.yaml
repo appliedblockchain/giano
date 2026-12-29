@@ -20,9 +20,21 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         giano/component: bundler
     spec:
+      {{- with .Values.bundler.podSecurityContext }}
+      securityContext: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: bundler
           image: {{ include "giano.image" (dict "root" . "name" .Values.bundler.image) }}
+          {{- with .Values.bundler.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
             - containerPort: 4337
           env:

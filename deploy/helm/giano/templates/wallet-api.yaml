@@ -18,9 +18,21 @@ spec:
       {{- with .Values.walletApi.serviceAccountName }}
       serviceAccountName: {{ . | quote }}
       {{- end }}
+      {{- with .Values.walletApi.podSecurityContext }}
+      securityContext: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: wallet-api
           image: {{ include "giano.image" (dict "root" . "name" .Values.walletApi.image) }}
+          {{- with .Values.walletApi.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
             - containerPort: 8080
           env:

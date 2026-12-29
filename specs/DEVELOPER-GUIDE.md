@@ -933,7 +933,14 @@ the upgrade controls. Anything stronger would be a claim the architecture does n
   values (and a literal env value overrides the Secret's): for a single chain leave `config.rpcUrl`
   empty and put `RPC_URL` in `walletApi.existingSecret`; for several, set `config.chainsFromSecret=true`
   and put the whole `GIANO_CHAINS` document in that Secret; the bundler then reads its copy from
-  `bundler.existingSecret` (`bundler.chainsSecretKey`). `serviceMonitor.enabled=true` for Prometheus scraping.
+  `bundler.existingSecret` (`bundler.chainsSecretKey`). Every workload runs with a restrictive
+  `podSecurityContext` / `securityContext` by default (non-root, no privilege escalation, all
+  capabilities dropped, `RuntimeDefault` seccomp, and a read-only root filesystem everywhere but
+  wallet-web, whose entrypoint renders its configuration at start); each is overridable per workload.
+  `networkPolicy.enabled=true` adds ingress NetworkPolicies: the bundler accepts 4337 from wallet-api
+  only, wallet-api and wallet-web accept 8080 from each other as needed and from the peers in
+  `networkPolicy.ingressFrom` (the ingress controller, the metrics scraper). It is off by default
+  because those peers differ per cluster, and it needs a CNI that enforces NetworkPolicy. `serviceMonitor.enabled=true` for Prometheus scraping.
 
 ### 5.8 Transaction display mappings (what users read before they sign)
 
@@ -1107,6 +1114,9 @@ P-256 passkey).
       The deployer Job loads no Secret whole (at most its RPC URL, `deployer.rpcUrlSecret`) and never
       the Canonical Deployer's key. A keyed RPC URL comes from those Secrets too, never from
       `config.rpcUrl` or `config.chains`.
+- [ ] **NetworkPolicy on** (Helm `networkPolicy.enabled=true` with `networkPolicy.ingressFrom` naming
+      your ingress controller and metrics scraper, on a CNI that enforces it): the in-chart bundler's
+      JSON-RPC is unauthenticated, and without a policy every pod in the cluster can reach it.
 - [ ] **Each tenant's `walletOrigin` chosen deliberately** — its host is the RP ID, which is
       irreversible; passkeys bind to it forever.
 - [ ] **Registration closed** (tenant `openRegistration: false`) with the tenant's `adminKeys`

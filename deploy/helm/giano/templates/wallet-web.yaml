@@ -15,9 +15,15 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         giano/component: wallet-web
     spec:
+      {{- with .Values.walletWeb.podSecurityContext }}
+      securityContext: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: wallet-web
           image: {{ include "giano.image" (dict "root" . "name" .Values.walletWeb.image) }}
+          {{- with .Values.walletWeb.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: 8080
           env:
