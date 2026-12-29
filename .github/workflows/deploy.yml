@@ -35,11 +35,9 @@ on:
         type: choice
         options: [dev, stg, prd]
 
+# The floor for every job. Only the deploy job can mint an OIDC token.
 permissions:
   contents: read
-  # AWS OIDC. The role's own `sub` condition is what restricts who may use it —
-  # `ref:refs/heads/main` only, which is also why there is no PR half here.
-  id-token: write
 
 env:
   ECR_REGISTRY: 379937780633.dkr.ecr.eu-west-2.amazonaws.com
@@ -147,6 +145,11 @@ jobs:
     needs: plan
     if: needs.plan.outputs.include != '[]'
     runs-on: ubuntu-26.04
+    # AWS OIDC, and nothing else: the job has no checkout. The role's own `sub` condition is what
+    # restricts who may use it — `ref:refs/heads/main` only, which is also why there is no PR
+    # half here.
+    permissions:
+      id-token: write
     strategy:
       # false: one service failing to stabilise must not leave the rest
       # un-attempted. A partial rollout is recoverable by re-running; a rollout
