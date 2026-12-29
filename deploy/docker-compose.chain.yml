@@ -34,7 +34,11 @@ services:
     environment:
       GIANO_CHAINS: *giano-chains
       BUNDLER_EXECUTOR_PRIVATE_KEYS: ${BUNDLER_EXECUTOR_PRIVATE_KEYS:?set BUNDLER_EXECUTOR_PRIVATE_KEYS in the selected operator file}
-    # Loopback only: unauthenticated RPC with a funded key. wallet-api uses http://bundler:4337.
+      # Optional. When set, the bundler asks every JSON-RPC caller for it as a bearer token, and
+      # wallet-api (below) sends the same value. Unset: no token is asked for or sent.
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
+    # Loopback only: a funded key behind an RPC that asks for no credentials unless
+    # BUNDLER_AUTH_TOKEN is set. wallet-api uses http://bundler:4337.
     ports:
       - "127.0.0.1:4337:4337"
 
@@ -106,6 +110,8 @@ services:
       # The chain, its addresses and the paymaster allowlist: the document at the top of this file.
       GIANO_CHAINS: *giano-chains
       BUNDLER_BASE_URL: http://bundler:4337
+      # Optional, and the same value as the bundler's: sent to it as a bearer token.
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Required on a testnet: wallet-api refuses to start with GET /metrics open.
       METRICS_BEARER_TOKEN: ${METRICS_BEARER_TOKEN:?set METRICS_BEARER_TOKEN in the selected operator file}

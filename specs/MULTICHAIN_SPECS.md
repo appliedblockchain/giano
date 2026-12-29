@@ -1602,6 +1602,7 @@ parameter, so a test that used the wrong one fails rather than passes.
 | `GIANO_CHAINS` | wallet-api, giano-bundler, wallet-web, paymaster-admin (as `GIANO_DEPLOYMENTS`) | JSON array of chain descriptors (§3). One core shape across all (MC-95); wallet-api, the bundler and paymaster-admin read the same backend document, each validating its own section |
 | `BUNDLER_BASE_URL` | wallet-api | With `GIANO_CHAINS` only: each chain submits to `<BUNDLER_BASE_URL>/<chainId>` unless `walletApi.bundlerUrl` is set |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | giano-bundler | Never in the document. One key serves every chain (nonces are per chain), funded on each |
+| `BUNDLER_AUTH_TOKEN` | giano-bundler, wallet-api | Optional shared secret, never in the document (it reaches paymaster-admin too). One value for every chain: the bundler asks every JSON-RPC caller for it as a bearer token, and wallet-api sends it to every chain's bundler URL |
 | `CHAIN_ID`, `RPC_URL`, `BUNDLER_URL` | wallet-api | Single-chain shorthand, normalised to a one-entry list (§3.4). Supplying both these and `GIANO_CHAINS` is a configuration **error**, not a merge |
 | `USEROP_ALLOWED_TARGETS`, `USEROP_ALLOWED_PAYMASTERS` | wallet-api | Move **into** the chain descriptor's `walletApi.policy`. Address-valued deployment defaults cannot be chain-agnostic (MC-61) |
 | `SPONSORSHIP_PAYMASTER_ADDRESS` | wallet-api | Moves into the descriptor; the deployment-wide `SPONSORSHIP_ENABLED` master switch stays |

@@ -53,6 +53,8 @@ spec:
               {{- else }}
               {{- $chain := dict "chainId" .Values.config.chainId "name" (printf "chain %v" .Values.config.chainId) "rpcUrl" .Values.config.rpcUrl }}
               {{- with .Values.config.entryPointAddress }}{{- $_ := set $chain "entryPoint" . }}{{- end }}
+              {{- /* wallet-api's FACTORY_ADDRESS: the only factory the bundler lets an operation name. */}}
+              {{- with .Values.config.factoryAddress }}{{- $_ := set $chain "walletApi" (dict "factory" .) }}{{- end }}
               value: {{ toJson (list $chain) | quote }}
               {{- end }}
             # the executor keys only, from the bundler's own Secret
@@ -61,6 +63,14 @@ spec:
                 secretKeyRef:
                   name: {{ include "giano.bundlerSecret" . }}
                   key: BUNDLER_EXECUTOR_PRIVATE_KEYS
+            # optional: when the Secret holds it, every JSON-RPC caller must present it as a bearer
+            # token, and walletApi.existingSecret must hold the same BUNDLER_AUTH_TOKEN
+            - name: BUNDLER_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "giano.bundlerSecret" . }}
+                  key: BUNDLER_AUTH_TOKEN
+                  optional: true
 ---
 apiVersion: v1
 kind: Service

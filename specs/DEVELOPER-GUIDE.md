@@ -525,6 +525,12 @@ front the ETH). Env ([`services/bundler/README.md`](../services/bundler/README.m
 - `BUNDLER_EXECUTOR_PRIVATE_KEYS` (required, **funded on every chain served**, comma-separated — one
   lane each per chain; nonces are per chain, so one key serves all). Kept out of the document, which
   reaches wallet-api.
+- `BUNDLER_AUTH_TOKEN` (optional) — a shared secret with wallet-api, which sets the same variable.
+  When set, every JSON-RPC request must carry it as a bearer token; `GET /health` and
+  `GET /metrics` stay open. The bundler does not trace validation, so keep its port reachable from
+  wallet-api alone whether or not the token is set (`services/bundler/README.md`, "Access
+  control"). It also refuses an operation whose `factory` is not the chain's own
+  (`walletApi.factory`, else the registry's).
 - The single-chain `BUNDLER_RPC_URL`, `BUNDLER_ENTRYPOINT`, `BUNDLER_CHAIN_TYPE`,
   `BUNDLER_MAX_BLOCK_RANGE` and every `ALTO_*` variable are **refused at boot**.
 - UserOps are validated by `eth_call` simulation with a state override, so the RPC needs
