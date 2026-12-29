@@ -1453,7 +1453,8 @@ function connectChoiceFor(
 	if (decision === "new-account") return "new";
 	// A session decides on its own when it is valid, before "existing" or no choice. A stored token
 	// wallet-api no longer accepts falls back to the choice: then a device known to hold a passkey
-	// signs in with it, rather than with the stored user's credentials.
+	// signs in with it. With no choice the injection signs in too: a stored token is itself a sign
+	// that this device held a passkey, so it never creates a wallet from "continue".
 	if (offer.primary === "session") {
 		if (decision === "alternative") return "other-passkey";
 		return hasPasskeyOnDevice() ? "existing" : null;
@@ -1462,7 +1463,7 @@ function connectChoiceFor(
 		return decision === "primary" ? "existing" : "new";
 	}
 	// A device that never signed in here: the primary action is labelled "Create a new account", so it
-	// creates one. With no choice, the injection would sign in with the stored user's passkeys when
-	// that user has some (a device whose mark was forgotten), not what the user pressed.
+	// creates one. With no choice, the injection decides from what the device remembers and from
+	// what wallet-api tells it about the stored user, which is not what the user pressed.
 	return decision === "primary" ? "new" : "existing";
 }

@@ -11,6 +11,7 @@ import {
 	TENANTS,
 	trackResidentCredentials,
 } from "./helpers";
+import { platformCall } from "./platform-api";
 
 /**
  * Browser-level tenant-isolation proofs (specs/DEVELOPER-GUIDE.md §1). The wallet-api
@@ -76,17 +77,26 @@ test.describe("tenant isolation", () => {
 	});
 
 	test("V1: a forced externalUserId collision across tenants still yields two wallets", async () => {
-		// externalUserId is minted per-origin in localStorage; force the collision the way
-		// two independent client apps would ("user-1" everywhere)
-		const forceSharedId = () => {
-			if (
-				["wallet.localhost", "wallet-byo.localhost"].includes(location.hostname)
-			) {
-				localStorage.setItem("giano:external-user-id", "shared-e2e-user-1");
-			}
-		};
-		await contextA.addInitScript(forceSharedId);
-		await contextB.addInitScript(forceSharedId);
+		// Each wallet registers a new wallet under a random id of its own, so force the collision
+		// the way two independent client apps would ("user-1" everywhere): every ceremony request
+		// of both wallets names the same external user id. Unique per run, so a run against a
+		// stack that already holds the id from an earlier run is not refused as a duplicate.
+		const sharedId = `shared-e2e-user-${Date.now()}`;
+		const forceSharedId = (context: BrowserContext) =>
+			context.route(
+				/\/api\/v1\/webauthn\/(options|registration\/verify)$/,
+				async (route) => {
+					const body = route.request().postDataJSON() as Record<
+						string,
+						unknown
+					>;
+					await route.continue({
+						postData: JSON.stringify({ ...body, externalUserId: sharedId }),
+					});
+				},
+			);
+		await forceSharedId(contextA);
+		await forceSharedId(contextB);
 
 		const pageA = await contextA.newPage();
 		const { address: addrA } = await connectWallet(pageA, TENANTS.stock);
@@ -97,6 +107,17 @@ test.describe("tenant isolation", () => {
 		// pre-fix C1, the second registration silently merged into the first user and both
 		// credentials co-owned ONE wallet — distinct addresses are the observable negative
 		expect(addrB.toLowerCase()).not.toBe(addrA.toLowerCase());
+		// The collision was real: each tenant holds a signed-in user under the shared id.
+		for (const tenant of [TENANTS.stock, TENANTS.byo]) {
+			const revoked = await platformCall("POST", "/v1/admin/sessions/revoke", {
+				body: { externalUserId: sharedId },
+				headers: { authorization: `Bearer ${tenant.adminKey}` },
+			});
+			expect(revoked.status).toBe(200);
+			expect(
+				revoked.json<{ revoked: number }>().revoked,
+			).toBeGreaterThanOrEqual(1);
+		}
 	});
 
 	test("V5: tenant A's session token is rejected on tenant B's origin through the real proxies", async ({

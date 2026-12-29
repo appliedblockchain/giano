@@ -180,6 +180,20 @@ describe("the runtimes carry the wallet's preference (2.2)", () => {
 		).toBeUndefined();
 	});
 
+	it("tells the injection what this device remembers, and to register every new wallet under a fresh id", () => {
+		// wallet-api says nothing about a user to a wallet with no registration grant: the
+		// injection signs in or creates by this, and a new wallet never reuses the stored id.
+		vi.mocked(createWalletApiInjection).mockClear();
+		localStorage.removeItem("giano:passkey-on-device");
+		createWalletRuntimes(walletConfig());
+		const options = vi.mocked(createWalletApiInjection).mock.calls[0][0];
+		expect(options.freshUserIdForNewWallet).toBe(true);
+		expect(options.deviceHoldsPasskey?.()).toBe(false);
+		localStorage.setItem("giano:passkey-on-device", "1");
+		expect(options.deviceHoldsPasskey?.()).toBe(true);
+		localStorage.removeItem("giano:passkey-on-device");
+	});
+
 	it("hints the shared injection's sign-in on a device whose session was restored", async () => {
 		for (const preference of MODES) {
 			credentials.get.mockClear();
