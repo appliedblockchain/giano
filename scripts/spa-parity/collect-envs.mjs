@@ -96,6 +96,8 @@ const helm = [
 const CHAINS_A =
 	'[{"chainId":31337,"name":"Devnet A","rpcUrl":"http://rpc.example"}]';
 
+const CHAINS_PROXIED = '[{"chainId":1,"name":"One","rpcUrl":"/rpc/1"}]';
+
 // What each entrypoint must refuse, plus inputs that exercise quoting and optional branches.
 const edge = [
 	{
@@ -247,6 +249,38 @@ const edge = [
 			GIANO_CHAINS:
 				'[\n  { "chainId": 1, "name": "One", "rpcUrl": "/rpc/1" },\n  { "chainId": 2, "name": "Two", "rpcUrl": "https://two.example/path?key=1" }\n]',
 			GIANO_RPC_UPSTREAM_1: "https://keyed.example/v2/SECRET",
+		},
+	},
+	// GIANO_RPC_PROXY_RATE: a per-second override (the burst follows it), a per-minute one that
+	// lands on the burst floor, a bare host:port upstream, and a value the entrypoint must refuse.
+	{
+		image: "custom-example",
+		name: "rpc-proxy-rate-override",
+		env: {
+			GIANO_WALLET_URL: "https://w.example",
+			GIANO_CHAINS: CHAINS_PROXIED,
+			GIANO_RPC_UPSTREAM_1: "https://keyed.example/v2/SECRET",
+			GIANO_RPC_PROXY_RATE: "50r/s",
+		},
+	},
+	{
+		image: "custom-example",
+		name: "rpc-proxy-rate-per-minute-bare-host",
+		env: {
+			GIANO_WALLET_URL: "https://w.example",
+			GIANO_CHAINS: CHAINS_PROXIED,
+			GIANO_RPC_UPSTREAM_1: "http://anvil:8545",
+			GIANO_RPC_PROXY_RATE: "600r/m",
+		},
+	},
+	{
+		image: "custom-example",
+		name: "err-rpc-proxy-rate",
+		env: {
+			GIANO_WALLET_URL: "https://w.example",
+			GIANO_CHAINS: CHAINS_PROXIED,
+			GIANO_RPC_UPSTREAM_1: "https://keyed.example/v2/SECRET",
+			GIANO_RPC_PROXY_RATE: "fast",
 		},
 	},
 	{

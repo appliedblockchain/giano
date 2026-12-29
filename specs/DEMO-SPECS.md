@@ -69,7 +69,8 @@ by `src/config.ts`, validated with zod. The same names drive `pnpm dev` from `.e
 |---|---|---|
 | `GIANO_WALLET_URL` | yes | URL; only its origin is used |
 | `GIANO_CHAINS` | yes | JSON array of `{ chainId: int, name, rpcUrl: http(s) URL or "/rpc/<chainId>", explorerUrl?, defaultToken?: address }` |
-| `GIANO_RPC_UPSTREAM_<chainId>` | no | keyed upstream for the same-origin proxy of that chain |
+| `GIANO_RPC_UPSTREAM_<chainId>` | no | keyed upstream for the same-origin proxy of that chain; the proxy is `POST`-only with a 16 KiB body limit |
+| `GIANO_RPC_PROXY_RATE` | no | `<n>r/s` or `<n>r/m`, default `20r/s`: one request budget for every `/rpc/<chainId>` proxy and every client together (burst: two seconds of the rate, at least 30; 429 beyond) |
 | `GIANO_OTHER_WALLET_URL` | no | a wallet origin that does not allow-list this dApp |
 | `GIANO_APP_LABEL` | no | free text |
 | `GIANO_CSP_CONNECT_SRC` | no | override of the composed `connect-src` |
