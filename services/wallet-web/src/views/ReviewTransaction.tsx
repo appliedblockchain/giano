@@ -551,7 +551,7 @@ export function Described({
  * the full checksummed value is what lets a careful user compare it character by character, and a
  * click is the only thing between the two — no hover, so it works on touch as well.
  */
-function Address({ full, short }: { full: string; short: string }) {
+export function Address({ full, short }: { full: string; short: string }) {
 	const [expanded, setExpanded] = useState(false);
 	return (
 		<button
@@ -656,7 +656,7 @@ function warningCopy(code: string): string | null {
 	}
 }
 
-function shorten(address: string): string {
+export function shorten(address: string): string {
 	return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 

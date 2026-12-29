@@ -1,12 +1,16 @@
 import {
 	type ConnectChoice,
 	checkSendCallsRequest,
+	checkUserOperationBounds,
 	createWalletManagementApi,
 	isSessionEndedError,
 	MAX_BATCH_CALLS,
+	needsUserOperationBounds,
 	type RegistryCredential,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
+	userOperationBoundsUnavailable,
+	userOperationCost,
 } from "@appliedblockchain/giano-wallet-core";
 import {
 	type ConnectPrompt,
@@ -33,6 +37,7 @@ import {
 	type PasskeyCreatedNotice,
 	type RefusalNotice,
 	type RequestCall,
+	type RequestOperation,
 	type RequestStore,
 	type SignedInAccount,
 	toRpcError,
@@ -785,6 +790,15 @@ export function createHostRequestHandler({
 				: method === "eth_signUserOperation"
 					? signedOperationCalls(params)
 					: undefined);
+		// What the operation can cost and who pays, shown beside its calls. Whoever bundles a signed
+		// operation is paid its fee, so one the account pays for is refused here, before consent,
+		// when its fee is far above the chain's, and when the chain cannot be read to tell.
+		let operation: RequestOperation | undefined;
+		if (method === "eth_signUserOperation") {
+			operation = await signedOperationCost(runtime, params);
+			// The chain was read meanwhile: the origin can have been revoked.
+			requireGrant(context.dappOrigin);
+		}
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const hints = connectHintsOf(accounts ? params : undefined);
 		let connect: ConnectOffer | undefined;
@@ -828,6 +842,7 @@ export function createHostRequestHandler({
 				method,
 				params,
 				...(calls ? { calls } : {}),
+				...(operation ? { operation } : {}),
 				dappOrigin: context.dappOrigin,
 				// The chain is material to the decision the user is making, so every consent
 				// screen names it (MC-80) — by name, not by number (MC-81).
@@ -1140,6 +1155,59 @@ function signedOperationCalls(params: unknown): RequestCall[] {
 		);
 	}
 	return calls;
+}
+
+/**
+ * The fee a user operation to sign can cost and who pays it, for its consent screen. Refused
+ * before consent: -32602 when a gas or fee field is malformed, or when the account pays and the
+ * fee is far above the chain's (see wallet-core's checkUserOperationBounds); -32603 when the
+ * account pays and the chain could not be read to check, because an unchecked fee is never offered
+ * for signature. The provider checks again when it signs.
+ */
+async function signedOperationCost(
+	runtime: WalletRuntime,
+	params: unknown,
+): Promise<RequestOperation> {
+	try {
+		// assertNoSelfCall has already required an array whose first entry is an object.
+		const cost = userOperationCost((params as unknown[])[0]);
+		if (needsUserOperationBounds(cost)) {
+			let chain: { maxFeePerGas: bigint; blockGasLimit: bigint };
+			try {
+				const [maxFeePerGas, block] = await Promise.all([
+					networkFee(runtime),
+					runtime.publicClient.getBlock(),
+				]);
+				chain = { maxFeePerGas, blockGasLimit: block.gasLimit };
+				if (
+					typeof chain.maxFeePerGas !== "bigint" ||
+					typeof chain.blockGasLimit !== "bigint"
+				)
+					throw new Error("the chain gave no fee or block gas limit");
+			} catch (error) {
+				throw userOperationBoundsUnavailable(error);
+			}
+			checkUserOperationBounds(cost, chain);
+		}
+		return {
+			maxCostWei: cost.maxCostWei,
+			payer: cost.payer,
+			...(cost.paymaster ? { paymaster: cost.paymaster } : {}),
+			...(cost.factory ? { factory: cost.factory } : {}),
+		};
+	} catch (error) {
+		throw toRpcError(error, runtime.injection.isWalletApiUrl);
+	}
+}
+
+/** The chain's current `maxFeePerGas`, as the runtime prices the operations it prepares. */
+async function networkFee(runtime: WalletRuntime): Promise<bigint> {
+	try {
+		return (await runtime.publicClient.estimateFeesPerGas()).maxFeePerGas;
+	} catch {
+		// A chain without EIP-1559 fees: the legacy gas price.
+		return runtime.publicClient.getGasPrice();
+	}
 }
 
 /**

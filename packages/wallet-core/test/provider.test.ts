@@ -1537,6 +1537,142 @@ describe("transactions & user operations", () => {
 		).rejects.toThrow("Address mismatch");
 	});
 
+	describe("eth_signUserOperation bounds the fee of an operation the account pays for", () => {
+		const prepare = async (provider: GianoProvider) =>
+			(await provider.request({
+				method: "eth_prepareUserOperation",
+				params: [
+					[
+						{
+							to: "0x1111111111111111111111111111111111111111",
+							value: 0n,
+							data: "0x",
+						},
+					],
+				] as never,
+			})) as Record<string, unknown>;
+		const sign = (provider: GianoProvider, operation: unknown) =>
+			provider.request({
+				method: "eth_signUserOperation",
+				params: [operation] as never,
+			});
+
+		it("refuses a maxFeePerGas far above the chain's, before any passkey prompt", async () => {
+			const { provider } = buildProvider(mock.authenticator);
+			await connect(provider);
+			const prepared = await prepare(provider);
+			const prompts = countPasskeyPrompts(mock.authenticator);
+			// the mock chain's fee is 1 gwei: ten times it still signs, one wei more does not
+			await expect(
+				sign(provider, { ...prepared, maxFeePerGas: parseGwei("10") }),
+			).resolves.toMatch(/^0x/);
+			expect(prompts.count).toBe(1);
+			await expect(
+				sign(provider, { ...prepared, maxFeePerGas: parseGwei("10") + 1n }),
+			).rejects.toMatchObject({
+				name: "UserOperationRequestError",
+				code: -32602,
+				message: expect.stringContaining("maxFeePerGas"),
+			});
+			expect(prompts.count).toBe(1);
+		});
+
+		it("refuses gas limits beyond what the chain's blocks hold", async () => {
+			const { provider } = buildProvider(mock.authenticator);
+			await connect(provider);
+			const prepared = await prepare(provider);
+			const prompts = countPasskeyPrompts(mock.authenticator);
+			// the mock chain's block gas limit is 30,000,000
+			await expect(
+				sign(provider, { ...prepared, preVerificationGas: 60_000_000n }),
+			).rejects.toMatchObject({
+				code: -32602,
+				message: expect.stringContaining("gas limits"),
+			});
+			expect(prompts.count).toBe(0);
+		});
+
+		it("refuses a malformed gas field", async () => {
+			const { provider } = buildProvider(mock.authenticator);
+			await connect(provider);
+			const prepared = await prepare(provider);
+			await expect(
+				sign(provider, { ...prepared, preVerificationGas: -1n }),
+			).rejects.toMatchObject({ code: -32602 });
+			await expect(
+				sign(provider, { ...prepared, maxFeePerGas: "a lot" }),
+			).rejects.toMatchObject({ code: -32602 });
+		});
+
+		it("does not sign unchecked when the chain's fee cannot be read", async () => {
+			let failing = false;
+			const { provider } = buildProvider(mock.authenticator, {
+				overrides: {
+					estimateFeesPerGas: async () => {
+						if (failing) throw new Error("fee estimate unavailable");
+						return {
+							maxFeePerGas: parseGwei("1"),
+							maxPriorityFeePerGas: parseGwei("1"),
+						};
+					},
+				},
+			});
+			await connect(provider);
+			const prepared = await prepare(provider);
+			failing = true;
+			const prompts = countPasskeyPrompts(mock.authenticator);
+			await expect(sign(provider, prepared)).rejects.toMatchObject({
+				code: -32603,
+				message: expect.stringContaining("could not be checked"),
+			});
+			expect(prompts.count).toBe(0);
+		});
+
+		it("does not sign unchecked when the block gas limit cannot be read", async () => {
+			let failing = false;
+			const { provider } = buildProvider(mock.authenticator, {
+				transportOptions: {
+					onRequest: (method: string) => {
+						if (failing && method === "eth_getBlockByNumber")
+							throw Object.assign(new Error("block read failed"), {
+								code: -32000,
+							});
+					},
+				},
+			});
+			await connect(provider);
+			const prepared = await prepare(provider);
+			failing = true;
+			await expect(sign(provider, prepared)).rejects.toMatchObject({
+				code: -32603,
+			});
+		});
+
+		it("leaves an operation a paymaster pays for unbounded, and reads no fee for it", async () => {
+			const estimateFeesPerGas = vi.fn(async () => ({
+				maxFeePerGas: parseGwei("1"),
+				maxPriorityFeePerGas: parseGwei("1"),
+			}));
+			const { provider } = buildProvider(mock.authenticator, {
+				overrides: { estimateFeesPerGas },
+			});
+			await connect(provider);
+			const prepared = await prepare(provider);
+			estimateFeesPerGas.mockClear();
+			await expect(
+				sign(provider, {
+					...prepared,
+					maxFeePerGas: parseGwei("500"),
+					paymaster: "0x5555555555555555555555555555555555555555",
+					paymasterVerificationGasLimit: 100_000n,
+					paymasterPostOpGasLimit: 50_000n,
+					paymasterData: "0x",
+				}),
+			).resolves.toMatch(/^0x/);
+			expect(estimateFeesPerGas).not.toHaveBeenCalled();
+		});
+	});
+
 	it("eth_signUserOperation signs with the account it checked when the account changes during the check", async () => {
 		const { provider } = buildProvider(mock.authenticator);
 		await connect(provider);

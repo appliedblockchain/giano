@@ -3,6 +3,7 @@ import {
 	isSessionEndedError,
 	type RegistryCredential,
 	SendCallsRequestError,
+	UserOperationRequestError,
 } from "@appliedblockchain/giano-wallet-core";
 import {
 	type ConnectPrompt,
@@ -22,6 +23,22 @@ export type RequestCall = {
 	to?: `0x${string}`;
 	value: `0x${string}`;
 	data: `0x${string}`;
+};
+
+/**
+ * What signing a user operation can cost, for its consent screen: read from the gas and fee fields
+ * the signature covers. Whoever bundles the operation is paid its fee, and the application gets
+ * the signature, so the screen must show this beside the calls.
+ */
+export type RequestOperation = {
+	/** The most the payer can be charged, in wei of the chain's native currency. */
+	maxCostWei: bigint;
+	/** Who is charged: the account itself, or the paymaster the operation names. */
+	payer: "account" | "paymaster";
+	/** The paymaster that pays, when `payer` is "paymaster". */
+	paymaster?: `0x${string}`;
+	/** Set when the operation deploys the account through this factory. */
+	factory?: `0x${string}`;
 };
 
 /** A dApp request awaiting user consent in the popup UI. */
@@ -65,6 +82,13 @@ export type PendingRequest = {
 	 * approved `wallet_sendCalls` is submitted with exactly these calls.
 	 */
 	calls?: readonly RequestCall[];
+	/**
+	 * For the 'sign' of an `eth_signUserOperation`: the network fee the operation can cost and who
+	 * pays it. The host has already refused an operation the account pays for whose fee is far
+	 * above the chain's; a view still shows this, because the user is the one who can tell whether
+	 * the amount is expected.
+	 */
+	operation?: RequestOperation;
 	dappOrigin: string;
 	/** The chain this session negotiated — named on every consent screen (MC-80, MC-81). */
 	chainId: number;
@@ -308,6 +332,10 @@ export function toRpcError(
 	if (error instanceof TransportRpcError) return error;
 	// A wallet_sendCalls request the provider refused: its EIP-5792 code is the answer.
 	if (error instanceof SendCallsRequestError) {
+		return new TransportRpcError(error.code, error.message);
+	}
+	// A user operation to sign that the provider refused (malformed, or a fee out of bounds).
+	if (error instanceof UserOperationRequestError) {
 		return new TransportRpcError(error.code, error.message);
 	}
 	// G5: the session ended (idle, expired or revoked). 4100, not 4001: the user did not refuse

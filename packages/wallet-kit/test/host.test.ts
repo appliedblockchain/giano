@@ -53,7 +53,13 @@ type FakeOptions = {
 	connectError?: Error;
 	/** The wallet-api session this device holds; none by default. */
 	session?: string | null;
+	/** The chain's fee estimate (20 gwei by default); an Error fails every fee read. */
+	networkFee?: bigint | Error;
+	/** The latest block's gas limit (30,000,000 by default); an Error fails the block read. */
+	blockGasLimit?: bigint | Error;
 };
+
+const GWEI = 1_000_000_000n;
 
 /** A user operation's calls that only call a dApp contract, as eth_prepareUserOperation takes them. */
 const DAPP_CALL = [[{ to: DAPP_CONTRACT, data: "0x" }]];
@@ -66,6 +72,8 @@ function fakeRuntime(
 		connectResult = ["0xabc"],
 		connectError,
 		session = null,
+		networkFee = 20n * GWEI,
+		blockGasLimit = 30_000_000n,
 	}: FakeOptions = {},
 ) {
 	let accountAddress: Address | null = account ? ACCOUNT : null;
@@ -77,9 +85,24 @@ function fakeRuntime(
 	const emit = (event: string, data: unknown) => {
 		for (const listener of listeners.get(event) ?? []) listener(data);
 	};
+	const publicClient = {
+		estimateFeesPerGas: vi.fn(async () => {
+			if (networkFee instanceof Error) throw networkFee;
+			return { maxFeePerGas: networkFee, maxPriorityFeePerGas: GWEI };
+		}),
+		getGasPrice: vi.fn(async () => {
+			if (networkFee instanceof Error) throw networkFee;
+			return networkFee;
+		}),
+		getBlock: vi.fn(async () => {
+			if (blockGasLimit instanceof Error) throw blockGasLimit;
+			return { gasLimit: blockGasLimit };
+		}),
+	};
 	const runtime = {
 		chainId,
 		chainName: `Chain ${chainId}`,
+		publicClient,
 		injection: {
 			getSessionToken: () => session,
 			setConnectChoice: (choice: string | null) => {
@@ -117,7 +140,7 @@ function fakeRuntime(
 	const setAccount = (address: Address | null) => {
 		accountAddress = address;
 	};
-	return { runtime, calls, setAccount, emit, connectChoices };
+	return { runtime, calls, setAccount, emit, connectChoices, publicClient };
 }
 
 const DAPP = "https://app.test";
@@ -142,10 +165,8 @@ function harness(
 		pendingMembers,
 		...runtimeOptions
 	} = options;
-	const { runtime, calls, setAccount, emit, connectChoices } = fakeRuntime(
-		chainId,
-		runtimeOptions,
-	);
+	const { runtime, calls, setAccount, emit, connectChoices, publicClient } =
+		fakeRuntime(chainId, runtimeOptions);
 	const runtimes: WalletRuntimes = {
 		servedChainIds: [chainId],
 		runtimeFor: (id) => {
@@ -179,6 +200,7 @@ function harness(
 		grants,
 		emit,
 		sendEvent,
+		publicClient,
 	};
 }
 
@@ -1826,5 +1848,187 @@ describe("a passkey that is not an owner on the session's chain (QA-1 bug 5)", (
 		]);
 		pendingOf(requests).approve();
 		await expect(call).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
+	});
+});
+
+describe("the fee of a user operation to sign", () => {
+	const PAYMASTER: Address = "0x5555555555555555555555555555555555555555";
+	const FACTORY: Address = "0x6666666666666666666666666666666666666666";
+	/** A user operation priced as the wallet would price it on the fake chain (20 gwei). */
+	const pricedUserOp = (fields: Record<string, unknown> = {}) => ({
+		...dappUserOp(),
+		callGasLimit: 100_000n,
+		verificationGasLimit: "0xdbba0", // 900,000
+		preVerificationGas: 50_000,
+		maxFeePerGas: 20n * GWEI,
+		maxPriorityFeePerGas: GWEI,
+		...fields,
+	});
+	const notForwarded = (calls: { method: string }[]) =>
+		expect(calls.map((entry) => entry.method)).not.toContain(
+			"eth_signUserOperation",
+		);
+
+	it("gives the consent screen the most the account can be charged", async () => {
+		const { handler, requests, context } = harness();
+		const operation = pricedUserOp();
+		const call = handler("eth_signUserOperation", [operation], context);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		expect(requests.current?.operation).toEqual({
+			maxCostWei: 1_050_000n * 20n * GWEI,
+			payer: "account",
+		});
+		pendingOf(requests).approve();
+		await expect(call).resolves.toBe("result:eth_signUserOperation");
+	});
+
+	it("names the paymaster that pays and the factory that deploys, and reads no fee for a sponsored operation", async () => {
+		const { handler, requests, context, publicClient } = harness();
+		const call = handler(
+			"eth_signUserOperation",
+			[
+				pricedUserOp({
+					paymaster: PAYMASTER,
+					paymasterVerificationGasLimit: 100_000n,
+					paymasterPostOpGasLimit: 50_000n,
+					factory: FACTORY,
+					// far above the chain's fee: the paymaster's to accept, not the account's
+					maxFeePerGas: 5_000n * GWEI,
+				}),
+			],
+			context,
+		);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		expect(requests.current?.operation).toEqual({
+			maxCostWei: 1_200_000n * 5_000n * GWEI,
+			payer: "paymaster",
+			paymaster: PAYMASTER,
+			factory: FACTORY,
+		});
+		expect(publicClient.estimateFeesPerGas).not.toHaveBeenCalled();
+		expect(publicClient.getBlock).not.toHaveBeenCalled();
+		pendingOf(requests).reject();
+		await expect(call).rejects.toMatchObject({
+			code: RPC_ERRORS.USER_REJECTED,
+		});
+	});
+
+	it("reads no fee for an operation that can cost nothing", async () => {
+		const { handler, requests, context, publicClient } = harness();
+		const call = handler("eth_signUserOperation", [dappUserOp()], context);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		expect(requests.current?.operation).toEqual({
+			maxCostWei: 0n,
+			payer: "account",
+		});
+		expect(publicClient.estimateFeesPerGas).not.toHaveBeenCalled();
+		pendingOf(requests).reject();
+		await expect(call).rejects.toMatchObject({
+			code: RPC_ERRORS.USER_REJECTED,
+		});
+	});
+
+	it.each([
+		["a negative gas limit", { preVerificationGas: -1n }],
+		["a fee that is not a quantity", { maxFeePerGas: "a lot" }],
+		["a fractional gas limit", { callGasLimit: 1.5 }],
+		["a paymaster that is not an address", { paymaster: "0x1234" }],
+		["a factory that is not an address", { factory: 7 }],
+	])("refuses %s with -32602, before consent", async (_name, fields) => {
+		const { handler, requests, calls, context } = harness();
+		await expect(
+			handler("eth_signUserOperation", [pricedUserOp(fields)], context),
+		).rejects.toMatchObject({ code: RPC_ERRORS.INVALID_PARAMS });
+		expect(requests.current).toBeNull();
+		notForwarded(calls);
+	});
+
+	it("refuses an account-paid operation whose maxFeePerGas is far above the chain's, before consent", async () => {
+		const { handler, requests, calls, context } = harness();
+		// Sized to the account's balance: a tiny operation whose fee is the whole point.
+		await expect(
+			handler(
+				"eth_signUserOperation",
+				[pricedUserOp({ maxFeePerGas: 200n * GWEI + 1n })],
+				context,
+			),
+		).rejects.toMatchObject({
+			code: RPC_ERRORS.INVALID_PARAMS,
+			message: expect.stringContaining("maxFeePerGas"),
+		});
+		expect(requests.current).toBeNull();
+		notForwarded(calls);
+	});
+
+	it("accepts a fee of ten times the chain's, so an operation prepared minutes ago still signs", async () => {
+		const { handler, requests, context } = harness();
+		const call = handler(
+			"eth_signUserOperation",
+			[pricedUserOp({ maxFeePerGas: 200n * GWEI })],
+			context,
+		);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		pendingOf(requests).approve();
+		await expect(call).resolves.toBe("result:eth_signUserOperation");
+	});
+
+	it("refuses an account-paid operation whose gas limits exceed the chain's blocks, before consent", async () => {
+		const { handler, requests, calls, context } = harness();
+		await expect(
+			handler(
+				"eth_signUserOperation",
+				[pricedUserOp({ preVerificationGas: 60_000_000n })],
+				context,
+			),
+		).rejects.toMatchObject({
+			code: RPC_ERRORS.INVALID_PARAMS,
+			message: expect.stringContaining("gas limits"),
+		});
+		expect(requests.current).toBeNull();
+		notForwarded(calls);
+	});
+
+	it.each([
+		["the fee", { networkFee: new Error("rpc down") }],
+		["the block", { blockGasLimit: new Error("rpc down") }],
+	])(
+		"refuses an account-paid operation when %s cannot be read, instead of skipping the check",
+		async (_name, options) => {
+			const { handler, requests, calls, context } = harness(31337, options);
+			await expect(
+				handler("eth_signUserOperation", [pricedUserOp()], context),
+			).rejects.toMatchObject({
+				code: RPC_ERRORS.INTERNAL,
+				message: expect.stringContaining("could not be checked"),
+			});
+			expect(requests.current).toBeNull();
+			notForwarded(calls);
+		},
+	);
+
+	it("prices a chain without EIP-1559 fees at its gas price", async () => {
+		const { handler, requests, context, publicClient } = harness();
+		publicClient.estimateFeesPerGas.mockRejectedValue(
+			new Error("EIP-1559 fees not supported"),
+		);
+		const call = handler("eth_signUserOperation", [pricedUserOp()], context);
+		await vi.waitFor(() => expect(requests.current).not.toBeNull());
+		expect(publicClient.getGasPrice).toHaveBeenCalled();
+		pendingOf(requests).reject();
+		await expect(call).rejects.toMatchObject({
+			code: RPC_ERRORS.USER_REJECTED,
+		});
+	});
+
+	it("refuses when the origin is revoked while the chain is read", async () => {
+		const { handler, requests, context, grants, publicClient } = harness();
+		publicClient.getBlock.mockImplementationOnce(async () => {
+			grants.revoke(DAPP);
+			return { gasLimit: 30_000_000n };
+		});
+		await expect(
+			handler("eth_signUserOperation", [pricedUserOp()], context),
+		).rejects.toMatchObject({ code: RPC_ERRORS.UNAUTHORIZED });
+		expect(requests.current).toBeNull();
 	});
 });

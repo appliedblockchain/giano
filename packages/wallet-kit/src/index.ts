@@ -122,6 +122,7 @@ export type {
 export {
 	type PendingRequest,
 	type RequestCall,
+	type RequestOperation,
 	type RequestStore,
 	toRpcError,
 } from "./requests";
