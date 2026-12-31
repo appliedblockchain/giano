@@ -136,6 +136,14 @@ host.requests.subscribe((pending) => {
 		void runSponsorshipPreflight(pending);
 		void runDescription(pending);
 	}
+	// A user operation to sign makes calls too: the user sees what they do, not its callData.
+	if (
+		pending?.kind === "sign" &&
+		pending.method === "eth_signUserOperation" &&
+		pending.calls
+	) {
+		void runDescription(pending);
+	}
 	rerender();
 });
 

@@ -196,6 +196,7 @@ export const JOBS = [
 				"node",
 				"--test",
 				"e2e/wallet-byo/chains.test.mjs",
+				"e2e/wallet-byo/headers.test.mjs",
 			]),
 			step("E2E tenant allowlists", [
 				"node",
