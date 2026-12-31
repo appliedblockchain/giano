@@ -59,8 +59,8 @@ overrides:
   # h3 advisories (moderate + high) — unstorage via WalletConnect
   "h3@>=1.0.0 <1.15.9": "1.15.11"
   # js-yaml advisories (moderate + high)
-  "js-yaml@>=3.0.0 <3.15.2": "3.15.2"
-  "js-yaml@>=4.0.0 <4.3.2": "4.3.2"
+  "js-yaml@>=3.0.0 <3.15.3": "3.15.3"
+  "js-yaml@>=4.0.0 <4.3.3": "4.3.3"
   # lodash advisories (moderate + high)
   "lodash@<4.18.0": "4.18.1"
   # picomatch advisories (moderate + high)
@@ -72,9 +72,9 @@ overrides:
   "protobufjs@>=7.0.0 <7.6.3": "7.6.6"
   # uuid advisory — hardhat, @metamask/*, dockerode ask for 8–10; no fixed release on those lines.
   "uuid@<11.1.1": "11.1.1"
-  # ws advisories (moderate + high), and CVE-2026-140009 (high, fixed in 7.5.14 and 8.23.0)
-  "ws@>=7.0.0 <7.5.14": "7.5.14"
-  "ws@>=8.0.0 <8.23.0": "8.23.0"
+  # ws advisories (moderate + high), CVE-2026-140009 among them; the last ones are fixed in 7.5.16 and 8.23.4
+  "ws@>=7.0.0 <7.5.16": "7.5.16"
+  "ws@>=8.0.0 <8.23.4": "8.23.4"
   # yaml advisory
   "yaml@>=1.0.0 <1.10.3": "1.10.3"
   "yaml@>=2.0.0 <2.8.3": "2.9.1"
