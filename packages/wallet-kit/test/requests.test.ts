@@ -230,3 +230,15 @@ describe("toRpcError", () => {
 		expect(toRpcError(new Error("boom")).code).toBe(RPC_ERRORS.INTERNAL);
 	});
 });
+
+describe("toRpcError and a refused user operation", () => {
+	it("answers with the code the provider refused it with", async () => {
+		const { UserOperationRequestError } = await import(
+			"@appliedblockchain/giano-wallet-core"
+		);
+		const { toRpcError } = await import("../src/requests");
+		expect(
+			toRpcError(new UserOperationRequestError(-32602, "fee out of bounds")),
+		).toMatchObject({ code: -32602, message: "fee out of bounds" });
+	});
+});

@@ -1,12 +1,16 @@
 import {
 	type ConnectChoice,
 	checkSendCallsRequest,
+	checkUserOperationBounds,
 	createWalletManagementApi,
 	isSessionEndedError,
 	MAX_BATCH_CALLS,
+	needsUserOperationBounds,
 	type RegistryCredential,
 	SEND_CALLS_VERSION,
 	SendCallsRequestError,
+	userOperationBoundsUnavailable,
+	userOperationCost,
 } from "@appliedblockchain/giano-wallet-core";
 import {
 	type ConnectPrompt,
@@ -26,6 +30,12 @@ import { type ConnectionGrants, createConnectionGrants } from "./grants";
 import { inviteUrl } from "./invites";
 import { hasPasskeyOnDevice, passkeyName } from "./passkey-on-device";
 import {
+	createPrepareThrottle,
+	PREPARE_LIMIT,
+	PREPARE_WINDOW_MS,
+	type PrepareThrottle,
+} from "./prepare-throttle";
+import {
 	type AccountMismatchNotice,
 	type ConnectOffer,
 	type ConsentDecision,
@@ -33,6 +43,7 @@ import {
 	type PasskeyCreatedNotice,
 	type RefusalNotice,
 	type RequestCall,
+	type RequestOperation,
 	type RequestStore,
 	type SignedInAccount,
 	toRpcError,
@@ -47,6 +58,7 @@ import {
 	OPERATION_METHODS,
 	userOperationCalls,
 } from "./self-calls";
+import { describeTypedData } from "./typed-data";
 
 const CONSENT_METHODS = new Set([
 	"eth_sendTransaction",
@@ -77,6 +89,8 @@ const INTERNAL_METHODS = new Set([
 	"giano_restoreAccount",
 	"giano_clearAccount",
 ]);
+/** JSON-RPC "limit exceeded" (EIP-1474): the origin made too many requests of a kind; retry later. */
+const LIMIT_EXCEEDED = -32005;
 /** Provider events relayed to the dApp. */
 const RELAYED_EVENTS = [
 	"accountsChanged",
@@ -137,6 +151,9 @@ type RequestContext = {
 
 /** The `data.reason` of the 4200 a wallet answers `giano_inviteMember` with when invites are off. */
 export const INVITES_NOT_ENABLED_REASON: string = "invites-not-enabled";
+
+/** The `data.reason` of the -32005 an origin gets when it prepares user operations too often. */
+export const PREPARE_LIMIT_REASON: string = "prepare-limit";
 
 /** What the host needs of wallet-api to answer `giano_inviteMember` (openspec member-invites). */
 export type HostInvites = {
@@ -378,6 +395,7 @@ export function createHostRequestHandler({
 	accounts,
 	sessionRefused: isSessionRefused,
 	pendingMembers = false,
+	prepareThrottle = createPrepareThrottle(null),
 }: {
 	runtimes: WalletRuntimes;
 	requests: RequestStore;
@@ -399,6 +417,11 @@ export function createHostRequestHandler({
 	sessionRefused?: HostSessionRefused;
 	/** True to serve `giano_reviewPendingMembers`; without it, the method is unsupported. */
 	pendingMembers?: boolean;
+	/**
+	 * Limits how often an origin prepares user operations. Kept in this handler's memory by
+	 * default; the host passes one kept in the wallet origin's storage, shared by every popup.
+	 */
+	prepareThrottle?: PrepareThrottle;
 }) {
 	// The origin this popup serves. The transport pins one origin per session, so the last
 	// request's origin is the origin every relayed event goes to.
@@ -775,6 +798,20 @@ export function createHostRequestHandler({
 			method === "wallet_sendCalls" ? checkBatch(runtime, params) : undefined;
 		const checked = assertNoSelfCall(runtime, method, params);
 		if (checked) pinSender(method, params, checked);
+		// Preparing needs no consent, and each call makes the sponsorship service sign an
+		// authorisation and hold a reservation for the account. A connected origin gets a bounded
+		// number of them, so it cannot use up the account's reservations, or the tenant's balance,
+		// by asking in a loop. Counted only for a request that passed the checks above.
+		if (method === "eth_prepareUserOperation" && checked) {
+			const retryAfterMs = prepareThrottle.take(context.dappOrigin, checked);
+			if (retryAfterMs !== null) {
+				throw new TransportRpcError(
+					LIMIT_EXCEEDED,
+					`eth_prepareUserOperation: this application prepared ${PREPARE_LIMIT} user operations in the last ${PREPARE_WINDOW_MS / 60_000} minutes; try again in ${Math.ceil(retryAfterMs / 1000)} seconds`,
+					{ reason: PREPARE_LIMIT_REASON, retryAfterMs },
+				);
+			}
+		}
 		// What a consent shows: one call for eth_sendTransaction, every call of a batch, and the
 		// calls a user operation to sign makes, decoded from its callData. The signature goes back
 		// to the application, which can submit it, so the user must see those calls, not raw JSON.
@@ -785,6 +822,18 @@ export function createHostRequestHandler({
 				: method === "eth_signUserOperation"
 					? signedOperationCalls(params)
 					: undefined);
+		// Typed data no screen can show is refused before consent: the wallet's screen refuses to
+		// sign it anyway, and a wallet with its own screen must never be handed one to improvise on.
+		if (method === "eth_signTypedData_v4") assertTypedDataShowable(params);
+		// What the operation can cost and who pays, shown beside its calls. Whoever bundles a signed
+		// operation is paid its fee, so one the account pays for is refused here, before consent,
+		// when its fee is far above the chain's, and when the chain cannot be read to tell.
+		let operation: RequestOperation | undefined;
+		if (method === "eth_signUserOperation") {
+			operation = await signedOperationCost(runtime, params);
+			// The chain was read meanwhile: the origin can have been revoked.
+			requireGrant(context.dappOrigin);
+		}
 		// How a connect signs in, decided before the screen so it can label its buttons.
 		const hints = connectHintsOf(accounts ? params : undefined);
 		let connect: ConnectOffer | undefined;
@@ -828,6 +877,7 @@ export function createHostRequestHandler({
 				method,
 				params,
 				...(calls ? { calls } : {}),
+				...(operation ? { operation } : {}),
 				dappOrigin: context.dappOrigin,
 				// The chain is material to the decision the user is making, so every consent
 				// screen names it (MC-80) — by name, not by number (MC-81).
@@ -1143,6 +1193,76 @@ function signedOperationCalls(params: unknown): RequestCall[] {
 }
 
 /**
+ * Refuses (-32602) an eth_signTypedData_v4 request whose typed data cannot be shown as what the
+ * signature covers: unparseable JSON, no declared primary type, or a value its declared type
+ * cannot encode as shown. Typed data sent as an object, BigInts included, is as valid as a string.
+ */
+function assertTypedDataShowable(params: unknown): void {
+	try {
+		if (!Array.isArray(params)) throw new Error("params must be an array");
+		describeTypedData(params[1]);
+	} catch {
+		throw new TransportRpcError(
+			RPC_ERRORS.INVALID_PARAMS,
+			"eth_signTypedData_v4: the typed data is malformed and cannot be shown, so it cannot be signed",
+		);
+	}
+}
+
+/**
+ * The fee a user operation to sign can cost and who pays it, for its consent screen. Refused
+ * before consent: -32602 when a gas or fee field is malformed, or when the account pays and the
+ * fee is far above the chain's (see wallet-core's checkUserOperationBounds); -32603 when the
+ * account pays and the chain could not be read to check, because an unchecked fee is never offered
+ * for signature. The provider checks again when it signs.
+ */
+async function signedOperationCost(
+	runtime: WalletRuntime,
+	params: unknown,
+): Promise<RequestOperation> {
+	try {
+		// assertNoSelfCall has already required an array whose first entry is an object.
+		const cost = userOperationCost((params as unknown[])[0]);
+		if (needsUserOperationBounds(cost)) {
+			let chain: { maxFeePerGas: bigint; blockGasLimit: bigint };
+			try {
+				const [maxFeePerGas, block] = await Promise.all([
+					networkFee(runtime),
+					runtime.publicClient.getBlock(),
+				]);
+				chain = { maxFeePerGas, blockGasLimit: block.gasLimit };
+				if (
+					typeof chain.maxFeePerGas !== "bigint" ||
+					typeof chain.blockGasLimit !== "bigint"
+				)
+					throw new Error("the chain gave no fee or block gas limit");
+			} catch (error) {
+				throw userOperationBoundsUnavailable(error);
+			}
+			checkUserOperationBounds(cost, chain);
+		}
+		return {
+			maxCostWei: cost.maxCostWei,
+			payer: cost.payer,
+			...(cost.paymaster ? { paymaster: cost.paymaster } : {}),
+			...(cost.factory ? { factory: cost.factory } : {}),
+		};
+	} catch (error) {
+		throw toRpcError(error, runtime.injection.isWalletApiUrl);
+	}
+}
+
+/** The chain's current `maxFeePerGas`, as the runtime prices the operations it prepares. */
+async function networkFee(runtime: WalletRuntime): Promise<bigint> {
+	try {
+		return (await runtime.publicClient.estimateFeesPerGas()).maxFeePerGas;
+	} catch {
+		// A chain without EIP-1559 fees: the legacy gas price.
+		return runtime.publicClient.getGasPrice();
+	}
+}
+
+/**
  * Binds a user operation to be signed to the account it was checked against. The provider
  * awaits before it signs, and it signs with whatever account it holds by then. It also refuses
  * a `sender` that is not that account. So with `sender` set to the checked account, a change of
@@ -1183,6 +1303,8 @@ function pinSender(method: string, params: unknown, account: string): unknown {
  * - giano_openWalletManagement → a 'manage' request (resolves when the view closes)
  * - giano_reviewPendingMembers → a 'pending-members' request, when the wallet has that screen
  * - giano_inviteMember → an 'invite' request; approval opens a member invite and returns its link
+ * - eth_prepareUserOperation → no consent, at most PREPARE_LIMIT per origin and account in five
+ *   minutes, then -32005
  * - account methods from an origin with no grant → 4100; eth_accounts → [] (WK-34)
  * - giano_restoreAccount → refused; the host alone calls it (WK-34)
  * - accountsChanged → relayed only to an origin with a grant (WK-34)
@@ -1221,6 +1343,8 @@ export function createWalletHost({
 			? { accounts: createHostAccounts(config.walletApiUrl) }
 			: { sessionRefused: createHostSessionRefused(config.walletApiUrl) }),
 		pendingMembers,
+		// In the wallet origin's storage, beside the grants: reopening the popup does not reset it.
+		prepareThrottle: createPrepareThrottle(),
 	});
 
 	transport = new TransportHost({

@@ -4,14 +4,18 @@ import {
 	describeTypedData,
 	type PendingRequest,
 	type RequestCall,
+	type RequestOperation,
 	type SignInMessageDifference,
 	type SignInMessageDisplay,
 	type TransactionDescription,
 } from "@appliedblockchain/giano-wallet-kit";
 import { useEffect, useState } from "react";
+import { formatUnits } from "viem";
 import {
+	Address,
 	Described,
 	type NativeCurrency,
+	shorten,
 	UnknownFacts,
 	undescribed,
 	unknownCopy,
@@ -78,8 +82,13 @@ function renderPayload(request: PendingRequest): {
 	}
 	// personal_sign: [message, address]; eth_sign: [address, message]
 	const raw = request.method === "personal_sign" ? params[0] : params[1];
+	// Only a string is a message: anything else has no bytes the user could be shown.
 	if (typeof raw !== "string")
-		return { title: "Sign message", body: String(raw) };
+		return {
+			title: "Sign message",
+			body: "This message is malformed and cannot be shown.",
+			unrenderable: true,
+		};
 	const { body, rawHex } = describePersonalMessage(raw);
 	return {
 		title: "Sign message",
@@ -110,6 +119,66 @@ function signInWarning(
 }
 
 /**
+ * What signing the user operation can cost, and who pays. Whoever submits a signed operation is
+ * paid its fee, and the application gets the signature: a fee the account pays is money the user
+ * may be giving away, so it is shown as prominently as the calls. The host has already refused a
+ * fee far above the network's; the amount is still the user's to judge.
+ */
+function OperationFee({
+	operation,
+	currency,
+}: {
+	operation: RequestOperation;
+	currency: NativeCurrency;
+}) {
+	const amount = `${formatUnits(operation.maxCostWei, currency.decimals)} ${currency.symbol}`;
+	return (
+		<>
+			{operation.payer === "account" ? (
+				<div
+					className={operation.maxCostWei > 0n ? "error" : "note"}
+					data-testid="userop-fee"
+					data-payer="account"
+				>
+					Maximum network fee: <b data-testid="userop-fee-amount">{amount}</b>,
+					paid from your account.
+					{operation.maxCostWei > 0n
+						? " Whoever submits this operation receives the fee. Only sign if you expected to pay up to this amount."
+						: null}
+				</div>
+			) : (
+				<div className="kv" data-testid="userop-fee" data-payer="paymaster">
+					<span className="k">Network fee</span>
+					<span className="v">
+						Up to <span data-testid="userop-fee-amount">{amount}</span>, paid by{" "}
+						{operation.paymaster ? (
+							<Address
+								full={operation.paymaster}
+								short={shorten(operation.paymaster)}
+							/>
+						) : (
+							"a paymaster"
+						)}
+						, not from your account
+					</span>
+				</div>
+			)}
+			{operation.factory ? (
+				<div className="kv" data-testid="userop-factory">
+					<span className="k">Creates your account with</span>
+					<span className="v">
+						<Address
+							full={operation.factory}
+							short={shorten(operation.factory)}
+						/>
+					</span>
+				</div>
+			) : null}
+		</>
+	);
+}
+
+/**
  * The calls a user operation makes, as the host decoded them from its callData, each described
  * as the transaction screen describes it (an unlimited approve reads as one), with the raw
  * request when the wallet cannot explain a call. The signature goes back to the application,
@@ -137,7 +206,18 @@ function UserOperationCalls({
 				The application receives the signature and can submit it. Only sign if
 				you expected exactly these calls.
 			</div>
-			{calls.length === 0 ? <p>This user operation makes no calls.</p> : null}
+			{request.operation ? (
+				<OperationFee operation={request.operation} currency={currency} />
+			) : null}
+			{calls.length === 0 ? (
+				<p data-testid="userop-no-calls">
+					This user operation makes no calls.
+					{request.operation?.payer === "account" &&
+					request.operation.maxCostWei > 0n
+						? " It can still cost your account up to the maximum network fee above."
+						: null}
+				</p>
+			) : null}
 			{calls.length > 0 && descriptions === null ? (
 				<div className="status" data-testid="tx-describing">
 					<span className="spinner" /> Preparing the summary of these calls…

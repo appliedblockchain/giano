@@ -52,6 +52,15 @@ test("stock wallet: a described transfer leads with the intent and shows no raw 
 	await expect(popup.getByTestId("tx-unknown")).toHaveCount(0);
 	await expect(popup.getByTestId("tx-generic-note")).toHaveCount(0);
 
+	// The symbol is the token contract's own word, so the amount stands beside the token's address.
+	const amount = popup.getByTestId("tx-token-amount");
+	await expect(amount).toContainText(/^0 \S+ · token/);
+	await expect(amount.getByTestId("tx-address")).toHaveText(
+		/^0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}$/,
+	);
+	// The token is the contract the tenant's mapping describes: nothing more to warn about.
+	await expect(popup.getByTestId("tx-token-note")).toHaveCount(0);
+
 	// The approve control exists only once the summary is on screen (and the pre-flight passed).
 	await expect(
 		popup.getByRole("button", { name: tenant.ui.approveTx }),

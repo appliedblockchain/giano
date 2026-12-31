@@ -441,6 +441,139 @@ describe("hostile messages", () => {
 		await flush();
 		expect(host.dappOrigin).toBe(DAPP); // still healthy
 	});
+
+	it("host ignores a handshake from an allowlisted origin that is not its opener", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const connected: number[] = [];
+		const { pair, client, host } = setup({
+			onConnected: (context) => connected.push(context.chainId),
+		});
+		host.start();
+
+		// Another window of the SAME allowlisted origin (a second tab holding a reference to the
+		// popup) sends a well-formed handshake before the real opener does.
+		const replies: unknown[] = [];
+		const otherTab = Object.assign(new FakeWindow(DAPP), {
+			postMessage: (data: unknown) => replies.push(data),
+		});
+		pair.popupWindow.receive(
+			{
+				giano: PROTOCOL_VERSION,
+				id: "01NOTOPENERMSG000000000000",
+				type: "handshake",
+				payload: { sdkVersion: "x", capabilities: [], chainId: 31337 },
+			},
+			otherTab,
+		);
+		await flush();
+		expect(host.dappOrigin).toBeNull();
+		expect(host.chainId).toBeNull();
+		expect(connected).toEqual([]);
+		expect(replies).toEqual([]); // neither an ack nor a nack
+		expect(warn).toHaveBeenCalledTimes(1);
+
+		// The session was not taken: the real opener still completes its handshake.
+		const ready = client.connect();
+		pair.dappWindowHandle.postMessage(
+			{
+				giano: PROTOCOL_VERSION,
+				id: "01READYAGAINMSG00000000000",
+				type: "ready",
+			},
+			"*",
+		);
+		await ready;
+		expect(host.dappOrigin).toBe(DAPP);
+		expect(connected).toEqual([31337]);
+		await expect(client.request("eth_chainId")).resolves.toBe(
+			"handled:eth_chainId",
+		);
+		warn.mockRestore();
+	});
+
+	it("host accepts no handshake when the wallet has no opener", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const pair = createWindowPair(DAPP, WALLET);
+		const host = new TransportHost({
+			allowedOrigins: [DAPP],
+			servedChainIds: [31337],
+			onRequest: async () => "should-not-leak",
+			hostWindow: { ...pair.hostWindow, opener: null } as unknown as Window,
+		});
+		expect(() => host.start()).not.toThrow();
+
+		const replies: unknown[] = [];
+		const dapp = Object.assign(new FakeWindow(DAPP), {
+			postMessage: (data: unknown) => replies.push(data),
+		});
+		pair.popupWindow.receive(
+			{
+				giano: PROTOCOL_VERSION,
+				id: "01NOOPENERMSG0000000000000",
+				type: "handshake",
+				payload: { sdkVersion: "x", capabilities: [], chainId: 31337 },
+			},
+			dapp,
+		);
+		await flush();
+		expect(host.dappOrigin).toBeNull();
+		expect(replies).toEqual([]);
+		warn.mockRestore();
+	});
+
+	it("a framed host serves nothing", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const pair = createWindowPair(DAPP, WALLET);
+		const announced: unknown[] = [];
+		pair.dappWindow.addEventListener("message", (event) =>
+			announced.push(event.data),
+		);
+		const connected: number[] = [];
+		const host = new TransportHost({
+			allowedOrigins: [DAPP],
+			servedChainIds: [31337],
+			onRequest: async () => "should-not-leak",
+			onConnected: (context) => connected.push(context.chainId),
+			// `top` is another window: the wallet document is inside a frame.
+			hostWindow: {
+				...pair.hostWindow,
+				top: new FakeWindow(DAPP),
+			} as unknown as Window,
+		});
+		expect(() => host.start()).not.toThrow();
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(pair.popupWindow.listeners.size).toBe(0);
+
+		// Even its own opener gets no ready announcement and no answer to a handshake.
+		pair.popupHandle.postMessage(
+			{
+				giano: PROTOCOL_VERSION,
+				id: "01FRAMEDHOSTMSG00000000000",
+				type: "handshake",
+				payload: { sdkVersion: "x", capabilities: [], chainId: 31337 },
+			},
+			WALLET,
+		);
+		await flush();
+		expect(announced).toEqual([]);
+		expect(host.dappOrigin).toBeNull();
+		expect(connected).toEqual([]);
+		warn.mockRestore();
+	});
+
+	it("a top-level host whose top is itself starts normally", async () => {
+		const pair = createWindowPair(DAPP, WALLET);
+		const hostWindow: Record<string, unknown> = { ...pair.hostWindow };
+		hostWindow.top = hostWindow;
+		const host = new TransportHost({
+			allowedOrigins: [DAPP],
+			servedChainIds: [31337],
+			onRequest: async () => null,
+			hostWindow: hostWindow as unknown as Window,
+		});
+		host.start();
+		expect(pair.popupWindow.listeners.size).toBe(1);
+	});
 });
 
 describe("teardown", () => {

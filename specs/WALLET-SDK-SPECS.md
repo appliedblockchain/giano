@@ -280,8 +280,12 @@ interface PendingRequest {
   method: string
   /** The request's parameters, as the application sent them. */
   params: unknown
-  /** For 'transaction' only: the calls the request makes, in order — see "Batches" below. */
+  /** For 'transaction', and the 'sign' of an eth_signUserOperation: the calls the request makes,
+   *  in order — see "Batches" below. */
   calls?: readonly RequestCall[]
+  /** For the 'sign' of an eth_signUserOperation: what it can cost and who pays — see "User
+   *  operations to sign" below. */
+  operation?: RequestOperation
   dappOrigin: string
   chainId: number
   chainName: string           // every consent screen names the chain
@@ -303,6 +307,14 @@ type ConnectOffer =
 
 /** One call, normalised. `to` is absent only for an eth_sendTransaction that creates a contract. */
 type RequestCall = { to?: `0x${string}`; value: `0x${string}`; data: `0x${string}` }
+
+/** The network fee a user operation to sign can cost, from the fields the signature covers. */
+type RequestOperation = {
+  maxCostWei: bigint                 // (the gas limits added up) × maxFeePerGas
+  payer: 'account' | 'paymaster'
+  paymaster?: `0x${string}`          // who pays, when payer is 'paymaster'
+  factory?: `0x${string}`            // set when the operation deploys the account
+}
 ```
 
 **Usage — a vanilla wallet origin's whole request loop:**
@@ -325,6 +337,36 @@ host.requests.subscribe((pending) => {
 The client decides what a consent screen looks like; the kit decides *when* one is required and what
 it is about. A `manage` request resolves — `pending.approve()` — when the user closes the management
 view, which is what returns nothing to the calling application (WM-40).
+
+**User operations to sign (`eth_signUserOperation`).** The signature goes back to the application,
+and whoever bundles a signed operation is paid its fee. So the `sign` request of a user operation
+carries `calls` (decoded from its callData) and `operation`, and a screen MUST show both: the
+calls, and "up to `maxCostWei`, paid from your account" or "paid by `paymaster`". The host refuses
+the request before consent, and the provider refuses it again when it signs:
+
+- `-32602` when a gas or fee field is not a non-negative quantity, or `paymaster` / `factory` is
+  not an address;
+- `-32602` when the account pays and `maxFeePerGas` is more than 10 times the wallet's own current
+  fee estimate for the chain (a fee up to 1 gwei is never refused for this), or the gas limits add
+  up to more than 2 blocks of the chain;
+- `-32603` when the account pays and the chain's fee or block cannot be read: the check is never
+  skipped.
+
+An operation a paymaster pays for is not bounded: the fee is the paymaster's to accept. The bounds
+do not make the fee small, only a network fee rather than an arbitrary one; the amount on the
+screen is what the user judges.
+
+**Preparing user operations (`eth_prepareUserOperation`).** Preparing needs a connection and no
+consent, and each call makes the sponsorship service sign an authorisation and hold a reservation
+(one sender may hold 16, each for 300 s). The host therefore serves at most 8 of them per origin
+and account in any 5 minutes, counted in the wallet origin's storage so that reopening the popup
+does not reset it, and answers the next with `-32005` (`data.reason: "prepare-limit"`,
+`data.retryAfterMs`). An honest raw flow prepares once per operation it then asks the user to sign.
+
+**Typed data (`eth_signTypedData_v4`).** The host refuses with `-32602`, before consent, typed data
+that `describeTypedData` cannot show as what the signature covers (unparseable, no declared primary
+type, a value its declared type cannot encode as shown). Typed data sent as an object is accepted
+like a JSON string, BigInts included.
 
 **Batches (`wallet_sendCalls`, EIP-5792).** An application can ask for several calls as one atomic
 batch. The host treats the request as a `transaction` consent, exactly like `eth_sendTransaction`:

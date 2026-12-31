@@ -6,6 +6,7 @@ import {
 } from "@appliedblockchain/giano-tx-describe";
 import { erc20Abi, type PublicClient } from "viem";
 import type { WalletChainConfig } from "./config";
+import { HIDDEN_CHARACTER } from "./personal-message";
 import type { TransactionRequest } from "./runtimes";
 
 /**
@@ -147,11 +148,7 @@ export function createDescriber(
 				timeoutMs,
 				"token metadata read",
 			);
-			if (
-				typeof symbol === "string" &&
-				symbol.length > 0 &&
-				Number.isInteger(decimals)
-			) {
+			if (isDisplayableSymbol(symbol) && Number.isInteger(decimals)) {
 				info = { symbol, decimals: Number(decimals) };
 			}
 		} catch {
@@ -257,4 +254,26 @@ function withTimeout<T>(
 			},
 		);
 	});
+}
+
+/** The longest token symbol the review screen shows as a name. */
+const MAX_TOKEN_SYMBOL_LENGTH = 32;
+
+/**
+ * Whether what a token contract answers for `symbol()` can be shown as its name. Any contract can
+ * answer anything, and the symbol goes into the sentence the user reads before approving: one with
+ * a space or a line break could add words to it ("USDC to your own account. Then"), one with a
+ * hidden or reordering character could look like another, and a very long one could push the rest
+ * off the screen. Such a token is shown as unresolved instead: the raw amount and the token's
+ * address. This cannot stop a contract from calling itself "USDC"; the screen shows the token's
+ * address beside the amount for that.
+ */
+function isDisplayableSymbol(symbol: unknown): symbol is string {
+	return (
+		typeof symbol === "string" &&
+		symbol.length > 0 &&
+		[...symbol].length <= MAX_TOKEN_SYMBOL_LENGTH &&
+		!/\s/u.test(symbol) &&
+		!HIDDEN_CHARACTER.test(symbol)
+	);
 }

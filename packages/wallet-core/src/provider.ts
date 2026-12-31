@@ -74,6 +74,12 @@ import { withValidation } from "./provider-injection/_with-validation";
 import { toBase64Url } from "./provider-injection/wallet-api/serialization";
 import { checkSendCallsRequest } from "./send-calls";
 import { signalPasskeyName } from "./signal-passkey-name";
+import {
+	checkUserOperationBounds,
+	needsUserOperationBounds,
+	userOperationBoundsUnavailable,
+	userOperationCost,
+} from "./user-operation-cost";
 
 /**
  * Chain family encoded into the WebAuthn user id (1 byte). EVM covers every chain Giano
@@ -1133,6 +1139,33 @@ export const createGianoProvider = (
 				String(operation.sender).toLowerCase() !== sender.toLowerCase()
 			) {
 				throw new Error("Address mismatch");
+			}
+
+			// Checked here too, not only on the wallet origin's host: a wallet origin of its own
+			// design can call the provider directly. Whoever bundles the operation is paid its fee,
+			// so an account-paid operation is signed only with a fee the chain itself would ask for.
+			const cost = userOperationCost(operation);
+			if (needsUserOperationBounds(cost)) {
+				let bounds: { maxFeePerGas: bigint; blockGasLimit: bigint };
+				try {
+					const [fees, block] = await Promise.all([
+						estimateFeesPerGas(requireChain().id),
+						requireClient().getBlock(),
+					]);
+					bounds = {
+						maxFeePerGas: fees.maxFeePerGas,
+						blockGasLimit: block.gasLimit,
+					};
+					if (
+						typeof bounds.maxFeePerGas !== "bigint" ||
+						typeof bounds.blockGasLimit !== "bigint"
+					)
+						throw new Error("the chain gave no fee or block gas limit");
+				} catch (error) {
+					// Never signed unchecked: a failed read is an error, not a pass.
+					throw userOperationBoundsUnavailable(error);
+				}
+				checkUserOperationBounds(cost, bounds);
 			}
 
 			return account.signUserOperation(operation);

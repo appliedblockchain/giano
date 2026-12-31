@@ -1051,3 +1051,248 @@ describe("the wallet's own views", () => {
 		expect(popup.events.at(-1)).toBe("dismiss");
 	});
 });
+
+describe("wallet_revokePermissions (WK-34)", () => {
+	const connect = { method: "eth_requestAccounts" };
+	const revoke = {
+		method: "wallet_revokePermissions",
+		params: [{ eth_accounts: {} }],
+	};
+	const KEY = "giano:sdk:sign-out:https://wallet.test";
+
+	beforeEach(() => {
+		popup.answer = async (method) => {
+			if (method === "eth_requestAccounts") return [ACCOUNT];
+			if (method === "giano_getSignOutHandle") return "handle-1";
+			if (method === "wallet_revokePermissions") return null;
+			return HEX_CHAIN;
+		};
+		fetchMock.mockImplementation(async () => Response.json({ ok: true }));
+		// As the real transport does: closing a live popup is reported to the provider.
+		vi.spyOn(TransportClient.prototype, "disconnect").mockImplementation(
+			function (this: { isConnected: boolean }) {
+				const wasConnected = this.isConnected;
+				this.isConnected = false;
+				popup.events.push("close");
+				if (wasConnected)
+					popup.handlers.get("disconnect")?.(
+						new TransportError("DISCONNECTED", "disconnected"),
+					);
+			} as never,
+		);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	/** Makes the wallet answer the revoke in this way, and every other request as before. */
+	const answerRevoke = (answer: () => Promise<unknown>) => {
+		const others = popup.answer;
+		popup.answer = (method, params) =>
+			method === "wallet_revokePermissions" ? answer() : others(method, params);
+	};
+
+	/** A connected provider, with what the application hears from then on. */
+	async function connected() {
+		const built = build();
+		await built.provider.request(connect);
+		popup.events.length = 0;
+		popup.requests.length = 0;
+		const disconnected = vi.fn();
+		const accountsChanged = vi.fn();
+		built.provider.on("disconnect", disconnected);
+		built.provider.on("accountsChanged", accountsChanged);
+		return { ...built, disconnected, accountsChanged };
+	}
+
+	const expectDisconnectedOnce = async ({
+		provider,
+		disconnected,
+		accountsChanged,
+	}: Awaited<ReturnType<typeof connected>>) => {
+		expect(provider.isConnected()).toBe(false);
+		await expect(provider.request({ method: "eth_accounts" })).resolves.toEqual(
+			[],
+		);
+		expect(disconnected).toHaveBeenCalledOnce();
+		expect(accountsChanged.mock.calls).toEqual([[[]]]);
+	};
+
+	it("asks the wallet to forget the connection, then disconnects and closes the popup", async () => {
+		const app = await connected();
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		expect(popup.events).toEqual([
+			"connect",
+			"request:wallet_revokePermissions",
+			"close",
+		]);
+		expect(popup.requests).toEqual([
+			{
+				method: "wallet_revokePermissions",
+				params: revoke.params,
+				options: { timeoutMs: 10_000 },
+			},
+		]);
+		await expectDisconnectedOnce(app);
+		expect(app.readPath).not.toHaveBeenCalled();
+	});
+
+	it("tells the application once when the wallet announces the disconnect itself", async () => {
+		const app = await connected();
+		answerRevoke(async () => {
+			// What the wallet relays while it answers the request.
+			popup.handlers.get("accountsChanged")?.([]);
+			popup.handlers.get("disconnect")?.({ code: 4900, message: "bye" });
+			return null;
+		});
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		await expectDisconnectedOnce(app);
+	});
+
+	it("still disconnects when the browser blocks the popup", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const app = await connected();
+		vi.spyOn(TransportClient.prototype, "connect").mockRejectedValueOnce(
+			new TransportError("POPUP_BLOCKED", "blocked"),
+		);
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		expect(popup.requests).toEqual([]);
+		await expectDisconnectedOnce(app);
+		expect(warn).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["answers with an error", new TransportRpcError(-32603, "not saved")],
+		[
+			"says the application is not connected",
+			new TransportRpcError(4100, "not connected", {
+				reason: "not-connected",
+			}),
+		],
+		[
+			"window is closed by the user",
+			new TransportError("POPUP_CLOSED", "the wallet popup was closed"),
+		],
+		[
+			"does not answer in time",
+			new TransportError("REQUEST_TIMEOUT", "no response"),
+		],
+	])("still disconnects when the wallet %s", async (_, failure) => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const app = await connected();
+		answerRevoke(async () => {
+			throw failure;
+		});
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		await expectDisconnectedOnce(app);
+		expect(warn).toHaveBeenCalledOnce();
+	});
+
+	it("still disconnects when the popup opens and the handshake never ends", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const app = await connected();
+		vi.useFakeTimers();
+		vi.spyOn(TransportClient.prototype, "connect").mockReturnValueOnce(
+			new Promise(() => {}),
+		);
+		const revoked = app.provider.request(revoke);
+		await vi.advanceTimersByTimeAsync(9_999);
+		expect(app.disconnected).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		await expect(revoked).resolves.toBeNull();
+		expect(popup.events).toEqual(["close"]);
+		await expectDisconnectedOnce(app);
+		expect(warn).toHaveBeenCalledOnce();
+	});
+
+	it("opens no popup for a provider with no connected account", async () => {
+		const { provider } = build();
+		const disconnected = vi.fn();
+		provider.on("disconnect", disconnected);
+		await expect(provider.request(revoke)).resolves.toBeNull();
+		expect(popup.events).toEqual(["close"]);
+		expect(popup.requests).toEqual([]);
+		expect(disconnected).toHaveBeenCalledOnce();
+	});
+
+	it("asks the wallet once when called again while it runs", async () => {
+		const app = await connected();
+		const [first, second] = [
+			app.provider.request(revoke),
+			app.provider.request(revoke),
+		];
+		await expect(first).resolves.toBeNull();
+		await expect(second).resolves.toBeNull();
+		expect(popup.requests).toHaveLength(1);
+		await expectDisconnectedOnce(app);
+	});
+
+	it("disconnects at once for a disconnect() called while it runs, and tells the application once", async () => {
+		const app = await connected();
+		answerRevoke(async () => {
+			app.provider.disconnect();
+			expect(app.provider.isConnected()).toBe(false);
+			throw new TransportError("DISCONNECTED", "disconnected");
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		await expectDisconnectedOnce(app);
+	});
+
+	it("resolves when a listener of the application throws", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const app = await connected();
+		app.provider.on("disconnect", () => {
+			throw new Error("a bug in the application");
+		});
+		await expect(app.provider.request(revoke)).resolves.toBeNull();
+		await expectDisconnectedOnce(app);
+		expect(error).toHaveBeenCalledOnce();
+	});
+
+	it("can connect again afterwards, and hears the wallet's events again", async () => {
+		const app = await connected();
+		await app.provider.request(revoke);
+		await expect(app.provider.request(connect)).resolves.toEqual([ACCOUNT]);
+		expect(app.provider.isConnected()).toBe(true);
+		popup.handlers.get("disconnect")?.({ code: 4900, message: "bye" });
+		expect(app.provider.isConnected()).toBe(false);
+		expect(app.disconnected).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the user signed in to the wallet, and a signOut() after it still ends the session", async () => {
+		const app = await connected();
+		await app.provider.request(revoke);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(app.stored.get(KEY)).toBe("handle-1");
+		await expect(app.provider.signOut()).resolves.toEqual({ ended: true });
+	});
+
+	it("is what the wagmi connector's disconnect sends, and that never rejects", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const app = await connected();
+		answerRevoke(async () => {
+			throw new TransportRpcError(-32603, "not saved");
+		});
+		const connector = createGianoConnector({ provider: app.provider })(
+			{} as never,
+		);
+		await expect(connector.disconnect()).resolves.toBeUndefined();
+		expect(popup.requests.map(({ method }) => method)).toEqual([
+			"wallet_revokePermissions",
+		]);
+		await expect(connector.isAuthorized()).resolves.toBe(false);
+	});
+
+	it.each(["disconnect", "signOut"] as const)(
+		"%s() stays local: it opens no popup and asks the wallet nothing",
+		async (leave) => {
+			const app = await connected();
+			await app.provider[leave]();
+			expect(popup.events).toEqual(["close"]);
+			expect(popup.requests).toEqual([]);
+			await expectDisconnectedOnce(app);
+		},
+	);
+});

@@ -61,6 +61,7 @@ export type TransportHostOptions = {
  * Wallet side of the popup transport. Pins the FIRST validated dApp origin+source per
  * popup lifetime: after the handshake, messages from any other origin or window are
  * silently ignored, and every outgoing message targets the pinned origin explicitly.
+ * Only the window that opened the popup can be pinned, and a framed host serves nothing.
  * The handshake also negotiates the session's chain: the dApp's declaration is a request,
  * never an instruction — only the configured served list admits a chain (D2).
  */
@@ -92,6 +93,15 @@ export class TransportHost {
 	/** Attach listeners and announce readiness to the opener. */
 	start(): void {
 		if (this.started) return;
+		// Popup-only: the wallet is never served inside a frame. A framed host attaches no
+		// listener and announces nothing, so no session can be established with it. It does not
+		// throw: callers start the host unconditionally.
+		if (this.isFramed()) {
+			console.warn(
+				"[giano] transport host not started: the wallet is framed — it is served in a popup only",
+			);
+			return;
+		}
 		this.started = true;
 		this.hostWindow.addEventListener("message", this.onMessage);
 		// `ready` carries no data and is the only message sent before an origin is pinned;
@@ -100,6 +110,31 @@ export class TransportHost {
 			{ giano: PROTOCOL_VERSION, id: ulid(), type: "ready" },
 			"*",
 		);
+	}
+
+	/** True when the host window is not the top-level window of its tab or popup. */
+	private isFramed(): boolean {
+		try {
+			// Reading `top` and comparing identities is allowed across origins. A window without
+			// `top` (a detached window, a test double) is not treated as framed.
+			const top = this.hostWindow.top;
+			return top != null && top !== this.hostWindow;
+		} catch {
+			// `top` could not be read, so the window cannot be shown to be top-level: fail closed.
+			return true;
+		}
+	}
+
+	/**
+	 * The window that opened this popup, read at the time of use: null for a wallet page opened
+	 * directly, and whenever the opener was severed.
+	 */
+	private currentOpener(): unknown {
+		try {
+			return this.hostWindow.opener ?? null;
+		} catch {
+			return null;
+		}
 	}
 
 	stop(): void {
@@ -179,7 +214,18 @@ export class TransportHost {
 				)
 					return;
 			} else {
-				if (!event.source || !this.isAllowedOrigin(event.origin)) {
+				// Opener binding: only the window that opened this popup may establish the session.
+				// An allowlisted origin in any other window (a second tab holding a reference to the
+				// popup, a frame) is ignored without a reply, so the session stays unpinned for the
+				// real opener. With no opener (a wallet page opened directly) no handshake is accepted.
+				const opener = this.currentOpener();
+				if (!event.source || opener === null || event.source !== opener) {
+					console.warn(
+						`[giano] handshake ignored: it did not come from the window that opened the wallet (origin ${event.origin})`,
+					);
+					return;
+				}
+				if (!this.isAllowedOrigin(event.origin)) {
 					// Refused with a reason instead of silence: a misconfigured allow-list used to be
 					// indistinguishable from a severed opener (both surfaced as HANDSHAKE_TIMEOUT).
 					// The served-chains list is deliberately NOT disclosed to a disallowed origin.

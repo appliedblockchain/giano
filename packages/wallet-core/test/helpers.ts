@@ -126,6 +126,7 @@ export function createMockTransport(options: MockClientOptions = {}) {
 					hash: `0x${"11".repeat(32)}`,
 					parentHash: `0x${"00".repeat(32)}`,
 					timestamp: `0x${blockTimestamp.toString(16)}`,
+					gasLimit: "0x1c9c380", // 30,000,000
 					transactions: [],
 				};
 			case "eth_getCode": {

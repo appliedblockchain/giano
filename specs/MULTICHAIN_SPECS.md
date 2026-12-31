@@ -623,7 +623,8 @@ stays chain-agnostic (MC-76), and it is not persisted: a new popup re-negotiates
 
 ```
 TransportHost.onHandshake(message, origin):
-  1. origin pinning — unchanged, still first, still fail-closed
+  1. origin pinning — still first, still fail-closed; only the window that opened the popup
+     (window.opener) can be pinned, a handshake from any other window is ignored
   2. requested = message.payload.chainId
   3. if requested is undefined:
          send handshake:nack { reason: 'chain-required', supportedChainIds }
