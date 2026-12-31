@@ -49,7 +49,7 @@
 
 ## 7. Integration
 
-- [ ] 7.1 Run the whole capture in CI from the branch. Verify that the summary lists no missing screen, and record
+- [x] 7.1 Run the whole capture in CI from the branch. Verify that the summary lists no missing screen, and record
   how long the run took in the PR description
 
 ## Workflow follow-up
