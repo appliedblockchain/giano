@@ -183,7 +183,13 @@ async function registryJson(name) {
 function installFiles() {
 	return execFileSync(
 		"git",
-		["ls-files", ".github/workflows/*.yml", "*Dockerfile*", "**/Dockerfile*"],
+		[
+			"ls-files",
+			".github/workflows/*.yml",
+			".github/actions/**/action.yml",
+			"*Dockerfile*",
+			"**/Dockerfile*",
+		],
 		{
 			cwd: ROOT,
 			encoding: "utf8",

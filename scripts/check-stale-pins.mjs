@@ -378,7 +378,7 @@ export const TOOLS = [
 	// The Cosign binary the installer action fetches; its releases are independent of the action's.
 	{
 		name: "cosign",
-		files: [".github/workflows/*.yml"],
+		files: [".github/workflows/*.yml", ".github/actions/**/action.yml"],
 		pattern: /cosign-release:\s*"?v(\d+\.\d+\.\d+)/,
 		source: { type: "github", repo: "sigstore/cosign" },
 	},

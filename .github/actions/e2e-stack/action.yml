@@ -1,0 +1,155 @@
+name: E2E stack
+description: >-
+  Builds and starts the local E2E stack, the workspace packages, Chromium and the portless names, and
+  returns when every service answers. Run actions/checkout first. The caller's job needs contents: read.
+
+inputs:
+  dockerhub-username:
+    description: Docker Hub user that can pull dhi.io images
+    required: true
+  dockerhub-token:
+    description: Docker Hub token of that user
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The stack builds wallet-api, wallet-web, paymaster-admin and the bundler from their
+    # Dockerfiles, which build on Docker Hardened Images (ABIP-2), and dhi.io refuses anonymous
+    # pulls. Without the credential the run FAILS here, as its first step and by name — the suite
+    # is never skipped and reported green. That includes fork PRs, which get no secrets. A step
+    # rather than a job of its own: a separate job costs a second runner allocation on every run
+    # and gains nothing, because this step fails just as early.
+    - name: Require Docker Hub credentials for dhi.io
+      env:
+        DOCKERHUB_USERNAME: ${{ inputs.dockerhub-username }}
+        DOCKERHUB_TOKEN: ${{ inputs.dockerhub-token }}
+      shell: bash
+      run: |
+        if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+          echo '::error::DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must both be set: the e2e stack builds on dhi.io bases and dhi.io refuses anonymous pulls'
+          exit 1
+        fi
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        # 24, not 22: portless (the local proxy that serves the demo's names) requires it.
+        node-version-file: .nvmrc
+        cache: pnpm
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: dhi.io
+        username: ${{ inputs.dockerhub-username }}
+        password: ${{ inputs.dockerhub-token }}
+    # Docker's signature on every DHI base the stack builds on, before compose builds anything
+    # (scripts/verify-dhi-bases.mjs, as docker.yml does per image).
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v3.1.6
+    - name: Verify the DHI base signatures
+      shell: bash
+      run: |
+        node scripts/verify-dhi-bases.mjs \
+          services/wallet-api/Dockerfile services/wallet-web/Dockerfile services/paymaster-admin/Dockerfile \
+          services/bundler/Dockerfile services/silent-data-gateway/Dockerfile
+    # The same builder docker.yml writes main's layer cache with. The runner's built-in `docker`
+    # driver imports that cache but matches none of its RUN steps, so every image rebuilt cold;
+    # a docker-container builder computes the same cache keys as the one that wrote them.
+    # Compose builds through it and loads each image back into the daemon.
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    # Started in the background so that it builds while the host installs dependencies, builds the
+    # packages and installs Chromium — none of which the stack needs. `Wait for the stack` below
+    # joins it and fails the job on its exit code, with its full output.
+    #
+    # Spawned from an action rather than a `run` step: the GitHub Actions cache backend that
+    # deploy/docker-compose.e2e.ci.yml reads main's layer cache through authenticates with the
+    # runtime token, which the runner hands to actions only. Spawning compose here gives the token
+    # to that one process tree. Exporting it to GITHUB_ENV instead would hand it to every later
+    # step — pnpm install, the package builds, Playwright — and on a push to main that token can
+    # write main's cache scopes, the ones docker.yml builds the published images from.
+    #
+    # `--wait` blocks on the sponsorship provisioner, which installs each demo tenant's rules
+    # through the real admin API and then verifies its own work. A stack that cannot sponsor must
+    # fail to come up rather than come up broken and take the failure out on a Playwright test.
+    - name: Start stack (background)
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const { spawn } = require('node:child_process');
+          const fs = require('node:fs');
+          const out = fs.openSync(`${process.env.RUNNER_TEMP}/stack.log`, 'w');
+          spawn('bash', ['-c',
+            'docker compose -f deploy/docker-compose.e2e.yml -f deploy/docker-compose.e2e.ci.yml ' +
+            'up --build -d --wait --wait-timeout 300; echo $? > "$RUNNER_TEMP/stack.exit"'],
+            { detached: true, stdio: ['ignore', out, out], env: process.env }).unref();
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Build packages
+      shell: bash
+      run: |
+        pnpm --filter @appliedblockchain/giano-contracts build:ts
+        pnpm --filter @appliedblockchain/giano-wallet-core build
+        pnpm --filter @appliedblockchain/giano-wallet-transport build
+        pnpm --filter @appliedblockchain/giano-tx-describe build
+        pnpm --filter @appliedblockchain/giano-wallet-kit build
+        pnpm --filter @appliedblockchain/giano-connector build
+    - name: Install Playwright browsers
+      working-directory: e2e
+      shell: bash
+      run: pnpm exec playwright install chromium
+    - name: Wait for the stack
+      shell: bash
+      run: |
+        # the compose step's own budget is 300s of --wait on top of the build
+        for _ in $(seq 1 600); do
+          [ -s "$RUNNER_TEMP/stack.exit" ] && break
+          sleep 1
+        done
+        cat "$RUNNER_TEMP/stack.log"
+        if [ ! -s "$RUNNER_TEMP/stack.exit" ]; then
+          echo '::error::docker compose up did not finish within 10 minutes'
+          exit 1
+        fi
+        code=$(cat "$RUNNER_TEMP/stack.exit")
+        [ "$code" = 0 ] || { echo "::error::docker compose up exited $code"; exit "$code"; }
+    - name: Start portless proxy
+      working-directory: e2e
+      shell: bash
+      run: |
+        node portless-setup.mjs --routes-only
+        sudo "$(which node)" node_modules/portless/dist/cli.js proxy start --no-tls
+        node node_modules/portless/dist/cli.js doctor
+    - name: Wait for services
+      shell: bash
+      run: |
+        # Poll each endpoint on its own. config.json is a static file served the moment
+        # nginx boots, so waiting on it alone proves nothing about wallet-api readiness.
+        wait_for() {
+          local label="$1"; shift
+          for i in $(seq 1 60); do
+            "$@" > /dev/null 2>&1 && return 0
+            sleep 2
+          done
+          echo "timed out waiting for $label"
+          "$@" || true
+          return 1
+        }
+        # Through portless, by name: this is the path the browser takes, so it also proves
+        # the proxy is routing and that /etc/hosts resolution is in place.
+        wait_for 'wallet-web config.json' curl -fsS http://wallet.localhost/config.json
+        wait_for 'wallet-api /api/healthz' curl -fsS http://wallet.localhost/api/healthz
+        # Chain 31339's RPC, by its portless name: the demo dApp reads Devnet SD there.
+        wait_for 'silent data gateway' curl -fsS -H 'content-type: application/json' \
+          --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://rpc-sd.localhost
+        # tenant resolution sanity: both tenants resolvable by Host on the raw API port
+        # (catches Host-normalization breakage before spending Playwright time). Deliberately
+        # NOT through portless — portless routes *by* Host, so a spoofed Host is exactly what
+        # it cannot forward. The published container port is the only way to probe this.
+        wait_for 'tenant stock' curl -fsS -H 'Host: wallet.localhost' http://127.0.0.1:8080/.well-known/webauthn
+        wait_for 'tenant byo' curl -fsS -H 'Host: wallet-byo.localhost' http://127.0.0.1:8080/.well-known/webauthn
+        # A deployment whose signer is unreachable cannot sponsor, and sponsored tenants cannot
+        # transact at all without it — so /readyz reporting sponsorship as 'ok' is a precondition
+        # for the suite, not an observation from it.
+        wait_for 'sponsorship ready' bash -c "curl -fsS http://api.localhost/readyz | grep -q '\"sponsorship\":\"ok\"'"
+        curl -fsS http://wallet.localhost/config.json
+        curl -fsS http://api.localhost/readyz
