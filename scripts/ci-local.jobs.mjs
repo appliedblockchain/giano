@@ -274,6 +274,12 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
 	{
+		id: "storybook-policy",
+		ci: ["ci.yml#storybook-policy"],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
+	},
+	{
 		id: "accepted-findings",
 		ci: ["ci.yml#accepted-findings"],
 		githubOnly:

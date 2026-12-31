@@ -184,6 +184,27 @@ jobs:
       - name: Check every manifest and override
         run: node scripts/check-pinned-versions.mjs
 
+  storybook-policy:
+    # openspec: wallet-storybook, design D8. A pull request that changes the stock wallet's screens
+    # changes a flow script too, or a commit says why not. Compares file names and commit messages
+    # only: no wallet, no screenshot, no secret. Passes when CI runs as the release gate, with no base.
+    name: Storybook follows the wallet UI
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so `origin/<base>` and the pull request's own commits exist.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Storybook check unit tests
+        run: node --test scripts/check-storybook.test.mjs
+      - name: A wallet UI change updates the storybook, or says why not
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-storybook.mjs
+
   accepted-findings:
     # G25 (openspec: ci-security-gates): every finding a security check accepts is in
     # security/accepted-findings.json with a reason, one owner and an expiry date. Fails on a bad or
@@ -614,6 +635,7 @@ jobs:
       - dockerfile-policy
       - release-age-policy
       - pinned-versions
+      - storybook-policy
       - accepted-findings
       - pr-pipeline
       - ci-local

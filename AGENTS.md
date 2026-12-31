@@ -54,6 +54,8 @@ Trunk-based. `main` is the default branch and the trunk. All work happens on sho
 
 A change to a published `@appliedblockchain/*` package needs a changeset (`pnpm changeset`).
 
+A change to the stock wallet's screens (`services/wallet-web/src`, `services/wallet-web/index.html`) updates the wallet storybook in the same PR: add, remove or change the screen, its arrows and the scenario that reaches it in `e2e/storybook/flows/` (`e2e/README.md`, "The wallet storybook", says which script shows which view). CI's `storybook-policy` job checks it. When the screens and the steps between them stay the same (wording, styling, a refactor, a bug fix that shows nothing new), do not edit a flow script just to pass: end a commit message with the trailer `Storybook-Unchanged: <reason>`. Never use the trailer when a screen, a state of a screen or a way to reach one was added, removed or changed, even if the flow script is hard to write; a screen nothing can reach is declared `unreachable`, with the reason.
+
 Every PR goes through the PR pipeline (OpenSpec `pr-automation`; procedure in the `pr-pipeline` skill):
 
 - **Draft until reviewed.** Open PRs as drafts (`gh pr create --draft`). The internal and Copilot reviews are part of development, so a PR stays a draft until both are done.

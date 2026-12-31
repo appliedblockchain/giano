@@ -334,20 +334,50 @@ full run depends on a test from the first half.
 A public page with every screen of the stock wallet popup, in light and dark, and the steps that lead
 to each. `.github/workflows/storybook.yml` photographs the running wallet and publishes the page on
 GitHub Pages when a merge to `main` touches the wallet UI or what it is built from. Screenshots are
-never committed, and nothing of it runs on a pull request except the generator's unit tests.
+never committed, and no screenshot is taken on a pull request.
 
 The page is built from `storybook/flows/`, one script per user story:
 
 - **`screens`**: each box, with its title and description. `app` is the application's side, with no
   screenshot. `simulated` says which condition the script creates from outside the wallet, for a screen
   a normal run cannot reach. `unreachable` says why nothing outside the wallet reaches it.
-- **`arrows`**: from, to, and the button or condition between them.
+- **`arrows`**: from, to, and the button or condition between them. A fourth value, `"other-device"`,
+  draws an arrow between two devices, dashed.
 - **`scenarios`**: drive the popup as a user would and call `shot("<screen>", popup)`. Each starts from
   nothing, so one that breaks costs only its own screens: the page shows them as "Not captured in this
   build".
 
 The place of each box is computed. Set `column` or `row` on a screen when the result is hard to read.
-A new lane is a new file, listed in `flows/index.ts`.
+A new lane is listed in `flows/index.ts`. Steps that several lanes take are in `storybook/steps.ts`,
+and the conditions they force in `storybook/conditions.ts`.
+
+Each view of `services/wallet-web/src/views` has its screens in these scripts:
+
+| Flow script | Lanes | Views |
+| --- | --- | --- |
+| `connect.ts` | Connect | `Connect`, `AccountMismatch`, `ConnectRefused`, `PasskeyCreated`, `PasskeyDeviceGuidance`, `account-label` |
+| `transaction.ts` | Approve a transaction | `ReviewTransaction`, `sponsorship-copy`, `SelfCallBlocked` |
+| `signature.ts` | Sign a message; Signature warnings | `SignMessage`, `SelfCallBlocked` |
+| `manage.ts` | Manage the account | `Manage`, `service-error` |
+| `add-owner.ts` | Add a passkey on this device; Add an external address | `manage/AddFlow`, `manage/AddressFlow`, `manage/shared` |
+| `second-device.ts` | Add a passkey on another device | `manage/AddFlow`, `manage/ClaimFlow` |
+| `remove-owner.ts` | Remove a passkey or an address | `manage/RemoveFlow` |
+| `repair-owners.ts` | Repair owners that differ | `manage/RepairFlow`, and the difference shown in `Manage` |
+| `member-invite.ts` | Invite a member; Approve a member | `InviteMember`, `manage/JoinFlow`, `manage/InviteFlow`, `manage/PendingMemberRow`, `ReviewPendingMembers` |
+
+`App` and `manage/FlowView` only choose which view to show. `App` also has the "Follow your browser's
+passkey prompt" screen, which is in the Connect, transaction and signature lanes.
+
+**On a pull request**, CI's `storybook-policy` job (`scripts/check-storybook.mjs`) fails when
+`services/wallet-web/src` or its `index.html` changes and no file in `storybook/flows/` does. When the
+screens and the steps between them stay the same, a commit says so in its last paragraph instead:
+
+```
+Storybook-Unchanged: wording only, same screens
+```
+
+`AGENTS.md` says when that is right. The check compares file names, so it cannot tell whether the new
+screen is really there: look at the page.
 
 To see it locally, with the stack up ([Running it](#running-it)) and the packages built:
 
@@ -355,6 +385,8 @@ To see it locally, with the stack up ([Running it](#running-it)) and the package
 pnpm -F @appliedblockchain/giano-e2e storybook
 open e2e/storybook/.out/site/index.html
 ```
+
+`storybook:capture -g "<lane title>"` captures one lane, and removes the pictures of the others.
 
 ## Troubleshooting
 
