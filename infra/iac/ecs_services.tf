@@ -24,8 +24,10 @@ module "svc-wallet-api" {
   container_port     = 8080
   desired_count      = var.ecs_desired_count[terraform.workspace]
 
-  subnet_ids         = [aws_subnet.subnet-a-priv.id, aws_subnet.subnet-b-priv.id]
-  security_group_ids = [aws_security_group.tasks-sg.id]
+  subnet_ids = [aws_subnet.subnet-a-priv.id, aws_subnet.subnet-b-priv.id]
+  # wallet-api-sg is what admits these tasks to the bundler on 4337 (security_groups.tf). No
+  # other service carries it.
+  security_group_ids = [aws_security_group.tasks-sg.id, aws_security_group.wallet-api-sg.id]
 
   environment = {
     GIANO_DEPLOYMENT_CLASS = "testnet"
@@ -278,8 +280,9 @@ module "svc-custom-example-byoui" {
 }
 
 # ── wallet-byo — rule 35, wallet.byoui.* — tenant byoui's OWN SPA — §9.2, §14.5 ─────────────
-# Deliberately NOT on the bundler security group — R11: no route to a bundler at all, and no
-# /bundler location either; chain reads and the bundler both go through wallet-api's /api relays.
+# Deliberately NOT in wallet-api-sg, the only group the bundler admits on 4337 — R11: no route to
+# a bundler at all, and no /bundler location either; chain reads and the bundler both go through
+# wallet-api's /api relays.
 module "svc-wallet-byo" {
   count  = var.byo_wallet_enabled[terraform.workspace] ? 1 : 0
   source = "./modules/aws/ecs-service"
@@ -303,7 +306,7 @@ module "svc-wallet-byo" {
   desired_count      = var.ecs_desired_count[terraform.workspace]
 
   subnet_ids         = [aws_subnet.subnet-a-priv.id, aws_subnet.subnet-b-priv.id]
-  security_group_ids = [aws_security_group.tasks-sg.id] # NOT bundler-sg — R11
+  security_group_ids = [aws_security_group.tasks-sg.id] # NOT wallet-api-sg, so no route to the bundler — R11
 
   environment = {
     BYO_WALLET_PORT          = "8080"
@@ -446,7 +449,7 @@ module "svc-bundler" {
   desired_count      = var.ecs_desired_count[terraform.workspace]
 
   subnet_ids         = [aws_subnet.subnet-a-priv.id, aws_subnet.subnet-b-priv.id]
-  security_group_ids = [aws_security_group.bundler-sg.id] # reachable only from the tasks SG
+  security_group_ids = [aws_security_group.bundler-sg.id] # reachable only from wallet-api-sg
 
   environment = {
     # GIANO_DEV_MODE deliberately unset — keeps the Anvil-key guard armed
