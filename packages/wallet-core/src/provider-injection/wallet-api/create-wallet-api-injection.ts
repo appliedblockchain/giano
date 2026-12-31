@@ -75,6 +75,31 @@ export type CreateWalletApiInjectionOptions = {
 	onUnknownCredential?: () => void;
 	/** Initial session token (e.g. restored from storage). */
 	sessionToken?: string | null;
+	/**
+	 * Whether this device is known to hold a passkey of the user it stores (`externalUserId`): it
+	 * registered one or signed in with one before. Persist that yourself (for example when
+	 * `onSessionChanged` gives a token) and answer from it here. When your external user ids name
+	 * your application's users, keep it per user.
+	 *
+	 * Read only without a `getRegistrationGrant`. wallet-api tells a caller with no registration
+	 * grant nothing about an external user id: neither whether it has a wallet, nor its passkeys. So
+	 * a connect with no choice and no session cannot learn from the server whether to sign in or to
+	 * create a wallet, and decides from this: `true` signs in with whichever passkey the device
+	 * holds, `false` creates a wallet. A `new` connect takes `true` to mean that the stored external
+	 * user id is taken, and registers under a fresh one. Without this option the injection knows
+	 * only what happened since it was created (an initial `sessionToken`, a sign-in, a
+	 * registration), so a returning user who signed out and reloaded is treated as new, and their
+	 * registration is refused (`already-registered`): give this, or pass a `connectChoice` from a
+	 * screen where the user chooses.
+	 */
+	deviceHoldsPasskey?: () => boolean;
+	/**
+	 * Register every new wallet under a fresh random external user id, never the stored one. For a
+	 * wallet whose external user ids are random and only namespace credentials (the passkey is the
+	 * identity): a new wallet then never collides with a user that exists. Leave it unset when the
+	 * external user id means something to your backend.
+	 */
+	freshUserIdForNewWallet?: boolean;
 	fetch?: typeof fetch;
 };
 
@@ -84,7 +109,8 @@ export type CreateWalletApiInjectionOptions = {
  * - `existing`: with any passkey this device holds for the wallet origin (a discoverable sign-in).
  *   The passkey names its own user and wallet, whatever user this device last knew.
  * - `new`: create a passkey and a new wallet, under a fresh external user id if the one this
- *   device holds already has a wallet. Passed with the call (not through `setConnectChoice`), also
+ *   device holds already has a wallet, as far as the device or wallet-api can tell (see
+ *   `deviceHoldsPasskey` and `freshUserIdForNewWallet`). Passed with the call (not through `setConnectChoice`), also
  *   when this device has a session: the new wallet's session replaces it once the passkey is
  *   registered.
  * - `other-passkey`: like `existing`, but also when this device has a session: the user chose a
@@ -157,6 +183,35 @@ export type WalletApiInjection = GianoProviderInjection & {
 };
 
 /**
+ * Asks the browser and the password manager to forget a passkey wallet-api refused to register,
+ * through the WebAuthn Signal API where the browser offers it. Best effort: without it the passkey
+ * stays on the device, signs in nowhere, and the user can delete it.
+ */
+function signalUnknownCredential(
+	rpId: string | undefined,
+	credentialId: string,
+): void {
+	if (!rpId) return;
+	try {
+		const signal = (
+			globalThis as {
+				PublicKeyCredential?: {
+					signalUnknownCredential?: (options: {
+						rpId: string;
+						credentialId: string;
+					}) => Promise<void>;
+				};
+			}
+		).PublicKeyCredential?.signalUnknownCredential;
+		void signal
+			?.call(globalThis.PublicKeyCredential, { rpId, credentialId })
+			?.catch(() => undefined);
+	} catch {
+		// Not offered, or refused: nothing else to do.
+	}
+}
+
+/**
  * Reference implementation of the `GianoProviderInjection` seam backed by the
  * giano-wallet-api service: full server-side @simplewebauthn verification, DB-backed
  * credentials and sessions, and policied user-operation relay — replacing the demo's
@@ -175,6 +230,8 @@ export function createWalletApiInjection(
 		onSessionChanged,
 		onExternalUserIdChanged,
 		onUnknownCredential,
+		deviceHoldsPasskey,
+		freshUserIdForNewWallet = false,
 		walletName,
 		onCredentialRegistered,
 		fetch: fetchImpl = globalThis.fetch.bind(globalThis),
@@ -189,8 +246,27 @@ export function createWalletApiInjection(
 	// credential bound to this wallet on another device), which this injection then adopts.
 	let externalUserId = options.externalUserId;
 
+	// What this injection saw for itself: a session, so a sign-in or a registration on this device,
+	// or wallet-api refusing a registration because the stored user exists.
+	let knownHere = sessionToken !== null;
+	/**
+	 * Whether the user this device stores is a returning one, as far as the device can tell.
+	 * wallet-api does not say it to a caller with no registration grant. With a grant it does, and
+	 * its answer decides alone.
+	 */
+	const returning = (): boolean => {
+		if (getRegistrationGrant) return false;
+		if (knownHere) return true;
+		try {
+			return deviceHoldsPasskey?.() ?? false;
+		} catch {
+			return false;
+		}
+	};
+
 	const setSession = (token: string | null) => {
 		sessionToken = token;
+		if (token !== null) knownHere = true;
 		onSessionChanged?.(token);
 	};
 
@@ -372,12 +448,20 @@ export function createWalletApiInjection(
 	/** Enough for every prompt a user can have open; older entries belong to abandoned connects. */
 	const MAX_PENDING_USER_IDS = 8;
 
+	/**
+	 * `userExists` and `credentialIds` say something only to a caller the tenant's backend vouches
+	 * for (a registration grant), and on a wallet-api older than the one that stopped telling
+	 * everyone else. Otherwise they are `false` and empty whoever the user is, or absent.
+	 */
 	type Options = {
 		kind: string;
 		challenge: string;
-		userExists: boolean;
-		credentialIds: string[];
+		rpId?: string;
+		userExists?: boolean;
+		credentialIds?: string[];
 	};
+	/** The RP ID each registration challenge was issued for, to name an orphaned passkey to the browser. */
+	const registrationRpIds = new Map<string, string>();
 	const ceremonyOptions = async (body: Record<string, unknown>) => {
 		const grantHeaders = getRegistrationGrant
 			? await getRegistrationGrant()
@@ -394,6 +478,37 @@ export function createWalletApiInjection(
 			(await ceremonyOptions({ kind: "authentication", discoverable: true }))
 				.challenge,
 		);
+
+	/**
+	 * A registration challenge for a fresh external user id. The id is kept apart until the passkey
+	 * is registered, so a cancelled prompt leaves the stored id as it was.
+	 */
+	const freshRegistration = async () => {
+		const fresh = globalThis.crypto.randomUUID().replace(/-/g, "");
+		const result = await ceremonyOptions({
+			kind: "registration",
+			externalUserId: fresh,
+		});
+		pendingUserIds.set(result.challenge, fresh);
+		if (pendingUserIds.size > MAX_PENDING_USER_IDS) {
+			const [oldest] = pendingUserIds.keys();
+			pendingUserIds.delete(oldest);
+		}
+		return registration(result);
+	};
+	const registration = (result: Options) => {
+		if (result.rpId) {
+			registrationRpIds.set(result.challenge, result.rpId);
+			if (registrationRpIds.size > MAX_PENDING_USER_IDS) {
+				const [oldest] = registrationRpIds.keys();
+				registrationRpIds.delete(oldest);
+			}
+		}
+		return {
+			credentialId: null,
+			challenge: fromBase64Url(result.challenge),
+		};
+	};
 
 	return {
 		setConnectChoice: (choice) => {
@@ -553,37 +668,57 @@ export function createWalletApiInjection(
 				};
 			}
 
-			let result = await ceremonyOptions({});
-			if (choice === "new" && result.userExists) {
+			if (choice === "new") {
 				// A new wallet needs a user of its own: wallet-api refuses a passkey added to an
-				// existing user outside a pending addition. The id is kept apart until the passkey is
-				// registered, so a cancelled prompt leaves the stored id as it was.
-				const fresh = globalThis.crypto.randomUUID().replace(/-/g, "");
-				result = await ceremonyOptions({
-					kind: "registration",
-					externalUserId: fresh,
-				});
-				pendingUserIds.set(result.challenge, fresh);
-				if (pendingUserIds.size > MAX_PENDING_USER_IDS) {
-					const [oldest] = pendingUserIds.keys();
-					pendingUserIds.delete(oldest);
-				}
+				// existing user outside a pending addition, and with no registration grant it refuses
+				// only once the passkey exists (registration/verify). So the stored id is not used
+				// when the device knows it is taken.
+				if (freshUserIdForNewWallet || returning()) return freshRegistration();
+				const result = await ceremonyOptions({});
+				// Said only to a vouched caller, and by an older wallet-api.
+				if (result.userExists) return freshRegistration();
+				return registration(
+					result.kind === "registration"
+						? result
+						: await ceremonyOptions({ kind: "registration" }),
+				);
 			}
-			const challenge = fromBase64Url(result.challenge);
-			if (choice === "new") return { credentialId: null, challenge };
 
-			// No choice made: the stored user's credentials when it has some, else a new wallet.
-			// Offer them all and let the authenticator present the ones it holds; the sign-in then
-			// names the wallet (onCredentialSignedIn).
-			const [only, ...others] = result.credentialIds;
-			if (!only) return { credentialId: null, challenge };
-			return {
-				credentialId:
-					others.length === 0
-						? fromBase64Url(only)
-						: result.credentialIds.map(fromBase64Url),
-				challenge,
-			};
+			// No choice made, and no session to name the wallet.
+			const result = await ceremonyOptions({});
+			// A vouched caller, or an older wallet-api, is told the stored user's credentials: offer
+			// them all and let the authenticator present the ones it holds; the sign-in then names
+			// the wallet (onCredentialSignedIn).
+			const [only, ...others] = result.credentialIds ?? [];
+			if (only) {
+				return {
+					credentialId:
+						others.length === 0
+							? fromBase64Url(only)
+							: (result.credentialIds ?? []).map(fromBase64Url),
+					challenge: fromBase64Url(result.challenge),
+				};
+			}
+			// A sign-in challenge that names no credential: any passkey the device holds answers it.
+			if (result.kind === "authentication") {
+				return {
+					credentialId: "user-pick" as const,
+					challenge: fromBase64Url(result.challenge),
+				};
+			}
+			// wallet-api named no credential: the user has none, or it does not say. A device known to
+			// hold a passkey signs in with it, so a returning user is never given a second wallet. A
+			// silent restore gets no account from this, as for any "user-pick".
+			if (returning()) {
+				return {
+					credentialId: "user-pick" as const,
+					challenge: await discoverableChallenge(),
+				};
+			}
+			// Nothing says this user was here before: a new wallet.
+			return freshUserIdForNewWallet
+				? freshRegistration()
+				: registration(result);
 		},
 
 		onCredentialCreated: async (_name, challenge, credential) => {
@@ -593,6 +728,8 @@ export function createWalletApiInjection(
 			// The user this passkey's own challenge was issued for, whatever ran in between.
 			const challengeKey = toBase64Url(challenge as ArrayBuffer);
 			const registeringAs = pendingUserIds.get(challengeKey) ?? externalUserId;
+			const rpId = registrationRpIds.get(challengeKey);
+			registrationRpIds.delete(challengeKey);
 			const result = await api<{
 				walletAddress: Hex;
 				credentialId: string;
@@ -603,6 +740,16 @@ export function createWalletApiInjection(
 					externalUserId: registeringAs,
 					response: serializeRegistrationCredential(credential),
 				}),
+			}).catch((error: unknown) => {
+				if ((error as { code?: string }).code === "already-registered") {
+					// The stored user exists, which wallet-api says to a caller with no registration
+					// grant only here, once the passkey was created. Remember it, so the next connect
+					// signs in, or creates under a fresh id, instead of failing the same way. The
+					// passkey just created belongs to no wallet: ask the browser to drop it.
+					if (registeringAs === externalUserId) knownHere = true;
+					signalUnknownCredential(rpId, credential.id);
+				}
+				throw error;
 			});
 			// Registered: the new wallet's user is now this device's user.
 			adoptExternalUserId(registeringAs);

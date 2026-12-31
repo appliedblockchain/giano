@@ -28,6 +28,7 @@ import { createDescriber } from "./describe";
 import { USER_ID_KEY } from "./grants";
 import {
 	forgetPasskeyOnDevice,
+	hasPasskeyOnDevice,
 	markPasskeyOnDevice,
 	passkeyName,
 } from "./passkey-on-device";
@@ -281,6 +282,11 @@ export function createWalletRuntimes(config: WalletConfig): WalletRuntimes {
 			lastRegistration = registered;
 		},
 		sessionToken: localStorage.getItem(SESSION_KEY),
+		// wallet-api says nothing about an external user id to a wallet with no registration grant,
+		// so a connect with no choice and no session signs in or creates by what this device
+		// remembers, and a new wallet never reuses an id: ids here are random and name nobody.
+		deviceHoldsPasskey: hasPasskeyOnDevice,
+		freshUserIdForNewWallet: true,
 		// A passkey wallet-api does not know (a joining passkey that was declined or expired) is
 		// not this device's passkey after all: stop offering it as the way to connect.
 		onUnknownCredential: forgetPasskeyOnDevice,

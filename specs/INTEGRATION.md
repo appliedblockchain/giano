@@ -165,14 +165,33 @@ demos, or `false` + the tenant's backend calling `POST /v1/webauthn/options`
 server-to-server with one of its admin keys as bearer.
 
 Registration creates a user; it never adds a passkey to a user who already holds an active one.
-For such a user, `POST /v1/webauthn/options` with `kind: "registration"` and
-`POST /v1/webauthn/registration/verify` both return `409 already-registered`, and `kind: "auto"`
-resolves to `authentication`. A user adds a device through a pending addition, which they start
-from a session ([Wallet management](#wallet-management-opening-it-from-your-app)). A user whose
-passkeys were all removed is handled by registration mode:
+A user adds a device through a pending addition, which they start from a session
+([Wallet management](#wallet-management-opening-it-from-your-app)).
 
-- `openRegistration: true`: refused with the same `409`, because the request proves nothing about
-  who the caller is. `kind: "auto"` returns the `409` too. Giano cannot give that user a new
+What `POST /v1/webauthn/options` says about an `externalUserId` depends on who asks:
+
+- **With the tenant's admin key** (your backend, on either registration mode): `userExists`,
+  `credentialIds` (the user's active passkeys) and `kind: "auto"` resolved by them
+  (`authentication` when the user has a passkey, else `registration`). `kind: "registration"` for a
+  user who may not register returns `409 already-registered`.
+- **Without it** (possible only with `openRegistration: true`): the caller is known by nothing
+  but an `Origin` header, which any non-browser client can set, so the answer is the same for a
+  known and an unknown id. `userExists` is `false`, `credentialIds` is empty, `kind: "auto"` and
+  `kind: "registration"` both give a registration challenge and never a `409`, and
+  `kind: "authentication"` gives a challenge bound to no user, as `discoverable: true` does. The
+  wallet decides whether to sign in or create from what the device remembers and from the user's
+  choice, and signs in with a discoverable passkey. A registration for an id that already has a
+  user is refused by `POST /v1/webauthn/registration/verify` (`409 already-registered`), after the
+  passkey was created; the Giano wallet then asks the browser to drop that passkey (WebAuthn Signal
+  API, where offered). That refusal still says the id is taken to anyone who completes a
+  registration for it, as any sign-up does. Use external user ids that cannot be guessed on an
+  open-registration tenant (the Giano wallet uses random ones), and close registration in
+  production.
+
+A user whose passkeys were all removed is handled by registration mode:
+
+- `openRegistration: true`: registration is refused (`409 already-registered`), because the request
+  proves nothing about who the caller is. Giano cannot give that user a new
   passkey; their wallet stays under its remaining on-chain owners.
 - `openRegistration: false`: your backend vouches for the request with its admin key, so it may
   register a new passkey for that user. The new passkey derives a new wallet address; it is not an
@@ -1062,6 +1081,19 @@ and the [G4 report](https://claude.ai/artifact/KDXpKqiifSnZTCpjA3ecEa).
 All artifacts share one version (Changesets fixed mode). Upgrade order: **wallet-api
 (with migrations) → wallet-web → connector**; roll back in reverse. Never run wallet-web or the connector newer
 than the wallet-api. Full policy: `COMPATIBILITY.md`.
+
+**Exception, 10.0.0 (open-registration tenants only).** From 10.0.0, wallet-api no longer tells a
+caller without the tenant's admin key whether an external user id exists, nor its credential ids
+([§6](#6-tenants)). A wallet built on wallet-kit or wallet-core 9.9.0 or older relies on that
+answer, and against wallet-api 10 on an open-registration tenant it fails in two cases, each after
+creating a passkey that registration then refuses (`409 already-registered`): "create a new
+account" on a device that already has one, and a connect with no choice by a returning user who
+has no session. A first wallet on a new device, a sign-in with an existing passkey and a connect
+with a session keep working. Wallets on 10.0.0 work against both an older and a newer wallet-api.
+So for this release, **upgrade the wallet first** (wallet-web, or your own wallet's wallet-kit and
+wallet-core), **then wallet-api**. `/v1/version` and the demo's version-skew check compare the
+connector with wallet-api and do not see a wallet that is older than wallet-api. Tenants with
+closed registration are not affected.
 
 ## Quick start (local)
 

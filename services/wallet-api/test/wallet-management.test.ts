@@ -59,11 +59,22 @@ type Registered = {
 	session: Session;
 };
 
-const getOptions = async (externalUserId: string, kind: string) => {
+/**
+ * Ceremony options for tenant A, which has open registration. With `vouched`, as the tenant's
+ * backend asks, with its admin key: only then does the answer name the user's credentials.
+ */
+const getOptions = async (
+	externalUserId: string,
+	kind: string,
+	vouched = false,
+) => {
 	const res = await ctx.app.inject({
 		method: "POST",
 		url: "/v1/webauthn/options",
-		headers: { origin: ORIGIN },
+		headers: {
+			origin: ORIGIN,
+			...(vouched ? { authorization: `Bearer ${TENANT_A.adminKey}` } : {}),
+		},
 		payload: { externalUserId, kind },
 	});
 	expect(res.statusCode).toBe(200);
@@ -407,11 +418,15 @@ describe("signing in with whichever passkey the device holds", () => {
 		auth: TestAuthenticator,
 		storedExternalUserId: string,
 		discoverable: boolean,
+		vouched = false,
 	) => {
 		const res = await ctx.app.inject({
 			method: "POST",
 			url: "/v1/webauthn/options",
-			headers: { origin: ORIGIN },
+			headers: {
+				origin: ORIGIN,
+				...(vouched ? { authorization: `Bearer ${TENANT_A.adminKey}` } : {}),
+			},
 			payload: {
 				externalUserId: storedExternalUserId,
 				kind: "authentication",
@@ -445,12 +460,23 @@ describe("signing in with whichever passkey the device holds", () => {
 		const held = createAuthenticator();
 		const joined = await register("joined-user", held);
 
-		// A challenge bound to the stored user refuses the other user's passkey (C3)...
-		const bound = await signInWith(held, "stale-user", false);
+		// A challenge bound to the stored user refuses the other user's passkey (C3). Only the
+		// tenant's backend gets one: it asks with the admin key.
+		const bound = await signInWith(held, "stale-user", false, true);
 		expect(bound.verified.statusCode).toBe(400);
 		expect((bound.verified.json() as { error: string }).error).toBe(
 			"challenge-user-mismatch",
 		);
+		// Without the key the challenge is bound to no user, whatever user is named: wallet-api
+		// looks none up, and the passkey names its own.
+		const unbound = await signInWith(held, "stale-user", false);
+		expect(unbound.options.credentialIds).toEqual([]);
+		expect(unbound.options.userExists).toBe(false);
+		expect(unbound.verified.statusCode).toBe(200);
+		expect(unbound.verified.json()).toMatchObject({
+			externalUserId: "joined-user",
+			walletAddress: joined.walletAddress,
+		});
 
 		// ...a discoverable one lets the passkey name its own user and wallet.
 		const { options, verified } = await signInWith(held, "stale-user", true);
@@ -619,7 +645,7 @@ describe("pending-addition lifecycle (WM-18…WM-23)", () => {
 			.where(eq(credentials.credentialId, b.credentialId));
 
 		expect(
-			(await getOptions("ordered-user", "authentication")).credentialIds,
+			(await getOptions("ordered-user", "authentication", true)).credentialIds,
 		).toEqual([b.credentialId, a.credentialId]);
 	});
 
@@ -1362,7 +1388,8 @@ describe("removal (WM-29…WM-31)", () => {
 		expect(removedRow.removedAt).not.toBeNull();
 
 		// options for sign-in no longer offer the removed credential
-		const options = await getOptions("removal-user", "authentication");
+		const options = await getOptions("removal-user", "authentication", true);
+		expect(options.credentialIds).toHaveLength(1);
 		expect(options.credentialIds).not.toContain(credentialIdB);
 	});
 

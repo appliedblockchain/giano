@@ -3731,6 +3731,7 @@
         "tags": [
           "webauthn"
         ],
+        "description": "Issues a WebAuthn ceremony challenge for the tenant the Origin header resolves to. With the tenant's admin key as bearer (required when the tenant's registration is closed), the answer also says whether `externalUserId` has a user (`userExists`), lists that user's active passkeys (`credentialIds`), resolves `kind: auto` by them (`authentication` when the user has a passkey, else `registration`), and refuses a registration the user may not make (`409 already-registered`). Without the key (open registration only), the answer is the same for a known and an unknown `externalUserId`: `userExists` is `false`, `credentialIds` is empty, `auto` and `registration` both give a registration challenge, `authentication` gives a challenge bound to no user, and there is no `409`; a registration for an id that already has a user is refused by `POST /v1/webauthn/registration/verify`.",
         "requestBody": {
           "required": true,
           "content": {

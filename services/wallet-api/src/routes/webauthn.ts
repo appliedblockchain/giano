@@ -199,6 +199,41 @@ function registrationRefusal(
 	return null;
 }
 
+/**
+ * The options answer for a caller the tenant's backend does not vouch for (open registration, no
+ * admin key). It must not say whether `externalUserId` has a user, nor name a credential, so it
+ * reads nothing about the user: the status, the body and the database work are the same for every id.
+ * - `authentication`: a challenge bound to no user, as for a discoverable sign-in. The passkey that
+ *   answers names its own user, which is all possession proves.
+ * - `registration` and `auto`: a registration challenge bound to the external id and to no user row.
+ *   `auto` cannot mean "sign in when the user has passkeys" here, since the kind it resolved to would
+ *   say whether the user has some; the client decides from what the device knows, and asks for
+ *   `authentication` to sign in. A registration for an id that already has a user is refused by
+ *   registration/verify (`409 already-registered`), not here.
+ */
+async function unvouchedOptions(
+	challenges: ChallengeService,
+	tenant: { id: string; rpId: string },
+	externalUserId: string,
+	kind: "auto" | "registration" | "authentication",
+) {
+	const resolvedKind =
+		kind === "authentication"
+			? ("authentication" as const)
+			: ("registration" as const);
+	const challenge =
+		resolvedKind === "authentication"
+			? await challenges.issue("authentication", null, tenant.id)
+			: await challenges.issue("registration", null, tenant.id, externalUserId);
+	return {
+		kind: resolvedKind,
+		challenge,
+		rpId: tenant.rpId,
+		userExists: false,
+		credentialIds: [] as string[],
+	};
+}
+
 export default async function webauthnRoutes(
 	instance: FastifyInstance,
 	opts: {
@@ -228,10 +263,18 @@ export default async function webauthnRoutes(
 	};
 
 	/**
-	 * Issues a ceremony challenge plus the user's known credential ids. Guarded: when the
-	 * tenant has open_registration=false this requires the TENANT'S OWN admin API key, so
-	 * the client project's backend binds registration to its own authentication; identity
-	 * never comes from the browser unauthenticated.
+	 * Issues a ceremony challenge. Guarded: when the tenant has open_registration=false this
+	 * requires the TENANT'S OWN admin API key, so the client project's backend binds registration
+	 * to its own authentication; identity never comes from the browser unauthenticated.
+	 *
+	 * What the answer says about `externalUserId` depends on who asks:
+	 * - A caller with the tenant's admin key is vouched for by the tenant's backend. It gets the
+	 *   user's active credential ids, whether the user exists, `auto` resolved by them, and a
+	 *   refusal for a registration the user may not make.
+	 * - A caller without it (possible only with open registration) is known by nothing but an
+	 *   Origin header, which any non-browser client can set. Its answer is the same for a known and
+	 *   an unknown id, in status, body and database work: no user is looked up at all. See
+	 *   {@link unvouchedOptions}.
 	 */
 	app.post(
 		"/v1/webauthn/options",
@@ -240,6 +283,8 @@ export default async function webauthnRoutes(
 			preHandler: app.requireTenant,
 			schema: {
 				tags: ["webauthn"],
+				description:
+					"Issues a WebAuthn ceremony challenge for the tenant the Origin header resolves to. With the tenant's admin key as bearer (required when the tenant's registration is closed), the answer also says whether `externalUserId` has a user (`userExists`), lists that user's active passkeys (`credentialIds`), resolves `kind: auto` by them (`authentication` when the user has a passkey, else `registration`), and refuses a registration the user may not make (`409 already-registered`). Without the key (open registration only), the answer is the same for a known and an unknown `externalUserId`: `userExists` is `false`, `credentialIds` is empty, `auto` and `registration` both give a registration challenge, `authentication` gives a challenge bound to no user, and there is no `409`; a registration for an id that already has a user is refused by `POST /v1/webauthn/registration/verify`.",
 				body: z.object({
 					externalUserId: z.string().min(1).max(256),
 					kind: z
@@ -271,15 +316,14 @@ export default async function webauthnRoutes(
 		},
 		async (request, reply) => {
 			const tenant = requireTenantOf(request);
-			if (!tenant.openRegistration) {
-				const admin = await app.resolveAdminTenant(request);
-				if (!admin || admin.id !== tenant.id) {
-					return reply.code(401).send({
-						error: "unauthorized",
-						message:
-							"registration options require the tenant's admin API key (open_registration is false)",
-					});
-				}
+			const admin = await app.resolveAdminTenant(request);
+			const vouched = admin?.id === tenant.id;
+			if (!tenant.openRegistration && !vouched) {
+				return reply.code(401).send({
+					error: "unauthorized",
+					message:
+						"registration options require the tenant's admin API key (open_registration is false)",
+				});
 			}
 			const { externalUserId, kind, discoverable } = request.body;
 			if (discoverable) {
@@ -306,6 +350,9 @@ export default async function webauthnRoutes(
 					userExists: false,
 					credentialIds: [],
 				};
+			}
+			if (!vouched) {
+				return unvouchedOptions(challenges, tenant, externalUserId, kind);
 			}
 			const user = await db.query.users.findFirst({
 				where: and(
@@ -513,6 +560,18 @@ export default async function webauthnRoutes(
 								.returning()
 						)[0];
 				if (!user) {
+					// The challenge was issued for no user row, and the external id has one now. With
+					// open registration that is the ordinary refusal of a registration for an existing
+					// user: /options tells a caller without the admin key nothing about the id, so it
+					// is refused here (see registrationRefusal). With closed registration the backend's
+					// own /options call saw no user, so one appeared since: a concurrent registration.
+					if (tenant.openRegistration) {
+						throw new ApiError(
+							409,
+							"already-registered",
+							"this user already exists — with open registration, a passkey is added to an existing user only through a pending addition",
+						);
+					}
 					throw new ApiError(
 						400,
 						"challenge-user-mismatch",

@@ -655,6 +655,12 @@ uses (`@appliedblockchain/giano-wallet-core` for the provider + wallet-api injec
   reads `connectChoice` from them, so an application could choose how the user signs in. Replace them
   with your own `[{ connectChoice }]`, set from the button the user pressed (`'existing'`, `'new'`,
   `'other-passkey'`, or `null` for no choice), as the wallet-kit host does;
+- what the device remembers: wallet-api does not tell a wallet with no registration grant whether
+  an external user id exists, nor its passkeys. Pass `deviceHoldsPasskey` to
+  `createWalletApiInjection` (persist a mark when `onSessionChanged` gives a token), so a connect
+  with no choice signs a returning user in instead of creating a wallet, and
+  `freshUserIdForNewWallet: true` when your external user ids are random. `createWalletRuntimes`
+  does both;
 - the name of a new passkey, if you accept one from the application (the connector's
   `passkeyUserName`). The provider never reads a name from the connect params. With the wallet-kit
   host, enable `appPasskeyNames` and show `connect.newPasskeyName` (see
@@ -1137,6 +1143,10 @@ P-256 passkey).
       were all removed. For a user who holds an active passkey, wallet-api returns
       `409 already-registered`: that user adds a device through a pending addition
       ([`INTEGRATION.md` §6](./INTEGRATION.md#6-tenants)).
+      With open registration, `/v1/webauthn/options` says nothing about a user to a caller
+      without the admin key: no `409`, no credential ids, the same answer for a known and an
+      unknown id. Anyone can still register an id nobody uses, so an open tenant needs external
+      user ids that cannot be guessed.
 - [ ] **Relay Policy** reviewed: each chain's Relay Policy in paymaster-admin (*Relay policy*) shows no
       problems, fee caps set for every chain wallet-api has no default for, plus per-tenant `policy`
       overrides; paymasters pinned per tenant. In production a chain with a field nothing decides
@@ -1179,6 +1189,9 @@ P-256 passkey).
 - [ ] **`giano-doctor chain` passes** against the production RPC.
 - [ ] **Upgrade order** understood: wallet-api (with migrations) → wallet-web → connector; roll back in
       reverse; never run web/SDK newer than the wallet-api. See [`COMPATIBILITY.md`](../COMPATIBILITY.md).
+      One exception: for 10.0.0, on tenants with open registration, the wallet (wallet-web, or a
+      wallet built on wallet-kit) is upgraded before wallet-api
+      ([`INTEGRATION.md` §10](./INTEGRATION.md#10-upgrade-runbook)).
 - [ ] **Rotate** the committed demo bundler keys (repo-history task).
 
 ---
