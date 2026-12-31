@@ -9,7 +9,7 @@ name: Storybook
 
 on:
   push:
-    branches: [main, feat/wallet-storybook]
+    branches: [main]
     # The wallet UI, what its image is built from (services/wallet-web/Dockerfile), and what drives it.
     paths:
       - "services/wallet-web/**"
