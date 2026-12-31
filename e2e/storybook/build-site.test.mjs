@@ -1,7 +1,18 @@
 // Run in ci.yml with the other script tests: node --test e2e/storybook/build-site.test.mjs
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { renderPage, toCapture, validate } from "./build-site.mjs";
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { buildSite, renderPage, toCapture, validate } from "./build-site.mjs";
 import { crosses, layoutLane, pathOf } from "./layout.mjs";
 
 const screen = (more = {}) => ({
@@ -176,5 +187,55 @@ describe("renderPage", () => {
 		assert.doesNotMatch(html, /<b onclick/);
 		assert.doesNotMatch(html, /(?:src|<link[^>]*href)="(?:https?:)?\/\//);
 		assert.match(html, /default-src 'none'/);
+	});
+});
+
+describe("a build after a capture", () => {
+	const folder = mkdtempSync(join(tmpdir(), "giano-storybook-"));
+	after(() => rmSync(folder, { recursive: true, force: true }));
+	// These builds are not the published one: keep them out of the job's summary and warnings.
+	delete process.env.GITHUB_ACTIONS;
+	delete process.env.GITHUB_STEP_SUMMARY;
+
+	it("names the commit and date of the capture, not of the build", () => {
+		const captureDir = `${folder}/built/capture/`;
+		const siteDir = `${folder}/built/site/`;
+		mkdirSync(captureDir, { recursive: true });
+		const { commit, date } = build;
+		writeFileSync(
+			`${captureDir}manifest.json`,
+			JSON.stringify({ commit, date, lanes: [lane()] }),
+		);
+		for (const theme of ["light", "dark"])
+			writeFileSync(`${captureDir}demo--choose--${theme}.png`, theme);
+
+		assert.equal(buildSite({ captureDir, siteDir }), 0);
+		assert.match(
+			readFileSync(`${siteDir}index.html`, "utf8"),
+			/1 of 4 screens, from commit .*01234567<\/a> on 31 December 2026/,
+		);
+	});
+
+	it("finds nothing of an earlier capture when the new one fails before it starts", () => {
+		const cwd = join(folder, "failed");
+		const captureDir = `${cwd}/storybook/.out/capture/`;
+		const bin = join(cwd, "bin");
+		mkdirSync(captureDir, { recursive: true });
+		mkdirSync(bin);
+		writeFileSync(`${captureDir}manifest.json`, "{}");
+		writeFileSync(join(bin, "playwright"), "#!/bin/sh\nexit 7\n", {
+			mode: 0o755,
+		});
+		const { scripts } = JSON.parse(
+			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+		);
+
+		const { status } = spawnSync("sh", ["-c", scripts["storybook:capture"]], {
+			cwd,
+			env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+		});
+		assert.equal(status, 7);
+		assert.equal(existsSync(captureDir), false);
+		assert.equal(buildSite({ captureDir, siteDir: `${cwd}/site/` }), 1);
 	});
 });

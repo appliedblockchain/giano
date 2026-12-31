@@ -7,7 +7,6 @@
 // one, and the site is still built. Fails when no screen at all was captured, so that a run whose
 // stack did not work never replaces a good site.
 
-import { execFileSync } from "node:child_process";
 import {
 	appendFileSync,
 	copyFileSync,
@@ -18,13 +17,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { layoutLane, pathOf, SIZE, validateLane } from "./layout.mjs";
-import {
-	CAPTURE_DIR,
-	imageName,
-	MANIFEST,
-	SITE_DIR,
-	THEMES,
-} from "./paths.mjs";
+import { CAPTURE_DIR, imageName, SITE_DIR, THEMES } from "./paths.mjs";
 
 /** @typedef {import("./layout.mjs").Lane} Lane */
 /** @typedef {import("./layout.mjs").Screen} Screen */
@@ -172,15 +165,20 @@ ${lanes.map((lane) => renderLane(lane, captured)).join("\n")}
 `;
 }
 
-function main() {
-	if (!existsSync(MANIFEST)) {
+/** The folders end with a slash. @returns the exit code */
+export function buildSite({
+	captureDir = CAPTURE_DIR,
+	siteDir = SITE_DIR,
+} = {}) {
+	const manifest = `${captureDir}manifest.json`;
+	if (!existsSync(manifest)) {
 		console.error(
-			`no ${MANIFEST}: run the capture first (pnpm storybook:capture)`,
+			`no ${manifest}: run the capture first (pnpm storybook:capture)`,
 		);
 		return 1;
 	}
-	/** @type {{ lanes: Lane[] }} */
-	const { lanes } = JSON.parse(readFileSync(MANIFEST, "utf8"));
+	/** @type {{ commit: string, date: string, lanes: Lane[] }} */
+	const { commit, date, lanes } = JSON.parse(readFileSync(manifest, "utf8"));
 	const errors = validate(lanes);
 	if (errors.length > 0) {
 		for (const error of errors) console.error(error);
@@ -188,7 +186,7 @@ function main() {
 	}
 	const captured = (/** @type {string} */ lane, /** @type {string} */ screen) =>
 		THEMES.every((theme) =>
-			existsSync(`${CAPTURE_DIR}${imageName(lane, screen, theme)}`),
+			existsSync(`${captureDir}${imageName(lane, screen, theme)}`),
 		);
 	const wanted = toCapture(lanes);
 	const present = wanted.filter(({ lane, id }) => captured(lane.id, id));
@@ -197,24 +195,18 @@ function main() {
 		return 1;
 	}
 
-	const git = (/** @type {string[]} */ ...args) =>
-		execFileSync("git", args, { encoding: "utf8" }).trim();
-	rmSync(SITE_DIR, { recursive: true, force: true });
-	mkdirSync(`${SITE_DIR}img`, { recursive: true });
+	rmSync(siteDir, { recursive: true, force: true });
+	mkdirSync(`${siteDir}img`, { recursive: true });
 	writeFileSync(
-		`${SITE_DIR}index.html`,
-		renderPage(lanes, {
-			commit: git("rev-parse", "HEAD"),
-			date: new Date().toISOString(),
-			captured,
-		}),
+		`${siteDir}index.html`,
+		renderPage(lanes, { commit, date, captured }),
 	);
 	for (const file of ["style.css", "app.js"])
-		copyFileSync(new URL(`./site/${file}`, import.meta.url), SITE_DIR + file);
+		copyFileSync(new URL(`./site/${file}`, import.meta.url), siteDir + file);
 	for (const { lane, id } of present) {
 		for (const theme of THEMES) {
 			const name = imageName(lane.id, id, theme);
-			copyFileSync(CAPTURE_DIR + name, `${SITE_DIR}img/${name}`);
+			copyFileSync(captureDir + name, `${siteDir}img/${name}`);
 		}
 	}
 
@@ -223,7 +215,7 @@ function main() {
 	for (const crossing of crossings)
 		console.warn(`${crossing}: set \`column\` or \`row\` on a screen`);
 	console.log(
-		`${present.length} of ${wanted.length} screens captured. Site: ${SITE_DIR}index.html`,
+		`${present.length} of ${wanted.length} screens captured. Site: ${siteDir}index.html`,
 	);
 	for (const { lane, id } of missing) {
 		const text = `not captured: ${lane.id}/${id}`;
@@ -247,4 +239,4 @@ function main() {
 	return 0;
 }
 
-if (import.meta.filename === process.argv[1]) process.exitCode = main();
+if (import.meta.filename === process.argv[1]) process.exitCode = buildSite();

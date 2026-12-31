@@ -16,7 +16,8 @@ export default defineConfig({
 	expect: { timeout: 30_000 },
 	retries: process.env.CI ? 1 : 0,
 	workers: 1, // one shared backend, as in playwright.config.ts
-	globalSetup: ["./portless-setup.mjs", "./storybook/write-manifest.ts"],
+	// The manifest first: when the names or the stack do not answer, no earlier screenshots are left.
+	globalSetup: ["./storybook/write-manifest.ts", "./portless-setup.mjs"],
 	use: {
 		browserName: "chromium",
 		baseURL: ORIGINS.dapp,
