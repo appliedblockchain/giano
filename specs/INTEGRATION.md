@@ -326,7 +326,7 @@ should key off (never the message, which may be reworded):
 | `contract-not-allowed` | The target is not allow-listed, or it is a call from the wallet to itself that is not wallet management (§7.1) | no |
 | `function-not-allowed` | The contract is allowed, this function is not | no |
 | `wallet-management-not-sponsored` | A wallet-management call, and you have set `walletManagement.enabled: false` | no |
-| `cost-exceeds-cap` | Above the per-transaction cap | when fees fall |
+| `cost-exceeds-cap` | Above the per-transaction cap, or priced far above the chain's current fees (a wallet should take its fees from the chain, as viem's `estimateFeesPerGas` does) | when fees fall |
 | `insufficient-balance` | The tenant has no available balance | after funding |
 | `tenant-in-deficit` | An overdraw must be settled first | after funding |
 | `not-your-wallet` | The sender is not this session's wallet | no |

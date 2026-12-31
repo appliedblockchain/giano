@@ -93,6 +93,8 @@ export type BuildAppOptions = {
 	 * or one for each chain.
 	 */
 	paymasterReader?: PaymasterReader | ((chainId: number) => PaymasterReader);
+	/** Overridable in tests: how long a chain's fee reading is kept. By default, `CHAIN_FEES_TTL_MS`. */
+	chainFeesTtlMs?: number;
 };
 
 /**
@@ -108,6 +110,7 @@ export async function buildApp({
 	fetchImpl,
 	hsmSignerAdapterFor = (keyRef) => createKmsSignerAdapter({ keyRef }),
 	paymasterReader,
+	chainFeesTtlMs,
 	seedChainPolicies = true,
 }: BuildAppOptions) {
 	const app = Fastify({
@@ -256,6 +259,7 @@ export async function buildApp({
 		fetchImpl,
 		signer: sponsorshipSigner?.resolve,
 		paymasterReader,
+		chainFeesTtlMs,
 		chainPolicies,
 		log: app.log,
 		onDecision: (chainId) => (event) => {

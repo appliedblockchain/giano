@@ -518,6 +518,63 @@ const envSchema = z
 			.positive()
 			.default(120),
 		/**
+		 * How far above the chain's live fees a sponsored operation's fees may be, in percent
+		 * (fee-sanity.ts): `maxFeePerGas` up to this share of the latest base fee plus the priority
+		 * fee bound, `maxPriorityFeePerGas` up to this share of the node's suggestion. The relay's
+		 * static fee caps still apply, and are far above normal fees on purpose; this is what stops
+		 * a session holder from having a fee at those caps signed and collecting the difference as
+		 * the operation's own bundler.
+		 *
+		 * 500 does not refuse an honest wallet. The published wallets price as viem does (1.2 × base
+		 * fee + the suggested tip), read through wallet-api's relay from the same node, just before
+		 * they ask for sponsorship. They differ from this service's reading only by time: a reading
+		 * here is at most 5 seconds old, and Ethereum's base fee moves at most 12.5% a block. At 500
+		 * the wallet's fee still passes after the base fee has fallen to a quarter of what the wallet
+		 * saw, and its tip passes at five times the suggestion read here.
+		 */
+		SPONSORSHIP_FEE_MARGIN_PERCENT: z.coerce
+			.number()
+			.int()
+			.min(100)
+			.default(500),
+		/**
+		 * A priority fee up to this many wei passes whatever the node suggests. On a chain whose
+		 * tips are near zero (OP Stack), the suggestion moves between 0 and a few thousand wei from
+		 * one read to the next, and five times 0 is 0: without a floor a wallet that read a non-zero
+		 * suggestion a moment earlier, or from another provider, would be refused.
+		 *
+		 * 1,000,000 wei is 0.001 gwei. At that priority fee an operation at every gas cap (about 22
+		 * million gas) pays its bundler 0.000022 ETH, so the floor is worth nothing to take. Raise it
+		 * for a chain where wallets read fees from a provider whose suggestions are higher than this
+		 * node's. Not applied on a chain whose node reports no charge at all (base fee 0 and suggested
+		 * tip 0): there every wei of a fee would be the bundler's.
+		 */
+		SPONSORSHIP_MIN_PRIORITY_FEE_CAP_WEI: z.coerce
+			.bigint()
+			.nonnegative()
+			.default(1_000_000n),
+		/**
+		 * The margin over what an operation of its size needs as preVerificationGas, in percent; 0
+		 * turns the bound off. The EntryPoint pays preVerificationGas in full to whoever bundles the
+		 * operation, and the relay's static cap (10,000,000) is sized for OP Stack, where it also
+		 * carries the L1 data fee. So this bound applies only on a chain that is not OP Stack. There
+		 * the figure is a function of the operation's size (fee-sanity.ts): about 123,000 for a token
+		 * transfer, counted with every byte non-zero and a 2048-byte signature, where giano-bundler
+		 * asks about 77,000. 200 makes the bound three times what giano-bundler asks, which leaves
+		 * room for a bundler with other overheads. Set 0 for a chain
+		 * of type `default` that still has an L1 data fee and a bundler that prices it into
+		 * preVerificationGas (an Arbitrum chain behind a third-party bundler).
+		 */
+		SPONSORSHIP_PVG_MARGIN_PERCENT: z.coerce
+			.number()
+			.int()
+			.nonnegative()
+			.refine((value) => value === 0 || value >= 110, {
+				message:
+					"must be 0 (off) or at least 110: giano-bundler answers 110% of its own figure",
+			})
+			.default(200),
+		/**
 		 * Each user's share of SPONSORSHIP_RATE_LIMIT_PER_MINUTE, per tenant and user per minute; 0
 		 * turns it off. Every user of a tenant shares the tenant's window, so without this one session
 		 * could spend it and every other user would be refused.

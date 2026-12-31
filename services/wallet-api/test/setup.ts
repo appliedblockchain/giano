@@ -61,6 +61,10 @@ export type MockChainState = {
 	baseFeePerGas: bigint | null;
 	/** What eth_gasPrice answers. */
 	gasPrice: bigint;
+	/** What eth_maxPriorityFeePerGas answers; null for a node without the method (an error). */
+	priorityFeePerGas: bigint | null;
+	/** While true the node answers every fee read with an error, as a node that is down. */
+	feeReadsFail?: boolean;
 	/** The OP Stack GasPriceOracle's L1 fee; undefined when the chain is not OP Stack. */
 	l1Fee?: bigint;
 };
@@ -72,6 +76,7 @@ export function createMockChainState(): MockChainState {
 		ownerAddresses: new Set(),
 		baseFeePerGas: 1_000_000_000n,
 		gasPrice: 1_000_000_000n,
+		priorityFeePerGas: 1_000_000_000n,
 	};
 }
 
@@ -108,7 +113,28 @@ export function startMockRpc(
 				params?: [{ data?: string; to?: string }, ...unknown[]];
 			};
 			let result: unknown = "0x0";
-			if (method === "eth_call") {
+			const feeRead =
+				method === "eth_maxPriorityFeePerGas" ||
+				method === "eth_gasPrice" ||
+				method === "eth_getBlockByNumber";
+			if (
+				(chainState?.feeReadsFail && feeRead) ||
+				(method === "eth_maxPriorityFeePerGas" &&
+					chainState?.priorityFeePerGas === null)
+			) {
+				res.setHeader("content-type", "application/json");
+				res.end(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id,
+						error: { code: -32601, message: "the method is not available" },
+					}),
+				);
+				return;
+			}
+			if (method === "eth_maxPriorityFeePerGas") {
+				result = `0x${(chainState?.priorityFeePerGas ?? 0n).toString(16)}`;
+			} else if (method === "eth_call") {
 				const data = params?.[0]?.data ?? "0x";
 				const selector = data.slice(0, 10).toLowerCase();
 				if (
@@ -569,6 +595,8 @@ export async function startSponsorshipStack(
 		paymasterReader: (chainId) =>
 			readers.get(chainId) ?? createFakePaymasterReader(paymasterState),
 		hsmSignerAdapterFor: options.hsmSignerAdapterFor,
+		// A test moves the mock chain's fees and asks again at once: no reading is kept.
+		chainFeesTtlMs: 0,
 	});
 	return {
 		container,

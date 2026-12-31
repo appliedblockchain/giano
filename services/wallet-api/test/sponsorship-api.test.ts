@@ -243,6 +243,8 @@ beforeEach(async () => {
 	ctx.paymasterState.feeOverrides.clear();
 	ctx.chainState.baseFeePerGas = 1_000_000_000n;
 	ctx.chainState.gasPrice = 1_000_000_000n;
+	ctx.chainState.priorityFeePerGas = 1_000_000_000n;
+	ctx.chainState.feeReadsFail = false;
 	ctx.chainState.l1Fee = undefined;
 });
 
@@ -844,6 +846,8 @@ describe("rule refusals", () => {
 	});
 
 	// The relay merges the tenant's caps over the chain's, upward too, so the authorisation does.
+	// (A tenant's maxPreVerificationGas merges the same way, but on a chain with no L1 data fee the
+	// live preVerificationGas bound then decides: see "the live fee bounds" below.)
 	it("holds the operation to the tenant's own relay caps when they raise the chain's", async () => {
 		const session = await newSession(`tenant-cap-${Math.random()}`);
 		await setConfig(ADMIN_KEY, generousConfig);
@@ -855,14 +859,14 @@ describe("rule refusals", () => {
 		assert(row, "expected tenant A to exist");
 		await ctx.db
 			.update(tenants)
-			.set({ policy: { maxPreVerificationGas: "20000000" } })
+			.set({ policy: { maxCallGas: "6000000" } })
 			.where(eq(tenants.id, tenantAId));
 		try {
 			const allowed = await rpc(
 				session.token,
 				"pm_getPaymasterData",
 				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
-					preVerificationGas: "0x989681", // 10_000_001, over the chain's cap, under the tenant's
+					callGasLimit: "0x4c4b41", // 5_000_001, over the chain's cap, under the tenant's
 				}),
 			);
 			expect(allowed.error).toBeUndefined();
@@ -873,7 +877,7 @@ describe("rule refusals", () => {
 				"pm_getPaymasterData",
 				candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
 					nonce: "0x1",
-					preVerificationGas: "0x1312d01", // 20_000_001, over the tenant's cap
+					callGasLimit: "0x5b8d81", // 6_000_001, over the tenant's cap
 				}),
 			);
 			expect(refused.error?.data?.reason).toBe("cost-exceeds-cap");
@@ -1736,6 +1740,381 @@ describe("tenant reads", () => {
 			error: "chain-unreachable",
 			message: "the chain's RPC failed (unreachable)",
 		});
+	});
+});
+
+/**
+ * The relay's static caps sit far above normal fees on purpose. Alone they let a session holder
+ * have a priority fee at the cap signed, hand the operation to the EntryPoint as its own bundler and
+ * keep nearly the tenant's whole per-operation cap. `data` also holds the fees to the chain's live
+ * fees (fee-sanity.ts), and preVerificationGas to what an operation of its size needs.
+ *
+ * The test chain's static fee caps are 500 gwei, so nothing below is refused by them.
+ */
+describe("the live fee bounds", () => {
+	const GWEI = 1_000_000_000n;
+	const hex = (value: bigint) => `0x${value.toString(16)}`;
+	const fees = (maxFeePerGas: bigint, maxPriorityFeePerGas: bigint) => ({
+		maxFeePerGas: hex(maxFeePerGas),
+		maxPriorityFeePerGas: hex(maxPriorityFeePerGas),
+	});
+	/** What viem's estimateFeesPerGas gives a wallet that saw this base fee and tip suggestion. */
+	const viemFees = (baseFee: bigint, tip: bigint) =>
+		fees((baseFee * 12n) / 10n + tip, tip);
+
+	let nonce = 0;
+	const reservations = async () =>
+		(await ctx.db.select().from(sponsorshipReservations)).length;
+	/** One call from a new wallet. The answer, and how many reservations there were before it. */
+	const data = async (
+		extra: Record<string, unknown>,
+		method:
+			| "pm_getPaymasterData"
+			| "pm_getPaymasterStubData" = "pm_getPaymasterData",
+	) => {
+		const session = await newSession(`fee-sanity-${Math.random()}`);
+		const before = await reservations();
+		const body = await rpc(
+			session.token,
+			method,
+			candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+				nonce: hex(BigInt(nonce++)),
+				...extra,
+			}),
+		);
+		return { ...body, before };
+	};
+	const expectRefused = async (
+		body: RpcResult & { before: number },
+		rule = "fee-sanity",
+	) => {
+		expect(body.result).toBeUndefined();
+		// The reason and code wallets already map: no new value on the wire.
+		expect(body.error?.code).toBe(-32006);
+		expect(body.error?.data?.reason).toBe("cost-exceeds-cap");
+		const results = body.error?.data?.ruleResults ?? [];
+		expect(results.length).toBeGreaterThan(0);
+		for (const result of results)
+			expect(result).toMatchObject({ rule, passed: false });
+		// Refused before anything was reserved.
+		expect(await reservations()).toBe(body.before);
+	};
+	const expectSponsored = (body: RpcResult) => {
+		expect(body.error).toBeUndefined();
+		expect(body.result?.paymasterData).toMatch(/^0x/);
+	};
+
+	beforeEach(async () => {
+		await setConfig(ADMIN_KEY, generousConfig);
+		await fund(tenantAId, 10n ** 18n);
+	});
+
+	describe("on an Ethereum-like chain (base fee 20 gwei, suggested tip 0.05 gwei)", () => {
+		const BASE = 20n * GWEI;
+		const TIP = GWEI / 20n;
+		beforeEach(() => {
+			ctx.chainState.baseFeePerGas = BASE;
+			ctx.chainState.gasPrice = BASE + TIP;
+			ctx.chainState.priorityFeePerGas = TIP;
+		});
+
+		it("refuses a priority fee far above the suggestion: the self-bundler's take", async () => {
+			// 20 gwei of tip on a 20 gwei base fee: under the static caps, and half of what the
+			// paymaster pays would be the bundler's. The bound is 5 × 0.05 = 0.25 gwei.
+			await expectRefused(await data(fees(45n * GWEI, 20n * GWEI)));
+			// Just over the bound is refused too; at the bound it is signed.
+			await expectRefused(await data(fees(45n * GWEI, 5n * TIP + 1n)));
+			expectSponsored(await data(fees(45n * GWEI, 5n * TIP)));
+		});
+
+		it("refuses a max fee far above the base fee", async () => {
+			// The bound: 5 × 20 gwei + 0.25 gwei.
+			const bound = 5n * BASE + 5n * TIP;
+			// 700,000 gas in all, so that at 100 gwei the tenant's cost cap is not what refuses.
+			const light = { verificationGasLimit: "0x30d40" };
+			await expectRefused(await data({ ...light, ...fees(bound + 1n, TIP) }));
+			expectSponsored(await data({ ...light, ...fees(bound, TIP) }));
+		});
+
+		it("sponsors a wallet's viem-style fees, read from the same node", async () => {
+			expectSponsored(await data(viemFees(BASE, TIP)));
+		});
+
+		it("sponsors fees priced before the base fee moved, in either direction", async () => {
+			// The wallet read its fees a few blocks ago. Since then the base fee fell 12.5% a block
+			// for ten blocks (to 26% of 76 gwei), or rose as fast for four.
+			expectSponsored(await data(viemFees(76n * GWEI, TIP)));
+			expectSponsored(await data(viemFees((BASE * 100n) / 160n, TIP)));
+		});
+
+		it("sponsors a tip the wallet read when the suggestion was four times higher", async () => {
+			expectSponsored(await data(viemFees(BASE, 4n * TIP)));
+		});
+
+		it("sponsors a wallet that put the gas price in both fields, and refuses that shape above it", async () => {
+			// What wallet-kit sends when a fee read failed: maxFeePerGas = maxPriorityFeePerGas =
+			// eth_gasPrice. The priority field is far over its bound, but with the max fee this close
+			// to the base fee the bundler cannot keep more than the tip bound.
+			const gasPrice = BASE + TIP;
+			expectSponsored(await data(fees(gasPrice, gasPrice)));
+			expectSponsored(await data(fees(BASE + 5n * TIP, BASE + 5n * TIP)));
+			await expectRefused(
+				await data(fees(BASE + 5n * TIP + 1n, BASE + 5n * TIP + 1n)),
+			);
+		});
+
+		it("does not hold a stub to them: it signs nothing", async () => {
+			const stub = await data(
+				fees(45n * GWEI, 20n * GWEI),
+				"pm_getPaymasterStubData",
+			);
+			expect(stub.error).toBeUndefined();
+		});
+	});
+
+	describe("on an OP Stack-like chain (base fee 0.005 gwei, suggested tip 0)", () => {
+		const BASE = 5_000_000n;
+		beforeEach(() => {
+			ctx.chainState.baseFeePerGas = BASE;
+			ctx.chainState.gasPrice = BASE;
+			ctx.chainState.priorityFeePerGas = 0n;
+		});
+
+		it("sponsors a small tip the node here does not suggest, up to the floor", async () => {
+			// Another provider, or this node a moment ago, suggested 0.001 gwei. Five times a
+			// suggestion of 0 is 0, so the floor (1,000,000 wei) is what lets it pass.
+			expectSponsored(await data(viemFees(BASE, 1_000_000n)));
+			expectSponsored(await data(viemFees(BASE, 0n)));
+		});
+
+		it("refuses a tip at the chain's static cap", async () => {
+			// 1 gwei is the seeded priority-fee cap of a public OP Stack chain: 200 times the base fee.
+			await expectRefused(await data(fees(2n * GWEI, GWEI)));
+			await expectRefused(await data(viemFees(BASE, 1_000_001n)));
+		});
+	});
+
+	describe("on a chain that charges nothing for gas", () => {
+		beforeEach(() => {
+			ctx.chainState.baseFeePerGas = 0n;
+			ctx.chainState.gasPrice = 0n;
+			ctx.chainState.priorityFeePerGas = 0n;
+		});
+
+		it("refuses any fee above 0: all of it would be the bundler's", async () => {
+			await expectRefused(await data(fees(GWEI, GWEI)));
+			// Not even the floor: the node says nothing is charged.
+			await expectRefused(await data(fees(1n, 1n)));
+			await expectRefused(await data(fees(1_000_000n, 0n)));
+		});
+
+		it("still sponsors a fee of 0, without reading the chain's fees", async () => {
+			ctx.chainState.feeReadsFail = false;
+			expectSponsored(await data(fees(0n, 0n)));
+		});
+
+		it("sponsors a fee the node itself suggests", async () => {
+			// A chain with no base fee whose node suggests a tip charges that tip.
+			ctx.chainState.priorityFeePerGas = 1_000n;
+			ctx.chainState.gasPrice = 1_000n;
+			expectSponsored(await data(viemFees(0n, 1_000n)));
+			await expectRefused(await data(fees(GWEI, GWEI)));
+		});
+	});
+
+	describe("on a chain with no base fee (legacy pricing)", () => {
+		beforeEach(() => {
+			ctx.chainState.baseFeePerGas = null;
+			ctx.chainState.gasPrice = 2n * GWEI;
+		});
+
+		it("holds both fields to the gas price", async () => {
+			// What the published wallets send on such a chain: the gas price in both fields.
+			expectSponsored(await data(fees(2n * GWEI, 2n * GWEI)));
+			expectSponsored(await data(fees(10n * GWEI, 10n * GWEI)));
+			await expectRefused(await data(fees(10n * GWEI + 1n, 2n * GWEI)));
+			await expectRefused(await data(fees(10n * GWEI, 10n * GWEI + 1n)));
+		});
+	});
+
+	it("uses the gas price above the base fee when the node has no eth_maxPriorityFeePerGas", async () => {
+		ctx.chainState.baseFeePerGas = GWEI;
+		ctx.chainState.gasPrice = (GWEI * 3n) / 2n; // so the tip is 0.5 gwei, and its bound 2.5
+		ctx.chainState.priorityFeePerGas = null;
+		expectSponsored(await data(fees(5n * GWEI, (GWEI * 5n) / 2n)));
+		await expectRefused(await data(fees(5n * GWEI, (GWEI * 5n) / 2n + 1n)));
+	});
+
+	it("refuses as an outage when the chain's fees cannot be read, and signs nothing", async () => {
+		ctx.chainState.feeReadsFail = true;
+		const body = await data(fees(2n * GWEI, GWEI));
+		expect(body.result).toBeUndefined();
+		expect(body.error?.code).toBe(-32011);
+		expect(body.error?.data).toMatchObject({
+			reason: "temporarily-unavailable",
+			retryable: true,
+			ruleResults: [
+				{
+					rule: "fee-sanity",
+					passed: false,
+					detail: "the chain's current fees could not be read",
+				},
+			],
+		});
+		// Nothing of the node's error (viem's carries the RPC URL) reaches the client.
+		expect(JSON.stringify(body)).not.toContain("127.0.0.1");
+		expect(await reservations()).toBe(body.before);
+	});
+
+	describe("preVerificationGas, on a chain with no L1 data fee", () => {
+		it("sponsors what a bundler asks for an operation of this size, and refuses a multiple of it", async () => {
+			// giano-bundler asks about 80,000 for this transfer. The bound is 200% of a figure that
+			// counts every byte as non-zero and leaves room for a 2048-byte signature: 243,720.
+			expectSponsored(await data({ preVerificationGas: hex(80_000n) }));
+			expectSponsored(await data({ preVerificationGas: hex(243_720n) }));
+			await expectRefused(
+				await data({ preVerificationGas: hex(243_721n) }),
+				"pre-verification-gas-sanity",
+			);
+			// The static cap admits 10,000,000: paid in full to whoever bundles the operation.
+			await expectRefused(
+				await data({ preVerificationGas: hex(10_000_000n) }),
+				"pre-verification-gas-sanity",
+			);
+		});
+
+		it("is not lifted by a tenant that raised its relay cap", async () => {
+			const [row] = await ctx.db
+				.select({ policy: tenants.policy })
+				.from(tenants)
+				.where(eq(tenants.id, tenantAId));
+			assert(row, "expected tenant A to exist");
+			await ctx.db
+				.update(tenants)
+				.set({ policy: { maxPreVerificationGas: "20000000" } })
+				.where(eq(tenants.id, tenantAId));
+			try {
+				await expectRefused(
+					await data({ preVerificationGas: hex(10_000_001n) }),
+					"pre-verification-gas-sanity",
+				);
+			} finally {
+				await ctx.db
+					.update(tenants)
+					.set({ policy: row.policy })
+					.where(eq(tenants.id, tenantAId));
+			}
+		});
+
+		it("does not hold a stub to it", async () => {
+			const stub = await data(
+				{ preVerificationGas: hex(5_000_000n) },
+				"pm_getPaymasterStubData",
+			);
+			expect(stub.error).toBeUndefined();
+		});
+	});
+});
+
+/**
+ * On an OP Stack chain preVerificationGas also carries the L1 data fee, in L2 gas at the
+ * operation's own price: millions of gas when the L2 price is low. The static bound knows nothing
+ * of it, so there the relay's cap alone applies. A stack of its own: a chain's type is decided once.
+ */
+describe("preVerificationGas on an OP Stack chain", () => {
+	let opStack: SponsorshipTestContext;
+
+	beforeAll(async () => {
+		opStack = await startSponsorshipStack();
+		opStack.chainState.l1Fee = 1_000n; // the GasPriceOracle predeploy has code: OP Stack
+	}, 180_000);
+	afterAll(async () => {
+		if (opStack) await stopTestStack(opStack);
+	});
+
+	it("is held to the relay's cap only", async () => {
+		const [tenant] = (
+			await opStack.db
+				.select({ id: tenants.id, slug: tenants.slug })
+				.from(tenants)
+		).filter((row) => row.slug === TENANT_A.slug);
+		assert(tenant, "expected tenant A to exist");
+		const bytes16 = `0x${tenant.id.replace(/-/g, "")}`;
+		opStack.paymasterState.registered.add(bytes16);
+		opStack.paymasterState.tenantBalances.set(bytes16, 10n ** 18n);
+		await opStack.db.insert(paymasterTenants).values({
+			tenantId: tenant.id,
+			chainId: 31337,
+			paymasterAddress: "0x15a2075f2407427c5dd0bde9d1966c48bd70e2f2",
+			balanceWei: (10n ** 18n).toString(),
+			deficitWei: "0",
+		});
+		const configured = await opStack.app.inject({
+			method: "PUT",
+			url: "/v1/admin/sponsorship",
+			headers: { authorization: `Bearer ${ADMIN_KEY}` },
+			payload: generousConfig,
+		});
+		expect(configured.statusCode).toBe(200);
+
+		const auth = createAuthenticator();
+		const options = await opStack.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: { externalUserId: "op-stack-user", kind: "registration" },
+		});
+		const verified = await opStack.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: {
+				externalUserId: "op-stack-user",
+				response: makeRegistrationResponse(auth, {
+					challenge: (options.json() as { challenge: string }).challenge,
+					origin: TENANT_A.walletOrigin,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		const session = verified.json() as {
+			walletAddress: Address;
+			session: { token: string };
+		};
+		const ask = async (preVerificationGas: bigint, nonce: number) => {
+			const res = await opStack.app.inject({
+				method: "POST",
+				url: "/v1/paymaster",
+				headers: {
+					authorization: `Bearer ${session.session.token}`,
+					origin: TENANT_A.walletOrigin,
+				},
+				payload: {
+					jsonrpc: "2.0",
+					id: 1,
+					method: "pm_getPaymasterData",
+					params: [
+						candidateOp(session.walletAddress, execute(TOKEN, TRANSFER), {
+							nonce: `0x${nonce.toString(16)}`,
+							preVerificationGas: `0x${preVerificationGas.toString(16)}`,
+						}),
+						ENTRY_POINT,
+						"0x7a69",
+						{},
+					],
+				},
+			});
+			return res.json() as RpcResult;
+		};
+
+		const sponsored = await ask(5_000_000n, 0);
+		expect(sponsored.error).toBeUndefined();
+		expect(sponsored.result?.paymasterData).toMatch(/^0x/);
+
+		const refused = await ask(10_000_001n, 1);
+		expect(refused.error?.data?.ruleResults).toEqual([
+			expect.objectContaining({ rule: "relay-gas-caps", passed: false }),
+		]);
 	});
 });
 
