@@ -28,6 +28,8 @@ export type WalletOptions = {
 	known?: number[];
 	/** Make the wallet refuse to add a network, the way one that only holds fixed networks does. */
 	refuseAdd?: boolean;
+	/** The account it holds, unlocked on the devnet. Defaults to {@link OPERATOR}, which has every role. */
+	account?: string;
 };
 
 export type WalletCall = { method: string; params: unknown[] };
@@ -48,7 +50,7 @@ declare global {
  */
 export async function installWallet(
 	page: Page,
-	{ known = [], refuseAdd = false }: WalletOptions = {},
+	{ known = [], refuseAdd = false, account = OPERATOR }: WalletOptions = {},
 ) {
 	await page.addInitScript(
 		({ operator, elsewhere, known, refuseAdd }) => {
@@ -154,7 +156,7 @@ export async function installWallet(
 				configurable: true,
 			});
 		},
-		{ operator: OPERATOR, elsewhere: ELSEWHERE, known, refuseAdd },
+		{ operator: account, elsewhere: ELSEWHERE, known, refuseAdd },
 	);
 	// The wallet's own connection to the chain, outside the page — see the header.
 	await page.route(/\/__wallet-rpc\/(\d+)$/, async (route) => {

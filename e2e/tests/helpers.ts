@@ -452,3 +452,91 @@ export const getPosition = (tenant: Tenant, chainId: number) =>
 
 export const getSpend = (tenant: Tenant, chainId: number) =>
 	adminRead<Spend>(tenant, "spend", chainId);
+
+// ── any EIP-1193 request, from a real click ──────────────────────────────────
+
+/** An outcome the dApp logged for {@link openRequest}, read back from its output. */
+export type DappRequest = {
+	popup: Page;
+	label: string;
+	/** The popup's virtual authenticator, for {@link setUserVerified}. */
+	cdp: CDPSession;
+	authenticatorId: string;
+};
+
+let dappRequests = 0;
+
+/**
+ * Sends one EIP-1193 request from the dApp Fixture and resolves the wallet popup it opens, with the
+ * connect passkey seeded. The fixture has a button for each fixed request it makes; this adds one for
+ * the request given, so the popup still opens on a real click. The dApp logs the answer as
+ * `<label>:result`, a refusal as `<label>:error` (its EIP-1193 code first) and, for a transaction,
+ * `<label>:success` from the receipt.
+ */
+export async function openRequest(
+	page: Page,
+	credentials: VirtualCredential[],
+	request: { method: string; params: unknown[] },
+): Promise<DappRequest> {
+	dappRequests += 1;
+	const label = `request${dappRequests}`;
+	await page.evaluate(
+		({ request, label }) => {
+			let button = document.getElementById("any-request");
+			if (!button) {
+				button = document.createElement("button");
+				button.id = "any-request";
+				button.textContent = "Send a request";
+				document.body.append(button);
+			}
+			button.onclick = async () => {
+				const { provider, log } = window.giano;
+				try {
+					const result = await provider.request<unknown>(request as never);
+					log(`${label}:result`, result);
+					if (request.method !== "eth_sendTransaction") return;
+					const receipt = await provider.request<{ success: boolean }>({
+						method: "waitForUserOperationReceipt",
+						params: [result as string],
+					});
+					log(`${label}:success`, receipt.success);
+				} catch (error) {
+					const { code, message } = error as {
+						code?: number;
+						message: string;
+					};
+					log(`${label}:error`, `${code ?? "none"} ${message}`);
+				}
+			};
+		},
+		{ request, label },
+	);
+	const popup = await openWalletPopup(page, "#any-request");
+	const { cdp, authenticatorId } = await addVirtualAuthenticator(popup);
+	await seedCredentials(cdp, authenticatorId, credentials);
+	return { popup, label, cdp, authenticatorId };
+}
+
+/** What the dApp logged under `<label>:<kind>`, once it has. */
+export async function dappOutcome(
+	page: Page,
+	label: string,
+	kind: "result" | "error" | "success",
+): Promise<string> {
+	const line = new RegExp(`^${label}:${kind}: (.*)$`, "m");
+	const out = page.getByTestId("out");
+	await expect(out).toContainText(line, { timeout: 90_000 });
+	return line.exec((await out.textContent()) ?? "")?.[1] ?? "";
+}
+
+/** Makes the page's virtual authenticator pass or fail the user's fingerprint, face or PIN check. */
+export async function setUserVerified(
+	cdp: CDPSession,
+	authenticatorId: string,
+	isUserVerified: boolean,
+): Promise<void> {
+	await cdp.send("WebAuthn.setUserVerified", {
+		authenticatorId,
+		isUserVerified,
+	});
+}

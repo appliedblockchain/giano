@@ -311,6 +311,12 @@ start. What `--with-deps` added on top was nine font packages (CJK, Thai, Cyrill
 coverage, such as `fonts-ipafont-gothic` and `fonts-wqy-zenhei`). The suite does not use them: it
 has no screenshot or visual assertions, so a missing glyph cannot fail a test.
 
+### What the tests protect
+
+[`USER-STORIES.md`](./USER-STORIES.md) lists every story a person can go through with Giano and the
+tests that fail when it breaks. `node --test e2e/user-stories.test.mjs` keeps the two in step, in CI
+and locally; it needs no stack.
+
 ### Every test must pass on its own
 
 CI runs the suite as three jobs, each on its own stack: the main suite in two halves
@@ -350,9 +356,7 @@ pnpm -F @appliedblockchain/giano-e2e exec playwright install chromium
 pnpm -F @appliedblockchain/giano-e2e test
 ```
 
-98 tests across 12 spec files: the stock and BYO wallet flows, tenant isolation (distinct
-RP IDs, cross-tenant token rejection, Host-scoped `/.well-known/webauthn`), gas sponsorship
-(accounting, pre-approval refusals, invariants), multichain identity, passkey and owner management,
-and account claims. The opt-in demo project adds six tests. Each test must pass on its own: see
+[`USER-STORIES.md`](./USER-STORIES.md) lists every test under the user story it protects, the
+opt-in demo project's included. Each test must pass on its own: see
 [Every test must pass on its own](#every-test-must-pass-on-its-own). WebAuthn uses the CDP virtual authenticator on the
 popup page, so the suite is Chromium-only and never prompts for a real passkey.

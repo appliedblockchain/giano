@@ -1,8 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	addVirtualAuthenticator,
+	approveConnect,
 	connectWallet,
+	dappOutcome,
 	openManagePopup,
+	openRequest,
+	openWalletPopup,
+	readConnectedAddress,
 	seedCredentials,
 	TENANTS,
 } from "./helpers";
@@ -113,4 +118,52 @@ test("a tenant admin revokes the user's sessions, and the wallet asks for a sign
 			revoked: revoked.json<{ revoked: number }>().revoked,
 		},
 	});
+});
+
+test("a session revoked while a transaction is on screen: the wallet says so, the app is told to reconnect, and reconnecting works", async ({
+	page,
+}) => {
+	const { credentials, address } = await connectWallet(page, tenant);
+	// The review screen is up and asks whether the fee is covered; the session ends at that moment.
+	let revoked = 0;
+	await page.context().route("**/v1/paymaster", async (route) => {
+		const response = await platformCall("POST", "/v1/admin/sessions/revoke", {
+			body: { walletAddress: address },
+			headers: { authorization: `Bearer ${tenant.adminKey}` },
+		});
+		revoked += response.json<{ revoked: number }>().revoked;
+		await route.continue();
+	});
+
+	const send = {
+		method: "eth_sendTransaction",
+		params: [{ to: address, value: "0x0" }],
+	};
+	const ended = await openRequest(page, credentials, send);
+	await expect(ended.popup.getByTestId("session-ended")).toBeVisible({
+		timeout: 30_000,
+	});
+	expect(revoked).toBeGreaterThanOrEqual(1);
+	await page.context().unroute("**/v1/paymaster");
+	await expect(
+		ended.popup.getByRole("button", { name: tenant.ui.approveTx }),
+	).toHaveCount(0);
+	await ended.popup.getByRole("button", { name: "Close" }).click();
+	// 4100, not 4001: the user did not refuse.
+	expect(await dappOutcome(page, ended.label, "error")).toMatch(/^4100 /);
+
+	// The same passkey signs back in to the same account, and the transaction goes through.
+	await page.reload();
+	await page.evaluate(() => window.giano.provider.disconnect());
+	const popup = await openWalletPopup(page, "#connect");
+	const { cdp, authenticatorId } = await addVirtualAuthenticator(popup);
+	await seedCredentials(cdp, authenticatorId, credentials);
+	await approveConnect(popup, tenant);
+	await expect(page.getByTestId("out")).toContainText('accounts: ["0x');
+	expect(await readConnectedAddress(page)).toBe(address);
+	const again = await openRequest(page, credentials, send);
+	await again.popup
+		.getByRole("button", { name: tenant.ui.approveTx })
+		.click({ timeout: 30_000 });
+	expect(await dappOutcome(page, again.label, "success")).toBe("true");
 });
