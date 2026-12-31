@@ -1,0 +1,7 @@
+{
+  "rev": "fix/ae-deploy-config",
+  "exit": 1,
+  "stderr": "FATAL: GIANO_RPC_PROXY_RATE must look like 20r/s or 600r/m (got \"fast\")\n",
+  "config": null,
+  "conf": null
+}

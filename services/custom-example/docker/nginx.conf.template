@@ -1,3 +1,6 @@
+# The /rpc/<chainId> proxies' shared rate limit, rendered by the entrypoint only when there is one.
+${GIANO_RPC_LIMIT_ZONE}
+
 server {
     listen 8080;
     server_name _;
@@ -38,7 +41,8 @@ server {
     # Same-origin RPC proxies, one per chain with GIANO_RPC_UPSTREAM_<chainId> set (entrypoint.sh).
     # Unused by default: config.js points each rpcUrl straight at a public endpoint. Set a chain's
     # rpcUrl to `/rpc/<chainId>` and GIANO_RPC_UPSTREAM_<chainId> to the keyed URL to use this
-    # instead — the key stays server-side (R17).
+    # instead — the key stays server-side (R17). Each is POST-only, capped at 16k a request and
+    # rate-limited (GIANO_RPC_PROXY_RATE), and adds no header of its own, so it keeps the four above.
     ${GIANO_RPC_LOCATIONS}
 
     # Runtime config: never cached, or a redeploy serves the previous environment's wallet origin

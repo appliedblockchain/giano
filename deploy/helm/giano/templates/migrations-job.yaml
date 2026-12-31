@@ -17,9 +17,22 @@ spec:
         giano/component: migrate
     spec:
       restartPolicy: Never
+      {{- /* the wallet-api image, so wallet-api's security contexts */}}
+      {{- with .Values.walletApi.podSecurityContext }}
+      securityContext: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: migrate
           image: {{ include "giano.image" (dict "root" . "name" .Values.walletApi.image) }}
+          {{- with .Values.walletApi.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           # the init step: migrations, then the environment's bootstrap platform admins (src/init.ts)
           command: ["node", "dist/init.js"]
           env:

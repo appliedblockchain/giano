@@ -926,8 +926,21 @@ the upgrade controls. Anything stronger would be a claim the architecture does n
   `testnet` or `production`, `METRICS_BEARER_TOKEN` (at least 16 characters), plus wallet-api's
   optional secrets (the migrations Job reads only its `DATABASE_URL`); `bundler.existingSecret`, a separate Secret, holds
   `BUNDLER_EXECUTOR_PRIVATE_KEYS` if the bundler is enabled (`ALTO_EXECUTOR_PRIVATE_KEYS` is refused
-  at boot). The deployer Job gets no Secret. The in-chart bundler reads the same chain list as
-  wallet-api (`config.chains`, or the single-chain scalars as a one-entry document). `serviceMonitor.enabled=true` for Prometheus scraping.
+  at boot). The deployer Job loads no Secret; at most it reads its RPC URL from one key of one
+  (`deployer.rpcUrlSecret`). The in-chart bundler reads the same chain list as
+  wallet-api (`config.chains`, or the single-chain scalars as a one-entry document). An RPC URL that
+  carries a provider key never goes in the values, which are rendered into the manifests as plain env
+  values (and a literal env value overrides the Secret's): for a single chain leave `config.rpcUrl`
+  empty and put `RPC_URL` in `walletApi.existingSecret`; for several, set `config.chainsFromSecret=true`
+  and put the whole `GIANO_CHAINS` document in that Secret; the bundler then reads its copy from
+  `bundler.existingSecret` (`bundler.chainsSecretKey`). Every workload runs with a restrictive
+  `podSecurityContext` / `securityContext` by default (non-root, no privilege escalation, all
+  capabilities dropped, `RuntimeDefault` seccomp, and a read-only root filesystem everywhere but
+  wallet-web, whose entrypoint renders its configuration at start); each is overridable per workload.
+  `networkPolicy.enabled=true` adds ingress NetworkPolicies: the bundler accepts 4337 from wallet-api
+  only, wallet-api and wallet-web accept 8080 from each other as needed and from the peers in
+  `networkPolicy.ingressFrom` (the ingress controller, the metrics scraper). It is off by default
+  because those peers differ per cluster, and it needs a CNI that enforces NetworkPolicy. `serviceMonitor.enabled=true` for Prometheus scraping.
 
 ### 5.8 Transaction display mappings (what users read before they sign)
 
@@ -1098,7 +1111,12 @@ P-256 passkey).
 
 - [ ] **Secrets** in a secret manager, referenced via Helm `walletApi.existingSecret` and
       `bundler.existingSecret` (two separate Secrets) — never inline.
-      The deployer Job gets no Secret and never the Canonical Deployer's key.
+      The deployer Job loads no Secret whole (at most its RPC URL, `deployer.rpcUrlSecret`) and never
+      the Canonical Deployer's key. A keyed RPC URL comes from those Secrets too, never from
+      `config.rpcUrl` or `config.chains`.
+- [ ] **NetworkPolicy on** (Helm `networkPolicy.enabled=true` with `networkPolicy.ingressFrom` naming
+      your ingress controller and metrics scraper, on a CNI that enforces it): the in-chart bundler's
+      JSON-RPC is unauthenticated, and without a policy every pod in the cluster can reach it.
 - [ ] **Each tenant's `walletOrigin` chosen deliberately** — its host is the RP ID, which is
       irreversible; passkeys bind to it forever.
 - [ ] **Registration closed** (tenant `openRegistration: false`) with the tenant's `adminKeys`

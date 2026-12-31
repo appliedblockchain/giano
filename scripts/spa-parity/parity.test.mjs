@@ -103,3 +103,71 @@ describe("keyed upstreams stay server-side", { skip }, () => {
 		});
 	}
 });
+
+// A public page must not hand out the provider's quota: every generated /rpc/<chainId> proxy is
+// POST-only, size-capped and rate-limited from one shared zone, and adds no header of its own
+// (an add_header there would drop the server-level CSP from the proxied response).
+describe("custom-example RPC proxies are restricted", { skip }, () => {
+	const proxyBlocks = (conf) =>
+		[...conf.matchAll(/location = \/rpc\/\d+ \{\n([\s\S]*?)\n\}/g)].map((m) =>
+			m[1].split("\n"),
+		);
+	const cases = [
+		// [fixture, rate, burst, proxy count]
+		["quoting-and-upstreams", "20r/s", 40, 1],
+		["infrastructure.aws--custom-example", "20r/s", 40, 2],
+		["rpc-proxy-rate-override", "50r/s", 100, 1],
+		["rpc-proxy-rate-per-minute-bare-host", "600r/m", 30, 1],
+	];
+	for (const [name, rate, burst, count] of cases) {
+		it(name, () => {
+			const env = JSON.parse(
+				readFileSync(
+					join(HERE, "fixtures", "custom-example", name, "env.json"),
+					"utf8",
+				),
+			);
+			const r = render({ layout: "hardened", image: "custom-example", env });
+			assert.equal(r.exit, 0, r.stderr);
+			const lines = r.conf.split("\n");
+			assert.ok(
+				lines.indexOf(
+					`limit_req_zone $giano_rpc_limit_key zone=giano_rpc:1m rate=${rate};`,
+				) < lines.indexOf("server {"),
+				"the zone is declared once, above the server block",
+			);
+			const blocks = proxyBlocks(r.conf);
+			assert.equal(blocks.length, count, "one block per keyed upstream");
+			for (const block of blocks) {
+				for (const directive of [
+					"limit_except POST { deny all; }",
+					"client_max_body_size 16k;",
+					`limit_req zone=giano_rpc burst=${burst} nodelay;`,
+					"limit_req_status 429;",
+				]) {
+					assert.ok(block.includes(directive), `missing: ${directive}`);
+				}
+				assert.ok(
+					block.some((l) => /^proxy_pass https?:\/\/[^/]+\/.*;$/.test(l)),
+					"proxy_pass carries a URI, so the upstream is not asked for /rpc/<chainId>",
+				);
+				assert.ok(
+					!block.some((l) => l.startsWith("add_header")),
+					"an add_header here would replace the server-level security headers",
+				);
+			}
+		});
+	}
+
+	it("no upstream, no zone", () => {
+		const env = JSON.parse(
+			readFileSync(
+				join(HERE, "fixtures", "custom-example", "csp-override", "env.json"),
+				"utf8",
+			),
+		);
+		const r = render({ layout: "hardened", image: "custom-example", env });
+		assert.equal(r.exit, 0, r.stderr);
+		assert.ok(!r.conf.includes("limit_req"), r.conf);
+	});
+});

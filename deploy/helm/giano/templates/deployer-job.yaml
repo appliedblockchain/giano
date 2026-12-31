@@ -17,12 +17,33 @@ spec:
         giano/component: deployer
     spec:
       restartPolicy: Never
+      {{- with .Values.deployer.podSecurityContext }}
+      securityContext: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        # the record and registry entry the Job writes (OUT_DIR); nothing else in the image is written
+        - name: out
+          emptyDir: {}
       containers:
         - name: deployer
           image: {{ include "giano.image" (dict "root" . "name" .Values.deployer.image) }}
+          {{- with .Values.deployer.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: out
+              mountPath: /out
           env:
             - name: RPC_URL
+              {{- if .Values.deployer.rpcUrlSecret.name }}
+              {{- /* A keyed RPC URL: one key of a named Secret, never rendered into the Job. */}}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.deployer.rpcUrlSecret.name | quote }}
+                  key: {{ required "deployer.rpcUrlSecret.key is required with deployer.rpcUrlSecret.name" .Values.deployer.rpcUrlSecret.key | quote }}
+              {{- else }}
               value: {{ .Values.config.rpcUrl | quote }}
+              {{- end }}
             - name: CHAIN_ID
               value: {{ .Values.config.chainId | quote }}
             - name: ROLE_ADMIN
@@ -43,5 +64,6 @@ spec:
             - name: DEPLOYMENT_RECORD_JSON
               value: {{ . | quote }}
             {{- end }}
-          # No Secret: without DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
+          # No Secret is loaded whole, and at most the RPC URL is read from one: without
+          # DEPLOYER_PRIVATE_KEY the Job only verifies (see deployer in values.yaml).
 {{- end }}

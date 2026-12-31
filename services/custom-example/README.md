@@ -78,7 +78,8 @@ reaches `dist/`.
 | --- | --- | --- |
 | `GIANO_WALLET_URL` | yes | The **tenant's** wallet origin. Each dApp is pinned to exactly one. |
 | `GIANO_CHAINS` | yes | JSON array of `{ chainId, name, rpcUrl, explorerUrl?, defaultToken?, privateToken? }`. `rpcUrl` is browser-facing: a public endpoint, or `/rpc/<chainId>` (below). `privateToken` is Giano's private test token on that chain; set it only where the RPC enforces private reads (Silent Data), and the private token card appears for that chain. |
-| `GIANO_RPC_UPSTREAM_<chainId>` | no | Keyed provider URL for that chain, proxied same-origin at `/rpc/<chainId>`; the key never reaches the browser or the CSP header. |
+| `GIANO_RPC_UPSTREAM_<chainId>` | no | Keyed provider URL for that chain, proxied same-origin at `/rpc/<chainId>`; the key never reaches the browser or the CSP header. The proxy accepts `POST` only (anything else is 403) and bodies up to 16 KiB (413 above). |
+| `GIANO_RPC_PROXY_RATE` | no | Request budget shared by every `/rpc/<chainId>` proxy and every client together, as `20r/s` (the default) or `600r/m`. Bursts of two seconds of the rate, at least 30 requests, pass undelayed; beyond that the proxy answers 429. It protects the provider's quota: the page is public. Any other form stops the container at start. |
 | `GIANO_OTHER_WALLET_URL` | no | A wallet origin that does **not** allow-list this dApp — enables the failure lab's disallowed-origin control. |
 | `GIANO_APP_LABEL` | no | Free-text tag beside the title, to tell two instances apart. |
 | `GIANO_CSP_CONNECT_SRC` | no | Override of the CSP `connect-src` list the entrypoint composes (every RPC origin + the wallet origins). |
