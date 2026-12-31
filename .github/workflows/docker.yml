@@ -32,12 +32,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# The floor for every job. Each job below states what it needs on top of it, so that only the
+# jobs that publish hold a write scope and only the job that signs and pushes to ECR can mint an
+# OIDC token.
 permissions:
   contents: read
-  packages: write
-  # AWS OIDC for the ECR push. Required at the workflow level for the job to receive a token
-  # at all; the role's own `sub` condition is what actually restricts who may use it.
-  id-token: write
 
 # Not secrets: every value here is in specs/INFRASTRUCTURE.md (§10.5, §11). Kept together so
 # that pointing this workflow at another environment is a two-line change — the ECR namespace
@@ -64,6 +63,8 @@ jobs:
     # or marked ready, on every push to a non-draft PR, on a draft labelled `ci:full`, and on main.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-26.04
+    # No checkout and no API call: the job needs no token scope at all.
+    permissions: {}
     outputs:
       images: ${{ steps.list.outputs.images }}
     steps:
@@ -94,6 +95,10 @@ jobs:
         # BYO tenant hosts its own UI, so it is deployed in dev only (infra/iac
         # var.byo_wallet_enabled). giano-devnet and giano-contracts-deployer are GHCR only:
         # neither is deployed to AWS, so neither has an ECR repository (§11).
+        #
+        # `packages: true` marks an image whose Dockerfile installs a published Giano package
+        # from GitHub Packages. Only that image's build receives the job token as a build
+        # secret; every other build gets none.
         run: |
           cat > images.json <<'JSON'
           [
@@ -108,7 +113,8 @@ jobs:
               "ecr": "paymaster-admin" },
             { "name": "giano-example",
               "dockerfile": "services/custom-example/Dockerfile",
-              "ecr": "example" },
+              "ecr": "example",
+              "packages": true },
             { "name": "giano-wallet-byo",
               "dockerfile": "e2e/wallet-byo/Dockerfile",
               "ecr": "wallet-byo" },
@@ -130,6 +136,12 @@ jobs:
     name: Build ${{ matrix.image.name }} (${{ matrix.platform.arch }})
     needs: setup
     runs-on: ${{ matrix.platform.runner }}
+    # packages: write for the push by digest to GHCR, which only a publishing run does (see
+    # PUBLISH below). A job's permissions cannot depend on the event, so a pull request's build
+    # holds the scope too; it never logs in to GHCR, and no OIDC token can be minted here.
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -145,6 +157,10 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     env:
+      # Whether this run publishes. Only main and a v* tag do: a manual run from any other ref
+      # builds and scans, and pushes nothing. The merge job restates the same test in its `if`,
+      # where `env` is not available.
+      PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
       # G25 (openspec: ci-security-gates, design D10, D11). Trivy v0.77.0, released 2026-12-01:
       # an exact version at least 7 days old, checked against these sha256 values before it
       # runs (docs/abip-compliance.md, "Tools installed outside npm"). The names avoid the
@@ -156,8 +172,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        # no registry credentials on PRs — nothing is pushed, and a fork PR has none
-        if: github.event_name != 'pull_request'
+        # no registry credentials unless the run publishes — nothing else is pushed, and a fork
+        # PR has none
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -183,7 +200,7 @@ jobs:
       # --- Scan before publishing (G25, design D10) -------------------------------------------
       # The image is built once to a tar and scanned. Only an image that passes the scan reaches
       # the push below; on a PR nothing is pushed at all. A binary with a known hash runs here,
-      # not a third-party action, because this job holds `packages: write` and `id-token: write`.
+      # not a third-party action, because this job holds `packages: write`.
       - name: Install Trivy
         env:
           ARCH: ${{ matrix.platform.arch }}
@@ -213,10 +230,10 @@ jobs:
           outputs: type=docker,dest=${{ runner.temp }}/image.tar
           provenance: false
           sbom: false
-          # Read access to GitHub Packages for the images that install a published Giano package
-          # (giano-example's connector). A Dockerfile that never mounts it ignores it.
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
+          # Read access to GitHub Packages, only for an image that installs a published Giano
+          # package (`packages` in the image list: giano-example's connector). No other
+          # Dockerfile can mount the token, because its build is not given one.
+          secrets: ${{ matrix.image.packages && format('github_token={0}', secrets.GITHUB_TOKEN) || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
 
       # Every finding goes into the report: no severity filter, no --ignore-unfixed, no ignore
@@ -256,11 +273,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # --- Publish (not on PRs) ---------------------------------------------------------------
+      # --- Publish (main and v* tags only) ----------------------------------------------------
       # The builder still holds every layer from the scan build, so this step rebuilds nothing.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         with:
           context: .
           file: ${{ matrix.image.dockerfile }}
@@ -274,16 +291,16 @@ jobs:
           # about six ECR images per commit now, against three before, while
           # var.ecr_lifecycle_image_count.dev (infra/iac/ecr.vars.tf) is 120 — about twenty
           # commits of retention. At 10 it was under two, and the pinned dev tag expired.
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
+          secrets: ${{ matrix.image.packages && format('github_token={0}', secrets.GITHUB_TOKEN) || '' }}
           provenance: mode=min
           sbom: true
           # Scoped per image AND per arch. The default scope is shared by every build in the
           # repository, so sixteen jobs would evict each other's layers on every run and each
           # would then read back a cache written by a different image.
           cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
-          # Only main, tags and manual runs write the cache: PRs never reach this step. Branch
-          # cache entries are invisible to main and would only evict it from the shared 10GB budget.
+          # Only main and v* tags write the cache: PRs and manual runs from another ref never
+          # reach this step. Branch cache entries are invisible to main and would only evict it
+          # from the shared 10GB budget.
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
 
       # The pushed layers must be the scanned layers. If the push step rebuilt a layer (a cache
@@ -291,7 +308,7 @@ jobs:
       # digest is then in GHCR without a tag, but `merge` needs every build job, so nothing is
       # tagged, copied to ECR or signed.
       - name: Confirm the pushed image is the scanned image
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         env:
           REF: ${{ env.GHCR_NAMESPACE }}/${{ matrix.image.name }}@${{ steps.build.outputs.digest }}
           PLATFORM: linux/${{ matrix.platform.arch }}
@@ -315,7 +332,7 @@ jobs:
       # smallest artifact that carries one. Two arches upload two artifacts per image; merge
       # collects them back by name pattern.
       - name: Export the digest
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         run: |
           mkdir -p /tmp/digests
           digest='${{ steps.build.outputs.digest }}'
@@ -323,7 +340,7 @@ jobs:
       # upload-artifact here and download-artifact in the merge job change major version together,
       # in one PR. The merge job runs only on main, so PR CI would not catch a mismatch.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         with:
           name: digest-${{ matrix.image.name }}-${{ matrix.platform.arch }}
           path: /tmp/digests/*
@@ -333,8 +350,18 @@ jobs:
   merge:
     name: Publish ${{ matrix.image.name }}
     needs: [setup, build]
-    if: github.event_name != 'pull_request'
+    # The same test as PUBLISH in the build job. A signature from this workflow says "built from
+    # main or from a release tag", so a manual run from any other ref must not reach the signing
+    # step. This gate stops an accidental publication; it is no boundary against someone who can
+    # push a branch, because their run uses their copy of this file. That boundary is the
+    # identity a consumer verifies, which names the ref (docs/abip-compliance.md).
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-26.04
+    # packages: write for the manifest list on GHCR. id-token: write for the keyless signature
+    # and for the AWS role of the ECR copy; this is the only job that can mint an OIDC token.
+    permissions:
+      packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -385,6 +412,8 @@ jobs:
 
       # Keyless Sigstore signature on the published list, bound to this workflow's GitHub OIDC
       # identity (id-token: write, above). Signed by digest, so it covers exactly what was built.
+      # The identity names the ref, and the check below accepts main and v* tags only: the two
+      # refs a published image may come from.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -393,7 +422,7 @@ jobs:
           image="$GHCR_NAMESPACE/${{ matrix.image.name }}@${{ steps.ghcr.outputs.digest }}"
           cosign sign --yes "$image"
           cosign verify "$image" \
-            --certificate-identity-regexp '^https://github\.com/appliedblockchain/giano/\.github/workflows/docker\.yml@' \
+            --certificate-identity-regexp '^https://github\.com/appliedblockchain/giano/\.github/workflows/docker\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 
       # --- ECR ------------------------------------------------------------------------
@@ -448,12 +477,12 @@ jobs:
             --tag "$ECR_REGISTRY/$ECR_NAMESPACE/${{ matrix.image.ecr }}:$GITHUB_SHA" \
             "$GHCR_NAMESPACE/${{ matrix.image.name }}@${{ steps.ghcr.outputs.digest }}"
       # The same digest, signed by the same workflow identity, so a consumer of the ECR copy
-      # verifies it exactly as they would the GHCR one.
+      # verifies it exactly as they would the GHCR one. Only main reaches this step.
       - name: Sign the ECR copy
         if: steps.ecr.outputs.push == 'true'
         run: |
           image="$ECR_REGISTRY/$ECR_NAMESPACE/${{ matrix.image.ecr }}@${{ steps.ghcr.outputs.digest }}"
           cosign sign --yes "$image"
           cosign verify "$image" \
-            --certificate-identity-regexp '^https://github\.com/appliedblockchain/giano/\.github/workflows/docker\.yml@' \
+            --certificate-identity-regexp '^https://github\.com/appliedblockchain/giano/\.github/workflows/docker\.yml@refs/heads/main$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null

@@ -116,8 +116,12 @@ did before attestations and signatures were added.
 
 #### Scenario: Signature verifies
 - **WHEN** `cosign verify` runs against a published digest, with the certificate identity of `docker.yml` on `main`
-  and the GitHub OIDC issuer
+  or on the release's `v*` tag, and the GitHub OIDC issuer
 - **THEN** verification succeeds
+
+#### Scenario: A run on another ref publishes nothing
+- **WHEN** `docker.yml` is started by hand on a ref that is neither `main` nor a `v*` tag
+- **THEN** it builds and scans the images, and pushes, tags and signs nothing
 
 #### Scenario: Same bytes in both registries
 - **WHEN** a main build publishes an image that has an ECR repository

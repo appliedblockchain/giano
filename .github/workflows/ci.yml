@@ -305,8 +305,11 @@ jobs:
           cache-dependency-path: services/custom-example/pnpm-lock.yaml
       - name: Install services/custom-example
         working-directory: services/custom-example
+        # The token is on disk for the install only: the steps after it run the dApp's own code
+        # and its dependencies, and none of them needs it.
         run: |
-          echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> "$HOME/.npmrc"
+          trap 'rm -f "$HOME/.npmrc"' EXIT
+          echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" > "$HOME/.npmrc"
           pnpm install --frozen-lockfile
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
