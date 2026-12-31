@@ -145,9 +145,16 @@ jobs:
     needs: plan
     if: needs.plan.outputs.include != '[]'
     runs-on: ubuntu-26.04
-    # AWS OIDC, and nothing else: the job has no checkout. The role's own `sub` condition is what
-    # restricts who may use it — `ref:refs/heads/main` only, which is also why there is no PR
-    # half here.
+    # The GitHub Environment of the same name as the target. Its protection rules apply before
+    # the job starts (required reviewers for prd, the deployment branch), and it changes the
+    # token's subject to `environment:<env>`, which is the subject the role trusts
+    # (infra/iac/github_oidc.tf). The environments are repository settings: a missing one is
+    # created empty on first use, with no protection, so they are created by hand first
+    # (specs/INFRASTRUCTURE.md §10.5).
+    environment: ${{ matrix.environment }}
+    # AWS OIDC, and nothing else: the job has no checkout. The role's own conditions are what
+    # restrict who may use it: this environment, and this workflow file on main, which is also
+    # why there is no PR half here.
     permissions:
       id-token: write
     strategy:

@@ -426,11 +426,11 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 
       # --- ECR ------------------------------------------------------------------------
-      # Gated on the REF, not the event. `giano-dev-gha-deploy` trusts
-      # `repo:appliedblockchain/giano:ref:refs/heads/main` and nothing else
-      # (infra/iac/github_oidc.vars.tf gha_allowed_refs), so a pull_request
-      # (refs/pull/N/merge) and a v* tag push (refs/tags/v*) are both denied by the role
-      # itself. Skipping them here is what keeps a release tag green: it still publishes to
+      # Gated on the REF, not the event. For a job without a GitHub Environment,
+      # `giano-dev-gha-deploy` trusts `repo:appliedblockchain/giano:ref:refs/heads/main`, from
+      # this workflow file on main, and nothing else (infra/iac/github_oidc.vars.tf), so a
+      # pull_request (refs/pull/N/merge) and a v* tag push (refs/tags/v*) are both denied by
+      # the role itself. Skipping them here is what keeps a release tag green: it still publishes to
       # GHCR, which is where a tagged release belongs.
       #
       # The ECR steps below chain off `steps.aws.outcome` rather than restating the condition
