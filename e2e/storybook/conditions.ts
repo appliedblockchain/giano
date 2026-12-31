@@ -40,3 +40,30 @@ export async function fail(
 	);
 	return { stop: () => target.unroute(url) };
 }
+
+/** Answers every matching request with what wallet-api would say in another situation. */
+export async function answer(
+	target: Page | BrowserContext,
+	url: string | RegExp,
+	json: unknown,
+	{ status = 200, method }: { status?: number; method?: string } = {},
+): Promise<{ stop: () => Promise<void> }> {
+	await target.route(url, (route) =>
+		method && route.request().method() !== method
+			? route.fallback()
+			: route.fulfill({ status, json }),
+	);
+	return { stop: () => target.unroute(url) };
+}
+
+/** Refuses to cover any fee, for `reason`, one of wallet-api's sponsorship refusals. */
+export const refuseFees = (target: Page | BrowserContext, reason: string) =>
+	answer(target, "**/v1/paymaster", {
+		jsonrpc: "2.0",
+		id: 1,
+		error: {
+			code: -32000,
+			message: "simulated",
+			data: { reason, ruleResults: [] },
+		},
+	});

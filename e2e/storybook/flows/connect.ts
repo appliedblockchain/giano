@@ -8,16 +8,11 @@ import {
 	openActionPopup,
 	openWalletPopup,
 	seedCredentials,
-	TENANTS,
 	trackResidentCredentials,
 } from "../../tests/helpers";
 import { fail, hold } from "../conditions";
 import { defineLane } from "../lane";
-
-const tenant = TENANTS.stock;
-
-/** An account that is not the user's: what the app says it expected. */
-const SOMEONE_ELSE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+import { SOMEONE_ELSE, signOut, tenant } from "../steps";
 
 /** Cancels, and waits for the popup to go: until then the app reuses it, and Connect opens no other. */
 async function cancel(popup: Page) {
@@ -42,17 +37,6 @@ const askFor = (
 			...given,
 		});
 	}, hints);
-
-/** Signs out on the wallet's own page: the browser still knows that it holds a passkey. */
-async function signOut(app: Page): Promise<void> {
-	const wallet = await app.context().newPage();
-	await wallet.goto(tenant.walletUrl);
-	await wallet
-		.getByRole("button", { name: "Log out (revoke session)" })
-		.click();
-	await expect(wallet.getByTestId("manage-sign-in")).toBeVisible();
-	await wallet.close();
-}
 
 export const connect = defineLane({
 	id: "connect",
