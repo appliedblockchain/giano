@@ -1,0 +1,89 @@
+name: Storybook
+
+# Photographs every screen of the stock wallet popup and publishes them, with the steps that lead to
+# each, on GitHub Pages (openspec: wallet-storybook; e2e/README.md, "The wallet storybook").
+#
+# It publishes, and checks nothing: it never runs on a pull request, and a screen that cannot be
+# captured is shown as missing on the page instead of failing the run. The run fails, and the previous
+# site stays, when no screen was captured at all.
+
+on:
+  push:
+    branches: [main]
+    # The wallet UI, what its image is built from (services/wallet-web/Dockerfile), and what drives it.
+    paths:
+      - "services/wallet-web/**"
+      - "packages/contracts/**"
+      - "packages/wallet-core/**"
+      - "packages/wallet-transport/**"
+      - "packages/wallet-kit/**"
+      - "packages/tx-describe/**"
+      - "packages/connector/**"
+      - "e2e/storybook/**"
+      - "e2e/dapp/**"
+      - "e2e/tests/helpers.ts"
+      - "e2e/playwright.storybook.config.ts"
+      - ".github/actions/e2e-stack/**"
+      - ".github/workflows/storybook.yml"
+  # On a branch other than main it builds the site and stops there: download it from the run.
+  workflow_dispatch:
+
+# No permissions by default; each job grants its own.
+permissions: {}
+
+concurrency:
+  # One run at a time per branch. A push waits for the run in progress, and replaces one that waits.
+  group: storybook-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Capture and build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start the stack
+        uses: ./.github/actions/e2e-stack
+        with:
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Capture the screens
+        id: capture
+        # A scenario that fails costs its own screens only; the next step says which are missing.
+        continue-on-error: true
+        working-directory: e2e
+        run: pnpm storybook:capture --reporter=list
+      - name: Build the site
+        # Fails when no screen was captured.
+        working-directory: e2e
+        run: pnpm storybook:build
+      - name: Upload traces
+        if: always() && steps.capture.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storybook-traces
+          path: e2e/test-results
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: e2e/storybook/.out/site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # No checkout and no secret: it publishes what the other job uploaded.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
