@@ -197,7 +197,7 @@ export const connect = defineLane({
 				await shot("ready", popup);
 
 				await fail(popup, "**/v1/me/credentials/*");
-				await popup.getByTestId("TEMPORARY-broken-on-purpose").click({ timeout: 5_000 });
+				await popup.getByTestId("passkey-created-save").click();
 				await expect(popup.getByTestId("passkey-created-error")).toBeVisible();
 				await shot("name-failed", popup);
 			},
