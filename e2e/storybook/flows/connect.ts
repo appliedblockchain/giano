@@ -19,6 +19,14 @@ const tenant = TENANTS.stock;
 /** An account that is not the user's: what the app says it expected. */
 const SOMEONE_ELSE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
+/** Cancels, and waits for the popup to go: until then the app reuses it, and Connect opens no other. */
+async function cancel(popup: Page) {
+	await Promise.all([
+		popup.waitForEvent("close"),
+		popup.getByTestId("connect-cancel").click(),
+	]);
+}
+
 /** What the app asks of its next connects: which account it expects, and what to start with. */
 const askFor = (
 	app: Page,
@@ -230,7 +238,7 @@ export const connect = defineLane({
 				await me.release();
 				await expect(popup.getByTestId("connect-account")).toBeVisible();
 				await shot("signed-in", popup);
-				await popup.getByTestId("connect-cancel").click();
+				await cancel(popup);
 
 				for (const [prompt, id, title] of [
 					["select_account", "choose-account", "Choose an account"],
@@ -240,7 +248,7 @@ export const connect = defineLane({
 					const asked = await openWalletPopup(page, "#connect");
 					await expect(asked.getByTestId("connect-title")).toHaveText(title);
 					await shot(id, asked);
-					await asked.getByTestId("connect-cancel").click();
+					await cancel(asked);
 				}
 			},
 		},
@@ -283,7 +291,7 @@ export const connect = defineLane({
 					"Welcome back",
 				);
 				await shot("held-passkey", popup);
-				await popup.getByTestId("connect-cancel").click();
+				await cancel(popup);
 
 				await page
 					.context()
