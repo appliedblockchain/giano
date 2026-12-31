@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
+import { type Address, createWalletClient, http, parseAbi } from "viem";
 
 import { CHAINS } from "../origins.mjs";
-import { operationsFrom } from "./chain-reads";
+import { ADDRESSES, chainA, operationsFrom } from "./chain-reads";
 import {
 	chooseDeployment,
 	installWallet,
+	OPERATOR,
 	openConsole,
 	signInToPaymaster,
 	tab,
@@ -20,6 +22,28 @@ import { PLATFORM_ADMIN, platformCall, platformSignIn } from "./platform-api";
  */
 
 const tenant = TENANTS.stock;
+
+const PAYMASTER = {
+	address: ADDRESSES.sponsorshipPaymaster,
+	abi: parseAbi([
+		"function paused() view returns (bool)",
+		"function unpause()",
+	]),
+} as const;
+
+// Every sponsored spec shares this paymaster, so a failed pause test must not leave it paused. Done
+// on chain, in a hook: after a timeout the console page is closed, but a hook still gets to run.
+test.afterEach(async () => {
+	if (!(await chainA.readContract({ ...PAYMASTER, functionName: "paused" })))
+		return;
+	const hash = await createWalletClient({
+		account: OPERATOR as Address,
+		transport: http(CHAINS.a.rpc),
+	}).writeContract({ ...PAYMASTER, functionName: "unpause", chain: null });
+	expect((await chainA.waitForTransactionReceipt({ hash })).status).toBe(
+		"success",
+	);
+});
 
 async function openAsOperator(page: Page, account?: string) {
 	await installWallet(page, { known: [CHAINS.a.chainId], account });
@@ -208,36 +232,33 @@ test("pausing stops every new sponsorship, and unpausing starts them again", asy
 	await tab(page, /^Paymaster$/).click();
 	await expect(page.getByText("Accepting new sponsorships")).toBeVisible();
 	const unpause = page.getByRole("button", { name: "Unpause", exact: true });
-	try {
-		await page.getByRole("button", { name: "Pause", exact: true }).click();
-		await page
-			.getByRole("alertdialog", { name: "Pause the paymaster" })
-			.getByRole("button", { name: "Pause" })
-			.click();
-		await expect(page.getByText("Paused: sponsoring nothing")).toBeVisible({
-			timeout: 30_000,
-		});
+	await page.getByRole("button", { name: "Pause", exact: true }).click();
+	await page
+		.getByRole("alertdialog", { name: "Pause the paymaster" })
+		.getByRole("button", { name: "Pause" })
+		.click();
+	await expect(page.getByText("Paused: sponsoring nothing")).toBeVisible({
+		timeout: 30_000,
+	});
 
-		const before = (await operationsFrom(address)).length;
-		const { popup, label } = await openRequest(
-			dapp,
-			credentials,
-			sendToSelf(address),
-		);
-		const approve = popup.getByRole("button", { name: tenant.ui.approveTx });
-		const refusal = popup.getByTestId("sponsorship-refusal");
-		await expect(approve.or(refusal)).toBeVisible({ timeout: 30_000 });
-		if (await approve.count()) await approve.click();
-		else await popup.getByRole("button", { name: "Close" }).click();
-		await dappOutcome(dapp, label, "error");
-		expect(await operationsFrom(address)).toHaveLength(before);
-		if (!popup.isClosed()) await popup.close();
-	} finally {
-		await unpause.click();
-		await expect(page.getByText("Accepting new sponsorships")).toBeVisible({
-			timeout: 30_000,
-		});
-	}
+	const before = (await operationsFrom(address)).length;
+	const { popup, label } = await openRequest(
+		dapp,
+		credentials,
+		sendToSelf(address),
+	);
+	const approve = popup.getByRole("button", { name: tenant.ui.approveTx });
+	const refusal = popup.getByTestId("sponsorship-refusal");
+	await expect(approve.or(refusal)).toBeVisible({ timeout: 30_000 });
+	if (await approve.count()) await approve.click();
+	else await popup.getByRole("button", { name: "Close" }).click();
+	await dappOutcome(dapp, label, "error");
+	expect(await operationsFrom(address)).toHaveLength(before);
+	if (!popup.isClosed()) await popup.close();
+	await unpause.click();
+	await expect(page.getByText("Accepting new sponsorships")).toBeVisible({
+		timeout: 30_000,
+	});
 	const again = await openRequest(dapp, credentials, sendToSelf(address));
 	await again.popup
 		.getByRole("button", { name: tenant.ui.approveTx })
