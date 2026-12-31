@@ -75,9 +75,15 @@ services:
       # The peers allowed to set X-Forwarded-For: IPs, CIDRs, loopback, linklocal or uniquelocal,
       # never `true`. Name your TLS proxy and this project's Docker network (wallet-web's nginx
       # forwards /api from it). Unset, request.ip is the proxy's address, so every per-IP rate
-      # limit (ceremonies, receipt lookup) is one budget for all clients. No default: port 8080
-      # is also published, and a peer inside a trusted range can choose its own address.
+      # limit (ceremonies, receipt lookup) is one budget for all clients, and the read relay
+      # (/v1/rpc) has no per-client window: one client can then spend a tenant's whole read
+      # budget. No default: port 8080 is also published, and a peer inside a trusted range can
+      # choose its own address.
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # The read relay's window per tenant and client address (IPv6: per /64), inside the tenant's
+      # 3000/minute. Empty: 600 when TRUST_PROXY is set, off when it is not. Set a number to turn
+      # it on without TRUST_PROXY, 0 to turn it off.
+      RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE: ${RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE:-}
 
       # --- chain ---
       CHAIN_ID: ${CHAIN_ID:?e.g. 8453}
@@ -114,6 +120,10 @@ services:
       USEROP_ALLOWED_PAYMASTERS: ${USEROP_ALLOWED_PAYMASTERS:-}
       # per-tenant relay rate limit default (tenant policy.relayRateLimitPerMinute overrides)
       USEROP_RATE_LIMIT_PER_MINUTE: ${USEROP_RATE_LIMIT_PER_MINUTE:-60}
+      # each user's share of that window and of the sponsorship window (120/minute per tenant),
+      # counted first, so one user cannot spend a tenant's window for the others. 0 turns one off.
+      USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: ${USEROP_RATE_LIMIT_PER_USER_PER_MINUTE:-20}
+      SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE: ${SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE:-40}
       # public receipt lookup, per client IP per minute (see TRUST_PROXY below). The connector
       # polls every 2 s per pending op and waits after a 429, but gives up after 120 s: 429s that
       # last that long fail the dApp's receipt wait, not only delay it. Raise this if they occur.

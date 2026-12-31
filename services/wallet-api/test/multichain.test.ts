@@ -578,14 +578,29 @@ describe("requireChain", () => {
 		expect(response.json()).toMatchObject({ error: "chain-unavailable" });
 	});
 
-	it("reads the ERC-7677 chain from params[2]", async () => {
+	it("never reads a chain from a JSON-RPC argument: params[2] is the method's own", async () => {
+		// params[2] is the block of eth_getStorageAt on the chain-less read relay. Read as a chain it
+		// would route the call to chain 31338, or refuse a block number that is no served chain.
 		const app = await appWithChains([fakeChain(31337), fakeChain(31338)]);
+		for (const third of ["0x7a6a", "0x10"]) {
+			const response = await app.inject({
+				method: "POST",
+				url: "/probe",
+				payload: { params: [{}, "0x", third] },
+			});
+			expect(response.statusCode).toBe(400);
+			expect(response.json()).toMatchObject({ error: "chain-required" });
+		}
+	});
+
+	it("applies a request with a hex params[2] to the only chain", async () => {
+		const app = await appWithChains([fakeChain(31337)]);
 		const response = await app.inject({
 			method: "POST",
 			url: "/probe",
 			payload: { params: [{}, "0x", "0x7a6a"] },
 		});
-		expect(response.json()).toEqual({ resolved: 31338 });
+		expect(response.json()).toEqual({ resolved: 31337 });
 	});
 });
 
@@ -1373,6 +1388,25 @@ describe("two-chain relay", () => {
 			payload: { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] },
 		});
 		expect(read.json()).toMatchObject({ result: "0x7a6a" });
+
+		// a JSON-RPC argument never names the chain: the hex block of eth_getStorageAt equals chain
+		// B's id here, and the chain-less path is still ambiguous (MC-53), not routed to chain B
+		const storage = await ctx.app.inject({
+			method: "POST",
+			url: "/v1/rpc",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "eth_getStorageAt",
+				params: ["0x2222222222222222222222222222222222222222", "0x0", "0x7a6a"],
+			},
+		});
+		expect(storage.statusCode).toBe(400);
+		expect(storage.json()).toMatchObject({
+			error: "chain-required",
+			servedChainIds: [31337, 31338],
+		});
 	});
 
 	it("reports both chains on /v1/version, with no privileged one (MC-56)", async () => {

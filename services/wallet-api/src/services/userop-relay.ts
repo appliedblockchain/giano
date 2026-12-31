@@ -9,6 +9,7 @@ import { sponsorshipDecisions, useropLog } from "../db/schema.js";
 import { BundlerRpcError } from "./bundler.js";
 import type { ChainPolicyService } from "./chain-policy.js";
 import type { ChainServices } from "./chains.js";
+import { createRateWindows, MAX_USER_WINDOWS } from "./rate-window.js";
 import type { SessionContext } from "./sessions.js";
 import { mergePolicy, type Tenant, tenantRelayRateLimit } from "./tenants.js";
 import { UpstreamLimitError } from "./upstream-fetch.js";
@@ -100,6 +101,15 @@ export type RelayOutcome =
 	 * the hash to poll.
 	 */
 	| { kind: "unknown"; userOperationHash: Hex };
+
+/** What a submission over a relay window is told: whose limit it was. */
+export const relayLimitMessage = (slot: {
+	max: number;
+	scope: "user" | "tenant";
+}) =>
+	slot.scope === "user"
+		? `relay limit of ${slot.max}/minute per user exceeded`
+		: `tenant relay limit of ${slot.max}/minute exceeded`;
 
 export type RelayCaller = {
 	session: SessionContext;
@@ -202,9 +212,33 @@ export function createUseropRelay({
 		string,
 		{ windowStart: number; count: number }
 	>();
+	/**
+	 * Each user's own window inside the tenant's, taken first. Every user of a tenant shares the
+	 * tenant's window, so without this one session could spend it and every other user of the
+	 * tenant would get 429. A submission refused here takes no slot from the tenant's window.
+	 */
+	const userRelayWindows = createRateWindows({ maxKeys: MAX_USER_WINDOWS });
 	const takeRelaySlot = (
 		caller: Pick<RelayCaller, "session" | "tenant" | "chain">,
-	): { ok: true } | { ok: false; max: number } => {
+	): { ok: true } | { ok: false; max: number; scope: "user" | "tenant" } => {
+		const refused = (max: number, scope: "user" | "tenant") => {
+			metrics.useropRelayed.inc({
+				status: "rate-limited",
+				tenant: caller.tenant?.slug ?? "unknown",
+				chain: String(caller.chain.chainId),
+			});
+			return { ok: false as const, max, scope };
+		};
+		const perUser = config.USEROP_RATE_LIMIT_PER_USER_PER_MINUTE;
+		if (
+			perUser > 0 &&
+			userRelayWindows.take(
+				`${caller.session.tenantId}:${caller.session.userId}`,
+				perUser,
+			) === "refused"
+		)
+			return refused(perUser, "user");
+
 		const max =
 			tenantRelayRateLimit(caller.tenant?.policy) ??
 			config.USEROP_RATE_LIMIT_PER_MINUTE;
@@ -215,14 +249,7 @@ export function createUseropRelay({
 			return { ok: true };
 		}
 		window.count += 1;
-		if (window.count > max) {
-			metrics.useropRelayed.inc({
-				status: "rate-limited",
-				tenant: caller.tenant?.slug ?? "unknown",
-				chain: String(caller.chain.chainId),
-			});
-			return { ok: false, max };
-		}
+		if (window.count > max) return refused(max, "tenant");
 		return { ok: true };
 	};
 

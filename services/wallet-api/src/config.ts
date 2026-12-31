@@ -35,6 +35,25 @@ import {
  */
 export const SPONSORSHIP_VALIDITY_SECONDS_MAX = 1800;
 
+/**
+ * The read relay's per-client window when TRUST_PROXY is set and
+ * RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE is not.
+ *
+ * Sized from what the published wallet reads through the relay (wallet-core, wallet-kit; no
+ * batching, so one read is one request, and an idle wallet tab reads nothing). One transaction is
+ * 8 reads plus 2 per token on its review screen: 10 for a token transfer, 28 for a batch of ten
+ * tokens. A new wallet polls eth_getCode every 4 seconds while it deploys, about 37 reads in two
+ * minutes. The management view reads (2 + owners) per chain at once: 60 for five chains with ten
+ * owners. The busiest honest minute is about 170 reads (a ten-token batch every 10 seconds, or a
+ * passkey added on five chains).
+ *
+ * 600 is three and a half times that for a single user, and about ten users sending a transaction
+ * every 10 seconds from one address (an office, a carrier NAT). The wallet does not retry this
+ * refusal and shows it as a lost session, so the default errs high. It is a fifth of the tenant's
+ * default 3000: spending the tenant's budget takes five addresses, where it took one.
+ */
+export const RPC_RELAY_PER_IP_DEFAULT = 600;
+
 const addressSchema = z
 	.string()
 	.regex(/^0x[0-9a-fA-F]{40}$/, "must be a 0x-prefixed 20-byte hex address");
@@ -49,6 +68,15 @@ const csv = (value: string) =>
 const optionalPositiveBigint = z.preprocess(
 	(value) => (value === "" ? undefined : value),
 	z.coerce.bigint().positive().optional(),
+);
+
+/**
+ * An optional per-minute limit; an empty string counts as unset (a compose file passes
+ * `${VAR:-}`), and 0 turns the window off.
+ */
+const optionalLimit = z.preprocess(
+	(value) => (value === "" ? undefined : value),
+	z.coerce.number().int().nonnegative().optional(),
 );
 
 /**
@@ -490,6 +518,23 @@ const envSchema = z
 			.positive()
 			.default(120),
 		/**
+		 * Each user's share of SPONSORSHIP_RATE_LIMIT_PER_MINUTE, per tenant and user per minute; 0
+		 * turns it off. Every user of a tenant shares the tenant's window, so without this one session
+		 * could spend it and every other user would be refused.
+		 *
+		 * The default is sized from what the published wallet sends (wallet-core, wallet-kit; neither
+		 * retries a paymaster call). One transaction or batch is 3 calls: a stub for the review screen,
+		 * then a stub and the data call in viem's prepareUserOperation. "Try again" on a refused review
+		 * is 1 more stub. Adding a passkey on C chains is 1 + 3C (16 on five chains). A user sending a
+		 * transaction every 10 seconds, each with a review and a passkey prompt, makes 18 a minute.
+		 * 40 is twice that, and a third of the tenant's default 120.
+		 */
+		SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE: z.coerce
+			.number()
+			.int()
+			.nonnegative()
+			.default(40),
+		/**
 		 * Stops issuance immediately without a restart — the first response to a suspected key
 		 * compromise. `pause()` on the contract is the second, stronger lever, which stops even a
 		 * leaked key from being useful.
@@ -578,6 +623,21 @@ const envSchema = z
 			.positive()
 			.default(60),
 		/**
+		 * Each user's share of the submission window above, per tenant and user per minute; 0 turns it
+		 * off. One window whichever door the operation arrives through, like the tenant's.
+		 *
+		 * The default is sized from what the published wallet sends: one submission for a transaction
+		 * or a batch of up to 10 calls, one per chain for an owner change, and no automatic resend. A
+		 * user sending a transaction every 10 seconds makes 6 a minute; an owner change on five chains
+		 * is 5. 20 is three times that, and a third of the tenant's default 60. A tenant policy that
+		 * lowers the tenant's window below this one makes the tenant's window the only one that refuses.
+		 */
+		USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: z.coerce
+			.number()
+			.int()
+			.nonnegative()
+			.default(20),
+		/**
 		 * The bundler relay's OTHER methods — estimation and receipt polling — per tenant per minute.
 		 * Its own budget, because a transaction estimates once or twice and polls for its receipt
 		 * many times; sharing the submission window would silently shrink it.
@@ -603,6 +663,19 @@ const envSchema = z
 			.int()
 			.positive()
 			.default(3000),
+		/**
+		 * Each client's share of RPC_RELAY_RATE_LIMIT_PER_MINUTE, per tenant and client address per
+		 * minute (an IPv6 client is counted by its /64). The relay needs no session and takes the
+		 * tenant from the Origin header, so without this one client could spend a tenant's whole
+		 * read budget.
+		 *
+		 * Unset, the window applies only when TRUST_PROXY is set (default
+		 * `RPC_RELAY_PER_IP_DEFAULT`): without TRUST_PROXY, request.ip behind a proxy is the proxy
+		 * for every user, and a per-address window would be one small budget for the whole tenant.
+		 * Set it explicitly to turn the window on without TRUST_PROXY (wallet-api reached directly),
+		 * or to 0 to turn it off.
+		 */
+		RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE: optionalLimit,
 		/** The widest eth_getLogs range the tenant RPC read relay forwards. The Origin check is spoofable, so this bounds what one request can cost. */
 		RPC_RELAY_MAX_LOG_BLOCKS: z.coerce.number().int().positive().default(10000),
 		/**
@@ -1028,6 +1101,10 @@ const envSchema = z
 
 		return {
 			...env,
+			// Resolved here so every reader sees one number: 0 = no per-client window.
+			RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE:
+				env.RPC_RELAY_RATE_LIMIT_PER_IP_PER_MINUTE ??
+				(env.TRUST_PROXY ? RPC_RELAY_PER_IP_DEFAULT : 0),
 			CHAINS,
 			ENVIRONMENT: resolveEnvironment(
 				env.GIANO_ENVIRONMENT,

@@ -1738,3 +1738,108 @@ describe("tenant reads", () => {
 		});
 	});
 });
+
+/**
+ * The sponsorship window is per tenant, so every user of a tenant shares it. Without a window per
+ * user inside it, one session could spend it and every other user of the tenant would get 429.
+ */
+describe("the per-user sponsorship window", () => {
+	const PER_USER = 3;
+	const PER_TENANT = 7;
+	let limited: SponsorshipTestContext;
+
+	beforeAll(async () => {
+		limited = await startSponsorshipStack({
+			SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE: String(PER_USER),
+			SPONSORSHIP_RATE_LIMIT_PER_MINUTE: String(PER_TENANT),
+		});
+	}, 180_000);
+	afterAll(async () => {
+		if (limited) await stopTestStack(limited);
+	});
+
+	const session = async (externalUserId: string) => {
+		const auth = createAuthenticator();
+		const options = await limited.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/options",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: { externalUserId, kind: "registration" },
+		});
+		const verified = await limited.app.inject({
+			method: "POST",
+			url: "/v1/webauthn/registration/verify",
+			headers: { origin: TENANT_A.walletOrigin },
+			payload: {
+				externalUserId,
+				response: makeRegistrationResponse(auth, {
+					challenge: (options.json() as { challenge: string }).challenge,
+					origin: TENANT_A.walletOrigin,
+					rpId: TENANT_A.rpId,
+				}),
+			},
+		});
+		expect(verified.statusCode).toBe(200);
+		return verified.json() as {
+			walletAddress: Address;
+			session: { token: string };
+		};
+	};
+	/** One paymaster call; what the limiter answered: 200, or the 429 body's message. */
+	const call = async (user: Awaited<ReturnType<typeof session>>) => {
+		const res = await limited.app.inject({
+			method: "POST",
+			url: "/v1/paymaster",
+			headers: {
+				authorization: `Bearer ${user.session.token}`,
+				origin: TENANT_A.walletOrigin,
+			},
+			payload: {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "pm_getPaymasterStubData",
+				params: [
+					candidateOp(user.walletAddress, execute(TOKEN, TRANSFER)),
+					ENTRY_POINT,
+					"0x7a69",
+					{},
+				],
+			},
+		});
+		if (res.statusCode === 200) return 200;
+		expect(res.statusCode).toBe(429);
+		const body = res.json() as { error: string; message: string };
+		expect(body.error).toBe("rate-limited");
+		return body.message;
+	};
+	const calls = async (
+		user: Awaited<ReturnType<typeof session>>,
+		count: number,
+	) => {
+		const answers = [];
+		for (let i = 0; i < count; i++) answers.push(await call(user));
+		return answers;
+	};
+
+	it("refuses a user past their own window without touching another user's, under the tenant's ceiling", async () => {
+		const perUser = `sponsorship rate limit of ${PER_USER}/minute per user exceeded`;
+		const perTenant = `sponsorship rate limit of ${PER_TENANT}/minute exceeded`;
+		const flooder = await session("limit-flooder");
+		const second = await session("limit-second");
+		const third = await session("limit-third");
+
+		expect(await calls(flooder, PER_USER + 3)).toEqual([
+			200,
+			200,
+			200,
+			perUser,
+			perUser,
+			perUser,
+		]);
+		// Another user of the same tenant has a whole window of their own.
+		expect(await calls(second, PER_USER + 1)).toEqual([200, 200, 200, perUser]);
+		// The four refused calls took nothing from the tenant's window: 6 of its 7 slots are spent,
+		// so the third user gets one. Then the tenant's ceiling refuses, as it always did.
+		expect(await calls(third, 2)).toEqual([200, perTenant]);
+	});
+});

@@ -307,6 +307,7 @@ export async function startTestStack(
 		FACTORY_ADDRESS: "0x2222222222222222222222222222222222222222",
 		CEREMONY_RATE_LIMIT_PER_MINUTE: "1000",
 		USEROP_RATE_LIMIT_PER_MINUTE: "1000",
+		USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: "1000",
 	};
 	// GIANO_CHAINS and the scalar shorthand are mutually exclusive by design: a test that
 	// supplies the list gets the scalars dropped rather than a config error.
@@ -550,9 +551,11 @@ export async function startSponsorshipStack(
 		...chainEnv,
 		CEREMONY_RATE_LIMIT_PER_MINUTE: "1000",
 		USEROP_RATE_LIMIT_PER_MINUTE: "1000",
+		USEROP_RATE_LIMIT_PER_USER_PER_MINUTE: "1000",
 		SPONSORSHIP_ENABLED: "true",
 		SPONSORSHIP_SIGNER_KEY_REF: TEST_SPONSORSHIP_SIGNER_KEY,
 		SPONSORSHIP_RATE_LIMIT_PER_MINUTE: "10000",
+		SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE: "10000",
 		...envOverrides,
 	} as NodeJS.ProcessEnv);
 

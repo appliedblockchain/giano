@@ -9,6 +9,10 @@ import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { requireSessionOf } from "../plugins/auth.js";
 import type { ChainRegistry } from "../services/chains.js";
+import {
+	createRateWindows,
+	MAX_USER_WINDOWS,
+} from "../services/rate-window.js";
 import type { SponsorshipRuleResult } from "../services/sponsorship-rules.js";
 import {
 	packUints,
@@ -129,11 +133,27 @@ export default async function paymasterRoutes(
 	/**
 	 * Per-tenant limit with its own budget, separate from the relay's: pre-flight traffic is
 	 * legitimate and frequent, and it must not be usable to hammer the signer.
+	 *
+	 * Inside it, each user has a window of their own, taken first. The tenant's window is shared by
+	 * every user of the tenant, so without the user's one session could spend it and every other
+	 * user would get 429. A request refused by the user's window takes no slot from the tenant's.
 	 */
 	const windows = new Map<string, { windowStart: number; count: number }>();
+	const userWindows = createRateWindows({ maxKeys: MAX_USER_WINDOWS });
 	const rateLimit = async (request: FastifyRequest, reply: FastifyReply) => {
 		const session = request.session;
 		if (!session) return;
+		const perUser = config.SPONSORSHIP_RATE_LIMIT_PER_USER_PER_MINUTE;
+		if (
+			perUser > 0 &&
+			userWindows.take(`${session.tenantId}:${session.userId}`, perUser) ===
+				"refused"
+		) {
+			return reply.code(429).send({
+				error: "rate-limited",
+				message: `sponsorship rate limit of ${perUser}/minute per user exceeded`,
+			});
+		}
 		const limit = config.SPONSORSHIP_RATE_LIMIT_PER_MINUTE;
 		const key = session.tenantId;
 		const nowMs = Date.now();
