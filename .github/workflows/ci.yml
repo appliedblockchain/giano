@@ -50,6 +50,9 @@ jobs:
       - name: E2E tenant allowlists (DAPP_ORIGINS and TENANT_FIXTURES)
         # Needs no build either.
         run: node --test e2e/tenant-fixtures.test.mjs
+      - name: Wallet storybook site generator (layout, page, missing screens)
+        # Nor does this. It takes no screenshot: storybook.yml does, on main.
+        run: node --test e2e/storybook/build-site.test.mjs
       - name: Test profile-driven deployment gates
         run: pnpm --filter @appliedblockchain/giano-contracts test:deploy
       - name: Build contracts TS surface (committed artifacts only)
@@ -180,6 +183,27 @@ jobs:
         run: node --test scripts/check-stale-pins.test.mjs
       - name: Check every manifest and override
         run: node scripts/check-pinned-versions.mjs
+
+  storybook-policy:
+    # openspec: wallet-storybook, design D8. A pull request that changes the stock wallet's screens
+    # changes a flow script too, or a commit says why not. Compares file names and commit messages
+    # only: no wallet, no screenshot, no secret. Passes when CI runs as the release gate, with no base.
+    name: Storybook follows the wallet UI
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so `origin/<base>` and the pull request's own commits exist.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Storybook check unit tests
+        run: node --test scripts/check-storybook.test.mjs
+      - name: A wallet UI change updates the storybook, or says why not
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-storybook.mjs
 
   accepted-findings:
     # G25 (openspec: ci-security-gates): every finding a security check accepts is in
@@ -611,6 +635,7 @@ jobs:
       - dockerfile-policy
       - release-age-policy
       - pinned-versions
+      - storybook-policy
       - accepted-findings
       - pr-pipeline
       - ci-local

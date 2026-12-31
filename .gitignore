@@ -13,6 +13,8 @@ latest.sql
 *.tsbuildinfo
 test-results/
 playwright-report/
+# The wallet storybook's screenshots and site (e2e/storybook), published by CI and never committed
+e2e/storybook/.out/
 
 # terraform — .terraform.lock.hcl is deliberately NOT ignored: it is committed so every
 # operator and CI resolve the same provider builds.

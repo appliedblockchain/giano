@@ -205,6 +205,8 @@ and starts the fixtures — but the compose stack and the port-80 relay must alr
 | `portless:down` | removes the routes and stops the proxy |
 | `test:demo` | reference dApp operations on Devnet A and B, signing, raw user operations, failure cases, adapters and ledger export on `http://demo.localhost`, and the private token on Devnet SD for both tenants (`http://demo.localhost` and `http://demo-byo.localhost`); `DEMO=1` adds the project and starts the demo's two dev servers, `dev:stock` and `dev:byo` (`tests/demo/`) |
 | `portless:list` | shows the active routes |
+| `storybook` | photographs the stock wallet's screens and builds the storybook's page; see [The wallet storybook](#the-wallet-storybook) |
+| `storybook:capture`, `storybook:build` | the two halves of `storybook` |
 | `smoke` | smoke test of a **deployed** environment through its reference dApp; see below |
 
 ## Smoke test of a deployed environment
@@ -294,8 +296,8 @@ exists to test. So: HTTP, and the port is gone anyway.
 ## CI
 
 CI takes the sudo route instead of the relay: on a throwaway runner sudo is free, and one less
-moving part is worth more than symmetry with local dev. `.github/workflows/e2e.yml` registers the
-routes unprivileged, then starts the proxy on port 80 under sudo — which also means the root proxy
+moving part is worth more than symmetry with local dev. `.github/actions/e2e-stack`, which `e2e.yml`
+and `storybook.yml` both start the stack with, registers the routes unprivileged, then starts the proxy on port 80 under sudo — which also means the root proxy
 syncs `/etc/hosts`, removing any doubt about `*.localhost` resolution on Linux. That is why the CI
 compose step does **not** pass `--profile portless`: the relay would only fight the proxy for the
 port.
@@ -304,12 +306,13 @@ CI runs Node 24, because portless requires it.
 
 ### Why CI installs Chromium without `--with-deps`
 
-`.github/workflows/e2e.yml` runs `playwright install chromium`, not
+`.github/actions/e2e-stack` runs `playwright install chromium`, not
 `playwright install --with-deps chromium`. `--with-deps` also runs `apt-get install` for the system
 packages Chromium uses. The `ubuntu-26.04` runner image already has the libraries Chromium needs to
 start. What `--with-deps` added on top was nine font packages (CJK, Thai, Cyrillic and Unicode
 coverage, such as `fonts-ipafont-gothic` and `fonts-wqy-zenhei`). The suite does not use them: it
-has no screenshot or visual assertions, so a missing glyph cannot fail a test.
+has no screenshot or visual assertions, so a missing glyph cannot fail a test. The storybook's
+screenshots are taken with the same fonts, and the wallet's text is English.
 
 ### Every test must pass on its own
 
@@ -325,6 +328,65 @@ need an earlier one, put them in a serial block, as `timelock-console.spec.ts` d
 To run one half locally as CI does, start from a fresh stack (`docker compose … down -v`, then up
 again) and run `pnpm test --fully-parallel --shard=2/2`. A test that fails there but passes in a
 full run depends on a test from the first half.
+
+## The wallet storybook
+
+A public page with every screen of the stock wallet popup, in light and dark, and the steps that lead
+to each. `.github/workflows/storybook.yml` photographs the running wallet and publishes the page on
+GitHub Pages when a merge to `main` touches the wallet UI or what it is built from. Screenshots are
+never committed, and no screenshot is taken on a pull request.
+
+The page is built from `storybook/flows/`, one script per user story:
+
+- **`screens`**: each box, with its title and description. `app` is the application's side, with no
+  screenshot. `simulated` says which condition the script creates from outside the wallet, for a screen
+  a normal run cannot reach. `unreachable` says why nothing outside the wallet reaches it.
+- **`arrows`**: from, to, and the button or condition between them. A fourth value, `"other-device"`,
+  draws an arrow between two devices, dashed.
+- **`scenarios`**: drive the popup as a user would and call `shot("<screen>", popup)`. Each starts from
+  nothing, so one that breaks costs only its own screens: the page shows them as "Not captured in this
+  build".
+
+The place of each box is computed. Set `column` or `row` on a screen when the result is hard to read.
+A new lane is listed in `flows/index.ts`. Steps that several lanes take are in `storybook/steps.ts`,
+and the conditions they force in `storybook/conditions.ts`.
+
+Each view of `services/wallet-web/src/views` has its screens in these scripts:
+
+| Flow script | Lanes | Views |
+| --- | --- | --- |
+| `connect.ts` | Connect | `Connect`, `AccountMismatch`, `ConnectRefused`, `PasskeyCreated`, `PasskeyDeviceGuidance`, `account-label` |
+| `transaction.ts` | Approve a transaction | `ReviewTransaction`, `sponsorship-copy`, `SelfCallBlocked` |
+| `signature.ts` | Sign a message; Signature warnings | `SignMessage`, `SelfCallBlocked` |
+| `manage.ts` | Manage the account | `Manage`, `service-error` |
+| `add-owner.ts` | Add a passkey on this device; Add an external address | `manage/AddFlow`, `manage/AddressFlow`, `manage/shared` |
+| `second-device.ts` | Add a passkey on another device | `manage/AddFlow`, `manage/ClaimFlow` |
+| `remove-owner.ts` | Remove a passkey or an address | `manage/RemoveFlow` |
+| `repair-owners.ts` | Repair owners that differ | `manage/RepairFlow`, and the difference shown in `Manage` |
+| `member-invite.ts` | Invite a member; Approve a member | `InviteMember`, `manage/JoinFlow`, `manage/InviteFlow`, `manage/PendingMemberRow`, `ReviewPendingMembers` |
+
+`App` and `manage/FlowView` only choose which view to show. `App` also has the "Follow your browser's
+passkey prompt" screen, which is in the Connect, transaction and signature lanes.
+
+**On a pull request**, CI's `storybook-policy` job (`scripts/check-storybook.mjs`) fails when
+`services/wallet-web/src` or its `index.html` changes and no file in `storybook/flows/` does. When the
+screens and the steps between them stay the same, a commit says so in its last paragraph instead:
+
+```
+Storybook-Unchanged: wording only, same screens
+```
+
+`AGENTS.md` says when that is right. The check compares file names, so it cannot tell whether the new
+screen is really there: look at the page.
+
+To see it locally, with the stack up ([Running it](#running-it)) and the packages built:
+
+```sh
+pnpm -F @appliedblockchain/giano-e2e storybook
+open e2e/storybook/.out/site/index.html
+```
+
+`storybook:capture -g "<lane title>"` captures one lane, and removes the pictures of the others.
 
 ## Troubleshooting
 

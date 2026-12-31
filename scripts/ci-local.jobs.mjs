@@ -202,6 +202,11 @@ export const JOBS = [
 				"--test",
 				"e2e/tenant-fixtures.test.mjs",
 			]),
+			step("Wallet storybook site generator", [
+				"node",
+				"--test",
+				"e2e/storybook/build-site.test.mjs",
+			]),
 			pnpmFilter("contracts", "test:deploy"),
 			pnpmFilter("contracts", "build:ts"),
 			pnpmFilter("wallet-core", "build"),
@@ -265,6 +270,12 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 	{
 		id: "pinned-versions",
 		ci: ["ci.yml#pinned-versions"],
+		githubOnly:
+			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
+	},
+	{
+		id: "storybook-policy",
+		ci: ["ci.yml#storybook-policy"],
 		githubOnly:
 			"policy check: GitHub runs it on every push, including drafts; local CI runs only tests, lint, types, builds and E2E (openspec slim-local-ci D1)",
 	},
@@ -493,6 +504,7 @@ pnpm changeset status --since="origin/$BASE_REF"`,
 			"e2e/",
 			"deploy/docker-compose.e2e.yml",
 			".github/workflows/e2e.yml",
+			".github/actions/e2e-stack/",
 		],
 		needs: {
 			tools: [pnpm, docker, curl, bash],
