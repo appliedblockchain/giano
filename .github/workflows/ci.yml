@@ -50,6 +50,9 @@ jobs:
       - name: E2E tenant allowlists (DAPP_ORIGINS and TENANT_FIXTURES)
         # Needs no build either.
         run: node --test e2e/tenant-fixtures.test.mjs
+      - name: E2E user stories (every test is in USER-STORIES.md, none is gone or skipped)
+        # Lists the Playwright tests without running them, so it needs no build and no browser.
+        run: node --test e2e/user-stories.test.mjs
       - name: Test profile-driven deployment gates
         run: pnpm --filter @appliedblockchain/giano-contracts test:deploy
       - name: Build contracts TS surface (committed artifacts only)

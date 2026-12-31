@@ -158,6 +158,40 @@ async function expectInvariantIntact(): Promise<void> {
 	).toBeLessThanOrEqual(await depositWei());
 }
 
+/**
+ * Waits until no charge has landed for a few seconds. A test ends when its page has what it needs,
+ * so the operation that created its wallet can still be on its way to the chain when the next test
+ * starts. Its charge would then land between that test's two readings of the same balance.
+ * `reservedWei` cannot tell: an authorisation nobody submits stays reserved until it expires.
+ */
+async function waitForQuietPaymaster(): Promise<void> {
+	const quietMs = 4_000;
+	const reading = async () =>
+		JSON.stringify([
+			(await allPositions()).map((position) => position.balanceWei),
+			(await treasuryWei()).toString(),
+		]);
+	let last = await reading();
+	let since = Date.now();
+	await expect
+		.poll(
+			async () => {
+				const now = await reading();
+				if (now !== last) {
+					last = now;
+					since = Date.now();
+				}
+				return Date.now() - since;
+			},
+			{
+				timeout: 60_000,
+				intervals: [500],
+				message: "charges keep landing on the paymaster",
+			},
+		)
+		.toBeGreaterThanOrEqual(quietMs);
+}
+
 /** Every tenant this deployment actually serves. A partial local stack may not have both. */
 async function allPositions(): Promise<Position[]> {
 	const positions: Position[] = [];
@@ -332,6 +366,7 @@ for (const slug of ["stock", "byo"] as const) {
 			// account for one. Reading after isolates the transaction actually under test.
 			const { credentials, address } = await connectWallet(page, tenant);
 			await waitForDeploymentSettlement(tenant, address);
+			await waitForQuietPaymaster();
 
 			const before = await getPosition(tenant, CHAIN_A);
 			const treasuryBefore = await treasuryWei();
@@ -647,9 +682,14 @@ test.describe("accounting", () => {
 		expect(slack).toBeLessThan((await depositWei()) / 100n);
 	});
 
-	test("a tenant can reconcile every charge against the chain", async () => {
+	test("a tenant can reconcile every charge against the chain", async ({
+		page,
+	}) => {
+		// A charge of this test's own: creating the wallet is sponsored.
+		const { address } = await connectWallet(page, TENANTS.stock);
+		await waitForDeploymentSettlement(TENANTS.stock, address);
 		const spend = await getSpend(TENANTS.stock, CHAIN_A);
-		if (spend.settlements.length === 0) test.skip();
+		expect(spend.settlements.length).toBeGreaterThan(0);
 
 		// Each row is a `Sponsored` event, so its components must sum to its total, and the totals
 		// must sum the rows.
@@ -665,7 +705,15 @@ test.describe("accounting", () => {
 		expect(BigInt(spend.totals.totalWei)).toBeGreaterThanOrEqual(summed);
 	});
 
-	test("every decision is recorded, refusals included", async () => {
+	test("every decision is recorded, refusals included", async ({ page }) => {
+		// A refusal of this test's own, so it never depends on what ran before it.
+		const { credentials } = await connectWallet(page, TENANTS.stock);
+		const popup = await openActionPopup(page, "#send-unlisted", credentials);
+		await expect(popup.getByTestId("sponsorship-refusal")).toBeVisible({
+			timeout: 30_000,
+		});
+		await popup.getByRole("button", { name: "Close" }).click();
+
 		// Across both tenants: which one the refusal tests ran against depends on the grep, and the
 		// property under test — that refusals are recorded rule-by-rule — is not tenant-specific.
 		const all: Array<{
@@ -687,7 +735,7 @@ test.describe("accounting", () => {
 
 		expect(
 			all.length,
-			"the refusal tests should have left records",
+			"the refusal above should have left a record",
 		).toBeGreaterThan(0);
 		// Rule-by-rule, so "why was this refused" is answerable without re-running anything.
 		expect(all[0].ruleResults.some((r) => !r.passed)).toBe(true);
@@ -696,43 +744,66 @@ test.describe("accounting", () => {
 });
 
 test.describe("tenant isolation", () => {
-	test("a session from one tenant cannot obtain sponsorship from another", async () => {
+	test("a session from one tenant cannot obtain sponsorship from another", async ({
+		page,
+	}) => {
+		const { address } = await connectWallet(page, TENANTS.stock);
+		await page.goto(TENANTS.stock.walletUrl);
+		const session = await page.evaluate(() =>
+			localStorage.getItem("giano:session-token"),
+		);
+		expect(session).toBeTruthy();
+		const ask = (token: string | null, origin: string) =>
+			fetch(`${WALLET_API}/v1/paymaster`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+					origin,
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "pm_getPaymasterStubData",
+					params: [
+						{ sender: address, nonce: "0x0", callData: "0x" },
+						ADDRESSES.entryPoint,
+						"0x7a69",
+						{},
+					],
+				}),
+			});
+
+		// The session is good on its own tenant's origin, so the refusals are about the tenant.
+		expect((await ask(session, TENANTS.stock.walletUrl)).status).toBe(200);
 		// A plain authentication failure that reveals nothing about whether the other tenant exists.
-		const response = await fetch(`${WALLET_API}/v1/paymaster`, {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				authorization: "Bearer not-a-real-session",
-				origin: TENANTS.byo.walletUrl,
-			},
-			body: JSON.stringify({
-				jsonrpc: "2.0",
-				id: 1,
-				method: "pm_getPaymasterStubData",
-				params: [
-					{
-						sender: "0x1111111111111111111111111111111111111111",
-						nonce: "0x0",
-						callData: "0x",
-					},
-					"0x433709009B8330FDa32311DF1C2AFA402eD8D009",
-					"0x7a69",
-					{},
-				],
-			}),
-		});
-		expect(response.status).toBe(401);
-		expect(await response.json()).toEqual({
-			error: "unauthorized",
-			message: "invalid or expired session",
-		});
+		for (const token of [session, "not-a-real-session"]) {
+			const response = await ask(token, TENANTS.byo.walletUrl);
+			expect(response.status).toBe(401);
+			expect(await response.json()).toEqual({
+				error: "unauthorized",
+				message: "invalid or expired session",
+			});
+		}
 	});
 
-	test("one tenant's admin key cannot read another's position", async () => {
+	test("one tenant's admin key cannot read another's position", async ({
+		page,
+	}) => {
+		await waitForQuietPaymaster();
+		const byoBefore = await getPosition(TENANTS.byo, CHAIN_A);
+		const stockBefore = await getPosition(TENANTS.stock, CHAIN_A);
+		const { address } = await connectWallet(page, TENANTS.stock);
+		await waitForDeploymentSettlement(TENANTS.stock, address);
 		const stock = await getPosition(TENANTS.stock, CHAIN_A);
 		const byo = await getPosition(TENANTS.byo, CHAIN_A);
 		// Different tenants, different on-chain tenant ids, therefore different balances after use.
 		expect(stock).not.toEqual(byo);
+		// What one tenant's user spent shows in that tenant's position, and not in the other's.
+		expect(BigInt(stock.balanceWei)).toBeLessThan(
+			BigInt(stockBefore.balanceWei),
+		);
+		expect(byo.balanceWei).toBe(byoBefore.balanceWei);
 	});
 });
 

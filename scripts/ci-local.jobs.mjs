@@ -202,6 +202,7 @@ export const JOBS = [
 				"--test",
 				"e2e/tenant-fixtures.test.mjs",
 			]),
+			step("E2E user stories", ["node", "--test", "e2e/user-stories.test.mjs"]),
 			pnpmFilter("contracts", "test:deploy"),
 			pnpmFilter("contracts", "build:ts"),
 			pnpmFilter("wallet-core", "build"),
