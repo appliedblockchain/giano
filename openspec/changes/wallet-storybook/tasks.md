@@ -22,9 +22,9 @@ Groups 1 to 4 are the first PR, groups 5 to 7 the second, stacked on it (design 
 
 ## 4. Publishing
 
-- [ ] 4.1 Add `storybook.yml` (design D7). Verify with a `workflow_dispatch` run on the branch, once GitHub offers it there, or
+- [x] 4.1 Add `storybook.yml` (design D7). Verify with a `workflow_dispatch` run on the branch, once GitHub offers it there, or
   a temporary push trigger that is removed before review: the site is downloadable and nothing is deployed
-- [ ] 4.2 Verify the failure rules on the branch: with one broken selector the site is built and its screens say "Not captured
+- [x] 4.2 Verify the failure rules on the branch: with one broken selector the site is built and its screens say "Not captured
   in this build"; with no captures the build step fails
 - [x] 4.3 Document local capture and build in `e2e/README.md`. Verify by following it on a clean checkout
 
