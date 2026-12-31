@@ -75,6 +75,17 @@ Versions follow ABIP-7: every `dependencies`, `devDependencies` and `optionalDep
 - **Pre-merge:** `gh pr checks <number>` must show every required check green. Agents must not merge until all required checks pass, and must not merge at all unless the user asks.
 - **Merge strategy:** merge commit (`gh pr merge <number> --merge`; `gh stack merge` for a stack). Do not squash a PR that has other PRs stacked on it.
 
+#### Tests
+
+PRs are merged on the strength of the test suites, not of a person's review, so a behaviour with no test is a behaviour that can break unnoticed. Keep every suite up to date, the end-to-end one above all:
+
+- **Tests change with the behaviour.** A PR that adds, changes or removes something a person or an application can do updates the end-to-end tests (`e2e/tests/`) in the same PR, next to the unit and contract tests of the code it touches. Never leave it for a follow-up. A bug fix comes with a test that fails without the fix.
+- **Every user story is covered.** `e2e/USER-STORIES.md` lists each story and the tests that protect it. Read it before changing behaviour, and update it with the tests: CI (`node --test e2e/user-stories.test.mjs`) fails when a test is missing from it, when a listed test is gone, and when a test is skipped.
+- **Assert the outcome, not the screen alone.** Check what the change is for: the balance on chain, the signature a verifier accepts, the refusal and that nothing was sent. Cover the refusals and failures, not only the path that works.
+- **Each test passes on its own,** on a fresh stack and in any order, and puts back any shared setting it changes (`e2e/README.md`, "Every test must pass on its own").
+- **A failing test is a regression until shown otherwise.** Fix the code. Change what a test expects only when the PR changes that behaviour on purpose, and say so in the PR description. Never delete, skip or loosen a test to get CI green.
+- **Say what you could not test.** When a behaviour cannot be tested end to end, add it to "Not covered end to end" in `e2e/USER-STORIES.md`, with where it is tested instead.
+
 #### Naming conventions
 
 - **PR titles:** Conventional Commits style with a scope, e.g. `feat(paymaster-admin): …`. When the work comes from a ticket on the Giano Notion page, put the ticket code in the title, e.g. `… (G10)`.
