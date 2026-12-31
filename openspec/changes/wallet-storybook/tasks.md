@@ -2,7 +2,7 @@ Groups 1 to 4 are the first PR, groups 5 to 7 the second, stacked on it (design 
 
 ## 1. Shared stack set-up
 
-- [ ] 1.1 Move the stack set-up of `e2e.yml` to `.github/actions/e2e-stack` and use it there. Verify with
+- [x] 1.1 Move the stack set-up of `e2e.yml` to `.github/actions/e2e-stack` and use it there. Verify with
   `node scripts/check-ci-gate.mjs`, `node scripts/check-ci-local.mjs` and a green E2E run on the PR (label `ci:full`)
 
 ## 2. Flow scripts and capture
