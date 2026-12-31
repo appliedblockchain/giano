@@ -77,7 +77,7 @@ Versions follow ABIP-7: every `dependencies`, `devDependencies` and `optionalDep
 
 #### Tests
 
-PRs are merged on the strength of the test suites, not of a person's review, so a behaviour with no test is a behaviour that can break unnoticed. Keep every suite up to date, the end-to-end one above all:
+We rely on tests to prove that the system works, not on someone approving a change, so a behaviour with no test is a behaviour that can break unnoticed. Keep every suite up to date, the end-to-end one above all:
 
 - **Tests change with the behaviour.** A PR that adds, changes or removes something a person or an application can do updates the end-to-end tests (`e2e/tests/`) in the same PR, next to the unit and contract tests of the code it touches. Never leave it for a follow-up. A bug fix comes with a test that fails without the fix.
 - **Every user story is covered.** `e2e/USER-STORIES.md` lists each story and the tests that protect it. Read it before changing behaviour, and update it with the tests: CI (`node --test e2e/user-stories.test.mjs`) fails when a test is missing from it, when a listed test is gone, and when a test is skipped.

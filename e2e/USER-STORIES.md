@@ -1,7 +1,7 @@
 # User stories and the end-to-end tests that protect them
 
 Each story below is something a person does with Giano. Under it are the tests that fail when it
-stops working. Changes are merged on the strength of these tests, so the list is checked in CI:
+stops working. We rely on these tests to prove that the system works, so the list is checked in CI:
 `node --test e2e/user-stories.test.mjs` fails when a test is missing from the list, when a listed
 test no longer exists, and when a test is skipped.
 
