@@ -87,7 +87,15 @@ nav {
 	gap: 8px;
 	align-items: center;
 }
+/* One line that scrolls, however many lanes there are: the menu stays on screen. */
+.lanes {
+	flex: 1 1 320px;
+	flex-wrap: nowrap;
+	min-width: 0;
+	overflow-x: auto;
+}
 .lanes a {
+	flex: none;
 	padding: 8px 4px;
 	margin-right: 8px;
 	color: var(--fg);
@@ -144,6 +152,10 @@ nav {
 	fill: none;
 	stroke: var(--edge);
 	stroke-width: 1.6;
+}
+.world path.across {
+	stroke: var(--accent);
+	stroke-dasharray: 7 5;
 }
 .defs {
 	position: absolute;

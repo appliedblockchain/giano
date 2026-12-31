@@ -182,6 +182,20 @@ describe("renderPage", () => {
 		assert.doesNotMatch(html, /demo--blocked--/);
 	});
 
+	it("draws an arrow between two devices differently, and says so in words", () => {
+		const plain = renderPage([lane()], build);
+		assert.doesNotMatch(plain, /class="across"|another device/);
+		const arrows = lane().arrows.map((arrow) =>
+			arrow[0] === "app" && arrow[1] === "choose"
+				? [...arrow, "other-device"]
+				: arrow,
+		);
+		const html = renderPage([lane({ arrows })], build);
+		assert.equal(html.match(/<path class="across"/g).length, 1);
+		assert.match(html, /App: first\. Then, through another device: Choose/);
+		assert.match(html, /A dashed arrow goes through another device/);
+	});
+
 	it("escapes what the scripts declare, and loads nothing from another host", () => {
 		const html = renderPage([lane({ title: `<b onclick="x">'&` })], build);
 		assert.doesNotMatch(html, /<b onclick/);

@@ -37,8 +37,16 @@ export type Lane<Id extends string = string> = {
 	title: string;
 	summary: string;
 	screens: Record<Id, Screen>;
-	/** From, to, and the action or condition that leads there. */
-	arrows: [from: NoInfer<Id>, to: NoInfer<Id>, label: string][];
+	/**
+	 * From, to, and the action or condition that leads there. "other-device" is for an arrow that goes
+	 * from one device to another, or that waits for what someone does on another one.
+	 */
+	arrows: [
+		from: NoInfer<Id>,
+		to: NoInfer<Id>,
+		label: string,
+		across?: "other-device",
+	][];
 	/** Each starts from nothing, so that one failing never costs another its screens. */
 	scenarios: Scenario<NoInfer<Id>>[];
 };

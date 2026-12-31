@@ -87,7 +87,8 @@ function renderLane(lane, captured) {
 		return `<button type="button" class="box shot" id="${lane.id}-${id}" style="${style}" data-title="${escapeHtml(screen.title)}" data-lane="${escapeHtml(lane.title)}" data-description="${escapeHtml(screen.description)}"${screen.simulated ? ` data-simulated="${escapeHtml(screen.simulated)}"` : ""}>${images}${title}${screen.simulated ? '<span class="tag">Simulated condition</span>' : ""}</button>`;
 	});
 	const paths = routes.map(
-		({ points }) => `<path d="${pathOf(points)}" marker-end="url(#arrow)"/>`,
+		({ points, across }) =>
+			`<path${across ? ' class="across"' : ""} d="${pathOf(points)}" marker-end="url(#arrow)"/>`,
 	);
 	const labels = routes.map(
 		({ label }) =>
@@ -95,12 +96,12 @@ function renderLane(lane, captured) {
 	);
 	// The arrows as text, for anyone who cannot see the drawing.
 	const steps = lane.arrows.map(
-		([from, to, label]) =>
-			`<li>${escapeHtml(lane.screens[from].title)}: ${escapeHtml(label)}. Then: ${escapeHtml(lane.screens[to].title)}.</li>`,
+		([from, to, label, across]) =>
+			`<li>${escapeHtml(lane.screens[from].title)}: ${escapeHtml(label)}. Then${across ? ", through another device" : ""}: ${escapeHtml(lane.screens[to].title)}.</li>`,
 	);
 	return `<section class="lane" id="${lane.id}">
 <h2>${escapeHtml(lane.title)}</h2>
-<p class="summary">${escapeHtml(lane.summary)}</p>
+<p class="summary">${escapeHtml(lane.summary)}${lane.arrows.some(([, , , across]) => across) ? " A dashed arrow goes through another device." : ""}</p>
 <div class="stage" tabindex="0" role="group" aria-label="${escapeHtml(lane.title)}: screens and arrows"><div class="sizer" data-width="${width}" data-height="${height}"><div class="world" style="${px({ width, height })}">
 <svg width="${width}" height="${height}" aria-hidden="true">${paths.join("")}</svg>
 ${nodes.join("\n")}

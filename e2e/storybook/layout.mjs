@@ -4,11 +4,11 @@
  * @typedef {{ title: string, description: string, app?: boolean, simulated?: string,
  *   unreachable?: string, column?: number, row?: number }} Screen
  * @typedef {{ id: string, title: string, summary: string, screens: Record<string, Screen>,
- *   arrows: [from: string, to: string, label: string][] }} Lane
+ *   arrows: [from: string, to: string, label: string, across?: "other-device"][] }} Lane
  * @typedef {{ id: string, screen: Screen, column: number, row: number, x: number, y: number,
  *   w: number, h: number }} Box
  * @typedef {[x: number, y: number]} Point
- * @typedef {{ from: string, to: string, points: Point[],
+ * @typedef {{ from: string, to: string, across: boolean, points: Point[],
  *   label: { text: string, x: number, y: number, align: "left" | "right" } }} Route
  */
 
@@ -213,13 +213,13 @@ export function layoutLane(lane) {
 	};
 
 	/** @type {Route[]} */
-	const routes = lane.arrows.map(([fromId, toId, text]) => {
+	const routes = lane.arrows.map(([fromId, toId, text, across]) => {
 		const from = box(fromId);
 		const to = box(toId);
 		const skip = [from, to];
 		const y1 = middle(from);
 		const y2 = middle(to);
-		const base = { from: fromId, to: toId };
+		const base = { from: fromId, to: toId, across: across === "other-device" };
 
 		if (to.column > from.column) {
 			const start = /** @type {Point} */ ([from.x + width, y1]);
