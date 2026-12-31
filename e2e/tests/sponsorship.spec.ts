@@ -158,6 +158,40 @@ async function expectInvariantIntact(): Promise<void> {
 	).toBeLessThanOrEqual(await depositWei());
 }
 
+/**
+ * Waits until no charge has landed for a few seconds. A test ends when its page has what it needs,
+ * so the operation that created its wallet can still be on its way to the chain when the next test
+ * starts. Its charge would then land between that test's two readings of the same balance.
+ * `reservedWei` cannot tell: an authorisation nobody submits stays reserved until it expires.
+ */
+async function waitForQuietPaymaster(): Promise<void> {
+	const quietMs = 4_000;
+	const reading = async () =>
+		JSON.stringify([
+			(await allPositions()).map((position) => position.balanceWei),
+			(await treasuryWei()).toString(),
+		]);
+	let last = await reading();
+	let since = Date.now();
+	await expect
+		.poll(
+			async () => {
+				const now = await reading();
+				if (now !== last) {
+					last = now;
+					since = Date.now();
+				}
+				return Date.now() - since;
+			},
+			{
+				timeout: 60_000,
+				intervals: [500],
+				message: "charges keep landing on the paymaster",
+			},
+		)
+		.toBeGreaterThanOrEqual(quietMs);
+}
+
 /** Every tenant this deployment actually serves. A partial local stack may not have both. */
 async function allPositions(): Promise<Position[]> {
 	const positions: Position[] = [];
@@ -332,6 +366,7 @@ for (const slug of ["stock", "byo"] as const) {
 			// account for one. Reading after isolates the transaction actually under test.
 			const { credentials, address } = await connectWallet(page, tenant);
 			await waitForDeploymentSettlement(tenant, address);
+			await waitForQuietPaymaster();
 
 			const before = await getPosition(tenant, CHAIN_A);
 			const treasuryBefore = await treasuryWei();
@@ -755,6 +790,7 @@ test.describe("tenant isolation", () => {
 	test("one tenant's admin key cannot read another's position", async ({
 		page,
 	}) => {
+		await waitForQuietPaymaster();
 		const byoBefore = await getPosition(TENANTS.byo, CHAIN_A);
 		const stockBefore = await getPosition(TENANTS.stock, CHAIN_A);
 		const { address } = await connectWallet(page, TENANTS.stock);

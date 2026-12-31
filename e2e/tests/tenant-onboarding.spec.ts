@@ -40,6 +40,7 @@ import { platformCall, platformSignIn } from "./platform-api";
 const PAYMASTER = parseAbi([
 	"function registerTenant(bytes16 tenantId, address withdrawAddress, string slug)",
 	"function depositFor(bytes16 tenantId) payable",
+	"function setTenantEnabled(bytes16 tenantId, bool enabled)",
 	"function withdrawTenant(bytes16 tenantId, uint256 amount, address to)",
 	"function getTenant(bytes16 tenantId) view returns ((bool registered, bool enabled, bool hasFeeOverride, address withdrawAddress, uint128 balance, uint128 deficit, uint128 feeWeiOverride))",
 ]);
@@ -300,6 +301,15 @@ test.describe("a new tenant", () => {
 		expect(refused.json()).toMatchObject({ error: "tenant-has-funds" });
 
 		// The tenant takes back what is left, to the last wei, and then it can go.
+		// Switched off on chain too, or the service would report a drift for as long as it runs.
+		const disabled = await operator.writeContract({
+			...contract,
+			functionName: "setTenantEnabled",
+			args: [tenantId, false],
+		});
+		expect(
+			(await chainA.waitForTransactionReceipt({ hash: disabled })).status,
+		).toBe("success");
 		const { balance: left } = await chainA.readContract({
 			...contract,
 			functionName: "getTenant",
