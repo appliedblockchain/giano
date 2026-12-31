@@ -286,6 +286,9 @@ services:
       # [literal] Cloud Map in AWS: http://bundler.giano-dev.local:4337. The bundler has no
       # public listener and no ALB target; wallet-api is the only thing that talks to it.
       BUNDLER_BASE_URL: http://bundler:4337
+      # Optional, and the same value as the bundler's: sent to it as a bearer token. Not wired
+      # in ECS yet (no ASM secret): see services/bundler/README.md, "Access control".
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
 
       # ── Gas sponsorship (§14.2) ─────────────────────────────────────────────────────────
       SPONSORSHIP_ENABLED: "true"
@@ -369,21 +372,24 @@ services:
       # reimbursed by the EntryPoint, so it drains only by what reimbursement misses. A
       # comma-separated list gives one submission lane per key.
       BUNDLER_EXECUTOR_PRIVATE_KEYS: ${BUNDLER_EXECUTOR_PRIVATE_KEYS:?set BUNDLER_EXECUTOR_PRIVATE_KEYS}
+      # Optional. When set, the bundler asks every JSON-RPC caller for it as a bearer token, and
+      # wallet-api (above) sends the same value. Unset: the `bundler` network is the access control.
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
       # GIANO_DEV_MODE is DELIBERATELY UNSET. The bundler refuses to start if the well-known
       # Anvil key is an executor key unless this is `true`. Leaving it unset keeps that guard
       # armed, which is the only thing standing between a copy-pasted devnet key and a real chain.
     healthcheck:
-      # The image's own probe: a JSON-RPC POST, which answers only once the chain is reachable
-      # and the EntryPoint is deployed (GET /health reports the same, with the executors). Exec
-      # form calling node: the hardened runtime has no shell and no curl (ABIP-2).
+      # The image's own probe (services/bundler/Dockerfile): GET /health, which answers 200 once
+      # any chain is reachable with its EntryPoint deployed. It needs no token, so it keeps working
+      # with BUNDLER_AUTH_TOKEN set, and no path (a bare JSON-RPC POST / is a 400 with two chains).
+      # Exec form calling node: the hardened runtime has no shell and no curl (ABIP-2).
       test:
         - "CMD"
         - "node"
         - "-e"
         - >-
-          fetch('http://127.0.0.1:4337',{method:'POST',headers:{'content-type':'application/json'},
-          body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_supportedEntryPoints',params:[]}),
-          signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+          fetch('http://127.0.0.1:4337/health',{signal:AbortSignal.timeout(2500)})
+          .then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
       interval: 15s
       timeout: 3s
       start_period: 15s

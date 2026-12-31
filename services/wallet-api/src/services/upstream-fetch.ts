@@ -50,6 +50,11 @@ export type PostJsonRpcOptions = {
 	 * Any other non-2xx answer throws its status.
 	 */
 	passErrorBody?: (error: JsonRpcErrorBody) => boolean;
+	/**
+	 * Sent as `Authorization: Bearer <token>` when set. For the bundler only (BUNDLER_AUTH_TOKEN):
+	 * a chain's node never receives it. It appears in no error this function throws.
+	 */
+	bearerToken?: string;
 };
 
 /** The `error` member of a JSON-RPC answer. */
@@ -67,7 +72,14 @@ export type JsonRpcErrorBody = {
 export async function postJsonRpc(
 	url: string,
 	payload: unknown,
-	{ upstream, limits, fetchImpl, signal, passErrorBody }: PostJsonRpcOptions,
+	{
+		upstream,
+		limits,
+		fetchImpl,
+		signal,
+		passErrorBody,
+		bearerToken,
+	}: PostJsonRpcOptions,
 ): Promise<unknown> {
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +100,12 @@ export async function postJsonRpc(
 	const exchange = async () => {
 		const response = await fetchImpl(url, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				...(bearerToken === undefined
+					? {}
+					: { authorization: `Bearer ${bearerToken}` }),
+			},
 			body: JSON.stringify(payload),
 			signal: signal
 				? AbortSignal.any([controller.signal, signal])

@@ -9,7 +9,8 @@ One process serves every chain in its chain document, each with its own executor
 estimator and lookup. Nothing chain-bound is shared between chains, the rule wallet-api keeps too
 (MC-50). The only client is wallet-api, which applies policy, audit and rate limits before anything
 reaches here, and submits each chain's operations to `<BUNDLER_BASE_URL>/<chainId>`. The bundler is
-never exposed to a browser.
+never exposed to a browser, and must never be reachable from outside the deployment's private
+network: see [Access control](#access-control).
 
 ## JSON-RPC
 
@@ -26,7 +27,7 @@ endpoint per chain: `POST /<chainId>`.
 | --- | --- |
 | `eth_chainId`, `eth_supportedEntryPoints` | From configuration and the chain. |
 | `eth_estimateUserOperationGas` `[op, entryPoint]` | Simulation-based (below), or fixed limits on a chain with `stateOverride: false`. Always returns all five gas fields as hex. State overrides in the request are refused. A `maxFeePerGas` of 0 is refused unless the chain charges nothing for gas (`chargesNoGas`, below). |
-| `eth_sendUserOperation` `[op, entryPoint]` | Checks, simulates against the real EntryPoint, broadcasts, then returns the hash. Refuses a `maxFeePerGas` of 0 on the same rule as estimation. |
+| `eth_sendUserOperation` `[op, entryPoint]` | Checks, simulates against the real EntryPoint, broadcasts, then returns the hash. Refuses a `maxFeePerGas` of 0 on the same rule as estimation, and a `factory` that is not the chain's own (`-32602`, [below](#access-control)). |
 | `eth_getUserOperationReceipt` `[hash]` | Alto's receipt shape. `null` while pending. |
 | `eth_getUserOperationByHash` `[hash]` | Alto's shape, decoded from the `handleOps` input. `null` while pending, and `null` when the RPC hides the transaction's calldata (input `0x`). |
 | `giano_executors` | Not ERC-4337: for wallet-api's chain status (`GET /v1/platform/chains`). The chain's gas price and, for each executor key, its address, balance (read when asked), whether its lane holds a transaction (`busySince`, and `heldSeconds` counted by the bundler's own clock), and its latest and pending nonces, all as hex. Addresses only; a key never leaves the bundler. |
@@ -46,6 +47,54 @@ chain's outage, or a fresh devnet still waiting for its contracts, never holds u
   down never gets the whole process restarted.
 - `GET /metrics` serves Prometheus metrics (`giano_bundler_*`), labelled by chain:
   `giano_bundler_chain_ready` and each executor's balance on each chain, among others.
+- Neither asks for `BUNDLER_AUTH_TOKEN`: a container probe and a scraper hold no token. Both are
+  read-only and show executor addresses and balances, which are public on chain, and never a key.
+
+## Access control
+
+The bundler does not trace validation (ERC-7562, [below](#what-it-does-not-do)), so whoever can
+submit an operation can make an executor pay for a `handleOps` that reverts: an account or a
+paymaster whose validation depends on the block passes the simulation and fails when mined. The
+[revert ban](#how-it-works) limits the repeat, not the first loss, and a caller that rotates
+senders is not stopped by it. wallet-api is the only intended caller. Before it relays an
+operation it checks the session, binds the sender to the session's wallet, binds the factory, and
+applies the gas caps, the allowlists and the sponsorship rules. A caller that reaches the port
+directly (another container or pod on the network, a server-side request forgery in a neighbouring
+service) skips all of that. Three things stand between such a caller and the executor's balance:
+
+1. **Network isolation: required.** Publish port 4337 to wallet-api only: a security group or
+   NetworkPolicy that admits wallet-api's tasks alone, never a load balancer, an ingress or a
+   public IP. The process listens on `0.0.0.0` by default (`BUNDLER_HOST`) because it runs in a
+   container that wallet-api reaches over the container network. The devnet compose stacks publish
+   the port to the host on `127.0.0.1` only.
+2. **`BUNDLER_AUTH_TOKEN`: optional, recommended wherever anything but wallet-api shares the
+   network.** A shared secret, the same value in wallet-api's `BUNDLER_AUTH_TOKEN`.
+   - When set, every request except `GET /health` and `GET /metrics` must carry
+     `Authorization: Bearer <token>`. Anything else gets `401 {"error":"unauthorized"}` before the
+     path, the method or the body is looked at. The comparison is constant-time.
+   - At least 32 characters of printable ASCII without spaces, for example `openssl rand -hex 32`.
+     A value that is short, repetitive or a copied placeholder is refused at boot.
+   - Refusals are counted in `giano_bundler_unauthorized_requests_total` and logged at most once a
+     minute. Neither the token nor the header a caller sent is ever logged or put in a label.
+   - To rotate it, set the new value on both services and restart them together. While the two
+     differ, wallet-api gets 401 on every call: sends are reported as "outcome unknown" and the
+     chain status shows the bundler as not answering.
+   - Unset (the default): no token is asked for, as before the variable existed. The bundler logs a
+     warning at boot.
+3. **The factory allowlist: always on.** `eth_sendUserOperation` refuses (`-32602`) an operation
+   whose `factory` is not the chain's own: the entry's `walletApi.factory`, else the registry's for
+   the chain. A chain with neither accepts no operation that names a factory. `initCode` runs
+   during validation on the executor's gas, so an arbitrary factory is the cheapest way to make
+   validation depend on the block. This is wallet-api's `factory-binding` rule, kept here for a
+   caller that did not come through wallet-api. Estimation is not restricted: it costs the
+   executor nothing, and wallet-api binds no factory there either.
+
+There is no paymaster allowlist here. wallet-api's `allowedPaymasters` is the place for it, and an
+empty one means "any", so the bundler cannot tell which paymasters a deployment means to accept.
+
+The token and the allowlist narrow who can reach the executor and with what. They are not a
+substitute for validation tracing: a wallet-api session can still submit operations of its own
+wallet, and that account's validation is not traced.
 
 ## How it works
 
@@ -153,7 +202,8 @@ gas. The bundler replays it on the state its block left, and bans the entity its
 names for 24 hours: AA1x the factory, AA3x the paymaster, otherwise the sender. A nonce race (AA25)
 and the bundler's own faults ban nobody, and neither does a paymaster listed as trusted (the chain's
 `sponsorshipPaymaster` and `bundler.trustedPaymasters`) or the deployment's own factory
-(`walletApi.factory`, else the registry's for the chain). EntryPoint v0.9 ignores the `initCode` of
+(`walletApi.factory`, else the registry's for the chain), which is also the only factory an
+operation may name ([Access control](#access-control)). EntryPoint v0.9 ignores the `initCode` of
 a sender that already has code, so an account someone else created first reverts nothing. When the
 node cannot run the replay (it has not seen the block, or no longer holds its state), it is tried
 three times and then nobody is banned: a node error says nothing about the operation. Bans live in
@@ -170,7 +220,10 @@ Alto did. A resubmission of an operation it already has returns the same hash.
   against the real EntryPoint immediately before its own transaction, so the RPC needs
   `eth_call` state overrides (unless the chain sets `stateOverride: false`) but never `debug_traceCall`. One consequence: nothing in Giano's own
   stack checks that account and paymaster validation stays ERC-7562-compliant, which is what a
-  public bundler would require.
+  public bundler would require. The other: an operation whose validation reads the block (its
+  number, its timestamp, another account's storage) can pass the simulation and revert when mined,
+  at the executor's cost. That is why this is a private bundler: who may submit is decided by
+  [access control](#access-control), not by tracing. Tracing stays a non-goal.
 - **No stake checks or ERC-7562 reputation scoring** beyond the revert ban above, and no bundling
   of several operations into one transaction.
 - **No utility key.** Nothing is deployed at boot and executors are not refilled automatically:
@@ -207,6 +260,8 @@ service checks the chain through its own RPC (wallet-api through `rpcUrl`, the b
       "stateOverride": true,               // false: the RPC refuses eth_call state overrides; fixed limits
       "trustedPaymasters": []              // the deployment's other paymasters, never banned (sponsorshipPaymaster always is trusted)
     },
+    // walletApi.factory above (else the registry's for the chain) is also the only factory this
+    // bundler lets an operation name: keep it in the document the bundler reads.
     "paymasterAdmin": { "walletRpcUrl": "…", "refreshSeconds": 15 }
   }
 ]
@@ -219,7 +274,8 @@ hold the keys that fund submission.
 | --- | --- | --- |
 | `GIANO_CHAINS` | — | Required. Every RPC must support `eth_call` state overrides, unless its chain sets `bundler.stateOverride: false`. |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | — | Required. Comma-separated; one lane per key on every chain (nonces are per chain). Fund each key on each chain. |
-| `BUNDLER_PORT` / `BUNDLER_HOST` | `4337` / `0.0.0.0` | |
+| `BUNDLER_PORT` / `BUNDLER_HOST` | `4337` / `0.0.0.0` | All interfaces, for a container wallet-api reaches over the container network. Never publish the port beyond wallet-api ([Access control](#access-control)). |
+| `BUNDLER_AUTH_TOKEN` | — | Optional. When set, every JSON-RPC request must carry it as `Authorization: Bearer <token>`; `GET /health` and `GET /metrics` stay open. At least 32 characters, printable ASCII, no spaces. Set the same value in wallet-api's `BUNDLER_AUTH_TOKEN`. Unset or empty: no token is asked for. |
 | `BUNDLER_RESUBMIT_TIMEOUT_SECONDS` | `30` | How long a transaction may sit unmined before it is sent again or cancelled. |
 | `BUNDLER_MAX_REPLACEMENTS` | `3` | How many times an unmined transaction is sent again, at the same fees, before its nonce is cancelled. |
 | `BUNDLER_MIN_PRIORITY_FEE_PERCENT` | `50` | The least `maxPriorityFeePerGas` accepted, in percent (0 to 100) of the chain's current tip, or of its gas price on a legacy chain. `0` turns the check off. |

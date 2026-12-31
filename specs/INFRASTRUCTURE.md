@@ -3509,6 +3509,17 @@ one per chain — D3.)*
 | `GIANO_CHAINS` | the backend chain document — **ASM** `giano-dev-chains`, the same secret as `wallet-api`'s ([§14.2](#142-wallet-api)). Each entry's optional `bundler` section (`enabled`, `rpcUrl`, `chainType`, `maxBlockRange`, `stateOverride`) is the bundler's own, except that wallet-api also reads `chainType` (unless `enabled` is false) for its gasless check; every RPC must support `eth_call` state overrides, unless its entry sets `bundler.stateOverride: false` (fixed gas limits, see the bundler README) |
 | `BUNDLER_EXECUTOR_PRIVATE_KEYS` | **ASM** `giano-dev-alto-executor-key` — one key serving both chains (nonces are per chain), funded separately on each ([§13.2](#132-funded-accounts)) |
 | `GIANO_DEV_MODE` | unset; the Anvil-key guard stays armed |
+| `BUNDLER_AUTH_TOKEN` | **unset today**: no ASM secret carries it. Optional shared secret with `wallet-api` (the same variable there); when set, every JSON-RPC request must carry it as a bearer token, while `GET /health` and `GET /metrics` stay open |
+
+**Access control.** The bundler does not trace validation (ERC-7562, a non-goal), so a caller that
+can submit can make the executor pay for a reverted `handleOps`. What keeps other callers out is
+`giano-dev-bundler-sg`: 4337 from the tasks security group only, no
+target group and no hostname. Every task in that group can still dial it, not only `wallet-api`.
+`BUNDLER_AUTH_TOKEN` closes that gap and is not deployed yet: it needs a new ASM secret referenced
+by both task definitions, created before either task references it. Independently of the token,
+`eth_sendUserOperation` refuses an operation whose `factory` is not the chain's own
+(`walletApi.factory` in the `chains` document, else the registry's), the rule `wallet-api` applies
+as `factory-binding`. See `services/bundler/README.md`, "Access control".
 
 The executor keys are deliberately **not** in the document: it reaches wallet-api, which must never
 hold the keys that fund submission. The single-chain variables the document replaced —

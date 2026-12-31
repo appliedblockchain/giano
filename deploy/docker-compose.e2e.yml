@@ -189,8 +189,13 @@ services:
       GIANO_CHAINS: *giano-chains
       BUNDLER_EXECUTOR_PRIVATE_KEYS: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
       GIANO_DEV_MODE: "true"
+      # Optional. When set, the bundler asks every JSON-RPC caller for it as a bearer token, and
+      # wallet-api (below) sends the same value. Unset: no token is asked for or sent.
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
+    # Loopback only: the bundler's JSON-RPC holds a funded key and, without BUNDLER_AUTH_TOKEN,
+    # asks for no credentials. wallet-api reaches it at http://bundler:4337 on the compose network.
     ports:
-      - "4337:4337"
+      - "127.0.0.1:4337:4337"
 
   postgres:
     image: postgres:17-alpine
@@ -291,6 +296,8 @@ services:
       # submits to <BUNDLER_BASE_URL>/<chainId>.
       GIANO_CHAINS: *giano-chains
       BUNDLER_BASE_URL: http://bundler:4337
+      # Optional, and the same value as the bundler's: sent to it as a bearer token.
+      BUNDLER_AUTH_TOKEN: ${BUNDLER_AUTH_TOKEN:-}
       LOG_LEVEL: info
       # The ceremony limit is per client IP, and every Playwright test is the same IP. With
       # operations included as soon as they are sent, the suite runs passkey ceremonies faster

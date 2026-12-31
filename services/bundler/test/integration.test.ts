@@ -317,6 +317,28 @@ describe.skipIf(!anvilAvailable)("bundler against anvil", () => {
 		expect(reused.error?.message).toMatch(/AA2[45]/);
 	});
 
+	it("refuses a factory that is not the chain's own, and spends nothing on it", async () => {
+		// A signed, sponsored first operation of a fresh account, renamed to another factory with
+		// code on the chain (the paymaster stands in for one): it never reaches a simulation.
+		const { op } = await prepare(7n, executeCall(recipient, 0n), true);
+		expect(op.factory).toBe(devnet.factory);
+		const nonceBefore = await devnet.client.getTransactionCount({
+			address: executor.address,
+		});
+		const refused = await rpc(bundler.url, "eth_sendUserOperation", [
+			{ ...op, factory: devnet.paymaster },
+			devnet.entryPoint,
+		]);
+		expect(refused.error).toEqual({
+			code: -32602,
+			message: `factory ${devnet.paymaster} is not this chain's wallet factory`,
+		});
+		expect(bundler.submitter.pending()).toBe(0);
+		expect(
+			await devnet.client.getTransactionCount({ address: executor.address }),
+		).toBe(nonceBefore);
+	});
+
 	it("is idempotent for an operation it already has", async () => {
 		const { op, hash } = await prepare(1n, executeCall(recipient, 3n));
 		const [first, second] = await Promise.all([

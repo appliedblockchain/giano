@@ -333,6 +333,25 @@ const envSchema = z
 			.transform((v) => v?.replace(/\/+$/, "")),
 		RPC_URL: z.string().url().optional(),
 		BUNDLER_URL: z.string().url().optional(),
+		/**
+		 * The bearer token giano-bundler asks for when its own BUNDLER_AUTH_TOKEN is set: the same
+		 * value, sent with every call to every chain's bundler (so also to a bundler a chain's
+		 * `walletApi.bundlerUrl` names). Unset or empty sends no Authorization header. The rules are
+		 * the bundler's: at least 32 characters, printable ASCII without spaces, as the value travels
+		 * in a header. The message never quotes the value.
+		 */
+		BUNDLER_AUTH_TOKEN: z
+			.string()
+			.optional()
+			.transform((v) => (v ? v : undefined))
+			.refine(
+				(v) => v === undefined || v.length >= 32,
+				"must be at least 32 characters, and the same value as the bundler's BUNDLER_AUTH_TOKEN",
+			)
+			.refine(
+				(v) => v === undefined || /^[\x21-\x7e]+$/.test(v),
+				"must be printable ASCII without spaces (it is sent in an Authorization header)",
+			),
 		/** Single-chain shorthand only; defaulted from the contracts address registry for CHAIN_ID. */
 		ENTRYPOINT_ADDRESS: addressSchema.optional(),
 		FACTORY_ADDRESS: addressSchema.optional(),

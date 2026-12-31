@@ -167,8 +167,12 @@ walletWeb:
 bundler:
   enabled: false
   image: giano-bundler
-  # k8s Secret with BUNDLER_EXECUTOR_PRIVATE_KEYS (comma-separated), the only key the bundler
-  # reads from it. Required when enabled. It must be a different Secret from
+  # k8s Secret with BUNDLER_EXECUTOR_PRIVATE_KEYS (comma-separated). Required when enabled.
+  # It may also hold BUNDLER_AUTH_TOKEN (optional, at least 32 random characters, no spaces): the
+  # bundler then asks every JSON-RPC caller for it as a bearer token, so put the same
+  # BUNDLER_AUTH_TOKEN in walletApi.existingSecret, which wallet-api loads whole, and restart
+  # both. Without it the bundler serves any pod that can reach its Service: restrict that with a
+  # NetworkPolicy. The bundler reads nothing else from this Secret. It must be a different Secret from
   # walletApi.existingSecret: the executor keys are funded. ALTO_EXECUTOR_PRIVATE_KEYS is refused
   # at boot — rename the key.
   # GIANO_DEV_MODE is deliberately not exposed: the chart targets real chains, so the bundler's
