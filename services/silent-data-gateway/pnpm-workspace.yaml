@@ -19,8 +19,8 @@ overrides:
   # Copied from the root file's security floors (dependency audit, 2026-09).
   # picomatch advisories (moderate + high)
   "picomatch@>=2.0.0 <2.3.2": "2.3.2"
-  # ws advisories (moderate + high), and CVE-2026-140009 (high, fixed in 7.5.14 and 8.23.0)
-  "ws@>=8.0.0 <8.23.0": "8.23.0"
+  # ws advisories (moderate + high), CVE-2026-140009 among them; the last ones are fixed in 8.23.4
+  "ws@>=8.0.0 <8.23.4": "8.23.4"
 
 # Supply-chain policy (ABIP-6, docs/abip-compliance.md): reject any package version published less
 # than 7 days ago — the ABIP's tier for projects that handle financial transactions. No package is
