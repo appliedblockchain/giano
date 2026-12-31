@@ -81,9 +81,9 @@ description, which has the same problem and does not stay in git history.
 The check is its own job, `storybook-policy`, in `ci-passed`. Outside a PR, when `ci.yml` is the release gate, it exits with
 success, because `ci-passed` counts a skipped job as a failure. Locally it is a `githubOnly` policy entry, like its neighbours.
 
-### D9. Delivered as two stacked PRs
-First the whole pipeline with the Connect lane, then the other lanes. The check comes last, in the second PR: turned on
-earlier, it would ask authors to update lanes that do not exist yet.
+### D9. Delivered as one PR
+The pipeline, every lane and the check land together: with all lanes in place, the check never asks an author to update a lane
+that does not exist yet, and the first published page is complete.
 
 ## Risks / Trade-offs
 
@@ -100,9 +100,8 @@ earlier, it would ask authors to update lanes that do not exist yet.
 
 ## Migration Plan
 
-1. A repository admin sets Pages to deploy from GitHub Actions, before the first PR is merged. Without it, only `deploy` fails.
-2. Merge the first PR; the push to `main` publishes the site.
-3. Merge the second PR; the check applies to PRs from then on. Open PRs that change the wallet UI must update a flow script or
-   add the trailer once they contain it.
+1. A repository admin sets Pages to deploy from GitHub Actions, before the PR is merged. Without it, only `deploy` fails.
+2. Merge the PR; the push to `main` publishes the site, and the check applies to PRs from then on. Open PRs that change the
+   wallet UI must update a flow script or add the trailer.
 
 Rollback: unpublish Pages in the settings, and revert. Nothing else depends on the site.

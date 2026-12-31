@@ -1,5 +1,3 @@
-Groups 1 to 4 are the first PR, groups 5 to 7 the second, stacked on it (design D9).
-
 ## 1. Shared stack set-up
 
 - [x] 1.1 Move the stack set-up of `e2e.yml` to `.github/actions/e2e-stack` and use it there. Verify with
@@ -30,31 +28,31 @@ Groups 1 to 4 are the first PR, groups 5 to 7 the second, stacked on it (design 
 
 ## 5. The other lanes
 
-- [ ] 5.1 Transaction and Signature lanes: described, batch, unexplained call, fee not covered, session ended; message, typed
+- [x] 5.1 Transaction and Signature lanes: described, batch, unexplained call, fee not covered, session ended; message, typed
   data, sign-in message and its warning. Verify with a local capture
-- [ ] 5.2 Manage account lane: list, rename, add a passkey, pairing code, add an address, remove, owners that differ and repair,
-  unreadable owners, not saved. Verify with a local capture
-- [ ] 5.3 Second device and Member invite lanes, with the arrows between devices, and Review pending members. Verify with a
+- [x] 5.2 Manage account lanes, one per user story: the account and its names, add a passkey, add an address, remove, owners that
+  differ and repair; with unreadable owners and a passkey not saved. Verify with a local capture
+- [x] 5.3 Second device and Member invite lanes, with the arrows between devices, and Review pending members. Verify with a
   local capture
-- [ ] 5.4 Compare every component and flow step in `services/wallet-web/src/views` with the declared screens. Verify that each is
+- [x] 5.4 Compare every component and flow step in `services/wallet-web/src/views` with the declared screens. Verify that each is
   captured, or marked `unreachable` with a reason
 
 ## 6. The pull-request check
 
-- [ ] 6.1 Add `scripts/check-storybook.mjs` (design D8). Verify with `check-storybook.test.mjs`: each scenario of the
+- [x] 6.1 Add `scripts/check-storybook.mjs` (design D8). Verify with `check-storybook.test.mjs`: each scenario of the
   requirement, and a run with no base
-- [ ] 6.2 Add the `storybook-policy` job to `ci.yml` and to `ci-passed`, and its entry in `ci-local.jobs.mjs`. Verify with
+- [x] 6.2 Add the `storybook-policy` job to `ci.yml` and to `ci-passed`, and its entry in `ci-local.jobs.mjs`. Verify with
   `node scripts/check-ci-gate.mjs` and `node scripts/check-ci-local.mjs`
-- [ ] 6.3 Add a table to `e2e/README.md` that says which flow script covers which wallet view, and name it in the check's failure
+- [x] 6.3 Add a table to `e2e/README.md` that says which flow script covers which wallet view, and name it in the check's failure
   message. Verify that every file with a screen in `services/wallet-web/src/views` is in the table
-- [ ] 6.4 Add the rule and the exemption to `AGENTS.md`. Verify that it says when the exemption may be used and when not
+- [x] 6.4 Add the rule and the exemption to `AGENTS.md`. Verify that it says when the exemption may be used and when not
 
 ## 7. Integration
 
-- [ ] 7.1 Run the whole capture in CI from the second PR's branch. Verify that the summary lists no missing screen, and record
+- [ ] 7.1 Run the whole capture in CI from the branch. Verify that the summary lists no missing screen, and record
   how long the run took in the PR description
 
 ## Workflow follow-up
 
-- A repository admin sets Pages to deploy from GitHub Actions before the first PR is merged.
-- After the first merge, check the published site and set its address as the repository's homepage.
+- A repository admin sets Pages to deploy from GitHub Actions before the PR is merged.
+- After the merge, check the published site and set its address as the repository's homepage.
